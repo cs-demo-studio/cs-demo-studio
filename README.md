@@ -124,8 +124,8 @@ the maker's signature.
    drag on the timeline, and pick the transition into each clip on the right. Kills, deaths and
    bomb moments are marked on the timeline.
 4. **Export.** Pick the format, size and frame rate (and, for motion blur and focus, the blur
-   quality) and click the export button. Videos go to
-   `Videos\CS Demo Studio` (change it in Settings).
+   quality) and click the export button. The screen shows how long the video will be and about how large.
+   Videos go to `Videos\CS Demo Studio` (change it in Settings).
    **Add to queue** lines the export up instead, and **Render all** renders everything in the
    queue. Sizes and frame rates your PC cannot encode are greyed out.
 

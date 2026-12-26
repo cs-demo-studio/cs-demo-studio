@@ -61,6 +61,8 @@ All notable changes to this project are listed here. The format is based on
   the program's log, to read and copy into a report. Nothing is sent by itself, and your Windows user name is
   taken out of the paths. The log is new: `logs\studio.log` in the data folder, two files of at most 1 MB.
 - The taskbar button shows how far an export is and flashes when it is done.
+- The Export screen shows how long the video will be and about how large. When the disk may be too full, the
+  program asks before it starts instead of failing after minutes of work.
 
 ### Fixed
 
@@ -116,10 +118,42 @@ Watching and editing:
   started again.
 - A paused frame with motion blur or focus could miss a weapon or a player whose file arrived a moment late.
 
+Exports:
+
+- When the graphics card restarted during an export, for example through a driver update, the rest of the video
+  was black and the program said "Video exported". Now the export waits for the card and goes on, or stops and
+  says so. Without a 3D view it does not begin.
+- When the graphics card's video encoder fails or hangs, the processor makes the video instead of it being
+  lost, and the finished video says so.
+- A finished video is no longer lost when a virus scanner, a backup or OneDrive looks at it at the wrong
+  moment. The program waits, and if nothing helps it keeps the video and says where it is. A video that was
+  complete when the program ended gets its name at the next start.
+- Windows no longer goes to sleep while a video is exported or the queue runs, also while the sound is mixed or
+  the next demo loads. An export that was interrupted by sleep goes on afterwards instead of being deleted.
+- Cancel works at every moment, also when an encoder has stopped answering.
+- Problems with the video folder are said in plain words before the work begins: the drive is not connected,
+  the disk is full, Windows does not allow it. The top of a drive can be the video folder.
+- A size or frame rate this PC cannot make is said as that, instead of "This PC has no H.264 video encoder". A
+  check that went wrong is made again and no longer greys out a format until the next start.
+- A video that came out without sound or without its map says so, in the window and in the queue.
+- Exporting demo files no longer fails when a clip starts in the first moments of a recording, and a demo file
+  that could not be written completely no longer stays in the folder.
+- Exports at very high quality onto a slow disk no longer stop with "Body larger than 67108864 bytes", and
+  slow exports no longer get slower after a minute.
+- The advice for videos without sound on Windows N editions was wrong and has been corrected.
+
+Render queue:
+
+- Cancel while a demo loads stops the queue, and the export stays in line. Before, it was marked as failed and
+  the next demo began to load.
+- An export remembers which recording it is from. When the game has recorded over that demo, the queue says so
+  instead of making a video of the wrong match.
+- A video keeps the Radar, Scoreboard and Whiteout boxes as they were when you queued it.
+- A saved queue that cannot be read for a moment is no longer lost, and the program says when the queue is not
+  being saved.
+
 Closing and updates:
 
-- Windows no longer goes to sleep while a video is exported or the queue runs. A long export could die on the
-  way.
 - Closing during an export always asks first, also while the sound is mixed or the queue opens the next demo.
 - When an update could not be installed, often because of a virus scanner, the program says so and offers the
   download page. The start screen could hang on "EJECTING..." until you ended it in the Task Manager.

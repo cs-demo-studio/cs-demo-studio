@@ -126,6 +126,7 @@ server/         the local API
   server/env.ts           loads .env when running from source
   server/export.ts        /api/export/* and /api/reveal
   server/files.ts         writing small files safely, plain words for file errors
+  server/finished.ts      a finished video gets its name, whoever has it open
   server/gamedir.ts       finds the Half-Life folder (Steam registry and libraries, common folders;
                           real folder case, drive letter kept, \\server\share skipped)
   server/names.ts, server/paths.ts   data, video and download folders
@@ -149,6 +150,8 @@ src/clips/      render and export engine
   src/clips/speed.ts      the speed line: the speed at a demo time, demo time <-> video time
   src/clips/blur.ts       motion blur and depth of field: the pictures a frame is averaged from
   src/clips/focus.ts      depth of field: the focus at a demo time, the lens
+  src/clips/pictures.ts   the pictures of a video through the encoder, past a lost graphics card
+  src/clips/card.ts, wait.ts   whether the graphics card is there; waiting that has an end
   src/clips/mp4/          MP4 writer, WebCodecs encoders, upload to /api/export/file/*
 tools/          node scripts (parse-demo.ts, detect-highlights.ts, map checks, make-icon.py), the launch
                 check and the upgrade test, the owner's release tools
@@ -609,13 +612,18 @@ The lists the Export screen offers, and everything else about them that is plain
 - Saved settings (`readOutput`): the localStorage entry "kzds.highlights.output" is read field by
   field, and a field that is missing or unknown gets its default. Settings saved by 1.6 have no
   `hud` and no `view` and are read as they are.
+- The length and the expected size are shown before the export: (video bit rate + 192 kbit/s) x seconds / 8
+  (`expectedBytes`). Measured: a minute of video had a little less, eleven seconds up to a fifth more, one
+  second full of shooting 1.6 times as much, and quiet scenes had down to a sixth of it.
 
 Which formats the Export screen offers depends on the PC. The first time the screen is shown,
 every size at every frame rate is tried with a real one-frame encode (`encoderOffers` in
-`src/clips/mp4/webcodecs.ts`, about twelve seconds in the background on the development PC), and
-what the encoder refuses is greyed out, with one line that says why. A size larger than the
-graphics card's largest drawing buffer is greyed out too. When nothing at all encodes in the page
-(exports then go through ffmpeg) nothing is greyed out.
+`src/clips/mp4/webcodecs.ts`, about twelve seconds in the background on the development PC). The
+answer is yes, no or failed. Only a no of the encoder itself greys a format out for good, with one line
+that says why. A try that went wrong (the graphics card restarted, no picture came in time) is made
+again after 3 seconds, up to four times, at the next visit of the screen, and when the 3D view has come
+back. A size larger than the graphics card's largest drawing buffer is greyed out too. When nothing at
+all encodes in the page (exports then go through ffmpeg) nothing is greyed out.
 
 Measured on the development PC (GeForce RTX 2070, Chromium 156), H.264 High, hardware and software
 asked for separately, each with `VideoEncoder.isConfigSupported` and a real encode of six frames.
@@ -653,6 +661,47 @@ With both in place the files come out at the rate the Quality list shows, to wit
 Export times for a 5 second first person clip on that PC: 1920 x 1080 at 60 fps 1.8 s (hardware),
 1920 x 1080 at 240 fps 9 s, 3840 x 2160 at 60 fps 9.2 s, at 120 fps 16.5 s and at 240 fps 31 s
 (software; 146 Mbit/s, level 6.1).
+
+### What an export gets through
+
+The order (`src/clips/exporter.ts`): is there a 3D view, room on the disk, an encoder, the file, the sound,
+the pictures, the end of the file. So what can be known at once is said at once. The export asks before it
+begins when the disk has less than 1.2 times the expected size plus half of it, at most 200 MB
+(`enoughRoom`); an entry of the render queue, where nobody is there to answer, fails only below the expected
+size itself.
+
+Pictures (`src/clips/pictures.ts`, `src/clips/card.ts`). A driver update, a driver that hangs or a wake-up
+can take the graphics card away at any moment, and drawing then does nothing and reports nothing. What
+happens when the graphics process is started again (measured on Windows 10, Chromium 156): the page hears
+of it up to 70 ms late; the card's own encoder reports an error; the processor's encoder does too, or never
+answers again, or, in the first moments of a video, gives back the pictures it was given half a second
+later, all of them black; the 2D canvases come back after half a second and the 3D view after about one,
+empty; after the third restart the 3D view stays away until the program is started again. So:
+
+- A picture is kept as a `VideoFrame` and handed to the encoder only when the card has passed a mark behind
+  it (a WebGL fence) and is still there one turn of the page later. What comes out of the encoder counts
+  only when a mark that was set after it has passed as well.
+- After a loss the export waits up to 20 seconds ("Waiting for the graphics card...") and goes on at the
+  first picture that does not count yet, after a restart with a new encoder in the same file. When that one
+  writes another kind of stream the video starts again from the beginning.
+- When the card's encoder fails, gives nothing for 30 seconds or takes the card away twice, the processor
+  makes the video again, once, and the finished video says so. The card's encoder is then left alone until
+  the program is started again (`leaveHardware`, sessionStorage "kzds.hardwareEncoderOut"). The sound
+  encoder gets a second try as well.
+- Without a 3D view since the page was loaded (`ViewerApi.standIn`) nothing is exported.
+
+Waiting counts only time in which the PC was awake (`Patience` in `src/clips/wait.ts`), so a sleep does not
+end an export, and Cancel ends every wait.
+
+The file (`server/export.ts`, `server/finished.ts`) is written as `<name>.mp4.part`. A virus scanner, a
+backup or OneDrive often has a new file open just when it is to be renamed, and Windows does not rename it
+then. The server tries for 15 seconds, then gives the file its name as a second one (a hard link, which
+works while the file is open), then copies it. When nothing of that works the complete file stays under
+its `.part` name, and the export says where it is. A marker (`<data>/tmp/<pid>-<id>.part.json`) says what
+each `.part` file is: by it the next start deletes what never got finished and gives a complete video its
+name. Demo files are written in the same way. An export that nothing was heard of for ten minutes of awake
+time is given up; a slow one says every minute that it is still there. When the program ends, unfinished files
+are deleted, and one that is just getting its name has three more seconds.
 
 ### Vertical pictures
 
@@ -692,19 +741,25 @@ and need nothing for a tall shape.
 
 `src/export/queue.ts` is the queue as data (no DOM, tested in Node), `queuerun.ts` runs it and
 `queuestore.ts` keeps it in IndexedDB (database "kzds-export-queue", one record
-`{ version: 1, entries }`; a record of another version is not read).
+`{ version: 1, entries }`, which 3.1 reads and writes too). Nothing is written before a read has worked, a
+write that fails is tried again, and the Export screen says so meanwhile. The queue of a later version is
+never written over, and entries that cannot be read stay in the record.
 
 - "Add to queue" makes a `QueueEntry` of what the Export screen shows: the render job of a video,
-  or the parts of a demo file export, copied whole. The copy holds every clip, edit and setting,
-  so nothing done to the project afterwards changes it. An entry also keeps the path of its demo.
+  or the parts of a demo file export, copied whole. The copy holds every clip, edit and setting, and the
+  Radar, Scoreboard and Whiteout boxes (`job.show`), so nothing done afterwards changes it. An entry also
+  keeps the path of its demo and what the demo is known by (`demoKey`, `src/core/demoid.ts`; empty in
+  entries of 3.1 and older).
 - States: waiting, rendering (with its progress), done (with the file), failed (with the reason),
   cancelled. An entry that was rendering when the program closed is read back as waiting.
 - "Render all" renders the waiting entries under one progress dialog. A failed entry is marked and
-  the next one starts. Cancel stops the entry that is rendering and leaves the rest waiting.
+  the next one starts. Cancel stops the entry that is rendering and leaves the rest waiting; while a demo
+  loads it ends the run with that entry waiting.
 - Order (`nextToRender`): the entries of the open demo first, in list order, then the first
   waiting entry of another demo, whose demo is opened with `openDemo` between two exports (a demo
-  cannot be opened while one runs). So a demo is loaded once however the list is ordered. At the
-  end of a run the demo that was open before it is opened again.
+  cannot be opened while one runs). So a demo is loaded once however the list is ordered. When another
+  recording has the demo's place by now the entry fails and says so; a recording that has gone on or ended
+  since is the same demo. At the end of a run the demo that was open before it is opened again.
 - A demo that was dropped into the window has no path to open it from (`reopen: false`). Its
   entries are rendered while that demo is the open one and passed over otherwise, and their line
   in the list says so.
@@ -1139,6 +1194,7 @@ name of the program (a hard link).
 | GET | `/api/file?path=maps/de_dust2.bsp` | | game file bytes (the game folders, then the fetched server files) or 404; with `&optional=1` a missing file gives 204 with no body (`GameFS.readTextIfExists`, for the player's `.cfg` files) |
 | GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier kill-zone downloads) |
 | GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
+| GET | `/api/demo/sidecar?path=<full path or name>` | | the `.studio.json` next to such a demo; 204 when there is none, 422 when it is no JSON |
 | GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now), `missingGameDir` (the chosen game folder while it is not there), `unread` (another program has the file open, these are not the person's settings) and, when the settings file was damaged, a `note` until the settings are saved |
 | PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog, 503 while another program has the file open |
 | GET | `/api/edits?key=` | | the saved edits of a demo: found (`record`, `older`: how many earlier versions, `instead`: an earlier one stands in) or none |
@@ -1148,16 +1204,20 @@ name of the program (a hard link).
 | GET | `/api/edits/keys` | | the keys of short recordings that have not ended (below 1 MiB) |
 | GET | `/api/gamedirs` | | Half-Life folders found on this PC, best first |
 | POST | `/api/hello?id=` / `/api/bye?id=` | | 204; the page is open / closed (`server/main.ts` quits 10 s after the last one) |
+| POST | `/api/export/room` | JSON `{}` | `{ folder, disk, free }`; makes the video folder when it is not there and says how many bytes its disk has free, null when Windows gives no answer |
 | POST | `/api/export/file/begin` | JSON `ExportFileBegin` | `{ id, file }`; creates `<file>.part` in the video folder |
 | POST | `/api/export/file/append?id=&at=` | bytes | 204; `at` must equal the bytes written so far |
 | POST | `/api/export/file/write?id=&at=` | bytes | 204; rewrites bytes already written (MP4 header fields) |
-| POST | `/api/export/file/finish?id=` | | `{ file, bytes }`; renames `.part` to the final name |
-| POST | `/api/export/file/cancel?id=` | | 204; `.part` deleted (also sent as a beacon when the page closes) |
+| POST | `/api/export/file/alive?id=` | | 204; a slow export is still there |
+| POST | `/api/export/file/finish?id=` | | `{ file, bytes, note? }`; gives the file its name ("What an export gets through"); `note` when only that did not work |
+| POST | `/api/export/file/cancel?id=[&left=1]` | | 204; `.part` deleted. `left=1` is the beacon of a page that goes away: a video whose last byte is written gets its name then |
 | POST | `/api/export/begin` | JSON `ExportBegin` | ffmpeg fallback: `{ id }`, starts ffmpeg reading image frames from a pipe |
 | POST | `/api/export/frame?id=&n=` | JPEG or PNG bytes | 204; frames may arrive out of order, server writes them in order |
 | POST | `/api/export/audio?id=` | WAV bytes | 204 |
-| POST | `/api/export/end?id=` | | `{ file }` MP4 in `StudioConfig.outputDir` (H.264 crf 18 yuv420p, AAC 192k) |
+| POST | `/api/export/end?id=` | | `{ file, note? }` MP4 in `StudioConfig.outputDir` (H.264 crf 18 yuv420p, AAC 192k) |
 | POST | `/api/export/cancel?id=` | | 204, temp files removed |
+| POST | `/api/export/save?name=&ext=.dem` or `.zip` | bytes | `{ file }`; a demo file, or several in a zip, in the video folder |
+| POST | `/api/export/sidecar?for=<.dem in the video folder>` | JSON | `{ file }`; writes the `.studio.json` next to it |
 | GET | `/api/export/ffmpeg` | | `{ available }`: whether the server can start ffmpeg (asked once per server run) |
 | POST | `/api/reveal?path=` | | opens Explorer with the file selected (`&dry=1` returns the command) |
 | POST | `/api/content/check` | JSON `{ files: string[] }` (game paths) | `{ missing: string[], fetchAllowed }`: the paths no search folder has |
@@ -1176,10 +1236,9 @@ Request rules: only the app's own pages may call the API. Requests with `Origin:
 other than the server's own address (or the installed program's page address), or
 `Sec-Fetch-Site` other than `same-origin` / `none` get 403; requests from programs without those
 headers (tests, tools) are allowed. `PUT /api/config`, `PUT /api/edits`, `POST /api/edits/older`, the two export
-`begin` routes, `/api/kz/download` and `/api/kz/cancel` take `Content-Type: application/json` only (415 otherwise). Network paths
-(`\\server\share`) are refused in settings and in `/api/reveal`. Unfinished exports: a quitting
-program deletes their `.part` files, and markers in `<data>/tmp` let the next start delete what a
-crash left behind.
+`begin` routes, `/api/export/room`, `/api/export/sidecar`, `/api/kz/download` and `/api/kz/cancel` take
+`Content-Type: application/json` only (415 otherwise). Network paths (`\\server\share`) are refused in
+settings and in `/api/reveal`.
 
 kill-zone downloads: the zip is streamed to `<download folder>\<name>.zip.part`, the `.dem` entry is
 inflated as a stream and checked against the size and CRC in the zip, then the zip is deleted. Any
@@ -1297,6 +1356,9 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
 - `test/edits-fixtures.ts` has days in this version and days in 3.1 on one storage, with the real project,
   store and local server: `test/edits-back-and-forth.test.ts` mixes them (its arguments are the number of
   random mixes and a seed), `test/edits-taken-away.test.ts` loses work in every way the screens have.
+- `test/export-stand.ts` is a page to export in, with a graphics card and encoders that fail, hang, go away
+  and come back in the way it was measured: `test/export-page.test.ts` runs the real exporter on it.
+  `test/export-server.test.ts` has the server half on real files, with other programs that hold them.
 - `test/loading-demo.test.ts` opens demos with stand-ins for the parser, the map, the sound and the server.
   `test/server-files.test.ts` has made-up file servers with habits of all kinds; `test/damaged-files.test.ts`
   has files that would take for ever or all the memory.
