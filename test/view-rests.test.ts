@@ -70,7 +70,7 @@ const CHANGES: Record<string, (s: Stand) => void> = {
   'the 3D view coming back': (s) => { s.viewer.lost = true; s.run(0.5); s.viewer.lost = false; s.viewer.changes++; },
   'the HUD canvas emptied by a restart': (s) => { s.overlay.lost = true; s.run(0.5); s.overlay.lost = false; s.overlay.dispatchEvent(new Event('contextrestored')); },
   'only the event of the HUD canvas': (s) => { s.overlay.dispatchEvent(new Event('contextrestored')); },
-  'what is drawn over the view (a picked camera key)': (s) => s.app.redraw(),
+  'somebody who asks for one (redraw)': (s) => s.app.redraw(),
   'the window coming back from the taskbar': (s) => { s.run(3, 1); },
 };
 
@@ -242,6 +242,21 @@ test('the free camera flies equally far at every limit', async () => {
     far.push(moved);
   }
   for (const f of far) near(f, 1600, 12, 'units in five seconds');
+});
+
+test('the keys move the fly camera over a paused movie, and not a camera nobody looks through', async () => {
+  const s = await openStand();
+  let moved = 0;
+  s.app.beforeRender = (dt) => { moved += dt; };
+  const after = (seconds: number) => { moved = 0; s.run(seconds); return moved; };
+  near(after(2), 2, 0.1, 'the free camera in the demo');
+  s.app.setFrameSource(new StandClip(60));
+  s.app.pause();
+  assert.equal(after(1), 0, 'the movie from its own camera');
+  s.app.flyPreview = true;
+  near(after(2), 2, 0.1, 'the fly camera');
+  s.app.play();
+  assert.equal(after(1), 0, 'while the movie plays the view is the movie');
 });
 
 test('the setting is remembered, and nonsense in its place means the default', () => {

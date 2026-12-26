@@ -204,8 +204,18 @@ test('the lists show the moment on the screen, so on and back count from the mar
   const marked = () => s.strip.children.findIndex((c) => c.classList.contains('is-current')) + 1;
   assert.equal(marked(), ROUND);
   assert.equal(s.rounds.querySelectorAll('.vg-list-row').findIndex((r) => r.classList.contains('is-selected')) + 1, ROUND);
+  // who is alive, too: after the last kill of that round, and in the demo as it was left
+  const dead = () => s.players.querySelectorAll('.players-row').filter((r) => r.children.at(-1)!.textContent === 'dead').length;
+  const deadAt = (t: number) => s.tl.sample(t).players.filter((p) => !p.alive).length;
+  const late = s.app.stats!.killsOf(1).filter((k) => k.time < roundOf(s, ROUND).endTime).at(-1)!.time + 0.1;
+  s.app.setFrameSource(new DemoClip(late, 0.5, 1));
+  s.app.pause();
+  s.run(0.5);
+  assert.ok(deadAt(late) >= 5 && deadAt(late) !== deadAt(500));
+  assert.equal(dead(), deadAt(late));
   s.app.backToDemo();
   s.run(0.5);
+  assert.equal(dead(), deadAt(500));
   assert.equal(marked(), s.app.stats!.roundAt(500)!.number);
   // the other screens do not show the lists; back from there they are up to date
   s.app.set({ screen: 'edit' });
