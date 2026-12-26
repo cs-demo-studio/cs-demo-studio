@@ -4,13 +4,14 @@
 //   node test/export-page.test.ts
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import { app, card, clock, encoding, frames, job, listenersLeft, pause, picturesIn, reset, server, sounding, timeline, view, type Server } from './export-stand.ts';
+import { app, Canvas, card, clock, encoding, frames, job, listenersLeft, pause, picturesIn, reset, server, sounding, timeline, view, type Server } from './export-stand.ts';
 
 clock.install();
 after(() => clock.uninstall());
 const { exportJob, exportRunning, NO_AAC_NOTE, NO_MAP_NOTE, NO_SOUND_NOTE, PROCESSOR_NOTE } = await import('../src/clips/exporter.ts');
 const { encoderEra, encoderOffers, forgetEncoders, pickH264 } = await import('../src/clips/mp4/webcodecs.ts');
 const { Card } = await import('../src/clips/card.ts');
+const { StubViewer } = await import('../src/app/stubviewer.ts');
 type Result = Awaited<ReturnType<typeof exportJob>>;
 type Extras = NonNullable<Parameters<typeof exportJob>[4]>;
 
@@ -58,12 +59,14 @@ async function run(o: Setup = {}): Promise<Run> {
 }
 
 const at = (index: number, from = 100, fps = 60): string => `@${(from + index / fps).toFixed(4)}`;
+const moments = (count: number): string[] => Array.from({ length: count }, (_, i) => at(i));
 /** The video has every picture once, in order, and each shows its own moment. */
 function complete(r: Run, count = 180): void {
   assert.ok(r.result, `it was made (${r.error?.message})`);
   assert.deepEqual(r.pictures.map((p) => p.index), Array.from({ length: count }, (_, i) => i));
   assert.deepEqual(r.pictures.filter((p) => p.shows !== at(p.index)), []);
   assert.ok(r.pictures[0].key && r.pictures[120]?.key !== false, 'key pictures every two seconds');
+  assert.deepEqual(said.filter((l) => l.includes('the video encoder gave')), [], 'and it knows how many there are');
 }
 /** No encoder was ever given a picture that was drawn on a card that was not there. */
 const nothingBlack = (): void => assert.deepEqual(encoding.made.flatMap((e) => e.pictures).filter((p) => !/^[@~]/.test(p.shows)), []);
@@ -111,6 +114,16 @@ test('without fences the pictures get there just the same', async () => {
   card.mute = true;
   complete(await run());
   nothingBlack();
+});
+
+test('a card that says no when it is asked, although it is there, costs no video', async () => {
+  card.denies = true;
+  const r = await run();
+  complete(r);
+  assert.ok(encoding.made.length === 1 && r.ms < 5_000, `${r.ms} ms`);
+  sessionStorage.setItem('kzds.exportMethod', 'ffmpeg');
+  const old = await run({ api: Object.assign(server(), { ffmpeg: true }), seconds: 1 });
+  assert.deepEqual(old.api.jpegs, moments(60), old.error?.message);
 });
 
 test('a card that is far behind with drawing is waited for', async () => {
@@ -164,6 +177,40 @@ test('it goes away while the last pictures are still in the encoder', async () =
   const r = await run();
   complete(r);
   assert.equal(encoding.made.length, 2);
+});
+
+test('the processor\'s encoder gives back black pictures when the graphics process has ended: none gets into the video', async () => {
+  // measured: 400 to 700 ms later, when the page has heard of it (60 to 306 ms). Before that would be worse
+  for (const after of [5, 60, 400, 700, 'fails', 'silent'] as const) {
+    for (const heard of [1, 70, 300]) {
+      for (const n of [2, 90, 179]) {
+        reset();
+        forgetEncoders();
+        onlySoftware();
+        encoding.afterCard = after;
+        view.drawMs = 5;
+        before(n, () => { card.take({ all: true, heard }); setTimeout(() => card.give(), heard + 900); });
+        const r = await run(), what = `picture ${n}, ${after}, heard after ${heard} ms`;
+        assert.deepEqual(r.pictures.map((p) => p.shows), moments(180), `${what}: ${r.error?.message}`);
+        assert.deepEqual([encoding.made.length, r.api.log.filter((x) => x === 'begin').length], [2, 1], what);
+      }
+    }
+  }
+});
+
+test('... also when they are the last ones, and the encoder is done with all of them before the page hears of it', async () => {
+  onlySoftware();
+  encoding.encodeMs = 40;
+  encoding.afterCard = 5;
+  let given = 0;
+  before(179, () => {
+    setTimeout(() => card.take({ all: true, heard: 290 }), 60);
+    setTimeout(() => { given = encoding.made[0].pictures.length; }, 340);
+    setTimeout(() => card.give(), 1_500);
+  });
+  const r = await run();
+  complete(r);
+  assert.deepEqual([given, encoding.made.length], [180, 2]);
 });
 
 test('it goes away twice', async () => {
@@ -257,6 +304,14 @@ test('it is away from the start', async () => {
   assert.ok(!r.api.log.includes('begin') && r.ms < 25_000);
 });
 
+test('there is no 3D view at all: no black video is made of that', async () => {
+  // (it could not start, or the page was loaded anew after the graphics card had gone for good)
+  const viewer = new StubViewer(new Canvas() as unknown as HTMLCanvasElement);
+  const r = await run({ app: { viewer } });
+  failed(r, 'The graphics card does not answer, so the video cannot be made. Close the program and open it again; if that does not help, a driver update may.');
+  assert.deepEqual([r.api.log, r.ms, encoding.asked], [[], 0, 0], 'said at once');
+});
+
 test('it comes back only for moments: that is not longer than 20 seconds together', async () => {
   let timer: ReturnType<typeof setInterval> | undefined;
   before(80, () => {
@@ -336,6 +391,23 @@ test('it does so when it is only tried out: also for what the Export screen offe
   }
   assert.equal(card.restarts, 2);
   assert.equal(answers.at(-1), 'yes');
+});
+
+test('when all is back, the page has a moment to paint its canvases again, whichever came last', async () => {
+  for (const last of ['the view', 'the canvases']) {
+    reset();
+    forgetEncoders();
+    let back = 0, next = 0;
+    before(80, () => {
+      card.take({ all: true });
+      if (last === 'the canvases') setTimeout(() => { card.view = true; card.heard = false; }, 500);
+      setTimeout(() => { card.give(last === 'the view' ? 400 : 0); }, 900);
+      setTimeout(() => { back = clock.now; }, last === 'the view' ? 1_300 : 900);
+    });
+    before(81, () => { next = clock.now; });
+    complete(await run());
+    assert.ok(back && next - back >= 200 && next - back < 400, `${last}: ${next - back} ms`);
+  }
 });
 
 test('the canvases do not come back although the view does', async () => {
@@ -695,8 +767,6 @@ test('the page has its turns between two pictures: a click is not kept waiting',
 });
 
 // ------------------------------------------------------------------ the old way, through ffmpeg
-
-const moments = (count: number): string[] => Array.from({ length: count }, (_, i) => at(i));
 
 test('no video encoder in the page, or no sound encoder: ffmpeg makes the video when the server has one', async () => {
   for (const missing of ['video', 'sound']) {

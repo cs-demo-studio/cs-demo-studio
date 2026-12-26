@@ -5,9 +5,9 @@
 // ./mp4/mux.ts writes the MP4 and ./mp4/upload.ts streams it to the local server as it is made,
 // which writes it into StudioConfig.outputDir, so long videos do not sit in memory.
 //
-// In this order: is there room on the disk (the video folder is looked into on the way), an encoder,
-// the file, the sound, the pictures (./pictures.ts), the end of the file. So whatever can be known at
-// once is said at once, not after the sound was mixed or the video was drawn.
+// In this order: is there a 3D view, room on the disk (the video folder is looked into on the way), an
+// encoder, the file, the sound, the pictures (./pictures.ts), the end of the file. So whatever can be
+// known at once is said at once, not after the sound was mixed or the video was drawn.
 //
 // What can go wrong on the way, and does not cost the video:
 //   - the graphics card goes away and comes back: ./pictures.ts goes on;
@@ -27,14 +27,14 @@ import type { AppContext, AudioRenderPlan, ServerApiClient } from '../contract/m
 import type { RenderJob } from '../highlights/types.ts';
 import { encodeWav } from '../audio/wav.ts';
 import { buildAudioPlan } from './audioplan.ts';
-import { Card, CARD_GONE_MESSAGE, CardLost } from './card.ts';
+import { Card, CARD_AWAY_MESSAGE, CARD_GONE_MESSAGE, CardLost, NEWS_MS } from './card.ts';
 import { createJobSource, type JobSource } from './compositor.ts';
 import { AAC_BITRATE, videoTimescale } from './mp4/codec.ts';
 import { Mp4Muxer, estimateMoovBytes, type Mp4Summary } from './mp4/mux.ts';
 import { UploadSink } from './mp4/upload.ts';
 import { EncoderError, H264Encoder, aacSupported, encodeAacLimited, forgetEncoders, leaveHardware, pickH264, type EncodedAudio, type H264Choice } from './mp4/webcodecs.ts';
 import { expectedBytes, roomText } from './output.ts';
-import { encodePictures, NEWS_MS, StartOver } from './pictures.ts';
+import { encodePictures, StartOver } from './pictures.ts';
 import { planJob } from './plan.ts';
 import { abortError, pause, throwIfAborted, turn, untilAborted } from './wait.ts';
 
@@ -190,6 +190,8 @@ async function exportWithBestMethod(
   throwIfAborted(signal);
   const seconds = planJob(job).duration;
   if (!(seconds > 0)) throw new Error('There is nothing to export: every clip is empty.');
+  // (the program goes on without a 3D view: a video of it would be black)
+  if (app.viewer.standIn) throw new Error(CARD_AWAY_MESSAGE);
   onProgress(0, 'Looking into the video folder');
   await checkRoom(job, seconds, app.api, signal, extras);
   const studio = openStudio(job, app, extras.waits?.backMs);
@@ -632,9 +634,9 @@ async function exportWithFfmpeg(
     /** Pictures to make once more: they were lost with the graphics card. (The server puts them in order.) */
     const again: number[] = [];
     const send = async (n: number): Promise<void> => {
-      const blob = await canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY).catch((err: unknown) => { if (card.answers()) throw err; return null; });
+      const blob = await canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY).catch(async (err: unknown) => { if (await card.answers()) throw err; return null; });
       // (a canvas that was lost meanwhile gives a black picture without a word)
-      if (blob && card.answers()) await app.api.exportFrame(id, n, blob); else again.push(n);
+      if (blob && await card.answers()) await app.api.exportFrame(id, n, blob); else again.push(n);
     };
     let next = 0, best = -1, tries = 0;
     while (next < frames || inflight.size || again.length) {

@@ -434,7 +434,8 @@ export interface EncoderOptions {
 }
 
 /** VideoEncoder for the export: frames by index, key frame every KEYFRAME_SECONDS, waits when the
- *  encoder queue is full so memory stays flat. Samples come out in decode order in track units. */
+ *  encoder queue is full so memory stays flat. Samples come out in decode order in track units, and are
+ *  handed on when keep() is told that they are good. */
 export class H264Encoder {
   readonly first: number;
   readonly hardware: boolean;
@@ -450,8 +451,11 @@ export class H264Encoder {
   private inputs = 0;
   /** encoded frames that came out */
   outputs = 0;
+  /** ... and how many of them were handed on */
+  kept = 0;
+  private held: Parameters<VideoSampleHandler>[] = [];
   keyFrames = 0;
-  /** Every frame came out right after the one before it. Then `first + outputs` is the first one that is
+  /** Every frame came out right after the one before it. Then `first + kept` is the first one that is
    *  still missing. */
   inOrder = true;
 
@@ -506,6 +510,14 @@ export class H264Encoder {
     await this.wait(() => over, () => Promise.race([end, pause(LOOK_MS)]));
   }
 
+  /** The first `count` frames that came out are good: hands them on. */
+  keep(count: number): void {
+    while (this.kept < count) {
+      this.kept++;
+      this.onSample(...this.held.shift()!);
+    }
+  }
+
   private async wait(done: () => boolean, next: () => Promise<unknown>): Promise<void> {
     const alive = () => { if (this.failure) throw this.failure; };
     await waitFor(done, next, () => this.outputs, this.stallMs, () => { alive(); this.check(); }, (e) => this.fail(e));
@@ -530,12 +542,12 @@ export class H264Encoder {
       if (Math.round((chunk.timestamp * this.fps) / 1e6) !== this.first + this.outputs) this.inOrder = false;
       this.outputs++;
       if (key) this.keyFrames++;
-      this.onSample({
+      this.held.push([{
         data,
         pts: toUnits(chunk.timestamp, this.timescale),
         duration: chunk.duration !== null && chunk.duration > 0 ? toUnits(chunk.duration, this.timescale) : undefined,
         key,
-      }, avcC, color);
+      }, avcC, color]);
     } catch (e) {
       this.failure ??= errorOf(e);
     }

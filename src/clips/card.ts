@@ -5,8 +5,10 @@
 //   - the page hears of it a moment late, after it has drawn a few more pictures into nothing. So a
 //     picture is good only when the card itself has said that it is done with it (mark, passed) and the
 //     view is still there after that;
-//   - every video and sound encoder that was running is dead. The graphics card's own encoder says so,
-//     the processor's never answers again (`restarted`);
+//   - every video and sound encoder that was running is done for (`restarted`). The graphics card's own
+//     encoder says so. The processor's says so too, or never answers again. In the first moments of a video
+//     it does neither: about half a second later it gives back the pictures it had been given, all of them
+//     black (./pictures.ts sees to that);
 //   - the 2D canvases come back after half a second and the 3D view after a whole one, all of them empty.
 // When only the 3D view was taken away the encoders go on.
 import type { ViewerApi, ViewerBlend } from '../contract/modules.ts';
@@ -16,9 +18,12 @@ import { pause, Patience, timed, untilAborted } from './wait.ts';
 const BACK_MS = 20_000;
 /** How much longer the canvases may take, and a moment for the parts of the page that paint theirs again. */
 const CANVAS_MS = 5_000, SETTLE_MS = 200;
+/** An encoder, or the card itself when it is asked, can tell of a loss a moment before the page hears of it. */
+export const NEWS_MS = 1_000;
 
 export const CARD_GONE_MESSAGE = 'The graphics card stopped working during the export. The video was not made. Try again; if it happens again, a driver update may help.';
-/** It was away before the export began (after the third restart within an hour Chromium does without it). */
+/** It was away before the export began (after the third restart within an hour Chromium does without it), or
+ *  there has been no 3D view since the page was loaded. */
 export const CARD_AWAY_MESSAGE = 'The graphics card does not answer, so the video cannot be made. Close the program and open it again; if that does not help, a driver update may.';
 
 /** The view went away while a picture was made: the picture is worth nothing. */
@@ -36,7 +41,7 @@ export class Card {
   /** The viewer for the pictures of an export: every drawing call looks before and after whether the
    *  view is there, and throws CardLost when it is not. */
   readonly viewer: ViewerApi;
-  /** The graphics process itself was started again: no encoder from before then is alive. */
+  /** The graphics process itself was started again: no encoder from before then is of any use. */
   restarted = false;
   private real: ViewerApi;
   private flat: () => boolean;
@@ -67,7 +72,7 @@ export class Card {
     return this.away;
   }
 
-  /** Whether it goes away within `ms`: an encoder can notice before the page does. */
+  /** Whether it goes away within `ms`. */
   async goes(ms: number): Promise<boolean> {
     for (let t = 0; t < ms && !this.gone; t += 25) await pause(25);
     return this.gone;
@@ -85,9 +90,10 @@ export class Card {
         // (when the PC slept meanwhile, the time was up before anything could have come back)
         if (!there && (clock - awake < 1_000 || left <= 0)) throw never();
       }
-      // the canvases of the page have their own time, and other parts paint theirs again
-      await untilAborted(pause(this.flat() ? 50 : SETTLE_MS), signal);
-      if (!this.real.lost && !this.flat()) this.away = false;
+      // the canvases of the page have their own time, and when they are there other parts paint theirs again
+      const flat = this.flat();
+      await untilAborted(pause(flat ? 50 : SETTLE_MS), signal);
+      if (!flat && !this.real.lost && !this.flat()) this.away = false;
       else if (all.over(0)) throw never();
     }
   }
@@ -112,8 +118,11 @@ export class Card {
     return true;
   }
 
-  /** Asks the card itself, which takes half a millisecond, but knows of a loss before the page does. */
-  answers(): boolean { return !this.gone && this.real.answers?.() !== false; }
+  /** Asks the card itself, which takes half a millisecond, but knows of a loss before the page does: what was
+   *  taken from the card before a yes is good. (A no without any news after it is not believed.) */
+  async answers(): Promise<boolean> {
+    return (!this.gone && this.real.answers?.() !== false) || !(await this.goes(NEWS_MS));
+  }
 
   dispose(): void { this.listening.abort(); }
 }

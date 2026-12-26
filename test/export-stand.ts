@@ -6,9 +6,11 @@
 // and whether it was drawn on a card that was there from its beginning to its end (`picturesIn`).
 //
 // The stand-ins do what was measured on Windows with Chromium 156 when the graphics process is started again:
-// the page hears of it a moment late, the graphics card's encoder reports an error, the processor's never
-// answers again, everything drawn before is lost, and the third time the 3D view does not come back. In one
-// thing they are worse than that: right before the page hears of it, every fence says "done".
+// the page hears of it a moment late, the graphics card's encoder reports an error, the processor's gives back
+// the pictures it had not read yet as black ones, reports an error too or never answers again
+// (encoding.afterCard), everything drawn before is lost, and the third time the 3D view does not come back. In
+// two things they are worse than that: right before the page hears of it every fence says "done", and the
+// processor's encoder gives back black pictures at any moment of a video, not only in its first ones.
 import type { AppContext, RenderOptions } from '../src/contract/modules.ts';
 import type { RenderJob } from '../src/highlights/types.ts';
 
@@ -108,6 +110,8 @@ export const card = {
   behind: 3,
   /** It cannot say when it is done (no fences). */
   mute: false,
+  /** It says that it is not there when it is asked, although it is. */
+  denies: false,
   takes: 0,
   /** Restarts of the graphics process. After the third one there is no 3D view any more. */
   restarts: 0,
@@ -131,7 +135,7 @@ export const card = {
     for (const c of canvases) c.emit('contextrestored');
     if (this.restarts < 3) setTimeout(() => { this.view = true; this.heard = false; viewCanvas.emit('webglcontextrestored'); }, ms);
   },
-  reset(): void { Object.assign(this, { view: true, flat: true, heard: false, flatHeard: false, lies: false, behind: 3, mute: false, takes: 0, restarts: 0 }); },
+  reset(): void { Object.assign(this, { view: true, flat: true, heard: false, flatHeard: false, lies: false, behind: 3, mute: false, denies: false, takes: 0, restarts: 0 }); },
 };
 
 const canvases = new Set<Canvas>();
@@ -175,7 +179,7 @@ export const view = { onRender: null as ((n: number, opts: Partial<RenderOptions
 const viewer = {
   canvas: viewCanvas,
   get lost() { return card.heard; },
-  answers: () => card.view && !card.heard,
+  answers: () => card.view && !card.heard && !card.denies,
   async restored(ms: number) {
     view.waits.push(ms);
     for (const until = clock.now + ms; card.heard;) { if (clock.now >= until) return false; await pause(Math.min(100, until - clock.now)); }
@@ -210,6 +214,9 @@ export const encoding = {
   capacity: 5, encodeMs: 4, bytes: 2000,
   /** It takes every picture it is given, however far behind it is. */
   swallows: false,
+  /** What the processor's encoder does when the graphics process has ended: it gives back black pictures from
+   *  this many ms on, says that it failed, or never answers again. */
+  afterCard: 400 as number | 'fails' | 'silent',
   supports: (_c: VideoEncoderConfig): boolean => true,
   /** What a try with one picture does. */
   tries: (_c: VideoEncoderConfig): 'works' | 'dies' | 'hangs' | 'crashes' => 'works',
@@ -218,7 +225,7 @@ export const encoding = {
   /** Every encoder that was made for a video, in order. */
   made: [] as { hardware: boolean; pictures: { index: number; shows: string; key: boolean }[] }[],
   asked: 0,
-  reset(): void { Object.assign(this, { hardware: {}, software: {}, capacity: 5, encodeMs: 4, bytes: 2000, swallows: false, supports: () => true, tries: () => 'works', otherStream: false, made: [], asked: 0 }); encoders.clear(); },
+  reset(): void { Object.assign(this, { hardware: {}, software: {}, capacity: 5, encodeMs: 4, bytes: 2000, swallows: false, afterCard: 400, supports: () => true, tries: () => 'works', otherStream: false, made: [], asked: 0 }); encoders.clear(); },
 };
 /** Video files that are open: then an encoder is for the video, before it is only tried out. */
 export const phase = { files: 0 };
@@ -239,6 +246,8 @@ class VideoEncoderStand extends Emitter {
   private count = 0;
   private flushes: { resolve: () => void; reject: (e: unknown) => void }[] = [];
   private mute = false;
+  /** From when on it gives back what it finds on a card that has nothing any more. */
+  private black: number | null = null;
   private own: (typeof encoding.made)[number] | null = null;
   private stream = 0;
   constructor(init: VideoEncoderInit) { super(); this.init = init; encoders.add(this); }
@@ -247,8 +256,8 @@ class VideoEncoderStand extends Emitter {
   configure(config: VideoEncoderConfig) {
     this.config = config;
     this.state = 'configured';
-    // (without a graphics process it is dead from the start)
-    if (!card.flat) this.mute = true;
+    // (without a graphics process it is no use from the start)
+    if (!card.flat) this.noCard();
     this.stream = encoding.otherStream ? 1 : 0;
     if (exporting()) encoding.made.push(this.own = { hardware: this.hardware, pictures: [] });
   }
@@ -278,8 +287,13 @@ class VideoEncoderStand extends Emitter {
     }
     if (moved) setTimeout(() => this.emit('dequeue'), 0);
   }
-  private finish({ index, frame, key }: (typeof this.waiting)[number], n: number) {
+  private finish(w: (typeof this.waiting)[number], n: number) {
     if (this.state !== 'configured' || this.mute) return;
+    const { index, frame, key } = w;
+    if (this.black !== null) {
+      if (clock.now < this.black) { setTimeout(() => this.finish(w, n), this.black - clock.now); return; }
+      frame.shows = BLACK;
+    }
     this.active--;
     const text = new TextEncoder().encode(`${MAGIC}${index}|${frame.shows}|${key ? 'key' : 'delta'};`);
     const data = new Uint8Array(key ? 3 * encoding.bytes : encoding.bytes);
@@ -296,11 +310,15 @@ class VideoEncoderStand extends Emitter {
     this.init.error(dead());
     this.settle(aborted());
   }
-  /** The graphics process has ended: the card's own encoder says so, the processor's goes silent. */
+  /** The graphics process has ended: the card's own encoder says so. */
   cardGone() {
     if (this.state !== 'configured') return;
-    this.mute = true;
-    if (this.hardware) setTimeout(() => this.fail(), 1);
+    this.noCard();
+    if (this.hardware || encoding.afterCard === 'fails') setTimeout(() => this.fail(), 1);
+  }
+  private noCard() {
+    const { afterCard } = encoding;
+    if (this.hardware || typeof afterCard === 'string') this.mute = true; else this.black = clock.now + afterCard;
   }
   private settle(err?: unknown) {
     if (err) { for (const f of this.flushes.splice(0)) f.reject(err); return; }

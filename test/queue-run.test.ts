@@ -32,6 +32,7 @@ const { ExportQueue } = await import('../src/export/queuerun.ts');
 const { openDemo } = await import('../src/app/loaddemo.ts');
 const { runDemoExport, runExport } = await import('../src/highlights/exportdialog.ts');
 const { demoIdOf, ID_BYTES } = await import('../src/core/demoid.ts');
+const { StubViewer } = await import('../src/app/stubviewer.ts');
 type Queue = InstanceType<typeof ExportQueue>;
 type App = ConstructorParameters<typeof ExportQueue>[0];
 type ProjectOf = ConstructorParameters<typeof ExportQueue>[1];
@@ -87,6 +88,17 @@ globalThis.fetch = (async (input: unknown) => {
   return new Response('{}');
 }) as typeof fetch;
 
+/** The worker that cuts demos. */
+class Cutter {
+  onmessage: ((ev: unknown) => void) | null = null;
+  postMessage(m: { ranges: unknown[] }): void {
+    const results = m.ranges.map(() => ({ bytes: new Uint8Array(10), offset: 0, frames: 1, leadIn: 0, stateMessages: 0, problems: 0 }));
+    setTimeout(() => this.onmessage?.({ data: { type: 'done', results } }), 50);
+  }
+  terminate(): void {}
+}
+(globalThis as unknown as { Worker: unknown }).Worker = Cutter;
+
 // ---------------------------------------------------------------- the program
 
 /** What Windows was told, one after the other. */
@@ -95,7 +107,7 @@ const told: ({ what: string; progress: number | null } | null)[] = [];
 
 interface Program { app: App; queue: Queue; api: Server; project: { exporting: boolean; format: string; target: () => ReturnType<typeof job>; parts: DemoPart[] }; huds: HudOptions[] }
 
-async function program(open: string | File | null = A): Promise<Program> {
+async function program(open: string | File | null = A, viewer: unknown = null): Promise<Program> {
   const api = server(), huds: HudOptions[] = [];
   Object.assign(api, {
     async demos(): Promise<DemoEntry[]> {
@@ -114,7 +126,7 @@ async function program(open: string | File | null = A): Promise<Program> {
     set(patch: object) { app.state = { ...app.state, ...patch }; },
     setDemo(tl: unknown, map: unknown, audio: GameAudioApi | null, path: string, id: unknown) { Object.assign(app, { timeline: tl, map, audio: sounding.none ? null : audio, demoId: id }); app.state = { ...app.state, demoPath: path }; },
   } as unknown as App & { timeline: unknown; state: { demoPath: string | null }; demoId: unknown };
-  Object.defineProperty(app, 'viewer', { value: standApp(api).viewer });
+  Object.defineProperty(app, 'viewer', { value: viewer ?? standApp(api).viewer });
   const project = {
     exporting: false, ready: true, format: 'mp4', emit() {}, target: () => job(1), parts: [] as DemoPart[],
     targetJob: () => project.target(), targetName: () => 'a clip', targetParts: () => project.parts,
@@ -395,6 +407,18 @@ test('the graphics card is gone for good: every video says so, and the run ends'
   busyAllTheTime();
 });
 
+test('there is no 3D view: every video says so, and none is made; demo files are cut all the same', async () => {
+  const p = await program(A, new StubViewer(new Canvas() as unknown as HTMLCanvasElement));
+  p.project.parts = [part()];
+  await lineUp(p, A, B);
+  p.project.format = 'dem';
+  assert.ok(p.queue.addTarget());
+  await clock.run(p.queue.renderAll());
+  assert.deepEqual(states(p.queue), ['failed', 'failed', 'done']);
+  assert.match(p.queue.entries[0].note, /^The graphics card does not answer, so the video cannot be made\. Close the program and open it again/);
+  assert.deepEqual([p.api.log, savedDemos], [[], ['a clip']]);
+});
+
 // ------------------------------------------------------------------ the export window
 
 test('the export window: Windows is told from the first moment to the last', async () => {
@@ -445,8 +469,6 @@ test('the export window: Cancel, a failure, and what is missing from the video',
 const part = (): DemoPart => ({ clip: { id: 'h', kind: 'multi', badges: ['3K'], slot: 1, playerName: 'rook', round: 1, liveRound: 1, kills: [], autoStart: 1, autoEnd: 5, start: 1, end: 5, coverage: 1 }, items: [{ start: 1, end: 5, effects: [] }] } as unknown as DemoPart);
 
 test('demo files are cut only from the demo that is open', async () => {
-  class Cutter { onmessage: ((ev: unknown) => void) | null = null; postMessage(m: { ranges: unknown[] }) { setTimeout(() => this.onmessage?.({ data: { type: 'done', results: m.ranges.map(() => ({ bytes: new Uint8Array(10), offset: 0, frames: 1, leadIn: 0, stateMessages: 0, problems: 0 })) } }), 50); } terminate() {} }
-  (globalThis as unknown as { Worker: unknown }).Worker = Cutter;
   // as it was, and gone on since
   folder.set(A, bytesOf(1, 2 * ID_BYTES));
   let p = await program();

@@ -183,6 +183,9 @@ export interface ViewerApi {
    *  after taking it, and takes it again when the answer is false. Costs about half a millisecond.
    *  Missing: it is always there. */
   answers?(): boolean;
+  /** There is no 3D view on this PC, and this only takes its place: every picture is black (see
+   *  src/app/stubviewer.ts). Missing: there is one. */
+  readonly standIn?: boolean;
   /** Moves with every picture drawn, and whenever the next one could be another picture for the same
    *  arguments (a game file arrived, another map, another size, the view came back). A view that
    *  rests looks here whether something happened or somebody else drew. Missing: nothing ever does. */
