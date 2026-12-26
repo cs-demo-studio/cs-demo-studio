@@ -62,6 +62,18 @@ function playClip(s: Stand, opts: { paused?: boolean; at?: number; slot?: number
   s.run(0.2);
   return c;
 }
+
+test('the list of rounds says in a few words how each one ended, and the whole sentence of the game in the tooltip', async () => {
+  const s = await window_();
+  const cells = () => s.rounds.querySelectorAll('.vg-list-row').map((r) => r.children[2]);
+  for (const r of s.app.stats!.rounds) r.reason = r.number % 2 ? '#CTs_Win' : '#Target_Bombed';
+  s.app.setDemo({ ...s.tl, info: { ...s.tl.info, fileName: 'other.dem' } } as never, null, s.audio, 'other.dem');
+  const ended = s.app.stats!.rounds.map((r) => r.reason);
+  assert.ok(ended.includes('#CTs_Win') && ended.includes('#Target_Bombed'));
+  assert.deepEqual(cells().map((c) => c.textContent), ended.map((x) => (x === '#CTs_Win' ? 'CTs win' : 'Bombed')));
+  assert.match(String(cells()[ended.indexOf('#CTs_Win')].title), /^CTs Win\. Round \w+ \(\d+ in the demo\), length /);
+});
+
 const near = (a: number, b: number, eps = 0.3) => assert.ok(Math.abs(a - b) <= eps, `expected ${b}, got ${a}`);
 
 /** Every way to a round or a kill, and where it leads from the clip. */

@@ -120,6 +120,8 @@ Watching and editing:
   video as well.
 - One damaged sound file took away the sound of the whole demo and of every video made from it. Now only that
   one sound is missing.
+- The list of rounds says in a few words how each round ended, for example "CTs win". The sentences of the game
+  were cut off there, "Counter-Terrori...". They are in the tooltip.
 - A line such as "The HUD failed to draw" goes away once the HUD works again. It stayed until the program was
   started again.
 - A paused frame with motion blur or focus could miss a weapon or a player whose file arrived a moment late.

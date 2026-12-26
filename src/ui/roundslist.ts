@@ -9,6 +9,16 @@ import { gameStrings, localize } from './gameres.ts';
 import { badge } from './roundkills.ts';
 import { ListView } from './widgets.ts';
 
+/** How a round ended, short enough for the list. The game's own sentence, "Counter-Terrorists Win!", is in the
+ *  tooltip. */
+const RESULTS: Record<string, string> = {
+  '#Terrorists_Win': 'Terrorists win', '#Target_Bombed': 'Bombed', '#Hostages_Not_Rescued': 'Not rescued',
+  '#VIP_Assassinated': 'VIP killed', '#VIP_Not_Escaped': 'VIP stopped', '#Terrorists_Escaped': 'Ts escaped',
+  '#CTs_Win': 'CTs win', '#Bomb_Defused': 'Bomb defused', '#Target_Saved': 'Target saved', '#All_Hostages_Rescued': 'All rescued',
+  '#VIP_Escaped': 'VIP escaped', '#CTs_PreventEscape': 'No escape', '#Escaping_Terrorists_Neutralized': 'No escape',
+  '#Terrorists_Not_Escaped': 'No escape', '#Round_Draw': 'Draw', '#Game_will_restart_in': 'Game restart',
+};
+
 export function roundName(r: RoundInfo): string {
   return r.warmup || !r.liveNumber ? 'warmup' : String(r.liveNumber);
 }
@@ -33,7 +43,10 @@ export class RoundsList {
       },
       {
         key: 'reason', title: 'Result',
-        value: (r) => (r.winner ? h('span', { class: r.winner === 'T' ? 'team-t' : r.winner === 'CT' ? 'team-ct' : null }, this.reason(r)) : h('span.vg-label-dim', null, this.reason(r) || 'no result')),
+        value: (r) => {
+          const text = RESULTS[r.reason] ?? this.reason(r);
+          return r.winner ? h('span', { class: r.winner === 'T' ? 'team-t' : r.winner === 'CT' ? 'team-ct' : null }, text) : h('span.vg-label-dim', null, text || 'no result');
+        },
         title_: (r) => this.reasonTitle(r),
       },
       {
@@ -70,7 +83,8 @@ export class RoundsList {
   }
 
   private reasonTitle(r: RoundInfo): string {
-    const parts = [`Round ${roundName(r)} (${r.number} in the demo)`];
+    const said = this.reason(r);
+    const parts = [`${said}${said ? (/[.!?]$/.test(said) ? ' ' : '. ') : ''}Round ${roundName(r)} (${r.number} in the demo)`];
     parts.push(`length ${formatClock(r.endTime - r.freezeEndTime)}`);
     if (r.bombPlantTime !== null) parts.push(`bomb planted at ${formatClock(r.bombPlantTime - r.freezeEndTime)}`);
     return parts.join(', ');
