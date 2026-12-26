@@ -1,6 +1,7 @@
 // The AppContext implementation: playback state, events, the main loop (requestAnimationFrame)
 // that advances demo time, renders the viewer and the HUD overlay and drives the live sound.
 import type { GameFS } from '../core/gamefs.ts';
+import type { DemoId } from '../core/demoid.ts';
 import type {
   AppContext, AppState, CameraResult, CameraSpec, CsHud, FrameSource, GameAudioApi, HudOptions, Listener,
   MapModel, ServerApiClient, ViewerApi,
@@ -111,6 +112,9 @@ export class StudioApp implements AppContext {
   /** The open demo when it came from a file dropped or picked in the page (null for demos listed by
    *  the server, whose path is state.demoPath). Demo file exports read it again from here. */
   demoFile: File | null = null;
+  /** What the open demo is known by, whatever its file is called: its saved edits are kept under it
+   *  (src/core/demoid.ts). Null for a demo that did not come from a file. Set by setDemo. */
+  demoId: DemoId | null = null;
   /** The JSON of the "<name>.studio.json" found next to the open demo (a demo file export), or null.
    *  Set before the 'timeline' event; the Highlights editor restores the edits from it. */
   demoSidecar: unknown = null;
@@ -296,6 +300,7 @@ export class StudioApp implements AppContext {
     this.problems.render = null;
     this.renderErrors = this.hudErrors = this.audioErrors = 0;
     this.demoFile = null;
+    this.demoId = null;
     this.demoSidecar = null;
     this.serverFiles = null;
     this.state = { ...this.state, demoPath: null, playing: false, time: 0, screen: 'clips' };
@@ -304,8 +309,9 @@ export class StudioApp implements AppContext {
   }
 
   /** Install a loaded demo (viewer map/models already set up by the loader). */
-  setDemo(tl: DemoTimeline, map: MapModel | null, audio: GameAudioApi | null, demoPath: string): void {
+  setDemo(tl: DemoTimeline, map: MapModel | null, audio: GameAudioApi | null, demoPath: string, demoId: DemoId | null = null): void {
     this.timeline = tl;
+    this.demoId = demoId;
     this.stats = new TimelineStats(tl);
     this.map = map;
     this.audio = audio;

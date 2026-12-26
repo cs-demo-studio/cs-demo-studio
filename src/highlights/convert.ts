@@ -28,13 +28,14 @@
 // Pure functions (no DOM, no storage): the tests run them in Node.
 import { FOV_NORMAL, zoomToFov } from '../clips/campath.ts';
 import { outputLength } from '../clips/speed.ts';
-import { cloneEffect, MIN_KEY_GAP, MIN_PIECE, round3, validEffect } from './edit.ts';
+import { CLIP_PAD_AFTER, CLIP_PAD_BEFORE } from './config.ts';
+import { isRawDraft, MIN_KEY_GAP, MIN_PIECE, readEffect, round3, validEffect } from './edit.ts';
 import { checkSpeedLine } from './speedline.ts';
 import {
   TRANSITION_ORDER,
   type DraftItem, type FovKey, type Highlight, type HighlightEffect, type MovieItem, type SpeedLine, type SpeedPoint, type StitchTransition,
 } from './types.ts';
-import type { SavedProject } from './store.ts';
+import type { SavedProject } from './record.ts';
 
 /** A zoom effect as 1.x and 1.2 saved it: the picture enlarged `amount` times into the point
  *  (x, y) of the frame, easing in and out over `ease` output seconds. */
@@ -92,17 +93,7 @@ function isOldSpeed(e: SavedEffect): e is OldSpeedEffect {
   return (e as { type?: unknown }).type === 'speed';
 }
 
-/** A list of saved effects has one that upgradeEffects would change. */
-export function hasOldEffects(effects: unknown): boolean {
-  return Array.isArray(effects) && effects.some((e) => e && typeof e === 'object' && (isOldZoom(e as SavedEffect) || isOldFree(e as SavedEffect)));
-}
-
 // ---------------------------------------------------------------- speed effects from before 1.4
-
-/** A list of saved effects has a speed effect (which speedLineOf turns into a speed line). */
-export function hasOldSpeed(effects: unknown): boolean {
-  return Array.isArray(effects) && effects.some((e) => e && typeof e === 'object' && isOldSpeed(e as SavedEffect));
-}
 
 /** How 1.3 stepped a ramp: one step per this many demo seconds, at least minSteps, at most maxSteps. */
 const OLD_RAMP = { stepLength: 0.03, minSteps: 4, maxSteps: 16 };
@@ -420,7 +411,10 @@ export function upgradeEffects(effects: unknown, item: { start: number; end: num
         id: e.id, start: e.start, end: e.end, type: 'camera', mode: 'path', slot: e.slot,
         keys: [{ id: `${e.id}-k1`, time: e.start, origin: [...e.origin], angles: [...e.angles], fov: FOV_NORMAL }],
       });
-    } else if (!isOldSpeed(e) && validEffect(e)) out.push(cloneEffect(e));
+    } else if (!isOldSpeed(e)) {
+      const made = readEffect(e);
+      if (made) out.push(made);
+    }
   }
   return out.filter(validEffect);
 }
@@ -463,18 +457,15 @@ export function draftOf(e: Partial<OldEdit>, min: number, max: number): DraftIte
   });
 }
 
-/** A draft that says nothing a raw clip over [start, end] would not. */
-function isRaw(d: DraftItem[], start: number, end: number): boolean {
-  return d.length === 1 && !d[0].effects.length && !d[0].speed && Math.abs(d[0].start - start) < 1e-6 && Math.abs(d[0].end - end) < 1e-6;
-}
-
 /**
  * The project a 1.x record becomes. `detected` are the highlights found in the demo now (their
- * detected ranges are used for ticked highlights that had no edit); [min, max] is the demo.
+ * detected ranges are used for ticked highlights that had no edit); [min, max] is the demo. Edits of
+ * highlights that are not found any more are converted too: they get their clip when the project
+ * is read (./record.ts).
  */
-export function convertOldRecord(old: OldSavedHighlights, detected: Highlight[], min: number, max: number): SavedProject {
+export function convertOldRecord(old: OldSavedHighlights, detected: readonly Highlight[], min: number, max: number): SavedProject {
   const out: SavedProject = {
-    version: 6,
+    version: 7,
     fileName: old.fileName,
     endTime: old.endTime,
     trims: {},
@@ -482,6 +473,7 @@ export function convertOldRecord(old: OldSavedHighlights, detected: Highlight[],
     discarded: [],
     movie: { items: [], markers: [] },
     drafts: {},
+    clips: [],
     convertedFrom: 1,
   };
   const edits = old.edits && typeof old.edits === 'object' ? old.edits : {};
@@ -511,13 +503,25 @@ export function convertOldRecord(old: OldSavedHighlights, detected: Highlight[],
   const known = new Map<string, Highlight>();
   for (const h of detected) known.set(h.id, h);
   for (const h of out.manual) known.set(h.id, h);
+  for (const [id, e] of Object.entries(edits)) {
+    if (known.has(id) || !e || typeof e !== 'object' || !num(e.start) || !num(e.end) || !(e.end > e.start)) continue;
+    editOf.set(id, e);
+    out.trims[id] = { start: e.start, end: e.end };
+  }
+  /** The range of a highlight without an edit; of one that is not found any more, the part around the
+   *  kill its id names. */
+  const rangeOf = (id: string): { start: number; end: number } | null => {
+    const h = known.get(id);
+    if (h) return { start: h.start, end: h.end };
+    const kill = Number(/^auto:\d+:\d+:[a-z]+:(\d+(?:\.\d+)?)$/.exec(id)?.[1] ?? NaN);
+    return kill >= min && kill <= max ? { start: Math.max(min, kill - CLIP_PAD_BEFORE), end: Math.min(max, kill + CLIP_PAD_AFTER) } : null;
+  };
 
   // the stitched video becomes the movie
-  const checked = (Array.isArray(old.checked) ? old.checked : []).filter((id) => typeof id === 'string' && known.has(id));
+  const checked = (Array.isArray(old.checked) ? old.checked : []).filter((id) => typeof id === 'string' && (editOf.has(id) || !!rangeOf(id)));
   const transitions = old.transitions && typeof old.transitions === 'object' ? old.transitions : {};
   checked.forEach((id, i) => {
-    const h = known.get(id)!;
-    const e = editOf.get(id) ?? { start: h.start, end: h.end, cuts: [], removed: [], effects: [] };
+    const e = editOf.get(id) ?? { ...rangeOf(id)!, cuts: [], removed: [], effects: [] };
     const wanted = i > 0 ? transitions[`${checked[i - 1]}>${id}`] : undefined;
     const into: StitchTransition = wanted && TRANSITION_ORDER.includes(wanted) ? wanted : 'cut';
     draftOf(e, min, max).forEach((d, n) => {
@@ -533,10 +537,9 @@ export function convertOldRecord(old: OldSavedHighlights, detected: Highlight[],
   const inMovie = new Set(checked);
   for (const [id, e] of editOf) {
     if (inMovie.has(id)) continue;
-    const h = known.get(id)!;
-    const start = out.trims[id]?.start ?? h.start, end = out.trims[id]?.end ?? h.end;
+    const { start, end } = out.trims[id] ?? rangeOf(id)!;
     const d = draftOf(e, min, max);
-    if (d.length && !isRaw(d, Math.max(min, start), Math.min(max, end))) out.drafts[id] = d;
+    if (d.length && !isRawDraft(d, { start: Math.max(min, start), end: Math.min(max, end) })) out.drafts[id] = d;
   }
   return out;
 }

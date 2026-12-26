@@ -130,6 +130,16 @@ test('kills within MULTIKILL_GAP make one clip, a bigger gap splits', () => {
   near(h.coverage, 1, 0.01);
 });
 
+test('the range is in whole thousandths, the id is made from the kill itself', () => {
+  // the times of a demo are 32 bit floats
+  const [a, b] = new Float32Array([220.0371, 224.1349]);
+  const [h] = detectHighlights(fakeTimeline({ rounds: [R1], kills: [kill(a, 1, 6), kill(b, 1, 7)] }));
+  assert.deepEqual([h.start, h.end], [217.037, 226.135]);
+  assert.deepEqual([h.autoStart, h.autoEnd], [217.037, 226.135]);
+  assert.equal(h.id, 'auto:1:1:multi:220.04');
+  assert.equal(h.kills[0].time, a, 'the kills keep their times');
+});
+
 test('two groups in one round give two clips', () => {
   const tl = fakeTimeline({
     rounds: [R1],

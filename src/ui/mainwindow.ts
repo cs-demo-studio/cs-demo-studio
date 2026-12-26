@@ -28,9 +28,10 @@ export class MainWindow {
   readonly view: ViewArea;
   readonly players: PlayersPanel;
   /** Hosts of the screens' panels (src/highlights/index.ts fills them): the right column and
-   *  under the view, one per screen. */
+   *  under the view, one per screen, and the line about the saved edits that all of them show. */
   readonly hosts: {
     clipsPanel: HTMLElement; clipTimeline: HTMLElement; editTools: HTMLElement; editTimeline: HTMLElement; exportPanel: HTMLElement;
+    editsNotice: HTMLElement;
   };
   readonly cams: CameraControl;
   private screenButtons = new Map<Screen, HTMLButtonElement>();
@@ -58,6 +59,7 @@ export class MainWindow {
       editTools: h('div.screen-host.on-edit'),
       editTimeline: h('div.timeline-host.on-edit'),
       exportPanel: h('div.screen-host.on-export'),
+      editsNotice: h('div.studio-notice', { hidden: true }),
     };
     const screens = h('div.studio-screens', null, ...SCREENS.map((s) => {
       const b = button(SCREEN_LABEL[s], () => app.set({ screen: s }), { title: SCREEN_TITLE[s] });
@@ -93,6 +95,7 @@ export class MainWindow {
         transport.extras,
         button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' }),
       ),
+      this.hosts.editsNotice,
       h('div.studio-left', null,
         h('div.vg-group.group-players', null, h('div.vg-group-title', null, 'Players'), this.players.el),
         h('div.vg-group.group-rounds', null, h('div.vg-group-title', null, 'Rounds'), rounds.el),

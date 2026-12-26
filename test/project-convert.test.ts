@@ -1,14 +1,14 @@
 // Edits saved by 1.x turned into a project (src/highlights/convert.ts) and the saved project's
-// checks (src/highlights/store.ts). Speed effects turned into speed lines have their own tests in
+// checks (src/highlights/record.ts). Speed effects turned into speed lines have their own tests in
 // test/speed-line.test.ts.  node test/project-convert.test.ts
 import assert from 'node:assert/strict';
 import { fovToZoom } from '../src/clips/campath.ts';
 import { planJob } from '../src/clips/plan.ts';
 import {
-  convertOldRecord, draftOf, hasOldEffects, keptRanges, speedLineOf, upgradeEffects, zoomToFovEffect,
+  convertOldRecord, draftOf, keptRanges, speedLineOf, upgradeEffects, zoomToFovEffect,
   type OldSavedHighlights, type OldSpeedEffect, type OldZoomEffect, type SavedEffect,
 } from '../src/highlights/convert.ts';
-import { checkProject, needsUpgrade, projectIsEmpty } from '../src/highlights/store.ts';
+import { checkProject, projectIsEmpty } from '../src/highlights/record.ts';
 import type { Highlight, HighlightEffect, RenderClip } from '../src/highlights/types.ts';
 
 let passed = 0;
@@ -61,7 +61,7 @@ test('the ticked highlights become the movie in order, with pieces, effects and 
     transitions: { 'b>a': 'fade', 'a>gone': 'glitch' },
   });
   const p = convertOldRecord(old, [a, b, c], 0, 900);
-  assert.equal(p.version, 6);
+  assert.equal(p.version, 7);
   assert.equal(p.convertedFrom, 1);
   assert.deepEqual(p.trims, { a: { start: 96, end: 106 } }, 'only a range that differs from the detected one is a rough cut');
   assert.deepEqual(p.movie.items.map((it) => [it.clipId, it.start, it.end, it.transitionIn, it.effects.map((e) => e.id)]), [
@@ -200,7 +200,6 @@ test('old effects are brought up to date: zooms, still free cameras; the rest is
     { id: 'v', type: 'camera', mode: 'victim', slot: 7, start: 100, end: 101 },
     { id: 'p', type: 'camera', mode: 'path', slot: 3, start: 109, end: 110, keys: [{ id: 'k', time: 109, origin: [0, 0, 0], angles: [0, 0, 0], fov: 80 }] },
   ];
-  assert.equal(hasOldEffects(list), true);
   const before = JSON.stringify(list);
   const out = upgradeEffects(list, { start: 100, end: 110 });
   assert.equal(JSON.stringify(list), before, 'the saved effects are not changed');
@@ -214,7 +213,6 @@ test('old effects are brought up to date: zooms, still free cameras; the rest is
   assert.ok(z.type === 'fov' && !('x' in z) && !('amount' in z));
   // doing it again changes nothing
   assert.deepEqual(upgradeEffects(out, { start: 100, end: 110 }), out);
-  assert.equal(hasOldEffects(out), false);
   assert.deepEqual(upgradeEffects(null, { start: 0, end: 1 }), []);
 });
 
@@ -231,10 +229,9 @@ test('a project saved by 1.2 is read as one of today, once; the saved record is 
     drafts: { c: [{ start: 300, end: 305, effects: [{ id: 'f', type: 'camera', mode: 'free', slot: 0, start: 301, end: 303, origin: [1, 2, 3], angles: [0, 0, 0] }] }] },
   };
   const before = JSON.stringify(raw);
-  assert.equal(needsUpgrade(raw), true);
   const p = checkProject(raw)!;
-  assert.equal(JSON.stringify(raw), before, 'the record as 1.2 wrote it is not touched (it goes to the backup)');
-  assert.equal(p.version, 6);
+  assert.equal(JSON.stringify(raw), before, 'the record as 1.2 wrote it is not touched');
+  assert.equal(p.version, 7);
   assert.equal(p.movie.items[0].effects.length, 1, 'the speed effect is not an effect any more');
   const [z] = p.movie.items[0].effects;
   assert.ok(z.type === 'fov');
@@ -244,12 +241,7 @@ test('a project saved by 1.2 is read as one of today, once; the saved record is 
   const f = p.drafts.c[0].effects[0];
   assert.ok(f.type === 'camera' && f.mode === 'path' && f.keys?.length === 1);
   // saved again it is today's version: nothing left to convert, and reading it changes nothing
-  const saved = JSON.parse(JSON.stringify(p));
-  assert.equal(needsUpgrade(saved), false);
-  assert.deepEqual(checkProject(saved), p);
-  // a 1.2 record without zooms or free cameras needs no backup
-  assert.equal(needsUpgrade({ ...raw, movie: { items: [raw.movie.items[1]], markers: [] }, drafts: {} }), false);
-  assert.equal(needsUpgrade(null), false);
+  assert.deepEqual(checkProject(JSON.parse(JSON.stringify(p))), p);
 });
 
 test('edits of 1.x with zooms and free cameras come out as keys too', () => {

@@ -3,11 +3,13 @@
 // main.ts mounts them once the app is up.
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
+import { desktop } from '../app/desktop.ts';
 import { PathView } from '../edit/pathview.ts';
 import { MovieTimeline } from '../edit/timeline.ts';
 import { EditTools } from '../edit/tools.ts';
 import { ExportPanel } from '../export/panel.ts';
 import { ExportQueue } from '../export/queuerun.ts';
+import { mountEditsNotice } from './notice.ts';
 import { ClipsPanel } from './panel.ts';
 import { Project } from './project.ts';
 import { Thumbs } from './thumbs.ts';
@@ -24,6 +26,8 @@ export interface ProjectHosts {
   editTimeline: HTMLElement;
   /** Export screen: the right column. */
   exportPanel: HTMLElement;
+  /** Every screen: the line about the saved edits, under the top bar. */
+  editsNotice: HTMLElement;
   /** The picture of the main view (the Edit screen draws its camera paths in it). */
   view: HTMLElement;
 }
@@ -38,6 +42,9 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
   hosts.editTimeline.replaceChildren(new MovieTimeline(app, project).el);
   const queue = new ExportQueue(app, project);
   hosts.exportPanel.replaceChildren(new ExportPanel(app, project, queue).el);
+  mountEditsNotice(hosts.editsNotice, project);
+  // the window waits for the last edits before it closes, and asks when they cannot be saved
+  desktop()?.onBeforeClose?.(() => project.saveForClose());
   // window.studioQueue next to window.studioProject, for poking at it from the devtools console
   (window as unknown as { studioQueue: unknown }).studioQueue = queue;
 

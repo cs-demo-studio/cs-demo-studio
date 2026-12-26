@@ -239,9 +239,24 @@ export interface Movie {
   markers: MovieMarker[];
 }
 
-/** The edit a clip takes with it while it is not on the timeline (edits made in 1.x, or the edits
- *  of an exported demo): the items it becomes when it is added to the movie. */
-export type DraftItem = Pick<MovieItem, 'start' | 'end' | 'effects' | 'speed'>;
+/**
+ * A piece of a clip that waits with the clip while it is not on the timeline: taken off the movie,
+ * edited in 1.x but not ticked, or the edits of an exported demo. Ticking the clip makes an item of
+ * each waiting piece again, with everything it had, except the ones that had been cut out of the clip
+ * before it left (`after`). The optional fields are missing when there is nothing to say (and in edits
+ * made before 3.2, which lost them).
+ */
+export interface DraftItem extends Pick<MovieItem, 'start' | 'end' | 'effects' | 'speed'> {
+  /** The id the item had; it gets it back. */
+  id?: string;
+  /** Missing: a hard cut. */
+  transitionIn?: StitchTransition;
+  markers?: Omit<MovieMarker, 'itemId'>[];
+  /** The piece was cut out of its clip while others stayed on the timeline: the id of the one it came
+   *  after, '' when it was the clip's first. It stays out when the clip leaves the movie and is
+   *  ticked again. */
+  after?: string;
+}
 
 // ---------------------------------------------------------------- render job (input of src/clips/)
 

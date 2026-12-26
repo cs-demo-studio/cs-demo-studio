@@ -61,7 +61,7 @@ async function boot(): Promise<void> {
       if (browser.isOpen) void browser.refresh();
       if (gameChanged) {
         void messageBox('Settings', 'The game folder changed.', ['Reload now', 'Later'])
-          .then((i) => { if (i === 0) location.reload(); });
+          .then((i) => { if (i === 0) void reloadPage(); });
       }
     },
   });
@@ -128,6 +128,19 @@ async function boot(): Promise<void> {
     }
   }
   void browser.show();
+}
+
+/** Load the page again, once the last edits are saved. When they cannot be, the user decides. */
+async function reloadPage(): Promise<void> {
+  // (when the module does not load there is nothing to save)
+  const save = await import('./highlights/store.ts').then((m) => m.flushProjectSaves, () => async () => {});
+  try {
+    await save();
+  } catch (err) {
+    const i = await messageBox('Settings', `Your last edits could not be saved. ${errorText(err)}`, ['Do not reload', 'Reload anyway']);
+    if (i !== 1) return;
+  }
+  location.reload();
 }
 
 /** Whether the game folder in the settings has Counter-Strike 1.6. The server says so in /api/config

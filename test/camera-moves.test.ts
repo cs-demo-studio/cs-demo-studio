@@ -17,7 +17,7 @@ import {
   cloneEffect, effectSummary, isMove, isPath, makeMove, MIN_PIECE, MOVE_LABEL, MOVE_ORDER, moveToPath, nearestKill, NEW_MOVE_SECONDS, newMove,
   splitItem, validEffect, VICTIM_VIEW,
 } from '../src/highlights/edit.ts';
-import { backupDbFor, checkProject, needsUpgrade } from '../src/highlights/store.ts';
+import { checkProject } from '../src/highlights/record.ts';
 import type { EffectOf, Highlight, HighlightEffect, Movie, RenderClip, RenderJob } from '../src/highlights/types.ts';
 import { moveWorld } from '../src/render/camera.ts';
 
@@ -539,7 +539,7 @@ test('the demo as the moves read it: after a death the head sinks to the body, w
 
 // ------------------------------------------------------------------ saved records
 
-test('saved records: a 1.4 record loads unchanged, goes to its backup, and is today\'s version from then on', () => {
+test('saved records: a 1.4 record loads unchanged, and is today\'s version from then on', () => {
   const xray: HighlightEffect = { id: 'x', type: 'xray', start: 101, end: 103, strength: 0.8, look: 'flash' };
   const path: HighlightEffect = { id: 'p', type: 'camera', mode: 'path', slot: 3, start: 104, end: 106, keys: [
     { id: 'k1', time: 104, origin: [1, 2, 3], angles: [4, 5, 0], fov: 90 }, { id: 'k2', time: 106, origin: [7, 8, 9], angles: [0, 50, 0], fov: 70 },
@@ -558,19 +558,11 @@ test('saved records: a 1.4 record loads unchanged, goes to its backup, and is to
   const before = JSON.stringify(raw);
   const p = checkProject(raw)!;
   assert.equal(JSON.stringify(raw), before, 'the record as 1.4 wrote it is not touched');
-  assert.deepEqual(p, { ...raw, version: 6 }, 'everything in it is as it was');
-  assert.equal(needsUpgrade(raw), true, 'it is saved again in today\'s version');
-  assert.equal(backupDbFor(raw), 'kzds-projects-1.4');
-  // saved again: nothing left to do
-  const saved = JSON.parse(JSON.stringify(p));
-  assert.equal(needsUpgrade(saved), false);
-  assert.equal(backupDbFor(saved), null);
-  assert.deepEqual(checkProject(saved), p);
-  // older records keep their own backups
-  assert.equal(backupDbFor({ ...raw, version: 3 }), 'kzds-projects-1.3');
-  assert.equal(backupDbFor({ ...raw, version: 2 }), 'kzds-projects-1.2');
-  assert.equal(needsUpgrade({ version: 4 }), false, 'not a project at all');
-  assert.equal(checkProject({ ...raw, version: 7 }), null, 'a record of a later version is left alone');
+  assert.deepEqual(p, { ...raw, version: 7, clips: [] }, 'everything in it is as it was');
+  // saved again: reading it changes nothing
+  assert.deepEqual(checkProject(JSON.parse(JSON.stringify(p))), p);
+  assert.equal(checkProject({ version: 4 }), null, 'not a project at all');
+  assert.equal(checkProject({ ...raw, version: 8 }), null, 'a record of a later version is left alone');
 });
 
 test('saved records: orbit and follow cameras come back as they were saved', () => {

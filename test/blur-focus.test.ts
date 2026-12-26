@@ -19,7 +19,7 @@ import {
   cloneEffect, EFFECT_ORDER, effectSummary, fitKeys, focusKey, focusValuesAt, isFocus, isKeyed, keysOf, makeEffect, MIN_PIECE, moveEffect, moveKey,
   newFocus, newItem, putFocusKey, removeKey, resizeEffect, shiftEffect, splitItem, validEffect,
 } from '../src/highlights/edit.ts';
-import { backupDbFor, checkProject, needsUpgrade } from '../src/highlights/store.ts';
+import { checkProject } from '../src/highlights/record.ts';
 import type { EffectOf, FocusKey, Highlight, HighlightEffect, Movie, RenderClip, RenderJob, SpeedLine } from '../src/highlights/types.ts';
 
 let passed = 0;
@@ -538,7 +538,7 @@ test('a split gives both halves the whole focus effect, so the pull goes on over
 
 // ------------------------------------------------------------------ saved records
 
-test('saved records: a 1.5 record loads unchanged, goes to its backup, and is version 6 from then on', () => {
+test('saved records: a 1.5 record loads unchanged, and is today\'s version from then on', () => {
   const orbit: HighlightEffect = { id: 'o', type: 'camera', mode: 'orbit', slot: 3, start: 101, end: 104, move: { distance: 150, height: 40, startAngle: 90, turn: -270 } };
   const raw = {
     version: 5, fileName: 'match.dem', endTime: 900, trims: { a: { start: 96, end: 107 } }, manual: [hl({ id: 'manual:1', kind: 'manual' })], discarded: ['b'],
@@ -554,19 +554,11 @@ test('saved records: a 1.5 record loads unchanged, goes to its backup, and is ve
   const before = JSON.stringify(raw);
   const p = checkProject(raw)!;
   assert.equal(JSON.stringify(raw), before, 'the record as 1.5 wrote it is not touched');
-  assert.deepEqual(p, { ...raw, version: 6 }, 'everything in it is as it was');
-  assert.equal(needsUpgrade(raw), true, 'it is saved again as version 6: 1.5 could not read a blur or a focus added to it');
-  assert.equal(backupDbFor(raw), 'kzds-projects-1.5');
-  // saved again: nothing left to do
-  const saved = JSON.parse(JSON.stringify(p));
-  assert.equal(needsUpgrade(saved), false);
-  assert.equal(backupDbFor(saved), null);
-  assert.deepEqual(checkProject(saved), p);
-  // older records keep their own backups
-  assert.equal(backupDbFor({ ...raw, version: 4 }), 'kzds-projects-1.4');
-  assert.equal(needsUpgrade({ ...raw, version: 4 }), true);
-  assert.equal(needsUpgrade({ version: 5 }), false, 'not a project at all');
-  assert.equal(checkProject({ ...raw, version: 7 }), null, 'a record of a later version is left alone');
+  assert.deepEqual(p, { ...raw, version: 7, clips: [] }, 'everything in it is as it was');
+  // saved again: reading it changes nothing
+  assert.deepEqual(checkProject(JSON.parse(JSON.stringify(p))), p);
+  assert.equal(checkProject({ version: 5 }), null, 'not a project at all');
+  assert.equal(checkProject({ ...raw, version: 8 }), null, 'a record of a later version is left alone');
 });
 
 test('saved records: motion blur and focus effects come back as they were saved', () => {
@@ -578,11 +570,10 @@ test('saved records: motion blur and focus effects come back as they were saved'
     drafts: { c: [{ start: 300, end: 305, effects: [blur] }] },
   };
   const back = checkProject(JSON.parse(JSON.stringify(rec)))!;
-  assert.equal(back.version, 6);
+  assert.equal(back.version, 7);
   assert.deepEqual(back.movie.items[0].effects, [blur, focus]);
   assert.deepEqual(back.drafts.c[0].effects, [blur]);
   assert.ok(back.movie.items[0].effects.every(validEffect));
-  assert.equal(needsUpgrade(rec), false);
   // and in the sidecar of an exported demo, shifted to the new demo's times
   const part = { clip: hl(), items: [{ start: 100, end: 110, effects: [blur, focus] }] };
   const s = makeSidecar(part, 'match.dem', demoRangeOf(part.items), 99);
