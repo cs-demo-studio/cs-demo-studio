@@ -40,7 +40,11 @@ export class StudioCache {
     if (r !== undefined) return Promise.resolve(r);
     let p = this.pending.get(key);
     if (!p) {
-      p = loadStudioModel(this.fs, key).then(async (m) => {
+      // a file that cannot be read is treated like one that is not there: the stock model stands in
+      p = loadStudioModel(this.fs, key).catch((err: unknown) => {
+        console.warn(`[viewer] studio model ${key} failed to load: ${(err as Error)?.message ?? err}`);
+        return null;
+      }).then(async (m) => {
         let gpu = m ? new StudioGpuModel(key, m) : null;
         const stock = m ? null : stockModelPath(key);
         if (stock) {

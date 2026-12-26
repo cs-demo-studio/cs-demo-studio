@@ -122,6 +122,35 @@ function looksLikeEntityText(b: Uint8Array, l: Lump): boolean {
   return i < end && b[i] === 0x7b; // '{'
 }
 
+/** Far above the deepest tree of any known map (141 levels). */
+const MAX_DEPTH = 4_000;
+
+/**
+ * Whether every way down the tree from these nodes comes to a leaf. In a damaged map, or one made
+ * for it, a node can lead back to itself, and everything that follows a point or a bullet down the
+ * tree would then never come back.
+ */
+export function treeEnds(children: Int32Array, heads: number[]): boolean {
+  const n = children.length / 2;
+  const state = new Uint8Array(n); // 0 not seen, 1 on the way down, 2 done
+  const way: number[] = [];
+  const side: number[] = [];
+  const enter = (node: number) => { way.push(node); side.push(0); state[node] = 1; };
+  for (const head of heads) {
+    if (!(head >= 0 && head < n) || state[head] === 2) continue;
+    enter(head);
+    while (way.length) {
+      const i = way.length - 1, node = way[i];
+      if (side[i] === 2) { state[node] = 2; way.pop(); side.pop(); continue; }
+      const next = children[node * 2 + side[i]++];
+      if (next < 0 || next >= n || state[next] === 2) continue; // a leaf, or known to end
+      if (state[next] === 1 || way.length >= MAX_DEPTH) return false;
+      enter(next);
+    }
+  }
+  return true;
+}
+
 export function parseBsp(bytes: Uint8Array): BspFile {
   if (bytes.length < 4 + LUMP_COUNT * 8) throw new Error('BSP file is too short');
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -316,6 +345,7 @@ export function parseBsp(bytes: Uint8Array): BspFile {
     });
   }
   if (models.length === 0) throw new Error('BSP has no models');
+  if (!treeEnds(nodeChildren, models.map((m) => m.headNode[0]))) throw new Error('The map file is damaged (its tree never ends).');
 
   return {
     version, entityText, entities, planes, planeTypes, textures, vertices, visibility,
