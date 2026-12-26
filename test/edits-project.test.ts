@@ -237,24 +237,29 @@ test('the earlier versions of a recording come along when it has ended, also whe
 });
 
 test('what 3.1 had for a demo is not hidden by edits on an unfinished copy of it', async () => {
-  const bytes = recordingBytes(6, 20);
-  const copy: Demo = { tl: timeline({ end: 440, name: 'copy.dem' }), id: await demoIdOf(bytes.slice(0, 1_500_000)) };
-  const done: Demo = { tl: timeline(), id: await demoIdOf(ended(bytes)) };
-  inBrowser('kzds-projects', PATH, v6(done, 4));
-  const x = start();
-  assert.equal(kept(await x.open(copy)), 0);
-  x.p.keep(C, true);
-  // (the old storage cannot be read at first: the edits are shown all the same)
-  await x.p.flush();
-  browserFaults.open = 1e9;
-  const y = await nextDay(x.p, done, { path: PATH });
-  await y.p.flush();
-  assert.deepEqual([y.p.items().map((it) => it.clipId), y.p.notes, onDisk(key(done)).unread], [[C], [], true]);
-  browserFaults.open = 0;
-  const z = await nextDay(y.p, done, { path: PATH });
-  await z.p.flush();
-  assert.deepEqual([z.p.items().map((it) => it.clipId), z.p.notes, onDisk(key(done)).unread], [[C], [MORE], undefined]);
-  assert.ok((await versions(z.p)).includes(4));
+  for (const [n, faults] of [[6, 0], [7, 1e9]]) {
+    const bytes = recordingBytes(n, 20);
+    const copy: Demo = { tl: timeline({ end: 440, name: 'copy.dem' }), id: await demoIdOf(bytes.slice(0, 1_500_000)) };
+    const done: Demo = { tl: timeline(), id: await demoIdOf(ended(bytes)) };
+    browser.clear();
+    inBrowser('kzds-projects', PATH, v6(done, 4));
+    const x = start();
+    assert.equal(kept(await x.open(copy)), 0);
+    x.p.keep(C, true);
+    await x.p.flush();
+    browserFaults.open = faults;
+    let y = await nextDay(x.p, done, { path: PATH });
+    await y.p.flush();
+    if (faults) {
+      // the old storage cannot be read at that moment: the edits are shown all the same, and it is asked the next day
+      assert.deepEqual([y.p.items().map((it) => it.clipId), y.p.notes, onDisk(key(done)).unread], [[C], [], true]);
+      browserFaults.open = 0;
+      y = await nextDay(y.p, done, { path: PATH });
+      await y.p.flush();
+    }
+    assert.deepEqual([y.p.items().map((it) => it.clipId), y.p.notes, onDisk(key(done)).unread], [[C], [MORE], undefined]);
+    assert.ok((await versions(y.p)).includes(4));
+  }
 });
 
 /** Two demo files cut from one demo at the same start (the second one ends later), with the program's own writer. */
