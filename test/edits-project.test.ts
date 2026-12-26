@@ -1166,11 +1166,13 @@ test('the record of another demo under the same name or path is not taken', asyn
 });
 
 test('a demo that 3.1 saw while it was being recorded gets its edits when the kills are the same', async () => {
-  const demo = await newDemo();
-  inBrowser('kzds-projects', PATH, v6(demo, 2, { endTime: 300 }));
-  assert.equal(kept(await start().open(demo, { path: PATH })), 2);
-  const again = await newDemo({ kills: KILLS.map((k) => ({ ...k, t: k.t + 7 })) });
-  assert.equal(kept(await start().open(again, { path: PATH })), 0, 'another recording under the same name');
+  // from the list, dropped into the window, and moved to another folder
+  for (const path of [PATH, undefined, 'D:\\elsewhere\\match.dem']) {
+    const demo = await newDemo(), again = await newDemo({ kills: KILLS.map((k) => ({ ...k, t: k.t + 7 })) });
+    inBrowser('kzds-projects', PATH, v6(demo, 2, { endTime: 300 }));
+    assert.equal(kept(await start().open(demo, { path })), 2, path);
+    assert.equal(kept(await start().open(again, { path })), 0, 'another recording under the same name');
+  }
 });
 
 test('several records of one demo: the one that 3.1 showed is used, the others are earlier versions, and the panel says so', async () => {

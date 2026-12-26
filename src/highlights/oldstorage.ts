@@ -201,8 +201,8 @@ const isInDemo = (n: NamedKill, tl: DemoTimeline): boolean => tl.kills.some((k) 
  * 4 under another path with the same file name (all of the same length, to half a second; a record
  * that is only found by the name must not name kills of which none is in this demo); 5 under another
  * name but of exactly the same length and not without a kill in common, or of nearly the same with every kill it
- * names in this demo (it was renamed); 6 under this path or name and shorter, with every kill it names in this
- * demo (it was opened while the game was still recording it).
+ * names in this demo (it was renamed); 6 under this path or file name and shorter, with every kill it names in
+ * this demo (it was opened while the game was still recording it).
  *
  * Demo files that were cut out of other demos are often exactly as long as each other, with the kill at the same
  * moment. The clip of the edits file next to each tells them apart.
@@ -220,7 +220,9 @@ function closeness(key: string, raw: Record<string, unknown>, demo: DemoToFind):
     if (!(sameCut ?? (!named.length || there > 0)) && !(here && /[\\/]/.test(key))) return null;
     return key === demo.path ? 1 : here ? 2 : byName ? 3 : 4;
   }
-  if (sameCut === false || (!near && !(endTime < end && (here || byName)))) return null;
+  // (one that was cut out of another demo was never recorded under this name)
+  const grown = endTime < end && (here || byName || (!cuts.length && samePath(fileName, demo.fileName)));
+  if (sameCut === false || (!near && !grown)) return null;
   if (Math.abs(endTime - end) < 1e-6) return !named.length || there > 0 ? 5 : null;
   if (near) return found.length > 1 && there === named.length ? 5 : null;
   return named.length > 0 && there === named.length ? 6 : null;

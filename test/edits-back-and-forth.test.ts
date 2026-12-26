@@ -548,10 +548,10 @@ test('work of 3.1 on a new recording is found under a name that an earlier one h
   const bytes = recordingBytes(10, 20), name = 'demo1.dem';
   const half: Demo = { tl: timeline({ end: 440, name }), id: await demoIdOf(bytes) }, whole: Demo = { tl: timeline({ name }), id: await demoIdOf(ended(bytes)) };
   dayIn31(half, DEMO1, in31.add(A));
-  await dayHere(whole, DROPPED, (p) => { p.keep(B, true); });
+  assert.deepEqual(movie(await dayHere(whole, DROPPED, (p) => { p.keep(B, true); })), [A, B]);
   dayIn31(whole, DEMO1, in31.add(D));
   const p = await dayHere(whole, DROPPED);
-  assert.deepEqual([movie(p), p.notes, older(whole).at(-1)], [[B], [MORE], [D]]);
+  assert.deepEqual([movie(p), p.notes, older(whole).at(-1)], [[A, B], [MORE], [D]]);
   // also when the demo has another name by now
   dayIn31(whole, DEMO1, in31.add(E));
   await dayHere({ id: whole.id, tl: timeline({ name: 'ace.dem' }) }, { path: 'E:\\ace.dem' });
@@ -653,7 +653,10 @@ test('the edits of an exported clip are found under another name, and next to ot
   dayIn31(copy, { path: 'D:\\best\\best one.dem' }, mine.tick(2));
   const p = await dayHere(mine.demo, mine.list);
   assert.deepEqual([p.items().map((it) => [it.clipId, it.effects.length]), p.notes], [[[mine.id, 2]], []]);
-  // it was still being recorded when 3.1 saw it: every kill that can be there is
+  // exported once more, a little longer: 3.1 kept the edits of the shorter one under the same name in another folder
+  const longer = await newDemo({ name: 'match - p2 round 4 Headshot.dem', end: 7, rounds: 1, kills: [{ t: 3.01, by: 2, dies: 7, hs: true }] });
+  assert.deepEqual([movie(await dayHere(longer, { path: 'E:\\new\\match - p2 round 4 Headshot.dem' })), older(longer)], [[], []]);
+  // under the very name every kill that can be there has to be there
   browser.clear();
   const live = await newDemo({ name: 'live.dem' }), clip = { ...partFromSidecar(readSidecar(mine.list.sidecar)!, 0, 440).clip, slot: 1, kills: [
     { time: 220.037, victim: 6, weapon: 'ak47', headshot: false, tags: [] }, { time: 1200, victim: 9, weapon: 'ak47', headshot: false, tags: [] }] };
