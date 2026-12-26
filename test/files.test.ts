@@ -3,13 +3,14 @@
 //   node test/files.test.ts
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { EntryFile, heldByAnother, makeFolder, plainFileError, readJsonFile, renameWithRetry, writeFileSafely, writeJsonFile } from '../server/files.ts';
+import { tidy } from './tidy.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-files-test-'));
-after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+after(() => tidy(dir));
 
 const fail = (code: string): NodeJS.ErrnoException => Object.assign(new Error(`${code}: made up, rename 'a' -> 'b'`), { code });
 

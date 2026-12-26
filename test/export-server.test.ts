@@ -10,12 +10,13 @@ import { syncBuiltinESMExports } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
 import { callsTo, madeUpVideo } from './export-calls.ts';
+import { tidy } from './tidy.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-export-test-'));
 after(async () => {
   // (a test that failed may have left one that never ends by itself)
   await Promise.all(started.filter((p) => p.exitCode === null && p.signalCode === null).map((p) => new Promise((r) => { p.once('close', r); p.kill(); })));
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await tidy(dir);
 });
 const DATA = path.join(dir, 'data'), TMP = path.join(DATA, 'tmp');
 process.env.KZDS_DATA_DIR = DATA;
@@ -72,9 +73,9 @@ const heldFile = (is: () => boolean) => ({
 
 const { log, warn, error } = console;
 let said: string[] = [];
-beforeEach(() => {
+beforeEach(async () => {
   videos = path.join(dir, `videos ${++n}`);
-  rmSync(TMP, { recursive: true, force: true });
+  await tidy(TMP);
   said = [];
   console.log = console.warn = console.error = (...a: unknown[]) => { said.push(a.join(' ')); };
 });
