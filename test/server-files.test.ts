@@ -215,7 +215,8 @@ before(async () => {
 
 after(() => {
   server.close();
-  rmSync(dataDir, { recursive: true, force: true });
+  // (a virus scanner can hold a new folder for a moment)
+  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
 const has = async (rel: string) => !!(await content.contentFile(rel)) || rel === 'models/w_ak47.mdl';

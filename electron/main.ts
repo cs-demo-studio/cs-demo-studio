@@ -12,6 +12,7 @@ import { promises as fsp, createReadStream, appendFile, readdirSync, readFileSyn
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AddressInfo } from 'node:net';
+import { smokeTest } from './smoke.ts';
 import { updateProblem } from './updatetext.ts';
 
 const { autoUpdater } = electronUpdater;
@@ -447,7 +448,7 @@ function createWindow() {
     // stays hidden and running so a test can drive it over --remote-debugging-port; the line gives
     // the local server (for requests from the test) and the page address
     w.webContents.once('did-finish-load', () => process.stdout.write(`KZDS_SMOKE_READY ${serverUrl}?mute=1 page=${PAGE_URL}?mute=1\n`));
-  } else if (SMOKE) smokeTest(w);
+  } else if (SMOKE) smokeTest(w, { url: PAGE_URL, server: serverUrl, version: app.getVersion(), userData: app.getPath('userData') }, () => app.quit());
   else w.once('ready-to-show', () => {
     pageReady = true;
     if (splash) splashSend({ kind: 'ready' });
@@ -498,26 +499,6 @@ function createWindow() {
   });
   w.on('closed', () => { if (win === w) win = null; });
   void w.loadURL(SMOKE ? `${PAGE_URL}?mute=1` : PAGE_URL);
-}
-
-function smokeTest(w: BrowserWindow) {
-  const log: string[] = [];
-  w.webContents.on('console-message', (ev) => { if (ev.level === 'error' || ev.level === 'warning') log.push(`${ev.level}: ${ev.message}`); });
-  w.webContents.once('did-finish-load', () => {
-    setTimeout(async () => {
-      const page = await w.webContents.executeJavaScript(`(async () => ({
-        title: document.title,
-        origin: location.origin,
-        bridge: typeof window.kzds === 'object' && window.kzds.version,
-        dialogs: [...document.querySelectorAll('.vg-dialog .vg-title, .vg-dialog-title, .vg-frame-title')].map((e) => e.textContent),
-        text: document.body.innerText.slice(0, 300),
-        config: await fetch('/api/config').then((r) => r.json()),
-        kzSites: await fetch('/api/kz/sites').then((r) => r.json()).catch((e) => String(e)),
-      }))()`).catch((err) => ({ error: String(err) }));
-      process.stdout.write(`KZDS_SMOKE ${JSON.stringify({ url: PAGE_URL, server: serverUrl, version: app.getVersion(), userData: app.getPath('userData'), page, log })}\n`);
-      app.quit();
-    }, 6000);
-  });
 }
 
 /** Test runs: remove the settings folders of earlier test runs that have ended. */

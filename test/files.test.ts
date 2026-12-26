@@ -8,7 +8,7 @@ import path from 'node:path';
 import { plainFileError, readJsonFile, renameWithRetry, writeFileSafely, writeJsonFile } from '../server/files.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-files-test-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
 
 const fail = (code: string): NodeJS.ErrnoException => Object.assign(new Error(`${code}: made up, rename 'a' -> 'b'`), { code });
 
