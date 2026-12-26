@@ -2,7 +2,7 @@
 // nothing here reaches the network.
 //   node test/kz-downloads.test.ts
 import assert from 'node:assert/strict';
-import { after, test } from 'node:test';
+import { after, test, type TestContext } from 'node:test';
 import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -60,4 +60,38 @@ test('a demo that is on this PC is not downloaded once more, one that was delete
   rmSync(demo(3));
   assert.deepEqual(await onThisPc(), [1, 2, 4]);
   assert.equal(await again(3), 1);
+});
+
+/** One download with `faults` in the file system; what came of it. */
+async function withFaults(t: TestContext, id: number, faults: Partial<Record<'mkdir' | 'rename', (path: string) => NodeJS.ErrnoException | null>>) {
+  const real = { ...fs.promises };
+  t.after(() => { Object.assign(fs.promises, { mkdir: real.mkdir, rename: real.rename }); });
+  for (const name of ['mkdir', 'rename'] as const) {
+    (fs.promises as unknown as Record<string, unknown>)[name] = (file: string, ...a: unknown[]) => {
+      const err = faults[name]?.(file);
+      return err ? Promise.reject(err) : (real[name] as (...x: unknown[]) => Promise<unknown>)(file, ...a);
+    };
+  }
+  const job = kz.startDownload('nyc', id);
+  for (let i = 0; i < 300 && job.state !== 'done' && job.state !== 'error'; i++) await new Promise((r) => { setTimeout(r, 10); });
+  return [job.state, job.error ?? job.file];
+}
+const fault = (code: string, syscall: string) => Object.assign(new Error(`${code}: made up, ${syscall} 'x'`), { code, syscall });
+
+test('a whole drive can be the download folder, although Windows refuses to make it', async (t) => {
+  assert.deepEqual(await withFaults(t, 5, { mkdir: (d) => (d === demos ? fault('EPERM', 'mkdir') : null) }), ['done', demo(5)]);
+});
+
+test('a virus scanner that looks at the new demo for a moment does not cost the download', async (t) => {
+  let looks = 3;
+  assert.deepEqual(await withFaults(t, 6, { rename: (f) => (f.startsWith(demos) && looks-- > 0 ? fault('EPERM', 'rename') : null) }), ['done', demo(6)]);
+});
+
+test('a drive that is not connected or not ready is said in words, with what to do', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  kz.setKzDownloadDir(path.join(root, 'not there'));
+  t.after(() => { kz.setKzDownloadDir(demos); });
+  const where = path.join(root, 'not there'), elsewhere = 'Choose another download folder in Settings.';
+  assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('ENOENT', 'mkdir') : null) }), ['error', `${where} is not there. Is the drive connected? ${elsewhere}`]);
+  assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('UNKNOWN', 'mkdir') : null) }), ['error', `${where} cannot be reached. Is the drive connected? ${elsewhere}`]);
 });
