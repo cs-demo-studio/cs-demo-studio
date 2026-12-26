@@ -14,7 +14,8 @@ export async function openVersions(project: Project): Promise<void> {
     return;
   }
   const dlg = new Dialog('Earlier versions', { width: 540 });
-  const status = h('div.vg-label-dim.versions-status', null, 'Undo brings back what you have now. It is also kept as an earlier version.');
+  const status = h('div.vg-label-dim.versions-status', null, `Undo brings back what you have now. It is also kept as an earlier version.${
+    older.list.some((v) => !v.date) ? ' The ones that say "before" were made with a version before 3.2.' : ''}`);
   const take = async (v: OlderVersion | null): Promise<void> => {
     if (!v || use.disabled) return;
     use.disabled = true;
@@ -27,7 +28,8 @@ export async function openVersions(project: Project): Promise<void> {
     }
   };
   const list = new ListView<OlderVersion>([
-    { key: 'date', title: 'Saved', value: (v) => (v.date ? formatDate(Date.parse(v.date)) : 'Before version 3.2') },
+    // (several of those may have come one after the other, so the list says when each was found)
+    { key: 'date', title: 'Saved', value: (v) => (v.date ? formatDate(Date.parse(v.date)) : v.found ? `Before ${formatDate(Date.parse(v.found))}` : 'Before version 3.2') },
     { key: 'items', title: 'Clips in the movie', width: 120, align: 'right', value: (v) => String(v.items) },
     { key: 'clips', title: 'Clips kept', width: 90, align: 'right', value: (v) => String(v.clips) },
     // (added by hand, trimmed, with an edit but not in the movie, thrown away)

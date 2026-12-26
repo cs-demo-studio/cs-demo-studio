@@ -10,13 +10,15 @@ export type EditsAnswer =
 
 export interface OlderVersion {
   name: string;
-  /** When it was saved (ISO), null for edits from before 3.2. */
+  /** When it was saved (ISO), null for edits made with a version before 3.2. */
   date: string | null;
   /** Clips on the movie timeline, and how many different clips they were cut from. */
   items: number;
   clips: number;
   /** Other clips that were added, trimmed, edited or thrown away. */
   others: number;
+  /** For one without a date: when it was found (ISO). It was made before that. */
+  found?: string;
 }
 
 export interface SaveRequest {
