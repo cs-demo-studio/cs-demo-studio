@@ -51,6 +51,23 @@ async function put(body: unknown): Promise<{ status: number; body: Answer }> {
 const get = async () => (await fetch(url)).json() as Promise<Answer>;
 const saved = () => JSON.parse(readFileSync(file, 'utf8')) as Answer;
 
+test('the edits file next to a demo is answered, but not one that is damaged or of any size', async () => {
+  const demos = path.join(root, 'demos');
+  mkdirSync(demos);
+  writeFileSync(file, JSON.stringify({ gameDir: game, demoDirs: [demos] }));
+  api = await start();
+  const beside = async (name: string, text: string | null) => {
+    writeFileSync(path.join(demos, `${name}.dem`), 'HLDEMO');
+    if (text !== null) writeFileSync(path.join(demos, `${name}.studio.json`), text);
+    const r = await fetch(url.replace('/api/config', `/api/demo/sidecar?path=${encodeURIComponent(path.join(demos, `${name}.dem`))}`));
+    return [r.status, r.status === 200 ? await r.json() : null];
+  };
+  assert.deepEqual(await beside('a', '{"made":"up"}'), [200, { made: 'up' }]);
+  assert.deepEqual(await beside('b', null), [204, null]);
+  assert.deepEqual(await beside('c', '{"made":'), [422, null]);
+  assert.deepEqual(await beside('d', `{"made":"${'x'.repeat(4 * 1024 * 1024)}"}`), [422, null]);
+});
+
 test('a demo folder on a disk that is not there does not block the other settings', async () => {
   const usb = path.join(root, 'usb', 'demos');
   writeFileSync(file, JSON.stringify({ gameDir: game, demoDirs: [usb], fetchServerFiles: true }));

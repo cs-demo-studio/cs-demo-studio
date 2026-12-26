@@ -15,6 +15,7 @@ import { downloadedDemoFiles, killzoneRoutes, setKzDownloadDir } from './sources
 import { contentFile, contentRoutes, isFetched } from './content.ts';
 import { editsRoutes } from './edits.ts';
 import { APP_NAME } from '../src/core/product.ts';
+import { SIDECAR_BYTES } from '../src/core/sidecar.ts';
 
 export interface StudioConfig {
   gameDir: string;          // Half-Life folder (contains hl.exe, cstrike, valve)
@@ -414,12 +415,17 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       }
       case '/api/demo/sidecar': {
         // "<name>.studio.json" next to a listed demo (a demo file export from this program): its
-        // JSON, or 204 when there is none
+        // JSON, or 204 when there is none. (The demo and the file may be a stranger's.)
         const p = url.searchParams.get('path') ?? '';
         const hit = (await listDemos()).find((d) => d.path === p || d.name === p);
         if (!hit) { sendJson(res, 404, { error: 'demo not found' }); return true; }
-        let text: string | null = null;
-        try { text = await fsp.readFile(hit.path.replace(/\.dem$/i, '') + '.studio.json', 'utf8'); } catch { /* none */ }
+        const file = hit.path.replace(/\.dem$/i, '') + '.studio.json';
+        let text: string | null = null, large = false;
+        try {
+          large = (await fsp.stat(file)).size > SIDECAR_BYTES;
+          if (!large) text = await fsp.readFile(file, 'utf8');
+        } catch { /* none */ }
+        if (large) { sendJson(res, 422, { error: 'the sidecar file is too large' }); return true; }
         if (text === null) { res.statusCode = 204; res.setHeader('Cache-Control', 'no-store'); res.end(); return true; }
         try { sendJson(res, 200, JSON.parse(text)); } catch { sendJson(res, 422, { error: 'the sidecar file is not valid JSON' }); }
         return true;

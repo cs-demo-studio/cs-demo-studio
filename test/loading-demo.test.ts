@@ -77,7 +77,7 @@ globalThis.fetch = (async (input: string, init?: { body?: string }) => {
   const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status });
   switch (url.pathname) {
     case '/api/demo': return url.searchParams.get('path')!.includes('gone') ? json({ error: 'demo not found' }, 404) : new Response(new TextEncoder().encode(url.searchParams.get('path')!.includes('text') ? 'a letter' : 'HLDEMO\0\0 and more'));
-    case '/api/demo/sidecar': return new Response(null, { status: 204 });
+    case '/api/demo/sidecar': return url.searchParams.get('path')!.includes('with edits') ? json({ made: 'up' }) : new Response(null, { status: 204 });
     case '/api/content/check': return json({ missing: (body!.files as string[]).filter((f) => !here.has(f)), fetchAllowed: true });
     case '/api/content/fetch': {
       const files = (body!.files as { path: string }[]).map((f) => f.path);
@@ -286,6 +286,20 @@ test('a demo that was moved, deleted or changed is said in plain words', async (
   Object.assign(p.app, { timeline: mockTimeline(), state: { ...p.app.state, demoPath: 'C:\\demos\\old.dem' } });
   assert.equal(await reopenDemo(p.app), 'failed');
   assert.deepEqual([titles(), said('.vg-label')], [['Open Demo'], gone]);
+});
+
+test('the edits file next to a demo comes along, but not one of any size', async () => {
+  const p = program(), edits = () => (p.app as unknown as { demoSidecar: unknown }).demoSidecar;
+  const read: number[] = [];
+  const dropped = (size: number): DemoSource => ({
+    kind: 'file', file: new File(['HLDEMO\0\0 and more'], 'cut.dem'),
+    sidecar: { size, text: async () => { read.push(size); return '{"made":"up"}'; } } as unknown as File,
+  });
+  for (const [src, comes] of [[listed('with edits.dem'), true], [listed('alone.dem'), false], [dropped(20_000), true], [dropped(200e6), false]] as [DemoSource, boolean][]) {
+    assert.equal(await openDemo(p.app, src), 'open');
+    assert.deepEqual(edits(), comes ? { made: 'up' } : null);
+  }
+  assert.deepEqual(read, [20_000]);
 });
 
 // ------------------------------------------------------------------ files of the server

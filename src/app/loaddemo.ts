@@ -8,6 +8,7 @@ import type { DemoEntry, GameAudioApi, MapModel } from '../contract/modules.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { takeDamaged } from '../core/damaged.ts';
 import { demoIdOf } from '../core/demoid.ts';
+import { SIDECAR_BYTES } from '../core/sidecar.ts';
 import { LoadingDialog } from '../ui/loading.ts';
 import { errorText, formatBytes } from '../ui/dom.ts';
 import { messageBox } from '../ui/widgets.ts';
@@ -24,7 +25,9 @@ export type DemoSource = { kind: 'server'; entry: DemoEntry } | { kind: 'file'; 
 async function readSidecar(src: DemoSource): Promise<unknown> {
   try {
     if (src.kind === 'server') return await fetchDemoSidecar(src.entry.path);
-    return src.sidecar ? JSON.parse(await src.sidecar.text()) : null;
+    if (!src.sidecar) return null;
+    if (src.sidecar.size > SIDECAR_BYTES) throw new Error('it is too large');
+    return JSON.parse(await src.sidecar.text());
   } catch (err) {
     console.warn('[studio] the edits file next to the demo could not be read', err);
     return null;

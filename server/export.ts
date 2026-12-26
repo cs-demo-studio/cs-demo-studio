@@ -21,6 +21,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { codeOf, isHeld, makeFolder, pause, plainFileError, UNREACHABLE, writeFileSafely } from './files.ts';
+import { SIDECAR_BYTES } from '../src/core/sidecar.ts';
 import { cleanUpAfter, exists, giveName, isWholeVideo, removed, removeLater, uniquePath, writeMarker, type Named } from './finished.ts';
 
 export interface ExportBegin { name: string; width: number; height: number; fps: number; frameFormat: 'jpeg' | 'png'; crf?: number }
@@ -746,7 +747,7 @@ async function saveSidecar(req: IncomingMessage, res: ServerResponse, url: URL, 
     throw new HttpError(400, 'A sidecar can only go next to a demo in the video folder');
   }
   if (!(await exists(demo))) throw new HttpError(404, `No such demo: ${demo}`);
-  const body = await readBody(req, 4 * 1024 * 1024);
+  const body = await readBody(req, SIDECAR_BYTES);
   try { JSON.parse(body.toString('utf8')); } catch { throw new HttpError(400, 'Body must be JSON'); }
   const file = demo.slice(0, -4) + '.studio.json';
   try { await writeFileSafely(file, body); } catch (err) { throw fileError(err, file); }
