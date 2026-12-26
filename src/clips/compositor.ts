@@ -251,15 +251,16 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   }
 
   /** Render the 3D view of a layer at its demo time into the viewer canvas; false if impossible.
-   *  `from` looks at the layer's moment from another camera. */
-  function renderView(layer: LayerSpec, w: number, h: number, from?: CameraSpec): boolean {
+   *  `from` looks at the layer's moment from another camera. `alone`: the picture does not depend on the one
+   *  drawn before it (an export may draw one again). */
+  function renderView(layer: LayerSpec, w: number, h: number, from?: CameraSpec, alone = false): boolean {
     const tl = app.timeline;
     if (!tl) return false;
     sizeViewer(w, h);
     // the game's view trails by a step that depends on how often it draws (one video frame here)
     tl.viewStep = layer.speed / fps;
     const snap = tl.sample(layer.demoTime);
-    lastCamera = app.viewer.render(snap, from ?? layer.camera, viewOptions(layer, from));
+    lastCamera = app.viewer.render(snap, from ?? layer.camera, { ...viewOptions(layer, from), ...(alone ? { frameTime: layer.speed / fps } : {}) });
     return true;
   }
 
@@ -411,7 +412,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     if (!app.timeline) { noDemo(g, w, h); return; }
     if (!blend) {
       refine[i].key = '';
-      renderView(layer, w, h);
+      renderView(layer, w, h, undefined, mode === 'full');
       g.drawImage(app.viewer.canvas, 0, 0, w, h);
     } else if (mode === 'full') {
       renderBlurred(blend, i, layer, w, h);
