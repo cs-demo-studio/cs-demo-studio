@@ -491,8 +491,11 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
         g.drawImage(b, x + w, 0);
         const n = smear > 1 ? 12 : 1;
         g.filter = smear > 1 ? `blur(${Math.min(6, smear / 30).toFixed(2)}px)` : 'none';
+        // The first copy is the solid one: from the middle of the pan on it is the one that reaches the right
+        // edge, or a strip of the sharp picture would stand there.
+        const from = p < 0.5 ? -0.5 : 0.5;
         for (let i = 0; i < n; i++) {
-          const off = n === 1 ? 0 : (i / (n - 1) - 0.5) * smear;
+          const off = n === 1 ? 0 : from * (1 - 2 * i / (n - 1)) * smear;
           g.globalAlpha = 1 / (i + 1);
           g.drawImage(a, x + off, 0);
           g.drawImage(b, x + w + off, 0);
