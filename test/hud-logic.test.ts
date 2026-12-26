@@ -7,7 +7,7 @@ import type { GameMsg } from '../src/demo/parser.ts';
 import { chatSenderColours, scoreboardSpans } from '../src/demo/hudextra.ts';
 import {
   centreMessageAt, chatScroll, damageSides, formatTextMessage, hintAt, killFeedLines, painAt, progressBarAt, recentDamages,
-  scoreboardOpenAt, spectatorLabelAt,
+  scoreboardOpenAt, spectatorLabelAt, wrapRuns, type TextRun,
 } from '../src/hud/hudlogic.ts';
 
 let passed = 0;
@@ -246,6 +246,53 @@ test('scoreboard: open from each key press to its release', () => {
   assert.equal(scoreboardOpenAt(tl, 80), false);
   assert.equal(scoreboardOpenAt(tl, 95), true);
   assert.equal(scoreboardOpenAt({}, 95), false);
+});
+
+// ------------------------------------------------------------------ lines that are too long
+
+/** Letters of different widths, a space in between. */
+const widthOf = (s: string): number => { let w = 0; for (const c of s) w += c === ' ' ? 3 : 5 + (c.codePointAt(0)! % 7); return w; };
+/** The lines, found letter by letter: a word that fits goes to the next line whole, a longer one is cut where the line is full. */
+function slowly(runs: TextRun[], maxW: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  for (const piece of runs.map((r) => r.text).join('\u0000').split('\u0000').flatMap((t) => t.split(/(?<= )/))) {
+    if (line && widthOf(line + piece.trimEnd()) > maxW) { out.push(line); line = ''; }
+    let rest = Array.from(piece);
+    while (rest.length > 1 && widthOf(line + rest.join('').trimEnd()) > maxW) {
+      let n = rest.length - 1;
+      while (n > 1 && widthOf(line + rest.slice(0, n).join('')) > maxW) n--;
+      out.push(line + rest.slice(0, n).join(''));
+      line = '';
+      rest = rest.slice(n);
+    }
+    line += rest.join('');
+  }
+  return line ? [...out, line] : out;
+}
+
+test('lines: words stay whole where they can, and keep their colours', () => {
+  let x = 7;
+  const next = (n: number) => { x = (x * 1103515245 + 12345) & 0x7fffffff; return (x >> 8) % n; };
+  for (let i = 0; i < 400; i++) {
+    const runs = Array.from({ length: 1 + next(4) }, (_, k) => ({
+      text: Array.from({ length: next(12) }, () => 'ab c\u00e9\u{1f600}xyz'.replace(/./gu, (c) => (next(3) ? c : '')).repeat(1 + next(next(9) ? 2 : 30)) + (next(3) ? ' ' : '')).join(''), color: `c${k % 3}`,
+    }));
+    const maxW = 40 + next(300), all = runs.map((r) => r.text).join(''), lines = wrapRuns(runs, maxW, widthOf);
+    assert.equal(lines.map((l) => l.map((r) => r.text).join('')).join(''), all, 'nothing is lost');
+    if (widthOf(all) <= maxW) { assert.equal(lines[0], runs); continue; }
+    assert.deepEqual(lines.map((l) => l.map((r) => r.text).join('')), slowly(runs, maxW));
+    let at = 0;
+    const colours = runs.flatMap((r) => Array.from(r.text, () => r.color));
+    for (const r of lines.flat()) for (const _ of r.text) assert.equal(r.color, colours[at++]);
+  }
+});
+
+test('lines: a word of a hundred thousand letters is no trouble', () => {
+  let looked = 0;
+  const lines = wrapRuns([{ text: 'A'.repeat(100_000), color: 'red' }, { text: ' :  hello', color: 'white' }], 600, (s) => { looked += s.length; return widthOf(s); });
+  assert.ok(lines.length > 1000);
+  assert.ok(looked < 40 * 100_000, `${looked} letters were measured`);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

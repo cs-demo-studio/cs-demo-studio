@@ -261,6 +261,21 @@ test('weapon menu: next weapon switches at once with fast switch, else opens on 
   assert.equal(slow.steps[0].sound, null);
 });
 
+// ------------------------------------------------------------------ what a player tells about himself
+
+test('of what a player tells about himself 255 letters are kept, like in the game', () => {
+  class Reader extends DemoParser {
+    read(text: string) {
+      Object.assign(this, { m: { u8: () => 3, i32: () => 7, str: () => text, skip() {} } });
+      this.svcUserInfo(1);
+      return this.msgs.at(-1) as GameMsg & { k: 'userinfo' };
+    }
+  }
+  const reader = new Reader(new Uint8Array(1000), { fileName: 'made up.dem' });
+  assert.deepEqual(reader.read('\\name\\rook\\model\\leet').info, { name: 'rook', model: 'leet' });
+  assert.deepEqual(reader.read(`\\name\\${'A'.repeat(60_000)}\\model\\leet`).info, { name: 'A'.repeat(249) });
+});
+
 // ------------------------------------------------------------------ freeze time clock (a real demo)
 
 // A recording where the round start sends RoundTime 15 and then, with the player's ResetHUD, 14:

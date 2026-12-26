@@ -977,7 +977,8 @@ export class DemoParser {
     const m = this.m;
     const slot = m.u8() + 1;
     const userId = m.i32();
-    const s = m.str();
+    // (the game keeps 255 letters of it)
+    const s = m.str().slice(0, 255);
     m.skip(16);
     const info: Record<string, string> = {};
     const parts = s.split('\\');

@@ -28,7 +28,7 @@ import { TimelineStats } from '../app/stats.ts';
 import {
   centreMessageAt, chatScroll, damageSides, formatTextMessage, hintAt, hudLines, hudScale, killFeedLines, painAt, progressBarAt, recentDamages,
   scoreboardOpenAt, spectatorLabelAt, type ChatState, clockHiddenAt, clockRedAt, moneyLookAt, statusLine, pickupHistoryAt,
-  historyRows, weaponMenuSteps, weaponMenuAt, type MenuStep,
+  historyRows, weaponMenuSteps, weaponMenuAt, wrapRuns, type MenuStep, type TextRun,
 } from './hudlogic.ts';
 
 export interface HudConfig {
@@ -156,7 +156,7 @@ const CHAT_LINES = 5;
 const CHAT_X = 10;
 const CHAT_WRAP_MARGIN = 40;
 const CHAT_GREEN = 'rgb(153, 255, 153)';   // colour code 4
-type ChatRun = { text: string; color: string };
+type ChatRun = TextRun;
 
 /**
  * The colour of 'team' text in a chat line: the sender's team colour. A sender that is no player
@@ -1101,8 +1101,9 @@ export class CsHudImpl implements CsHud {
     msgs.sort((a, b) => a.time - b.time);
     const lines: ChatRun[][] = [];
     const counts: { time: number; lines: number }[] = [];
+    ctx.font = font.css;
     for (const m of msgs) {
-      const wrapped = this.wrapRuns(ctx, m.runs, maxW, font);
+      const wrapped = wrapRuns(m.runs, maxW, (s) => ctx.measureText(s).width);
       for (const l of wrapped) lines.push(l);
       counts.push({ time: m.time, lines: wrapped.length });
     }
@@ -1138,43 +1139,6 @@ export class CsHudImpl implements CsHud {
       runs.push({ text: c.text, color: def });
     }
     return runs;
-  }
-
-  /** Splits runs into lines at most maxW wide: after a space, or inside a word longer than a line. */
-  private wrapRuns(ctx: CanvasRenderingContext2D, runs: ChatRun[], maxW: number, font: { css: string }): ChatRun[][] {
-    ctx.font = font.css;
-    const measure = (s: string) => ctx.measureText(s).width;
-    if (measure(runs.map((r) => r.text).join('')) <= maxW) return [runs];
-    const lines: ChatRun[][] = [];
-    let line: ChatRun[] = [];
-    let w = 0;
-    const add = (text: string, color: string) => {
-      if (!text) return;
-      const lastRun = line[line.length - 1];
-      if (lastRun && lastRun.color === color) lastRun.text += text;
-      else line.push({ text, color });
-    };
-    const newLine = () => { if (line.length) lines.push(line); line = []; w = 0; };
-    for (const r of runs) {
-      for (const piece of r.text.split(/(?<= )/)) {
-        // a trailing space may stick out; the word itself must fit
-        if (w > 0 && w + measure(piece.trimEnd()) > maxW) newLine();
-        let chars = Array.from(piece);
-        while (chars.length > 1 && measure(chars.join('').trimEnd()) > maxW - w) {
-          // a word longer than a whole line: cut it where the line is full
-          let n = chars.length - 1;
-          while (n > 1 && measure(chars.slice(0, n).join('')) > maxW - w) n--;
-          add(chars.slice(0, n).join(''), r.color);
-          newLine();
-          chars = chars.slice(n);
-        }
-        const rest = chars.join('');
-        add(rest, r.color);
-        w += measure(rest);
-      }
-    }
-    newLine();
-    return lines;
   }
 
   // ------------------------------------------------------------------ bar, damage marks, hint

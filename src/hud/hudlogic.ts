@@ -12,6 +12,68 @@ function lastAt<T extends { time: number }>(list: readonly T[], t: number): numb
   return lo - 1;
 }
 
+// ------------------------------------------------------------------ lines
+
+/** A piece of a line in one colour. */
+export interface TextRun { text: string; color: string }
+
+/**
+ * Splits runs into lines at most `maxW` wide: after a space, or inside a word longer than a line. `measure`
+ * gets only as much of a word as may fit: a demo can be made up to hold words of any length.
+ */
+export function wrapRuns(runs: TextRun[], maxW: number, measure: (text: string) => number): TextRun[][] {
+  if (measure(runs.map((r) => r.text).join('')) <= maxW) return [runs];
+  const lines: TextRun[][] = [];
+  let line: TextRun[] = [];
+  let w = 0;
+  const add = (text: string, color: string) => {
+    if (!text) return;
+    const last = line[line.length - 1];
+    if (last && last.color === color) last.text += text;
+    else line.push({ text, color });
+  };
+  const newLine = () => { if (line.length) lines.push(line); line = []; w = 0; };
+  for (const r of runs) {
+    for (const piece of r.text.split(/(?<= )/)) {
+      const chars = Array.from(piece);
+      // a trailing space may stick out; the word itself must fit
+      const end = Array.from(piece.trimEnd()).length;
+      let at = 0;
+      /** How many letters of the rest of the word fit on this line. */
+      const fitting = (): number => {
+        const all = end - at, wide = (n: number) => w + measure(chars.slice(at, at + n).join('')) > maxW;
+        if (all <= 0) return 0;
+        let fits = 0, tooMany = Math.min(all, 32);
+        while (!wide(tooMany)) {
+          if (tooMany === all) return all;
+          fits = tooMany;
+          tooMany = Math.min(all, 2 * tooMany);
+        }
+        while (tooMany - fits > 1) {
+          const mid = (fits + tooMany) >> 1;
+          if (wide(mid)) tooMany = mid; else fits = mid;
+        }
+        return fits;
+      };
+      if (w > 0 && fitting() < end) newLine();
+      while (chars.length - at > 1) {
+        const n = fitting();
+        if (n >= end - at) break;
+        // a word longer than a whole line: cut it where the line is full
+        const cut = Math.max(1, n);
+        add(chars.slice(at, at + cut).join(''), r.color);
+        newLine();
+        at += cut;
+      }
+      const rest = chars.slice(at).join('');
+      add(rest, r.color);
+      w += measure(rest);
+    }
+  }
+  newLine();
+  return lines;
+}
+
 // ------------------------------------------------------------------ size
 
 /**
