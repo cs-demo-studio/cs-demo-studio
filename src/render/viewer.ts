@@ -305,6 +305,11 @@ export class Viewer implements ViewerApi {
 
   restored(ms: number): Promise<boolean> { return this.lostView.restored(ms); }
 
+  answers(): boolean {
+    this.renderer.setRenderTarget(null); // (the canvas is asked, not a sum)
+    return this.lostView.answers();
+  }
+
   /** The browser gave the view back: make anew what only the graphics card held. */
   private cameBack(): void {
     // After the graphics process itself was started again the browser goes on handing out its copy of

@@ -4,9 +4,20 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { LostView } from '../src/render/lostview.ts';
 
-function view(back?: () => void): { canvas: EventTarget; gl: { gone: boolean; isContextLost(): boolean }; v: LostView } {
-  const canvas = new EventTarget();
-  const gl = { gone: false, isContextLost() { return this.gone; } };
+/** A 3D context. `dead`: the card is gone, and nothing has said so yet. `gone`: the browser knows. */
+class StandGl {
+  readonly RGBA = 6408;
+  readonly UNSIGNED_BYTE = 5121;
+  dead = false;
+  gone = false;
+  /** The pixel that was drawn last. */
+  drawn = [90, 80, 70, 255];
+  isContextLost() { return this.gone; }
+  readPixels(_x: number, _y: number, _w: number, _h: number, _f: number, _t: number, to: Uint8Array) { if (!this.dead && !this.gone) to.set(this.drawn); }
+}
+
+function view(back?: () => void): { canvas: EventTarget; gl: StandGl; v: LostView } {
+  const canvas = new EventTarget(), gl = new StandGl();
   return { canvas, gl, v: new LostView(canvas, gl, back) };
 }
 
@@ -27,6 +38,22 @@ test('it is lost from the first sign until three.js has set it up again', () => 
   assert.equal(v.lost, true);
   canvas.dispatchEvent(new Event('webglcontextrestored'));
   assert.equal(v.lost, false);
+});
+
+test('a card that is gone gives no answer, long before the page is told', () => {
+  const { canvas, gl, v } = view();
+  assert.equal(v.answers(), true);
+  gl.dead = true;
+  assert.deepEqual([v.lost, v.answers()], [false, false], 'nothing says so yet, but it does not answer');
+  gl.gone = true;
+  canvas.dispatchEvent(new Event('webglcontextlost'));
+  assert.deepEqual([v.lost, v.answers()], [true, false]);
+  gl.dead = gl.gone = false;
+  assert.equal(v.answers(), false, 'three.js has not set it up again');
+  canvas.dispatchEvent(new Event('webglcontextrestored'));
+  assert.equal(v.answers(), true);
+  // whatever is on the canvas is an answer, also nothing at all and a black picture
+  for (const pixel of [[0, 0, 0, 0], [0, 0, 0, 255], [1, 1, 1, 255], [255, 255, 255, 255]]) { gl.drawn = pixel; assert.equal(v.answers(), true, `${pixel}`); }
 });
 
 test('waiting ends when it comes back, or when the time is up', async () => {

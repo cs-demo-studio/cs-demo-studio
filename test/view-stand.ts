@@ -45,9 +45,12 @@ export class StandViewer {
   readonly canvas = new StandCanvas();
   changes = 0;
   lost = false;
+  /** The graphics card is gone, and nobody has been told yet. */
+  dead = false;
   pictures: Picture[] = [];
   /** Set to make the next pictures fail. */
   fails: string | null = null;
+  answers() { return !this.lost && !this.dead; }
   async restored() { return !this.lost; }
   setMap() { this.changes++; }
   async setTimeline() { this.changes++; }

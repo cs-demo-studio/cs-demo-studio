@@ -61,16 +61,16 @@ export class Thumbs {
     if (first.done) return;
     const [key, w] = first.value;
     this.waiting.delete(key);
-    try {
-      const url = this.render(w.h);
-      if (this.app.viewer.lost) {
-        this.waiting.set(key, w);
-      } else if (url) {
-        this.cache.set(key, url);
-        for (const i of w.img) i.src = url;
-      }
-    } catch (err) {
-      console.warn('[highlights] thumbnail failed', err);
+    let url: string | null = null;
+    try { url = this.render(w.h); } catch (err) { console.warn('[highlights] thumbnail failed', err); }
+    const { viewer } = this.app;
+    if (viewer.lost || viewer.answers?.() === false) {
+      // The graphics card restarted, and the page may not have heard of it yet: this one is black, and
+      // it would stay so for as long as the demo is open. Once more, later.
+      this.waiting.set(key, w);
+    } else if (url) {
+      this.cache.set(key, url);
+      for (const i of w.img) i.src = url;
     }
     // gentler while a highlight or the demo plays
     this.schedule(this.app.state.playing ? 250 : 40);

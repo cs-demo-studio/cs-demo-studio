@@ -178,6 +178,11 @@ export interface ViewerApi {
   /** Waits until the view can be drawn again: true as soon as it can, false when it is still gone
    *  after `ms`. */
   restored(ms: number): Promise<boolean>;
+  /** Asks the graphics card itself whether it is there. `lost` hears of a restart a little late, up to
+   *  some tenths of a second, and a picture taken until then is black: whoever keeps a picture asks here
+   *  after taking it, and takes it again when the answer is false. Costs about half a millisecond.
+   *  Missing: it is always there. */
+  answers?(): boolean;
   /** Moves with every picture drawn, and whenever the next one could be another picture for the same
    *  arguments (a game file arrived, another map, another size, the view came back). A view that
    *  rests looks here whether something happened or somebody else drew. Missing: nothing ever does. */

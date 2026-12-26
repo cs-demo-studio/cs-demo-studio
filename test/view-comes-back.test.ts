@@ -60,37 +60,88 @@ test('a clip waits for its own canvases too: they come back at another moment th
   assert.equal(c.draws.at(-1), 2, 'at the same moment');
 });
 
-test('a clip picture waits for the card, and one that was made just as it went is made again', async () => {
-  (globalThis as unknown as Record<string, unknown>).document = { createElement: () => new StandCanvas() };
-  const { Thumbs } = await import('../src/highlights/thumbs.ts');
-  const s = await openStand();
-  const thumbs = new Thumbs(s.app);
-  const clip = (start: number): Highlight => ({
-    id: `manual:${start}`, kind: 'manual', badges: ['Manual'], slot: 1, playerName: 'rook', round: 1, liveRound: 1, kills: [],
-    autoStart: start, autoEnd: start + 5, start, end: start + 5, coverage: 1,
-  });
-  const card = () => ({ isConnected: true, src: '' });
-  const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+// ---------------------------------------------------------------- the pictures of the clips
 
+/** The clip pictures of a program with a demo open. A picture drawn while the card is gone is a black one. */
+async function pictures() {
+  const s = await openStand();
+  let black = false;
+  const render = s.viewer.render;
+  s.viewer.render = (...args) => { black = !s.viewer.answers(); return render.apply(s.viewer, args); };
+  (globalThis as unknown as Record<string, unknown>).document = { createElement: () => Object.assign(new StandCanvas(), { toDataURL: () => (black ? 'black' : 'good') }) };
+  const { Thumbs } = await import('../src/highlights/thumbs.ts');
+  const thumbs = new Thumbs(s.app);
+  /** A new card with the picture of the clip that starts at `start`. */
+  const card = (start: number): { isConnected: boolean; src: string } => {
+    const img = { isConnected: true, src: '' };
+    const h: Highlight = {
+      id: `manual:${start}`, kind: 'manual', badges: ['Manual'], slot: 1, playerName: 'rook', round: 1, liveRound: 1, kills: [],
+      autoStart: start, autoEnd: start + 5, start, end: start + 5, coverage: 1,
+    };
+    thumbs.show(h, img as unknown as HTMLImageElement);
+    return img;
+  };
+  const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+  const until = async (ok: () => boolean) => { for (let i = 0; i < 1000 && !ok(); i++) await wait(10); assert.ok(ok()); };
+  return { s, card, wait, until };
+}
+
+test('a clip picture waits while the card is gone', async () => {
+  const { s, card, wait, until } = await pictures();
   s.viewer.lost = true;
-  const a = card();
-  thumbs.show(clip(100), a as unknown as HTMLImageElement);
+  const a = card(100);
   await wait(120);
   assert.equal(a.src, '');
   assert.equal(s.drawn(), 0, 'nothing is drawn for it');
   s.viewer.lost = false;
-  await wait(1100);
-  assert.equal(a.src, 'data:320x180');
+  await until(() => a.src !== '');
+  assert.equal(a.src, 'good');
+});
 
-  const b = card(), render = s.viewer.render;
-  s.viewer.render = (...args) => { s.viewer.lost = true; return render.apply(s.viewer, args); };
-  thumbs.show(clip(110), b as unknown as HTMLImageElement);
-  await wait(120);
-  assert.equal(b.src, '', 'this one would stay black for as long as the demo is open');
-  s.viewer.render = render;
-  s.viewer.lost = false;
-  await wait(1100);
-  assert.equal(b.src, 'data:320x180');
+test('clip pictures made after the card has gone and before the page hears of it are made again', async () => {
+  const { s, card, until } = await pictures();
+  const before = card(100);
+  await until(() => before.src !== '');
+  assert.equal(before.src, 'good');
+  // three more are due when the card restarts; the page is told only when all of them have been drawn
+  s.drawn();
+  s.viewer.dead = true;
+  const cards = [110, 120, 130].map(card);
+  let n = 0;
+  await until(() => (n += s.drawn()) >= 4);
+  assert.deepEqual(cards.map((c) => c.src), ['', '', ''], 'a black one would stay for as long as the demo is open');
+  s.viewer.lost = true;
+  await until(() => s.drawn() === 0);
+  s.viewer.lost = s.viewer.dead = false;
+  await until(() => cards.every((c) => c.src !== ''));
+  assert.deepEqual(cards.map((c) => c.src), ['good', 'good', 'good']);
+  assert.equal(before.src, 'good');
+  // and what is kept for the next time the list is shown is good as well
+  assert.deepEqual([100, 110, 120, 130].map((start) => card(start).src), ['good', 'good', 'good', 'good']);
+});
+
+test('a clip picture that fails is left out, unless the card went away under it', async () => {
+  const { s, card, wait, until } = await pictures();
+  const warn = console.warn;
+  let said = 0;
+  console.warn = () => { said++; };
+  try {
+    s.viewer.fails = 'made up';
+    s.viewer.dead = true;
+    const a = card(100);
+    await until(() => said === 1);
+    s.viewer.fails = null;
+    s.viewer.dead = false;
+    await until(() => a.src !== '');
+    assert.equal(a.src, 'good');
+    s.viewer.fails = 'made up';
+    const b = card(110);
+    await until(() => said === 2);
+    await wait(200);
+    assert.deepEqual([b.src, said], ['', 2], 'not over and over');
+  } finally {
+    console.warn = warn;
+  }
 });
 
 test('the words: patient first, then what to do', () => {
