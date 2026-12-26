@@ -70,7 +70,7 @@ await test('the block map function gives the file sha512 and size', async () => 
     assert.equal(info.sha512, createHash('sha512').update(data).digest('base64'));
     assert.ok(readFileSync(`${file}.blockmap`).length > 0);
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
