@@ -8,18 +8,26 @@
 // once. A demo that was dropped into the window has no path to open it from: its entries are
 // passed over until it is the open demo again. When the run is over the demo that was open before
 // it is opened again.
+//
+// The game records over a file of the same name, so an entry also knows what is in its demo
+// (QueueEntry.demoKey): when another one has that place now, the entry fails and says so.
+//
+// For Windows a run is one piece of work from its first moment to its last, also while the next demo
+// loads (desktop().setBusy): the PC stays awake, and closing the program asks first.
 import type { StudioApp } from '../app/app.ts';
-import { openDemo, type DemoSource } from '../app/loaddemo.ts';
+import { desktop } from '../app/desktop.ts';
+import { demoIsLoading, openDemo, type DemoSource } from '../app/loaddemo.ts';
 import { clearEl, el, Modal, Progress, vgButton } from '../clips/dom.ts';
 import { exportJob } from '../clips/exporter.ts';
 import type { DemoEntry } from '../contract/modules.ts';
+import type { DemoId } from '../core/demoid.ts';
 import { demoExportName, FrameThumb, saveDemoParts } from '../highlights/exportdialog.ts';
 import type { Project } from '../highlights/project.ts';
 import {
-  blockedReason, countState, demoIsOpen, entryMakes, makeEntry, moveEntry, nextToRender, patchEntry, removeEntry, requeue, runSummary, withoutDone,
-  type OpenDemo, type QueueEntry,
+  blockedReason, countState, demoIsOpen, entryMakes, isItsDemo, makeEntry, moveEntry, nextToRender, otherDemoText, patchEntry, removeEntry, requeue, runSummary,
+  withoutDone, type OpenDemo, type QueueEntry,
 } from './queue.ts';
-import { loadQueue, storeQueue } from './queuestore.ts';
+import { QueueStore } from './queuestore.ts';
 
 const isAbort = (err: unknown): boolean => (err as Error)?.name === 'AbortError';
 const messageOf = (err: unknown): string => String((err as Error)?.message ?? err);
@@ -29,26 +37,28 @@ export class ExportQueue {
   entries: QueueEntry[] = [];
   /** "Render all" is going. */
   running = false;
-  /** Resolves when the saved queue is in. */
+  /** Resolves when the saved queue is in, or could not be read for a while. */
   readonly loaded: Promise<void>;
 
   private app: StudioApp;
   private project: Project;
+  private store: QueueStore;
   private listeners = new Set<() => void>();
   private ctrl: AbortController | null = null;
-  private ready = false;
+  /** OpenDemo.keys of the demo that is open, the keys that were compared with it, and the end of that. */
+  private known = { id: null as DemoId | null, keys: [] as readonly string[], asked: new Set<string>(), asking: Promise.resolve() };
 
   constructor(app: StudioApp, project: Project) {
     this.app = app;
     this.project = project;
-    this.loaded = loadQueue().then((saved) => {
+    this.store = new QueueStore((saved) => {
       // (anything added before the saved queue came in goes after it)
       const fresh = this.entries.filter((e) => !saved.some((s) => s.id === e.id));
       this.entries = [...saved, ...fresh];
-      this.ready = true;
-      if (fresh.length) void storeQueue(this.entries);
+      if (fresh.length) this.store.save(this.entries);
       this.emit();
-    });
+    }, () => this.emit());
+    this.loaded = this.store.ready;
   }
 
   on(cb: () => void): () => void {
@@ -62,18 +72,45 @@ export class ExportQueue {
     }
   }
 
+  /** What is wrong with keeping the queue, as a sentence; '' when all is well. */
+  problem(): string { return this.store.problem; }
+
   /** Replace the list, tell the screen, and save it (`save` false for a change of progress only). */
   private set(list: QueueEntry[], save = true): void {
     if (list === this.entries) return;
     this.entries = list;
-    if (save && this.ready) void storeQueue(list);
+    if (save) this.store.save(list);
     this.emit();
   }
 
   /** The demo that is open, as the queue needs to know it. */
   nowOpen(): OpenDemo {
-    const app = this.app;
-    return { path: app.timeline ? app.state.demoPath : null, fromFile: !!app.demoFile, size: app.demoFile?.size ?? 0 };
+    const app = this.app, id = app.timeline ? app.demoId : null;
+    return { path: app.timeline ? app.state.demoPath : null, fromFile: !!app.demoFile, size: app.demoFile?.size ?? 0, ...(id ? { keys: this.keysOf(id) } : {}) };
+  }
+
+  /** What the entries of dropped demos know this one by. An entry that was made while the game was still
+   *  recording has an earlier key: comparing that takes a moment, and the list is told when it is one. */
+  private keysOf(id: DemoId): readonly string[] {
+    if (this.known.id !== id) this.known = { id, keys: [id.key], asked: new Set([id.key]), asking: Promise.resolve() };
+    const k = this.known;
+    for (const e of this.entries) {
+      if (e.reopen || !e.demoKey || k.asked.has(e.demoKey)) continue;
+      k.asked.add(e.demoKey);
+      const is = isItsDemo(e, id).catch(() => false);
+      k.asking = k.asking.then(async () => {
+        if (!(await is)) return;
+        k.keys = [...k.keys, e.demoKey];
+        if (k === this.known) this.emit();
+      });
+    }
+    return k.keys;
+  }
+
+  /** Resolves when all entries were compared with the demo that is open. */
+  private async compared(): Promise<void> {
+    this.nowOpen();
+    await this.known.asking;
   }
 
   /** Why an entry cannot be rendered right now ('' when it can). */
@@ -97,6 +134,7 @@ export class ExportQueue {
     if (!tl || !path || !p.ready) return null;
     const video = p.format === 'mp4';
     const job = video ? p.targetJob() : null;
+    const { showRadar, showScoreboard, showWhiteout } = app.state;
     const entry = makeEntry({
       name: job?.name ?? p.targetName(),
       format: p.format,
@@ -104,7 +142,9 @@ export class ExportQueue {
       demoName: tl.info.fileName,
       reopen: !app.demoFile,
       demoSize: app.demoFile?.size ?? 0,
-      job,
+      demoKey: app.demoId?.key,
+      // the video shows what the person sees now, whatever the boxes say when it is made
+      job: job && { ...job, show: { showRadar, showScoreboard, showWhiteout } },
       parts: video ? null : p.targetParts(),
     });
     if (!entry) return null;
@@ -168,15 +208,19 @@ export class ExportQueue {
   /**
    * Render every waiting entry under one progress dialog (the order: nextToRender). A failed
    * entry is marked and the next one starts; Cancel stops the entry that is rendering and ends the
-   * run with the rest still waiting.
+   * run with the rest still waiting. Cancel while a demo loads ends it too, with that entry waiting.
    */
   async renderAll(): Promise<void> {
     const app = this.app, p = this.project;
     if (this.running || p.exporting) return;
     await this.loaded;
+    await this.compared();
     if (this.running || p.exporting || !this.renderable()) return;
     this.running = true;
     p.exporting = true;
+    const total = this.renderable();
+    const busy = (progress: number) => desktop()?.setBusy?.({ what: 'queue', progress });
+    busy(0);
     p.emit();
     this.emit();
     // the exports render through the main view's viewer: stop the preview from playing meanwhile
@@ -197,13 +241,16 @@ export class ExportQueue {
     dlg.open();
     const say = (text: string) => { if (!ctrl.signal.aborted) status.textContent = text; };
 
-    const before = await this.sourceOfOpen();
-    const total = this.renderable();
     let started = 0, done = 0;
     /** The entries that failed in this run, for the lines at the end. */
     const failed: string[] = [];
     let lastFile: string | null = null;
+    /** Why the run itself broke off, which no entry is to blame for. */
+    let broken = '';
     try {
+      const before = await this.sourceOfOpen();
+      /** The path of the open demo when this run has read it from the disk itself. */
+      let fresh = '';
       while (!ctrl.signal.aborted) {
         const next = nextToRender(this.entries, this.nowOpen());
         if (!next) break;
@@ -216,26 +263,36 @@ export class ExportQueue {
         if (next.job) thumb.fit(next.job.output.width, next.job.output.height);
         thumb.clear();
         bar.set((at - 1) / total);
+        busy((at - 1) / total);
         const fail = (why: string) => {
           failed.push(id);
           this.set(patchEntry(this.entries, id, { state: 'failed', progress: 0, note: why }));
         };
 
-        // the entry's demo, opened while no export is running
-        if (!demoIsOpen(next, this.nowOpen())) {
+        // the entry's demo, opened while no export is running. When the open one has the right place but is
+        // another demo, the file may have changed since it was opened: it is read once more
+        const open = demoIsOpen(next, this.nowOpen());
+        if (!open || (next.reopen && next.demoPath !== fresh && !(await isItsDemo(next, app.demoId)))) {
           say(`Opening ${next.demoName}...`);
           const entry = await this.findDemo(next.demoPath);
           if (!entry) { fail(`${next.demoName} is not in the demo folders any more.`); continue; }
-          const ok = await openDemo(app, { kind: 'server', entry }) === 'open';
+          const opened = await openDemo(app, { kind: 'server', entry }, ctrl.signal);
+          if (opened === 'cancelled') ctrl.abort();
           if (ctrl.signal.aborted) break;
-          if (!ok || !demoIsOpen(next, this.nowOpen())) { fail(`${next.demoName} could not be opened.`); continue; }
+          fresh = next.demoPath;
+          if (opened !== 'open' || !demoIsOpen(next, this.nowOpen())) { fail(`${next.demoName} could not be opened.`); continue; }
           app.pause();
         }
+        if (!(await isItsDemo(next, app.demoId))) { fail(otherDemoText(next)); continue; }
+        // (Cancel right between two of them: this one has not begun)
+        if (ctrl.signal.aborted) break;
 
         this.set(patchEntry(this.entries, id, { state: 'rendering', progress: 0, note: '', file: null }));
         let shown = -1;
         const report = (f: number, text: string) => {
-          bar.set((at - 1 + Math.min(1, Math.max(0, f))) / total);
+          const whole = (at - 1 + Math.min(1, Math.max(0, f))) / total;
+          bar.set(whole);
+          busy(whole);
           say(text);
           // the list shows whole percents: tell it when that number moves
           const pct = Math.round(f * 100);
@@ -269,29 +326,33 @@ export class ExportQueue {
         }
       }
 
-      // back to the demo that was open before the run
-      if (before && !sameDemo(before.open, this.nowOpen())) {
+      // back to the demo that was open before the run (unless the person is opening another one)
+      if (before && !sameDemo(before.open, this.nowOpen()) && !demoIsLoading()) {
         status.textContent = 'Opening the demo you had open...';
         cancel.disabled = true;
         const ok = await openDemo(app, before.source) === 'open';
         if (ok) app.set({ screen: 'export' });
       }
+    } catch (err) {
+      console.error('[queue] the run broke off', err);
+      broken = messageOf(err);
     } finally {
       this.ctrl = null;
       this.running = false;
       p.exporting = false;
+      desktop()?.setBusy?.(null);
       p.emit();
       this.emit();
     }
 
-    const stopped = ctrl.signal.aborted;
+    const stopped = ctrl.signal.aborted || !!broken;
     const waiting = countState(this.entries, 'waiting');
     dlg.setTitle(stopped ? 'Queue stopped' : 'Queue finished');
     label.textContent = runSummary(done, failed.length, waiting);
     makes.textContent = '';
     thumb.el.hidden = true;
     bar.set(stopped ? 0 : 1);
-    const lines: string[] = [];
+    const lines: string[] = broken ? [broken] : [];
     if (lastFile && done === 1) lines.push(lastFile);
     for (const e of this.entries) {
       if (e.state === 'failed' && failed.includes(e.id)) lines.push(`${e.name}: ${e.note || 'failed'}`);

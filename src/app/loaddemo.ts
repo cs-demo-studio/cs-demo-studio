@@ -55,6 +55,9 @@ const aboutOpenDemo = new Set<() => void>();
 /** Resolves when the load that is switching the viewer over (steps 5-6) has finished. */
 let switching: Promise<void> = Promise.resolve();
 
+/** A demo is being opened right now. */
+export function demoIsLoading(): boolean { return current !== null; }
+
 /** `close` is called when a demo begins to open, also when it is the same one again. Answers what takes
  *  that back. */
 export function whenDemoOpens(close: () => void): () => void {

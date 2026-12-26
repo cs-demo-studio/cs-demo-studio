@@ -6,7 +6,7 @@ import { after, test } from 'node:test';
 import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { EntryFile, heldByAnother, plainFileError, readJsonFile, renameWithRetry, writeFileSafely, writeJsonFile } from '../server/files.ts';
+import { EntryFile, heldByAnother, makeFolder, plainFileError, readJsonFile, renameWithRetry, writeFileSafely, writeJsonFile } from '../server/files.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-files-test-'));
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
@@ -51,6 +51,16 @@ test('a safe write replaces the file and leaves nothing beside it', async () => 
   await writeJsonFile(file, { a: 2 });
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { a: 2 });
   assert.deepEqual(readdirSync(path.dirname(file)), ['settings.json']);
+});
+
+test('a folder is made when it is not there; the top of a drive is one that is', async () => {
+  await makeFolder(path.join(dir, 'one', 'two'));
+  assert.ok(existsSync(path.join(dir, 'one', 'two')));
+  // Windows answers "operation not permitted" here
+  await makeFolder(path.parse(dir).root);
+  writeFileSync(path.join(dir, 'a file'), 'x');
+  await assert.rejects(makeFolder(path.join(dir, 'a file')), /EEXIST/);
+  await assert.rejects(makeFolder(path.join(dir, 'a file', 'sub')), /ENOTDIR|ENOENT/);
 });
 
 test('a write that fails leaves the old file as it was', async () => {
@@ -173,6 +183,8 @@ test('errors are said in words, without codes', () => {
   assert.equal(plainFileError(fail('ENOSPC'), 'D:\\Videos'), 'The disk is full. There is no room left for D:\\Videos.');
   assert.equal(plainFileError(fail('EPERM'), 'D:\\Videos'), 'Windows does not let the program write to D:\\Videos.');
   assert.equal(plainFileError(fail('ENOENT'), 'Q:\\Videos'), 'Q:\\Videos is not there. Is the drive connected?');
+  // a drive that is not ready, a write to one that was pulled out, a PC on the network that is off
+  for (const code of ['UNKNOWN', 'EBADF', 'ECONNRESET', 'ETIMEDOUT']) assert.equal(plainFileError(fail(code), 'D:\\Videos'), 'D:\\Videos cannot be reached. Is the drive connected?', code);
   assert.equal(plainFileError(fail('EWHATEVER'), 'x.mp4'), 'x.mp4: made up.');
   for (const c of ['ENOSPC', 'EACCES', 'EROFS', 'EBUSY', 'ENOENT', 'EIO', 'EMFILE', 'EXYZ']) assert.doesNotMatch(plainFileError(fail(c), 'here'), /\bE[A-Z]{2,}\b/);
 });

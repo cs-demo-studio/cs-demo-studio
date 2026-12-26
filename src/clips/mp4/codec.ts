@@ -61,6 +61,9 @@ export function videoBitrate(width: number, height: number, fps: number, crf = 1
   return Math.round(Math.min(MAX_VIDEO_BITRATE, Math.max(500e3, bps)) / 1e4) * 1e4;
 }
 
+/** Bit rate of the sound track (AAC-LC, 48 kHz stereo). */
+export const AAC_BITRATE = 192_000;
+
 /** Track timescale that holds whole frame durations: 90000 when the frame rate divides it. */
 export function videoTimescale(fps: number): number {
   if (Number.isInteger(fps) && 90000 % fps === 0) return 90000;

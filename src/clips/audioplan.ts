@@ -4,7 +4,9 @@
 //
 // The listener comes from the plan's own camera, so it is where the picture is taken from: for an
 // orbit or a follow camera that takes the plan the pictures are drawn from (one made with a
-// MoveWorld, see ./plan.ts), where those cameras are free cameras at their place.
+// MoveWorld, see ./plan.ts), where those cameras are free cameras at their place. The recorder's view
+// also depends on how far apart the pictures are (DemoTimeline.viewStep), so the plan says that itself:
+// the sound of a video must not depend on what was drawn last before it was mixed.
 //
 // A clip's sound is one segment at full gain, plus one segment at equal power (0.71) for each
 // transition it shares with a neighbour. The offline mixer joins segments into runs only when a
@@ -51,8 +53,16 @@ export function gainSpans(piece: PlannedPiece, next: PlannedPiece | null): GainS
   return spans.filter((x) => x.b - x.a > 1e-6);
 }
 
+/** `look` with the demo's view as it is drawn when pictures are `step` demo seconds apart. */
+function atStep<T>(tl: DemoTimeline | null, step: number, look: () => T): T {
+  if (!tl) return look();
+  const was = tl.viewStep;
+  tl.viewStep = step;
+  try { return look(); } finally { tl.viewStep = was; }
+}
+
 export function buildAudioPlan(job: RenderJob, plan: JobPlan, tl: DemoTimeline | null, sampleRate = 48000): AudioRenderPlan {
-  void job; // the plan was made from this job; kept in the signature for callers
+  const fps = job.output.fps > 0 ? job.output.fps : 60;
   const segments: AudioSegment[] = [];
   plan.pieces.forEach((piece, i) => {
     const next = plan.pieces[i + 1] ?? null;
@@ -64,7 +74,7 @@ export function buildAudioPlan(job: RenderJob, plan: JobPlan, tl: DemoTimeline |
         demoAt,
         listenerAt: (out: number) => {
           const d = demoAt(out);
-          return listenerFor(tl, piece.cameraAt(d), d);
+          return atStep(tl, piece.speedAt(out - piece.outStart) / fps, () => listenerFor(tl, piece.cameraAt(d), d));
         },
         gain: span.gain,
       });

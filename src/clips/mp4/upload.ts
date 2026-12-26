@@ -1,6 +1,7 @@
 // Mp4Sink that sends the file to the local server while it is being made: bytes are collected into
 // pieces of a few MB and appended one request at a time; patches (the mdat size) are sent at the
-// end, after every append. Only the pieces not yet sent stay in memory.
+// end, after every append. Only the pieces not yet sent stay in memory. On a slow disk more than a
+// piece can be waiting; no request carries more than MAX_REQUEST, however much that is.
 import type { Mp4Sink } from './mux.ts';
 
 export interface FileTarget {
@@ -9,6 +10,9 @@ export interface FileTarget {
   /** Rewrite bytes already appended. */
   write(at: number, data: Blob): Promise<void>;
 }
+
+/** Most bytes of one request (the server takes 64 MB). */
+const MAX_REQUEST = 16 * 1024 * 1024;
 
 export interface UploadOptions {
   /** send when this many bytes are waiting (default 4 MB) */
@@ -95,11 +99,11 @@ export class UploadSink implements Mp4Sink {
   private pump(force: boolean): void {
     if (this.inflight || this.failure || this.aborted || !this.partBytes) return;
     if (!force && this.partBytes < this.pieceBytes && performance.now() - this.firstWaiting < this.maxDelayMs) return;
-    const blob = new Blob(this.parts as Uint8Array<ArrayBuffer>[]);
+    const piece = this.take();
+    const blob = new Blob(piece as Uint8Array<ArrayBuffer>[]);
     const at = this.sent;
-    const n = this.partBytes;
-    this.parts = [];
-    this.partBytes = 0;
+    const n = blob.size;
+    this.partBytes -= n;
     this.sent += n;
     this.inflightBytes = n;
     this.requests++;
@@ -112,6 +116,25 @@ export class UploadSink implements Mp4Sink {
       this.wake();
       this.pump(false);
     });
+  }
+
+  /** Takes the bytes of the next request off what is waiting. */
+  private take(): Uint8Array[] {
+    const piece: Uint8Array[] = [];
+    let used = 0, room = MAX_REQUEST;
+    while (used < this.parts.length && room > 0) {
+      const part = this.parts[used];
+      if (part.length > room) {
+        piece.push(part.subarray(0, room));
+        this.parts[used] = part.subarray(room);
+        break;
+      }
+      piece.push(part);
+      room -= part.length;
+      used++;
+    }
+    this.parts.splice(0, used);
+    return piece;
   }
 
   private wake(): void {

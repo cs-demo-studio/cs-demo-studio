@@ -7,6 +7,7 @@ import { eyeOrigin, verticalFov } from '../core/goldsrc.ts';
 
 export class StubViewer implements ViewerApi {
   readonly canvas: HTMLCanvasElement;
+  readonly standIn = true;
   private ctx: CanvasRenderingContext2D | null = null;
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;

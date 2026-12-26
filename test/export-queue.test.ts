@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import type { DemoPart } from '../src/highlights/demoexport.ts';
 import type { Highlight, RenderJob } from '../src/highlights/types.ts';
 import {
-  blockedReason, countState, demoIsOpen, entryMakes, fileNameOf, makeEntry, moveEntry, nextToRender, patchEntry, QUEUE_VERSION, removeEntry, requeue,
-  restoreQueue, runSummary, saveQueue, stateText, withoutDone,
+  blockedReason, countState, demoIsOpen, entryMakes, fileNameOf, isNewerQueue, makeEntry, moveEntry, nextToRender, patchEntry, QUEUE_VERSION, removeEntry,
+  requeue, restoreQueue, runSummary, saveQueue, stateText, unreadEntries, withoutDone,
   type OpenDemo, type QueueEntry, type QueueRequest,
 } from '../src/export/queue.ts';
 
@@ -162,6 +162,24 @@ test('the open demo: by path, and a dropped file only as a dropped file', () => 
   assert.match(blockedReason(dropped, nothingOpen), /dropped in as a file/);
 });
 
+test('a dropped demo is known by what is in it, and by its size only when nothing better is known', () => {
+  const dropped = (over: Partial<QueueRequest>) => makeEntry(video({ demoPath: 'x.dem', demoName: 'x.dem', reopen: false, demoSize: 5000, ...over }))!;
+  // the game went on recording: larger by now, and with another key of its own
+  const grown = { path: 'x.dem', fromFile: true, size: 9000, keys: ['now', 'then'] };
+  const e = dropped({ demoKey: 'then' });
+  assert.equal(demoIsOpen(e, grown), true);
+  assert.equal(blockedReason(e, grown), '');
+  assert.equal(nextToRender([e], grown), e);
+  // another demo of that name, also one that is just as large
+  assert.equal(demoIsOpen(e, { ...grown, size: 5000, keys: ['another'] }), false);
+  assert.equal(demoIsOpen(e, { ...grown, path: 'y.dem' }), false);
+  assert.equal(demoIsOpen(e, { ...grown, fromFile: false }), false);
+  // an entry of 3.1.0, and a demo of which it is not known what is in it
+  const old = dropped({}), { keys: _, ...nobodyKnows } = grown;
+  assert.deepEqual([demoIsOpen(old, grown), demoIsOpen(old, { ...grown, size: 5000 })], [false, true]);
+  assert.deepEqual([demoIsOpen(e, nobodyKnows), demoIsOpen(e, { ...nobodyKnows, size: 5000 })], [false, true]);
+});
+
 test('a run takes the entries of the open demo first, then the others in list order', () => {
   const a0 = makeEntry(video({ name: 'a0' }), 'a0')!;
   const b0 = makeEntry(video({ name: 'b0', demoPath: DEMO_B, demoName: 'b.dem' }), 'b0')!;
@@ -262,6 +280,32 @@ test('a saved queue that is damaged, or of another version, is read safely', () 
   // output settings are checked like the saved settings: bad ones get defaults, good ones stay
   assert.deepEqual(g.job!.output, { width: 1920, height: 1080, fps: 60, crf: 18, hud: 'feed' });
   assert.equal(back[2].state, 'waiting');
+});
+
+test('entries of 3.1.0 know neither their demo nor the boxes of the window, and come back as they are', () => {
+  const { demoKey, ...old } = list(1)[0];
+  assert.equal(demoKey, '');
+  const [back] = restoreQueue({ version: QUEUE_VERSION, entries: [old] });
+  assert.deepEqual(back, { ...old, demoKey: '' });
+  assert.ok(!('show' in back.job!));
+});
+
+test('what a later entry knows more is read back, and a damaged part of it is left out', () => {
+  const show = { showRadar: false, showScoreboard: true, showWhiteout: true };
+  const e = makeEntry(video({ demoKey: 'abc', job: { ...job(), show } }), 'q')!;
+  assert.deepEqual(restoreQueue(JSON.parse(JSON.stringify(saveQueue([e])))), [e]);
+  const [back] = restoreQueue({ version: QUEUE_VERSION, entries: [{ ...e, demoKey: 5, job: { ...e.job, show: { showRadar: 'no' } } }] });
+  assert.equal(back.demoKey, '');
+  assert.ok(!('show' in back.job!));
+});
+
+test('what cannot be read is kept behind the queue; a queue of a later version is known as one', () => {
+  const [a, b] = list(2), odd = { id: 'odd', format: 'gif' };
+  const raw = { version: QUEUE_VERSION, entries: [odd, a, null, b, b] };
+  const back = restoreQueue(raw), rest = unreadEntries(raw, back);
+  assert.deepEqual([ids(back), rest], ['q0 q1', [odd]]);
+  assert.deepEqual(saveQueue([b], rest).entries.map((e) => e.id), ['q1', 'odd']);
+  assert.deepEqual([isNewerQueue({ version: QUEUE_VERSION + 1 }), isNewerQueue(raw), isNewerQueue(null), isNewerQueue('x')], [true, false, false, false]);
 });
 
 test('file names from paths', () => {

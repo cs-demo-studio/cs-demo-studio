@@ -183,6 +183,9 @@ export interface ViewerApi {
    *  after taking it, and takes it again when the answer is false. Costs about half a millisecond.
    *  Missing: it is always there. */
   answers?(): boolean;
+  /** There is no 3D view on this PC, and this only takes its place: every picture is black (see
+   *  src/app/stubviewer.ts). Missing: there is one. */
+  readonly standIn?: boolean;
   /** Moves with every picture drawn, and whenever the next one could be another picture for the same
    *  arguments (a game file arrived, another map, another size, the view came back). A view that
    *  rests looks here whether something happened or somebody else drew. Missing: nothing ever does. */
@@ -345,20 +348,26 @@ export interface ServerApiClient {
   exportBegin(req: ExportBegin): Promise<{ id: string }>;
   exportFrame(id: string, index: number, image: Blob): Promise<void>;
   exportAudio(id: string, wav: Blob): Promise<void>;
-  exportEnd(id: string): Promise<{ file: string }>;
+  exportEnd(id: string): Promise<{ file: string; note?: string }>;
   exportCancel(id: string): Promise<void>;
   // File export (default): the page streams the finished MP4 bytes, the server writes them to
   // "<file>.part" in StudioConfig.outputDir and renames it on finish. Optional: without these
   // the exporter uses the ffmpeg export.
+  /** Makes the output folder when it is not there and says how much room there is. `disk` is what the
+   *  person knows it as ("D:"), `free` its free bytes, null when Windows gives no answer. */
+  exportRoom?(): Promise<{ folder: string; disk: string; free: number | null }>;
   /** Reserves a unique name in the output folder; `file` is the final path. */
   exportFileBegin?(req: ExportFileBegin): Promise<{ id: string; file: string }>;
   /** Appends bytes; `at` must equal the number of bytes sent before. */
   exportFileAppend?(id: string, at: number, data: Blob): Promise<void>;
   /** Rewrites bytes already sent (e.g. a size field in the file header). */
   exportFileWrite?(id: string, at: number, data: Blob): Promise<void>;
-  /** Closes and renames the file; returns the final path (another free name if the reserved one was taken). */
-  exportFileFinish?(id: string): Promise<{ file: string; bytes: number }>;
-  /** Deletes the partial file. */
+  /** Says that a slow export is still going on (the server gives up one it hears nothing of). */
+  exportFileAlive?(id: string): Promise<void>;
+  /** Closes and renames the file; returns the final path (another free name if the reserved one was taken).
+   *  `note`: it could not get its name, with where it is. */
+  exportFileFinish?(id: string): Promise<{ file: string; bytes: number; note?: string }>;
+  /** Deletes the partial file. While it is being finished: no more waiting for its name. */
   exportFileCancel?(id: string): Promise<void>;
   /** True when the server can start ffmpeg (the fallback export needs it; the installed program
    *  ships none). Optional: without it the exporter only uses ffmpeg when the page has no H.264. */

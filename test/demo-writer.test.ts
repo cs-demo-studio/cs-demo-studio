@@ -3,7 +3,7 @@
 // again and compared frame by frame with the source.
 //   node test/demo-writer.test.ts [demo.dem ...]
 // Without arguments it uses the demos in data/demos and the game's cstrike folder (up to two, on
-// different maps); the demo tests are skipped when there are none.
+// different maps); the tests on real demos are skipped when there are none.
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -12,9 +12,11 @@ import { DeltaDesc, DT_ANGLE, DT_FLOAT, DT_INTEGER, DT_SHORT, DT_TIMEWINDOW_8, D
 import { DemoParser, type RawDemo } from '../src/demo/parser.ts';
 import { Msg } from '../src/demo/reader.ts';
 import { finalize } from '../src/demo/finalize.ts';
+import * as P from '../src/demo/protocol.ts';
 import { Timeline } from '../src/demo/timeline.ts';
 import { trimDemo, type TrimResult } from '../src/demo/writer.ts';
 import { demoRangeOf } from '../src/highlights/demoexport.ts';
+import { makeDemo } from './made-up-demo.ts';
 
 let passed = 0;
 let failed = 0;
@@ -186,6 +188,50 @@ function check(src: RawDemo, r: TrimResult, start: number, end: number): RawDemo
     .map((m) => m.k === 'death' ? `${(m.t + shift).toFixed(3)} ${m.killer}>${m.victim} ${m.weapon}` : '');
   assert.deepEqual(deaths(out, 0, Infinity, r.offset), deaths(src, r.firstTime, r.lastTime, 0));
   return out;
+}
+
+// ------------------------------------------------------------------ a repeated sequence number
+
+/** The demo with one more game frame after game frame `n` of its played part: the same sequence number
+ *  once more, with nothing in it but a message without meaning. Real recordings have such a frame a moment
+ *  after they begin, where the server sends a large block of reliable data. */
+function withRepeatedFrame(demo: Uint8Array, n: number): { bytes: Uint8Array; time: number } {
+  const dv = new DataView(demo.buffer, demo.byteOffset, demo.byteLength);
+  const directory = dv.getInt32(540, true), entry = directory + 4 + 92;
+  const HEAD = 9 + P.INFO_SIZE + P.SEQINFO_SIZE;
+  let p = dv.getInt32(entry + 84, true);
+  for (let i = 0; ; i++) {
+    // (between two game frames of the made-up demo there is only the view once more, 32 bytes)
+    while (dv.getUint8(p) !== 1) p += dv.getUint8(p) === 2 ? 9 : dv.getUint8(p) === 4 ? 41 : assert.fail(`a frame of type ${dv.getUint8(p)}`);
+    const size = HEAD + 4 + dv.getInt32(p + HEAD, true);
+    if (i < n) { p += size; continue; }
+    const repeated = new Uint8Array(HEAD + 5);
+    repeated.set(demo.subarray(p, p + HEAD));
+    repeated[HEAD] = 1; // the length of the packet
+    repeated[HEAD + 4] = 1; // svc_nop
+    const out = new Uint8Array(demo.length + repeated.length), at = p + size;
+    out.set(demo.subarray(0, at));
+    out.set(repeated, at);
+    out.set(demo.subarray(at), at + repeated.length);
+    const o = new DataView(out.buffer), e = entry + repeated.length;
+    o.setInt32(540, directory + repeated.length, true);
+    o.setInt32(e + 80, o.getInt32(e + 80, true) + 1, true);
+    o.setInt32(e + 88, o.getInt32(e + 88, true) + repeated.length, true);
+    return { bytes: out, time: dv.getFloat32(p + 1, true) };
+  }
+}
+
+for (const hltv of [false, true]) {
+  test(`a clip may start right after a frame that repeats a sequence number${hltv ? ' (HLTV)' : ''}`, () => {
+    // no kills: then there is nothing but game frames and views
+    const { bytes, time } = withRepeatedFrame(makeDemo({ hltv, seconds: 20, rounds: 1, kills: [], plants: [] }).bytes, 12);
+    const src = new DemoParser(bytes, { fileName: 'made-up.dem' }).run();
+    assert.equal(src.errors, 0);
+    const starts = [...src.frameTime.subarray(0, 40)];
+    assert.equal(starts.filter((t) => t === Math.fround(time)).length, 2, 'the frame is there twice');
+    // every start around it, also the very first moment of the recording
+    for (const t of starts) check(src, trimDemo(bytes, { start: t - 1e-4, end: t + 5 }), t - 1e-4, t + 5);
+  });
 }
 
 const demos = findDemos();

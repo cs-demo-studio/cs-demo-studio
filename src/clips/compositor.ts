@@ -36,7 +36,7 @@
 // transition, and options.lookFrom's `over` draws on top (the camera paths). The exporter never
 // passes it, so none of that can end up in a video.
 import type { AppContext, AudioRenderPlan, CameraResult, CameraSpec, FrameSource, HudOptions, RenderOptions, ViewerBlend } from '../contract/modules.ts';
-import type { RenderJob, StitchTransition } from '../highlights/types.ts';
+import type { RenderJob, ShowBoxes, StitchTransition } from '../highlights/types.ts';
 import type { Snapshot, Vec3 } from '../contract/types.ts';
 import { paintAgain } from '../core/canvas.ts';
 import { angleVectors, deadRecorder, verticalFov } from '../core/goldsrc.ts';
@@ -232,8 +232,9 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     }
   }
 
-  /** The Whiteout box of the window. */
-  const whiteout = (): boolean => (app.state as { showWhiteout?: boolean }).showWhiteout !== false;
+  /** The Radar, Scoreboard and Whiteout boxes: the job's own, else the window's. */
+  const boxes = (): Partial<ShowBoxes> => job.show ?? (app.state as Partial<ShowBoxes>);
+  const whiteout = (): boolean => boxes().showWhiteout !== false;
 
   /** What the viewer is asked to draw for a layer. `from` looks at it from another camera. */
   function viewOptions(layer: LayerSpec, from?: CameraSpec): RenderOptions {
@@ -250,15 +251,16 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   }
 
   /** Render the 3D view of a layer at its demo time into the viewer canvas; false if impossible.
-   *  `from` looks at the layer's moment from another camera. */
-  function renderView(layer: LayerSpec, w: number, h: number, from?: CameraSpec): boolean {
+   *  `from` looks at the layer's moment from another camera. `alone`: the picture does not depend on the one
+   *  drawn before it (an export may draw one again). */
+  function renderView(layer: LayerSpec, w: number, h: number, from?: CameraSpec, alone = false): boolean {
     const tl = app.timeline;
     if (!tl) return false;
     sizeViewer(w, h);
     // the game's view trails by a step that depends on how often it draws (one video frame here)
     tl.viewStep = layer.speed / fps;
     const snap = tl.sample(layer.demoTime);
-    lastCamera = app.viewer.render(snap, from ?? layer.camera, viewOptions(layer, from));
+    lastCamera = app.viewer.render(snap, from ?? layer.camera, { ...viewOptions(layer, from), ...(alone ? { frameTime: layer.speed / fps } : {}) });
     return true;
   }
 
@@ -374,7 +376,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     const tl = app.timeline;
     const parts = layer.hud;
     if (!tl || !app.hud || !(parts.status || parts.killFeed || parts.crosshair)) return;
-    const state = app.state as { showRadar?: boolean; showScoreboard?: boolean };
+    const show = boxes();
     const opts: HudOptions = {
       status: parts.status,
       killFeed: parts.killFeed,
@@ -383,10 +385,10 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       crosshair: parts.crosshair,
       scoreboard: false,
       // the Scoreboard box of the window: the scoreboard where the player had it open
-      recordedScoreboard: parts.status && layer.firstPerson && state.showScoreboard === true,
+      recordedScoreboard: parts.status && layer.firstPerson && show.showScoreboard === true,
       spectatorBars: parts.status && deadRecorder(tl, layer.demoTime, layer.hudSlot),
       // the game draws the radar with the rest of the HUD; the Radar box of the window switches it
-      radar: parts.status && layer.firstPerson && state.showRadar !== false,
+      radar: parts.status && layer.firstPerson && show.showRadar !== false,
       scale: 1,
       ...(widen !== 1 ? { widen } : {}),
     };
@@ -410,7 +412,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     if (!app.timeline) { noDemo(g, w, h); return; }
     if (!blend) {
       refine[i].key = '';
-      renderView(layer, w, h);
+      renderView(layer, w, h, undefined, mode === 'full');
       g.drawImage(app.viewer.canvas, 0, 0, w, h);
     } else if (mode === 'full') {
       renderBlurred(blend, i, layer, w, h);

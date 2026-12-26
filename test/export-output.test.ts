@@ -7,8 +7,8 @@ import type { RenderClip, RenderJob } from '../src/highlights/types.ts';
 import { DEFAULT_OUTPUT } from '../src/highlights/types.ts';
 import { avcLevel, avcMaxBitrate, MAX_VIDEO_BITRATE, parseAvcC, raiseAvcLevel, videoBitrate, videoTimescale } from '../src/clips/mp4/codec.ts';
 import {
-  degreesAcross, formatOffered, HUD_MODES, hudForMode, isVertical, nearestOffered, nothingOffered, OUTPUT_FPS, OUTPUT_SIZES, outputText,
-  QUALITY_STEPS, qualityStep, readOutput, sizeOf, sizeOffered, supportKey, thumbSize, VIEW_STEPS, viewWiden,
+  degreesAcross, enoughRoom, expectedBytes, formatOffered, HUD_MODES, hudForMode, isVertical, nearestOffered, nothingOffered, OUTPUT_FPS, OUTPUT_SIZES, outputText,
+  QUALITY_STEPS, qualityStep, readOutput, roomText, sizeOf, sizeOffered, sizeText, supportKey, thumbSize, VIEW_STEPS, viewWiden,
 } from '../src/clips/output.ts';
 import { planJob } from '../src/clips/plan.ts';
 import { hudLines, hudScale } from '../src/hud/hudlogic.ts';
@@ -318,6 +318,40 @@ test('hud size: a vertical picture is measured by its width, and laid out as an 
   // the HUD of 1080 x 1920 is as large as on a 1080 x 810 picture, not 3.2 times the game's
   assert.equal(hudScale(1080, 1920), 1.35);
   assert.equal(hudScale(1080, 810), 1.35);
+});
+
+// ---------------------------------------------------------------- how large a video will be
+
+test('expected size: what picture and sound are asked to take', () => {
+  const hd = { width: 1920, height: 1080, fps: 60, crf: 18 };
+  assert.equal(expectedBytes(hd, 10), Math.round((videoBitrate(1920, 1080, 60, 18) + 192_000) * 10 / 8));
+  assert.equal(sizeText(expectedBytes(hd, 10)), '24 MB');
+  assert.equal(sizeText(expectedBytes({ ...hd, width: 3840, height: 2160, crf: 6 }, 600)), '15.8 GB');
+  assert.equal(expectedBytes(hd, -1), 0);
+});
+
+test('sizes in words, counted as Windows counts them', () => {
+  const MB = 2 ** 20;
+  assert.deepEqual([0, 100, 0.94 * MB, 3.44 * MB, 9.94 * MB, 9.96 * MB, 24.4 * MB, 999 * MB, 1000 * MB, 4.32 * 1024 * MB].map((b) => sizeText(b)),
+    ['0.1 MB', '0.1 MB', '0.9 MB', '3.4 MB', '9.9 MB', '10 MB', '24 MB', '999 MB', '1.0 GB', '4.3 GB']);
+});
+
+test('too little room, in words that never read as if there were enough', () => {
+  const GB = 2 ** 30;
+  assert.equal(roomText(4.3 * GB, 2.1 * GB, 'D:'), 'This video needs about 4.3 GB and D: has 2.1 GB free.');
+  assert.equal(roomText(4.32 * GB, 4.29 * GB, 'D:'), 'This video needs about 4.3 GB and D: has 4.3 GB free. That may not be enough.');
+  assert.equal(roomText(4 * GB, 4.2 * GB, 'D:'), 'This video needs about 4.0 GB and D: has 4.2 GB free. That may not be enough.');
+});
+
+test('enough room: a video can get larger than expected, and other programs write too', () => {
+  const MB = 2 ** 20;
+  // [expected, what the disk needs to have for no question]
+  for (const [needed, room] of [[1.5, 2.6], [24, 41], [100, 171], [1000, 1401], [4096, 5116], [16_000, 19_401]]) {
+    assert.equal(enoughRoom(needed * MB, room * MB), true, `${needed} MB, ${room} free`);
+    assert.equal(enoughRoom(needed * MB, room * 0.98 * MB), false, `${needed} MB, a little less than ${room} free`);
+  }
+  // what is asked about: a disk that has just the room the largest measured videos took
+  for (const [needed, real] of [[0.8, 1.3], [5.8, 8.5], [16, 22]]) assert.ok(!enoughRoom(needed * MB, real * MB), `${real} MB for ${needed}`);
 });
 
 // ---------------------------------------------------------------- the small picture of an export
