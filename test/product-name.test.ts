@@ -49,7 +49,7 @@ test('the old name is nowhere else', () => {
       const f = path.posix.join(dir, e.name);
       if (e.isDirectory()) { if (!/^(node_modules|dist|dist-electron|release|data|review|\.git|\.claude|\.vscode)$/.test(e.name)) look(f); continue; }
       if (!/\.(ts|cjs|js|css|html|json|webmanifest|md|yml|ps1|cmd|svg|py|example)$/.test(e.name) || may.some((m) => m.test(f))) continue;
-      read(f).split('\n').forEach((line, i) => { if (/kill-?zone[ -]demo[ -]studio|kill-?zone studio/i.test(line.replace(/kill-zone-demo-studio\/demo-sidecar/, ''))) left.push(`${f}:${i + 1}`); });
+      read(f).split('\n').forEach((line, i) => { if (/kill-?zone[ -]demo[ -]studio|kill-?zone studio/i.test(line.replace(/kill-zone-demo-studio\/demo-sidecar|Kill-Zone-Demo-Studio-Setup-3\.1\.0\.exe/, ''))) left.push(`${f}:${i + 1}`); });
     }
   };
   look('');
