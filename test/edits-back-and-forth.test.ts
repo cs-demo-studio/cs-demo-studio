@@ -99,10 +99,15 @@ test('the state that gives way is kept, however short ago another one was', asyn
   await x.p.flush();
   assert.deepEqual(older(demo), [[A, B]]);
   dayIn31(demo, LIST, in31.add(C));
+  // (with the very request that replaces it: the program may end before the next one)
+  net.answer = (m) => (m === 'POST' ? 'The disk is full.' : null);
   const y = start();
   await y.open(demo, LIST);
   await y.p.flush();
   assert.deepEqual([movie(y.p), older(demo)], [[A, B, C], [[A, B], [A, B]]]);
+  net.answer = null;
+  await y.p.flush();
+  assert.equal(older(demo).length, 2, 'and once');
   const { savedAt } = olderOnDisk(key(demo)).at(-1);
   assert.ok(savedAt < onDisk(key(demo)).savedAt);
 });
