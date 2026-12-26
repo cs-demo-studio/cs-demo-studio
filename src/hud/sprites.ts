@@ -5,6 +5,7 @@ import type { Sprite } from '../contract/modules.ts';
 import { parseSprite } from '../formats/spr.ts';
 import { parseHudTxt, type HudSpriteDef } from '../formats/hudtxt.ts';
 import { colorSettings, texGammaTable } from '../render/lighting.ts';
+import { keptCanvas } from '../core/canvas.ts';
 
 export type RGB = [number, number, number];
 
@@ -155,19 +156,17 @@ export class HudSprites {
     const key = `solid:${rgb.join(',')}:${gammaKey()}`;
     let c = sheet.tinted.get(key);
     if (!c) {
-      c = document.createElement('canvas');
-      c.width = fr.width;
-      c.height = fr.height;
-      const g = c.getContext('2d');
-      if (!g) return;
-      const img = g.createImageData(fr.width, fr.height);
-      const src = fr.rgba, dst = img.data;
       const table = texGammaTable();
-      for (let i = 0; i < src.length; i += 4) {
-        dst[i] = table[src[i]] * rgb[0] / 255; dst[i + 1] = table[src[i + 1]] * rgb[1] / 255; dst[i + 2] = table[src[i + 2]] * rgb[2] / 255;
-        dst[i + 3] = src[i + 3];
-      }
-      g.putImageData(img, 0, 0);
+      c = keptCanvas(fr.width, fr.height, (g) => {
+        const img = g.createImageData(fr.width, fr.height);
+        const src = fr.rgba, dst = img.data;
+        for (let i = 0; i < src.length; i += 4) {
+          dst[i] = table[src[i]] * rgb[0] / 255; dst[i + 1] = table[src[i + 1]] * rgb[1] / 255; dst[i + 2] = table[src[i + 2]] * rgb[2] / 255;
+          dst[i + 3] = src[i + 3];
+        }
+        g.putImageData(img, 0, 0);
+      }) ?? undefined;
+      if (!c) return;
       sheet.tinted.set(key, c);
     }
     ctx.drawImage(c, d.x, d.y, d.w, d.h, x, y, d.w, d.h);
@@ -222,24 +221,20 @@ const MAX_TINTS = 48;
  * after its tint of 200.
  */
 function tintAdditive(src: Uint8ClampedArray, width: number, height: number, rgb: RGB, additive: boolean): HTMLCanvasElement | null {
-  const c = document.createElement('canvas');
-  c.width = width;
-  c.height = height;
-  const g = c.getContext('2d');
-  if (!g) return null;
-  const img = g.createImageData(width, height);
-  const dst = img.data;
   const table = texGammaTable();
-  for (let i = 0; i < src.length; i += 4) {
-    // additive sprites: black adds nothing, whatever alpha the reader set
-    const a0 = additive ? 1 : src[i + 3] / 255;
-    const r = (table[src[i]] * rgb[0] / 255) * a0;
-    const gg = (table[src[i + 1]] * rgb[1] / 255) * a0;
-    const b = (table[src[i + 2]] * rgb[2] / 255) * a0;
-    const m = Math.max(r, gg, b);
-    if (m < 0.5) { dst[i + 3] = 0; continue; }
-    dst[i] = (r / m) * 255; dst[i + 1] = (gg / m) * 255; dst[i + 2] = (b / m) * 255; dst[i + 3] = m;
-  }
-  g.putImageData(img, 0, 0);
-  return c;
+  return keptCanvas(width, height, (g) => {
+    const img = g.createImageData(width, height);
+    const dst = img.data;
+    for (let i = 0; i < src.length; i += 4) {
+      // additive sprites: black adds nothing, whatever alpha the reader set
+      const a0 = additive ? 1 : src[i + 3] / 255;
+      const r = (table[src[i]] * rgb[0] / 255) * a0;
+      const gg = (table[src[i + 1]] * rgb[1] / 255) * a0;
+      const b = (table[src[i + 2]] * rgb[2] / 255) * a0;
+      const m = Math.max(r, gg, b);
+      if (m < 0.5) { dst[i + 3] = 0; continue; }
+      dst[i] = (r / m) * 255; dst[i + 1] = (gg / m) * 255; dst[i + 2] = (b / m) * 255; dst[i + 3] = m;
+    }
+    g.putImageData(img, 0, 0);
+  });
 }

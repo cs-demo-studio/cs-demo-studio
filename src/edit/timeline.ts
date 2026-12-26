@@ -32,6 +32,7 @@ import { isTyping } from '../app/cameracontrol.ts';
 import { el, vgButton } from '../clips/dom.ts';
 import type { PlannedPiece } from '../clips/plan.ts';
 import { outputLength, SPEED_MAX, SPEED_MIN } from '../clips/speed.ts';
+import { paintAgain } from '../core/canvas.ts';
 import { EFFECT_LABEL, effectSummary, fmtFov, fmtSpeed, focusAimText, isKeyed, keysOf, moveEffect, resizeEffect, roundText } from '../highlights/edit.ts';
 import type { Project, SpeedEdit, TimelineMark } from '../highlights/project.ts';
 import { addPoint, cloneSpeedLine, easeRoom, movePoint, roundSpeed, scalePoints, setPointEase, setPointSpeed } from '../highlights/speedline.ts';
@@ -238,6 +239,7 @@ export class MovieTimeline {
     this.el = el('div.mt', null, bar, this.host);
 
     new ResizeObserver(() => { this.drawn = ''; this.refresh(); }).observe(this.el);
+    paintAgain(this.canvas, () => { this.drawn = ''; this.refresh(); });
     project.on(() => { this.version++; this.refresh(); });
     app.on('state', () => this.refresh());
     app.on('timeline', () => { this.version++; this.fitAll = true; this.refresh(); });

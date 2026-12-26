@@ -18,6 +18,9 @@ const { autoUpdater } = electronUpdater;
 const APP_NAME = 'Kill-Zone Demo Studio';
 app.setName(APP_NAME);
 app.setAppUserModelId('io.github.dungeonmasterx69420.killzonedemostudio');
+// A driver update restarts the graphics card more than once. Chromium takes 3D away from a web page
+// after the second time within two minutes, until the page is loaded again; this page is the program.
+app.disableDomainBlockingFor3DAPIs();
 
 // KZDS_SMOKE=1: start without showing a window, load the app page (muted), print a short report and
 // quit. KZDS_SMOKE=hold: same, but keep running hidden for a test that drives the page over

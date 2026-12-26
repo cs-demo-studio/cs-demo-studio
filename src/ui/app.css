@@ -167,6 +167,9 @@
   left: 50%;
   top: 50%;
   transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 80%;
+  text-align: center;
   padding: 6px 10px;
   background: var(--ControlBG);
   border: 1px solid; border-color: var(--raised);

@@ -1,6 +1,7 @@
 // Time slider drawn like vgui2's Slider (dark track, tick marks, raised knob) with the watched
 // player's kills above the track and round starts below it. Drag to seek.
 import type { StudioApp } from '../app/app.ts';
+import { paintAgain } from '../core/canvas.ts';
 import { formatDuration, h } from './dom.ts';
 import { roundName } from './roundslist.ts';
 
@@ -24,6 +25,7 @@ export class Scrubber {
     this.canvas = h('canvas.scrubber-canvas');
     this.el = h('div.scrubber', null, this.canvas);
     new ResizeObserver(() => { this.drawn = ''; this.draw(); }).observe(this.el);
+    paintAgain(this.canvas, () => { this.drawn = ''; this.draw(); });
     app.on('tick', () => this.draw());
     app.on('timeline', () => { this.drawn = ''; });
     app.on('state', () => { this.drawn = ''; });

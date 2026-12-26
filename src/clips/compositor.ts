@@ -20,7 +20,8 @@
 // frame without either effect; the paused preview shows that one picture at once and then adds
 // the samples a few per call, so the frame under the playhead turns into the picture an export
 // makes while the window stays quick. A seek or an edit starts it again (an edit makes a new
-// source). The clock is only read to decide how many samples one call adds, never for what a
+// source). JobSource.settled says when all of them are in and there is no need to draw the frame
+// again. The clock is only read to decide how many samples one call adds, never for what a
 // picture shows. A frame with depth of field takes the sample count of the job; one with motion
 // blur alone takes as many as the camera moves in it (sampleCount), which is a few for most
 // frames.
@@ -37,6 +38,7 @@
 import type { AppContext, CameraResult, CameraSpec, FrameSource, HudOptions, RenderOptions, ViewerBlend } from '../contract/modules.ts';
 import type { RenderJob, StitchTransition } from '../highlights/types.ts';
 import type { Snapshot, Vec3 } from '../contract/types.ts';
+import { paintAgain } from '../core/canvas.ts';
 import { angleVectors, deadRecorder, verticalFov } from '../core/goldsrc.ts';
 import { moveWorld } from '../render/camera.ts';
 import { zoomFovAt } from '../render/zoom.ts';
@@ -53,6 +55,10 @@ export interface JobSource extends FrameSource {
   readonly lastSpec: FrameSpec | null;
   /** The camera the viewer used for the last drawn frame (the incoming clip's in a transition). */
   readonly lastCamera: CameraResult | null;
+  /** The graphics card restarted and a canvas the frames are made on cannot be drawn on yet: a
+   *  frame drawn now would be black. (The 3D view has its own answer, ViewerApi.lost, and the two
+   *  do not come back at the same moment.) */
+  readonly lost: boolean;
   /** Free the work canvases. */
   dispose(): void;
 }
@@ -190,9 +196,14 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   let moment: { tl: AppContext['timeline']; time: number; step: number; snap: Snapshot } | null = null;
   const held = [makeCanvas(), makeCanvas()];
   const heldCtx = held.map(ctx2d);
+  const work = [...layerCtx, sceneCtx, tmpCtx, tmp2Ctx, ...heldCtx];
   const refine = [0, 1].map(() => ({ key: '', done: 0, count: 0, epoch: -1, begun: false }));
+  // the graphics card restarted and took the picture: from the start
+  held.forEach((c, i) => paintAgain(c, () => { refine[i].key = ''; }));
   let lastSpec: FrameSpec | null = null;
   let lastCamera: CameraResult | null = null;
+  /** The frame drawn last has a layer of the paused preview that still gets samples. */
+  let refining = false;
   let warned = false;
   /** How much more than the game's angle the picture being drawn shows (set by draw). */
   let widen = 1;
@@ -331,6 +342,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       renderView(layer, w, h);
       reset(g);
       g.drawImage(app.viewer.canvas, 0, 0, w, h);
+      refining = true;
       return;
     }
     if (st.begun && st.done >= st.count) return;
@@ -349,6 +361,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       reset(g);
       g.drawImage(app.viewer.canvas, 0, 0, w, h);
     }
+    if (st.done < st.count) refining = true;
   }
 
   /** The HUD goes straight onto the layer's picture: the game adds its HUD sprites to the frame, and
@@ -561,6 +574,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     const w = Math.max(2, Math.round(wIn)), h = Math.max(2, Math.round(hIn));
     const spec = plan.at(t);
     lastSpec = spec;
+    refining = false;
     widen = viewWiden({ width: w, height: h, view: job.output.view });
     reset(ctx);
     if (spec.layers.length === 0) {
@@ -600,6 +614,8 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     job,
     get lastSpec() { return lastSpec; },
     get lastCamera() { return lastCamera; },
+    get lost() { return work.some((g) => g.isContextLost?.() === true); },
+    get settled() { return !refining; },
     draw,
     dispose() {
       for (const c of [...layerCanvas, ...held, scene, tmp, tmp2]) { c.width = 1; c.height = 1; }

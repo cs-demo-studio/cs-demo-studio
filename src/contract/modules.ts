@@ -172,11 +172,16 @@ export interface ViewerApi {
    *  frames then come out without motion blur and depth of field. */
   readonly blend?: ViewerBlend | null;
   /** The graphics card took the 3D view away (driver restart, sleep) and has not given it back yet.
-   *  Drawing does nothing meanwhile, without an error. */
+   *  Drawing does nothing meanwhile, without an error. Back means ready: the next picture has the
+   *  map, models and everything else in it again. */
   readonly lost: boolean;
   /** Waits until the view can be drawn again: true as soon as it can, false when it is still gone
    *  after `ms`. */
   restored(ms: number): Promise<boolean>;
+  /** Moves with every picture drawn, and whenever the next one could be another picture for the same
+   *  arguments (a game file arrived, another map, another size, the view came back). A view that
+   *  rests looks here whether something happened or somebody else drew. Missing: nothing ever does. */
+  readonly changes?: number;
   dispose(): void;
 }
 
@@ -261,6 +266,11 @@ export interface FrameSource {
   duration: number;
   /** Draw output time `t` onto ctx (canvas of width x height). */
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, t: number): void;
+  /** False: the frame drawn last is still being worked on (a paused frame with motion blur), and
+   *  drawing the same time again gives a better one. Missing: every frame is done at once. */
+  readonly settled?: boolean;
+  /** The graphics card restarted and the frames cannot be made yet (missing: they always can). */
+  readonly lost?: boolean;
 }
 
 export interface AppContext {

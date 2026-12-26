@@ -8,11 +8,17 @@ export class LostView {
    *  come, and three.js can draw again only after the second one. */
   private gone = false;
 
-  /** Make it after the renderer: three.js then hears each event first. */
-  constructor(canvas: EventTarget, gl: { isContextLost(): boolean }) {
+  /** Make it after the renderer: three.js then hears each event first. `back` runs when the view
+   *  is there again, before anybody is told so. */
+  constructor(canvas: EventTarget, gl: { isContextLost(): boolean }, back: () => void = () => {}) {
     this.gl = gl;
     canvas.addEventListener('webglcontextlost', () => { this.gone = true; });
-    canvas.addEventListener('webglcontextrestored', () => { this.gone = false; });
+    canvas.addEventListener('webglcontextrestored', () => {
+      // (it can be taken away again before this event has come round)
+      if (gl.isContextLost()) return;
+      try { back(); } catch (err) { console.error('[viewer] the 3D view came back, but not all of it', err); }
+      this.gone = false;
+    });
   }
 
   get lost(): boolean { return this.gone || this.gl.isContextLost(); }
