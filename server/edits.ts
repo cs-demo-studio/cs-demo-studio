@@ -21,7 +21,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { constants, promises as fsp } from 'node:fs';
 import path from 'node:path';
-import { plainFileError, readJsonFile, renameWithRetry, writeFileSafely } from './files.ts';
+import { codeOf, isHeld, pause, plainFileError, putAside, readJsonFile, writeFileSafely } from './files.ts';
 import { DATA_DIR } from './paths.ts';
 
 export const EDITS_DIR = path.join(DATA_DIR, 'edits');
@@ -77,9 +77,6 @@ const NEWER = 'The edits of this demo were made with a newer version of the prog
 const TOO_LARGE = 'The edits of this demo are too large to be saved.';
 const NOT_EDITS = 'These are no saved edits.';
 
-const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException | undefined)?.code ?? '';
-const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
-
 const fileOf = (key: string): string => path.join(EDITS_DIR, `${key}.json`);
 const olderDir = (key: string): string => path.join(EDITS_DIR, 'older', key);
 const olderFile = (key: string, name: string): string => path.join(olderDir(key), `${name}.json`);
@@ -114,21 +111,17 @@ function readProblem(err: unknown): string {
 /** A record on disk. A file that holds none is put aside; one that cannot be read or put aside is an
  *  error, so nobody takes it for "no edits". */
 async function readRecord(file: string): Promise<{ kind: 'found'; record: SavedRecord } | { kind: 'none' } | { kind: 'damaged' }> {
-  for (let pause = 50; ; pause *= 2) {
+  for (let ms = 50; ; ms *= 2) {
     const r = await readJsonFile(file);
     if (r.kind === 'none') return r;
     if (r.kind === 'failed') {
       // a virus scanner or a backup has it for a moment
-      if (['EBUSY', 'EPERM', 'EACCES'].includes(codeOf(r.error)) && pause <= 400) { await sleep(pause); continue; }
+      if (isHeld(r.error) && ms <= 400) { await pause(ms); continue; }
       throw new EditsError(500, readProblem(r.error));
     }
     if (r.kind === 'found' && isRecord(r.value)) return { kind: 'found', record: r.value };
-    let aside = r.kind === 'damaged' && r.keptAs !== null;
-    if (r.kind === 'found') {
-      // JSON, but not a record
-      try { await renameWithRetry(file, `${file.replace(/\.json$/, '')}.damaged.json`, 1_000); aside = true; } catch { /* said below */ }
-    }
-    if (!aside) throw new EditsError(500, 'The file they are in is damaged, and another program is using it.');
+    // (JSON, but not a record, is still there)
+    if ((r.kind === 'damaged' ? r.keptAs : await putAside(file)) === null) throw new EditsError(500, 'The file they are in is damaged, and another program is using it.');
     return { kind: 'damaged' };
   }
 }
@@ -568,9 +561,6 @@ async function addToOlder(key: string, record: unknown): Promise<{ older: number
   if (!there) await clearOlder(key, [(await keepOlder(key, record)).name]);
   return { older: await countOlder(key) };
 }
-
-export const saveEdits = (key: string, record: unknown, opts: SaveOptions = {}) => inTurn(key, () => replaceEdits(key, record, opts));
-export const addOlder = (key: string, record: unknown) => inTurn(key, () => addToOlder(key, record));
 
 /** Resolves when nothing is being read or written any more. */
 export async function editsSettled(): Promise<void> {
