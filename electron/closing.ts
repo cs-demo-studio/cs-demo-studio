@@ -17,7 +17,7 @@ export type Saved =
 export interface LeaveParts {
   /** What is being made right now, null for nothing. */
   working(): Busy['what'] | null;
-  /** "A video is still being exported": true to stop it and go on. */
+  /** "An export is still running": true to stop it and go on. */
   confirmStop(what: Busy['what']): Promise<boolean>;
   save(): Promise<Saved>;
   /** "Your last edits could not be saved": true to go on without them. */

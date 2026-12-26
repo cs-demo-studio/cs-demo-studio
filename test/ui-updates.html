@@ -46,7 +46,6 @@
       window.kzds = {
         version: '1.0.0',
         pickFolder: async () => null,
-        pickFile: async () => null,
         checkForUpdates: async () => { show(STATES.checking); setTimeout(() => show(STATES.available), 1000); },
         downloadUpdate: () => {
           let percent = 0;

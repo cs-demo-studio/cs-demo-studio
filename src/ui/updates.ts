@@ -59,7 +59,7 @@ export function updateSection(extra?: HTMLElement): HTMLElement {
     try {
       const work = await clipsWork();
       const r = await restartForUpdate({ ...work, installUpdate: () => d.installUpdate() });
-      if (r === 'exporting') await messageBox('Restart and update', 'A video is being exported. Restart when it has finished.');
+      if (r === 'exporting') await messageBox('Restart and update', 'An export is running. Restart when it has finished.');
     } finally {
       restart.disabled = false;
     }

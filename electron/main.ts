@@ -282,15 +282,15 @@ const pageSave = new PageSave((id) => win?.webContents.send('kzds:save', id));
 
 const STOP_TEXT: Record<Busy['what'], { message: string; quit: string; update: string; stay: string }> = {
   export: {
-    message: 'A video is still being exported.',
-    quit: 'Quit now? The unfinished video is deleted.',
-    update: 'Restart and update now? The unfinished video is deleted.',
+    message: 'An export is still running.',
+    quit: 'Quit now? The unfinished file is deleted.',
+    update: 'Restart and update now? The unfinished file is deleted.',
     stay: 'Keep exporting',
   },
   queue: {
     message: 'The queue is still being rendered.',
-    quit: 'Quit now? The unfinished video is deleted. All exports that are not done stay in the queue.',
-    update: 'Restart and update now? The unfinished video is deleted. All exports that are not done stay in the queue.',
+    quit: 'Quit now? The unfinished file is deleted. All exports that are not done stay in the queue.',
+    update: 'Restart and update now? The unfinished file is deleted. All exports that are not done stay in the queue.',
     stay: 'Keep rendering',
   },
 };
@@ -885,10 +885,6 @@ ipcMain.on('kzds:openLogFolder', () => {
 });
 ipcMain.handle('kzds:pickFolder', async (_ev, start?: string) => {
   const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], defaultPath: start || undefined });
-  return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
-});
-ipcMain.handle('kzds:pickFile', async (_ev, filters?: { name: string; extensions: string[] }[]) => {
-  const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters });
   return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
 });
 ipcMain.on('kzds:openExternal', (_ev, url: unknown) => openOutside(url));

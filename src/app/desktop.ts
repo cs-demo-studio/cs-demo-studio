@@ -18,7 +18,6 @@ export interface UpdateStatus {
 export interface DesktopBridge {
   version: string;
   pickFolder(start?: string): Promise<string | null>;
-  pickFile(filters?: { name: string; extensions: string[] }[]): Promise<string | null>;
   checkForUpdates(): Promise<void>;
   downloadUpdate(): void;
   installUpdate(): void;
@@ -27,7 +26,8 @@ export interface DesktopBridge {
   getUpdateStatus(): Promise<UpdateStatus>;
   onUpdate(cb: (s: UpdateStatus) => void): () => void;
   openExternal(url: string): void;
-  /** The window is about to close: `save` is waited for (a few seconds at most) before it does. */
+  /** The window is about to close: `save` is waited for before it does. When it fails, or has not answered
+   *  after 3 seconds, the person is asked. */
   onBeforeClose(save: () => Promise<void>): void;
   /** A video or the render queue is being made (null: not any more). Windows stays awake meanwhile,
    *  closing asks first, and the taskbar button shows the progress (0 to 1, null when unknown). */

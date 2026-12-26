@@ -6,7 +6,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 // else the first reason why not.
 const saves = [];
 /** A reason in words. One that cannot be made into a text must not keep the answer back: without an
- *  answer the program closes after a moment and does not say that nothing was saved. */
+ *  answer the person is asked after 3 seconds, and is not told what went wrong (electron/closing.ts). */
 const why = (reason) => { try { return String(reason?.message || reason); } catch { return ''; } };
 ipcRenderer.on('kzds:save', async (_ev, id) => {
   const done = await Promise.allSettled(saves.map(async (save) => save()));
@@ -17,7 +17,6 @@ ipcRenderer.on('kzds:save', async (_ev, id) => {
 contextBridge.exposeInMainWorld('kzds', {
   version: process.argv.find((a) => a.startsWith('--kzds-version='))?.slice(15) ?? '',
   pickFolder: (start) => ipcRenderer.invoke('kzds:pickFolder', start),
-  pickFile: (filters) => ipcRenderer.invoke('kzds:pickFile', filters),
   checkForUpdates: () => ipcRenderer.invoke('kzds:checkForUpdates'),
   downloadUpdate: () => ipcRenderer.send('kzds:downloadUpdate'),
   installUpdate: () => ipcRenderer.send('kzds:installUpdate'),

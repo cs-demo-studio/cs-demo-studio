@@ -333,7 +333,7 @@ test('quitting in the middle of an export: the window goes first, so its page ne
   p.main()!.on('closed', () => { there = existsSync(video.part); });
   p.main()!.close();
   await until(() => p.e.app.ended);
-  assert.equal(p.e.boxes[0].detail, 'Quit now? The unfinished video is deleted. All exports that are not done stay in the queue.');
+  assert.equal(p.e.boxes[0].detail, 'Quit now? The unfinished file is deleted. All exports that are not done stay in the queue.');
   assert.equal(there, true, 'it was stopped while the page was still there');
   assert.equal(existsSync(video.part), false);
 }));
@@ -364,7 +364,7 @@ test('while a video is made Windows stays awake, the taskbar shows it and closin
   p.main()!.close();
   await until(() => p.e.boxes.length === 1);
   await wait(30);
-  assert.equal(p.e.boxes[0].message, 'A video is still being exported.');
+  assert.equal(p.e.boxes[0].message, 'An export is still running.');
   assert.equal(saved, false);
   assert.equal(p.e.awake.size, 1);
   // the queue between two entries
@@ -662,7 +662,7 @@ test('Restart and update saves first, asks while a video is made, and leaves a n
   p.page.kzds.installUpdate();
   await until(() => p.e.boxes.length === 1);
   await wait(30);
-  assert.equal(p.e.boxes[0].detail, 'Restart and update now? The unfinished video is deleted.');
+  assert.equal(p.e.boxes[0].detail, 'Restart and update now? The unfinished file is deleted.');
   assert.ok(!seen(p, 'installer'));
   p.page.kzds.setBusy(null);
   p.page.kzds.installUpdate();
