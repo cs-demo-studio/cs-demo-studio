@@ -5,8 +5,8 @@
 // - a file is replaced in one step (writeFileSafely), so a crash or a full disk leaves the old one;
 // - before the first change in a run of the program, and then at most every ten minutes, the version
 //   that is about to be replaced is kept as edits/older/<key>/<date and time>.json. The newest 20
-//   stay. The page can ask for it at any time (keep=1), and it also happens when the file on disk is
-//   not the one the page last saw (two windows on one demo);
+//   stay. The page can ask for it at any time (keep=1, or keepnext=1 for the version it sends), and it
+//   also happens when the file on disk is not the one the page last saw (two windows on one demo);
 // - a file that is damaged is put aside, and the newest older version that can be read is answered in
 //   its place;
 // - a file made by a newer version of the program is never replaced.
@@ -14,7 +14,7 @@
 // What is in a record is the page's business (src/highlights/record.ts). Here it only has to be a
 // JSON object with a version number.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { promises as fsp } from 'node:fs';
+import { constants, promises as fsp } from 'node:fs';
 import path from 'node:path';
 import { plainFileError, readJsonFile, renameWithRetry, writeFileSafely } from './files.ts';
 import { DATA_DIR } from './paths.ts';
@@ -85,8 +85,13 @@ function inTurn<T>(key: string, work: () => Promise<T>): Promise<T> {
 
 // ------------------------------------------------------------------ reading
 
-function readProblem(err: unknown, file: string): string {
-  return codeOf(err) === 'EACCES' || codeOf(err) === 'EPERM' ? `Windows does not let the program read ${file}.` : plainFileError(err, file);
+/** Why the edits could not be read. (The files have no names a person knows: the folder has.) */
+function readProblem(err: unknown): string {
+  switch (codeOf(err)) {
+    case 'EACCES': case 'EPERM': return `Windows does not let the program read ${EDITS_DIR}.`;
+    case 'EBUSY': return 'Another program is using the file they are in.';
+    default: return plainFileError(err, EDITS_DIR);
+  }
 }
 
 /** A record on disk. A file that holds none is put aside; one that cannot be read or put aside is an
@@ -98,7 +103,7 @@ async function readRecord(file: string): Promise<{ kind: 'found'; record: SavedR
     if (r.kind === 'failed') {
       // a virus scanner or a backup has it for a moment
       if (['EBUSY', 'EPERM', 'EACCES'].includes(codeOf(r.error)) && pause <= 400) { await sleep(pause); continue; }
-      throw new EditsError(500, readProblem(r.error, file));
+      throw new EditsError(500, readProblem(r.error));
     }
     if (r.kind === 'found' && isRecord(r.value)) return { kind: 'found', record: r.value };
     let aside = r.kind === 'damaged' && r.keptAs !== null;
@@ -106,7 +111,7 @@ async function readRecord(file: string): Promise<{ kind: 'found'; record: SavedR
       // JSON, but not a record
       try { await renameWithRetry(file, `${file.replace(/\.json$/, '')}.damaged.json`, 1_000); aside = true; } catch { /* said below */ }
     }
-    if (!aside) throw new EditsError(500, `The file with the saved edits is damaged, and another program is using it: ${file}.`);
+    if (!aside) throw new EditsError(500, 'The file they are in is damaged, and another program is using it.');
     return { kind: 'damaged' };
   }
 }
@@ -114,17 +119,25 @@ async function readRecord(file: string): Promise<{ kind: 'found'; record: SavedR
 /** The names of a demo's older versions, newest first. */
 async function olderNames(key: string): Promise<string[]> {
   let names: string[];
-  try { names = await fsp.readdir(olderDir(key)); } catch { return []; }
+  try {
+    names = await fsp.readdir(olderDir(key));
+  } catch (err) {
+    if (codeOf(err) === 'ENOENT') return [];
+    throw new EditsError(500, readProblem(err));
+  }
   return names.filter((n) => n.endsWith('.json')).map((n) => n.slice(0, -5)).filter((n) => OLDER_NAME.test(n)).sort().reverse();
 }
+
+/** How many there are, for a page that has its answer already: it is not worth an error. */
+const countOlder = (key: string): Promise<number> => olderNames(key).then((n) => n.length, () => 0);
 
 const dateOf = (r: SavedRecord): string | null => (typeof r.savedAt === 'string' && Number.isFinite(Date.parse(r.savedAt)) ? r.savedAt : null);
 
 export function loadEdits(key: string): Promise<LoadedEdits> {
   return inTurn(key, async () => {
     const now = await readRecord(fileOf(key));
+    if (now.kind === 'found') return { state: 'found', record: now.record, older: await countOlder(key) };
     const names = await olderNames(key);
-    if (now.kind === 'found') return { state: 'found', record: now.record, older: names.length };
     for (const name of names) {
       try {
         const o = await readRecord(olderFile(key, name));
@@ -142,7 +155,7 @@ export async function shortKeys(): Promise<string[]> {
     names = await fsp.readdir(EDITS_DIR);
   } catch (err) {
     if (codeOf(err) === 'ENOENT') return [];
-    throw new EditsError(500, readProblem(err, EDITS_DIR));
+    throw new EditsError(500, readProblem(err));
   }
   return names.map((n) => SHORT_KEY_FILE.exec(n)?.[1]).filter((k) => k !== undefined);
 }
@@ -168,6 +181,15 @@ export async function oneOlder(key: string, name: string): Promise<unknown> {
 }
 
 // ------------------------------------------------------------------ writing
+
+/** Why a file could not be written. When the new one was written next to it and only could not take its
+ *  place, Windows says "not permitted" also for a file that another program has open. */
+async function writeProblem(err: unknown, file: string): Promise<string> {
+  const e = err as NodeJS.ErrnoException;
+  if (e?.syscall !== 'rename' || !['EPERM', 'EACCES'].includes(codeOf(e))) return plainFileError(err, EDITS_DIR);
+  const writable = await fsp.access(file, constants.W_OK).then(() => true, () => false);
+  return writable ? 'Another program is using the file they are saved in. If this stays, close that program.' : `Windows does not let the program write to ${EDITS_DIR}.`;
+}
 
 /** When a version of a demo's edits was last kept, or its file was made (ms). */
 const keptAt = new Map<string, number>();
@@ -200,6 +222,8 @@ async function keepOlder(key: string, record: SavedRecord): Promise<string | nul
 export interface SaveOptions {
   /** Keep the version that is replaced, whenever the last one was kept. */
   keep?: boolean;
+  /** Keep this version when it is replaced (edits that came from an older version of the program). */
+  keepNext?: boolean;
   /** `savedAt` of the version the page last read or wrote ('' for none, undefined: it does not say). */
   base?: string;
 }
@@ -212,9 +236,11 @@ async function replaceEdits(key: string, record: unknown, opts: SaveOptions): Pr
   let kept: string | null = null;
   if (now.kind === 'found') {
     if (now.record.version > record.version) throw new EditsError(409, NEWER);
-    const last = keptAt.get(key);
-    const strange = opts.base !== undefined && opts.base !== (dateOf(now.record) ?? '');
-    if (opts.keep || strange || last === undefined || Math.abs(Date.now() - last) >= KEEP_EVERY_MS) {
+    const last = keptAt.get(key), saved = dateOf(now.record);
+    // the same save sent twice (its answer got lost, or the page was closing) replaces nothing
+    const again = saved !== null && saved === dateOf(record);
+    const strange = opts.base !== undefined && opts.base !== (saved ?? '');
+    if (!again && (opts.keep || strange || last === undefined || Math.abs(Date.now() - last) >= KEEP_EVERY_MS)) {
       try {
         kept = await keepOlder(key, now.record);
         keptAt.set(key, Date.now());
@@ -226,17 +252,20 @@ async function replaceEdits(key: string, record: unknown, opts: SaveOptions): Pr
   }
   const text = JSON.stringify(record);
   try {
-    await writeFileSafely(file, text);
+    await writeFileSafely(file, text).catch(async (err: unknown) => {
+      // the copy may have taken the last room on the disk
+      if (codeOf(err) !== 'ENOSPC' || !kept) throw err;
+      await fsp.rm(kept, { force: true });
+      keptAt.delete(key);
+      await writeFileSafely(file, text);
+    });
   } catch (err) {
-    // the copy may have taken the last room on the disk
-    if (codeOf(err) !== 'ENOSPC' || !kept) throw err;
-    await fsp.rm(kept, { force: true });
-    keptAt.delete(key);
-    await writeFileSafely(file, text);
+    throw new EditsError(500, await writeProblem(err, file));
   }
-  // a file made just now has nothing worth keeping behind it yet
-  if (now.kind !== 'found') keptAt.set(key, Date.now());
-  return { older: (await olderNames(key)).length };
+  // what was made just now is not worth an older version at the next change, unless the page says so
+  if (opts.keepNext) keptAt.delete(key);
+  else if (now.kind !== 'found') keptAt.set(key, Date.now());
+  return { older: await countOlder(key) };
 }
 
 /** Adds a version that was found elsewhere (the browser storage of 3.1 and older) to the older ones. */
@@ -246,7 +275,7 @@ async function addToOlder(key: string, record: unknown): Promise<{ older: number
   let there = false;
   for (const name of await olderNames(key)) there ||= await fsp.readFile(olderFile(key, name), 'utf8').catch(() => '') === text;
   if (!there) await keepOlder(key, record);
-  return { older: (await olderNames(key)).length };
+  return { older: await countOlder(key) };
 }
 
 export const saveEdits = (key: string, record: unknown, opts: SaveOptions = {}) => inTurn(key, () => replaceEdits(key, record, opts));
@@ -305,7 +334,8 @@ export async function editsRoutes(req: IncomingMessage, res: ServerResponse, url
       if (method === 'GET') sendJson(res, 200, await loadEdits(key));
       else if (method === 'PUT') {
         // the turn is taken now, not when the whole body is there: the save that was sent last wins
-        const opts = { keep: url.searchParams.get('keep') === '1', base: url.searchParams.get('base') ?? undefined };
+        const q = url.searchParams;
+        const opts = { keep: q.get('keep') === '1', keepNext: q.get('keepnext') === '1', base: q.get('base') ?? undefined };
         sendJson(res, 200, await inTurn(key, async () => replaceEdits(key, await readJson(req), opts)));
       } else throw new EditsError(405, 'GET or PUT');
     } else if (method === 'POST') sendJson(res, 200, await inTurn(key, async () => addToOlder(key, await readJson(req))));

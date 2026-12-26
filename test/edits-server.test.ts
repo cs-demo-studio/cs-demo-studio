@@ -2,7 +2,7 @@
 // folder.  node test/edits-server.test.ts
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -130,6 +130,13 @@ test('the page can ask to keep the version it replaces', async () => {
   assert.deepEqual(onDisk(), rec(3));
 });
 
+test('and to keep the version it sends, when that is replaced', async () => {
+  await put(rec(1), '&keepnext=1');
+  await put(rec(2));
+  await put(rec(3));
+  assert.deepEqual(older(), ['2026-12-26-100100-000.json']);
+});
+
 test('a version the page has not seen is kept before it is replaced', async () => {
   await put(rec(1), '&base=');
   await put(rec(2), `&base=${encodeURIComponent(rec(1).savedAt)}`);
@@ -191,12 +198,23 @@ test('a file that cannot be read is an error with a reason, never "none"', async
   const mine = (_: number, f: string) => f === file();
   const locked = await failing('readFile', 'EACCES', mine, () => get());
   assert.equal(locked.status, 500);
-  assert.equal(locked.body.error, `Windows does not let the program read ${file()}.`);
+  assert.equal(locked.body.error, `Windows does not let the program read ${EDITS_DIR}.`);
   const refused = await failing('readFile', 'EACCES', mine, () => put(rec(2)));
   assert.equal(refused.status, 500, 'and what cannot be read is not replaced');
   assert.deepEqual(onDisk(), rec(1));
   // held for a moment only
   assert.equal((await failing('readFile', 'EBUSY', (call, f) => f === file() && call <= 2, () => get())).body.state, 'found');
+});
+
+test('older versions that cannot be listed are not taken for none when they are needed', async () => {
+  // (a file where the folder should be: Windows cannot list it)
+  mkdirSync(path.join(EDITS_DIR, 'older'), { recursive: true });
+  writeFileSync(path.join(EDITS_DIR, 'older', key), '');
+  assert.equal((await put(rec(1))).status, 200);
+  assert.deepEqual((await get()).body, { state: 'found', record: rec(1), older: 0 }, 'the edits themselves are there');
+  writeFileSync(file(), '{');
+  assert.equal((await get()).status, 500);
+  assert.equal((await get('', '/older')).status, 500);
 });
 
 test('a full disk leaves the last saved version, and says so', async () => {
@@ -212,6 +230,23 @@ test('a full disk leaves the last saved version, and says so', async () => {
   // and the version before the next change is kept again
   await put(rec(3));
   assert.deepEqual(older(), ['2026-12-26-100200-000.json']);
+});
+
+test('a file that another program holds, or that is write-protected, is named for what it is', async () => {
+  await put(rec(1));
+  // (what Windows answers when the new file is to take the place of one that is open somewhere)
+  const real = fs.promises.rename, wait = Date.now();
+  fs.promises.rename = () => Promise.reject(Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM', syscall: 'rename' }));
+  try {
+    assert.deepEqual(await put(rec(2)), { status: 500, body: { error: 'Another program is using the file they are saved in. If this stays, close that program.' } });
+    assert.ok(Date.now() - wait > 4000, 'it was given time to let go');
+    chmodSync(file(), 0o444);
+    assert.equal((await put(rec(2))).body.error, `Windows does not let the program write to ${EDITS_DIR}.`);
+  } finally {
+    fs.promises.rename = real;
+    chmodSync(file(), 0o666);
+  }
+  assert.deepEqual(onDisk(), rec(1));
 });
 
 test('the save that was sent last wins, also when the one before it is still arriving', async () => {
