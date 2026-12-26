@@ -35,13 +35,14 @@
 // fly camera): then the clip under the playhead is drawn from that camera without HUD or
 // transition, and options.lookFrom's `over` draws on top (the camera paths). The exporter never
 // passes it, so none of that can end up in a video.
-import type { AppContext, CameraResult, CameraSpec, FrameSource, HudOptions, RenderOptions, ViewerBlend } from '../contract/modules.ts';
+import type { AppContext, AudioRenderPlan, CameraResult, CameraSpec, FrameSource, HudOptions, RenderOptions, ViewerBlend } from '../contract/modules.ts';
 import type { RenderJob, StitchTransition } from '../highlights/types.ts';
 import type { Snapshot, Vec3 } from '../contract/types.ts';
 import { paintAgain } from '../core/canvas.ts';
 import { angleVectors, deadRecorder, verticalFov } from '../core/goldsrc.ts';
 import { moveWorld } from '../render/camera.ts';
 import { zoomFovAt } from '../render/zoom.ts';
+import { buildAudioPlan } from './audioplan.ts';
 import { blurSamples, clampSamples, motionSamples, sampleTime } from './blur.ts';
 import { combineFov, FOV_NORMAL } from './campath.ts';
 import type { MoveWorld } from './moves.ts';
@@ -204,6 +205,8 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   let lastCamera: CameraResult | null = null;
   /** The frame drawn last has a layer of the paused preview that still gets samples. */
   let refining = false;
+  /** What an export of this job sounds like; made when it is first played. */
+  let sound: AudioRenderPlan | null = null;
   let warned = false;
   /** How much more than the game's angle the picture being drawn shows (set by draw). */
   let widen = 1;
@@ -616,6 +619,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     get lastCamera() { return lastCamera; },
     get lost() { return work.some((g) => g.isContextLost?.() === true); },
     get settled() { return !refining; },
+    get sound() { return (sound ??= app.timeline ? buildAudioPlan(job, plan, app.timeline) : null); },
     draw,
     dispose() {
       for (const c of [...layerCanvas, ...held, scene, tmp, tmp2]) { c.width = 1; c.height = 1; }

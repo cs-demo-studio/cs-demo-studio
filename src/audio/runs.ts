@@ -1,0 +1,96 @@
+// The sound plan of a video (AudioRenderPlan) as runs, for the mix of an export (gameaudio.ts) and for
+// the preview that plays the same video live (videosound.ts). Both go by the same rules, so what a
+// preview plays is what the export makes:
+//  - a run is a stretch of the video where one stretch of the demo goes on: a clip with its own
+//    slow motion and transitions, or a clip that was split and still plays on;
+//  - it starts with the sounds that are ringing at that moment of the demo, and at its end what still
+//    rings fades out quickly instead of running over the next clip;
+//  - two runs overlap while two clips share a transition, each at the level its segment says.
+import type { AudioRenderPlan, AudioSegment, Listener } from '../contract/modules.ts';
+
+/** Sounds that began this long before a run starts are joined in progress. */
+export const PRE_ROLL = 0.6;
+/** At the end of a run, sounds still ringing fade out over this time. */
+export const CUT_FADE = 0.2;
+/** A sound's audibility at its start is taken from the listener this long before it (one frame of a demo). */
+export const START_FRAME = 0.012;
+/** Looping samples (cue chunk) are stopped after this long if nothing stops them. */
+export const MAX_LOOP = 20;
+/** Where the video plays faster than this, the game's sound is silent. */
+export const TOP_SPEED = 2;
+
+export class SoundRun {
+  readonly segments: readonly AudioSegment[];
+  /** Video seconds. */
+  readonly start: number;
+  readonly end: number;
+  /** The demo's time at the start and the end. */
+  readonly demoStart: number;
+  readonly demoEnd: number;
+
+  constructor(segments: readonly AudioSegment[]) {
+    this.segments = segments;
+    const first = segments[0], last = segments[segments.length - 1];
+    this.start = first.outStart;
+    this.end = last.outEnd;
+    this.demoStart = first.demoAt(first.outStart);
+    this.demoEnd = last.demoAt(last.outEnd);
+  }
+
+  /** The segment playing at video time u (the last one from its end on). */
+  segmentAt(u: number): AudioSegment {
+    for (const s of this.segments) if (u < s.outEnd) return s;
+    return this.segments[this.segments.length - 1];
+  }
+
+  demoAt(u: number): number {
+    const s = this.segmentAt(u);
+    return s.demoAt(Math.min(Math.max(u, s.outStart), s.outEnd));
+  }
+
+  /** Demo seconds per second of video at u. */
+  speedAt(u: number): number {
+    const h = 0.01;
+    const a = Math.max(this.start, u - h), b = Math.min(this.end, u + h);
+    return b > a ? (this.demoAt(b) - this.demoAt(a)) / (b - a) : 1;
+  }
+
+  listenerAt(u: number): Listener {
+    const s = this.segmentAt(u);
+    return s.listenerAt(Math.min(Math.max(u, s.outStart), s.outEnd));
+  }
+
+  gainAt(u: number): number { return this.segmentAt(u).gain; }
+
+  /** The video time at which demo time `demo` (inside the run) is on the screen. */
+  outAt(demo: number): number {
+    for (const s of this.segments) if (demo < s.demoAt(s.outEnd)) return outAtDemo(s, demo);
+    return this.end;
+  }
+}
+
+/** The runs of a plan, in the order they start. */
+export function soundRuns(plan: AudioRenderPlan): SoundRun[] {
+  const segs = [...plan.segments].filter((s) => s.outEnd > s.outStart).sort((a, b) => a.outStart - b.outStart);
+  // segments that continue each other in video and demo time are one run (one clip split for a transition)
+  const runs: AudioSegment[][] = [];
+  for (const s of segs) {
+    const prev = runs.length ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : null;
+    const continues = prev && Math.abs(s.outStart - prev.outEnd) < 1e-3 &&
+      Math.abs(s.demoAt(s.outStart) - prev.demoAt(prev.outEnd)) < 0.05;
+    if (continues) runs[runs.length - 1].push(s);
+    else runs.push([s]);
+  }
+  return runs.map((r) => new SoundRun(r));
+}
+
+/** Video time of a demo time inside a segment (demoAt never runs backwards; bisection). */
+export function outAtDemo(s: AudioSegment, demoTime: number): number {
+  let lo = s.outStart, hi = s.outEnd;
+  if (s.demoAt(lo) >= demoTime) return lo;
+  for (let i = 0; i < 40; i++) {
+    const m = (lo + hi) / 2;
+    if (s.demoAt(m) < demoTime) lo = m; else hi = m;
+  }
+  return hi;
+}

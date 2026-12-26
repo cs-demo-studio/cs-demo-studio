@@ -29,9 +29,10 @@ export class StandCanvas extends EventTarget {
   lost = false;
   copies = 0;
   clears = 0;
-  private ctx = {
+  /** Draws nothing; every other call and setting of a 2D context is taken without a word. */
+  private ctx = new Proxy({
     drawImage: () => { this.copies++; }, clearRect: () => { this.clears++; }, isContextLost: () => this.lost,
-  };
+  } as Record<string, unknown>, { get: (o, k) => (k in o ? o[k as string] : () => {}), set: (o, k, v) => { o[k as string] = v; return true; } });
   getContext() { return this.ctx; }
 }
 

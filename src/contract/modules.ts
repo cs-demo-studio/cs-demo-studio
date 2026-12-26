@@ -237,8 +237,12 @@ export interface AudioRenderPlan {
 
 export interface GameAudioApi {
   preload(onProgress?: (f: number) => void): Promise<void>;
-  /** Live preview: call every animation frame. */
+  /** The demo played live: call every animation frame. */
   update(ctx: AudioContext, time: number, playing: boolean, rate: number, listener: Listener): void;
+  /** The preview of a video played live, from the plan its export is mixed from: call every
+   *  animation frame with the output time on screen and how fast the video runs (1 = as it will be,
+   *  0 or less = silent). Missing: previews are silent. */
+  updateVideo?(ctx: AudioContext, plan: AudioRenderPlan, t: number, rate: number): void;
   /** Stop everything (seek / pause / switch demo). */
   stopAll(): void;
   setVolume(v: number): void;
@@ -271,6 +275,8 @@ export interface FrameSource {
   readonly settled?: boolean;
   /** The graphics card restarted and the frames cannot be made yet (missing: they always can). */
   readonly lost?: boolean;
+  /** The sound that goes with the frames (missing or null: silent). */
+  readonly sound?: AudioRenderPlan | null;
 }
 
 export interface AppContext {

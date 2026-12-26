@@ -612,18 +612,28 @@ export class StudioApp implements AppContext {
 
   // ---------------------------------------------------------------- the sound
 
-  /** Feed the live mixer. `drawn`: the view shows this moment, so the camera it used is the listener's. */
+  /**
+   * Feed the live mixer. A clip or the movie sounds as its export will: the mixer gets the plan the
+   * export is mixed from. Backwards (J) is silent. `drawn`: the view shows this moment, so the
+   * camera it used is the listener's.
+   */
   private playSound(drawn: boolean): void {
     const audio = this.audio, ctx = this.audioCtx, tl = this.timeline;
-    if (!audio || !ctx || !tl || this.frameSource) return;
+    if (!audio || !ctx || !tl) return;
     const { time, playing, speed } = this.state;
-    const camera = this.cameraSpec();
-    const cam = this.lastCamera;
-    const listener: Listener = drawn && cam
-      ? { origin: cam.origin, angles: cam.angles, slot: camera.mode === 'pov' ? cam.slot : null }
-      : listenerFor(tl, camera, time);
     try {
-      audio.update(ctx, time, playing, speed, listener);
+      const src = this.frameSource;
+      if (src) {
+        const plan = playing ? src.sound : null;
+        if (plan) audio.updateVideo?.(ctx, plan, this.frameTime, this.frameRate);
+      } else {
+        const camera = this.cameraSpec();
+        const cam = this.lastCamera;
+        const listener: Listener = drawn && cam
+          ? { origin: cam.origin, angles: cam.angles, slot: camera.mode === 'pov' ? cam.slot : null }
+          : listenerFor(tl, camera, time);
+        audio.update(ctx, time, playing, speed, listener);
+      }
       this.audioLine.worked();
     } catch (err) {
       if (this.audioErrors++ === 0) console.error('[app] audio.update failed', err);
