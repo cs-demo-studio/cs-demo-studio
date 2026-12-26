@@ -273,6 +273,15 @@ export function start(): Program {
   };
 }
 
+/** The program ends here: what it could not save is gone, and it does not try again. */
+export function quit(p: ProjectT): void {
+  const { store } = p as unknown as { store: { entries: Map<string, { timer: ReturnType<typeof setTimeout> | null }>; start: () => void; save: () => boolean } };
+  store.start = () => {};
+  store.save = () => false;
+  for (const e of store.entries.values()) if (e.timer) clearTimeout(e.timer);
+  store.entries.clear();
+}
+
 /** Save, start again and open the demo: what a user finds the next day. */
 export async function nextDay(p: ProjectT, demo: Demo, o?: OpenOptions): Promise<Program> {
   await p.flush();

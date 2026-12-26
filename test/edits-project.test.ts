@@ -10,7 +10,7 @@ import { makeSidecar } from '../src/highlights/demoexport.ts';
 import type { Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
-  A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, start,
+  A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, quit, start,
   timeline, toDisk, wait, type Demo, type Program, type ProjectT,
 } from './edits-fixtures.ts';
 import { ended, recordingBytes } from './recording-bytes.ts';
@@ -30,6 +30,7 @@ const range = (x: { start: number; end: number }) => [x.start, x.end];
 const itemsOf = (p: ProjectT, id: string) => p.items().filter((it) => it.clipId === id);
 const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
 const FULL = 'The disk is full.';
+const MORE = 'There are more edits of this demo from before version 3.2. They are under "Earlier versions...".';
 /** What the list of earlier versions says: the clips in the movie of each, the newest first. */
 const versions = async (p: ProjectT) => (await p.olderVersions()).list.map((v) => v.items);
 /** Every write fails with this sentence (null: they work again). */
@@ -201,17 +202,58 @@ test('a demo that is still being recorded keeps its edits while it grows, and wh
   assert.deepEqual(onDisk(key(long)).movie.items.length, 1);
 });
 
-test('the earlier versions of a recording come along when it has ended', async () => {
-  const bytes = recordingBytes(3, 20);
+test('the earlier versions of a recording come along when it has ended, also when they cannot be read at first', async () => {
+  const bytes = recordingBytes(2, 20);
+  const recording: Demo = { tl: timeline(), id: await demoIdOf(bytes) }, done: Demo = { tl: timeline(), id: await demoIdOf(ended(bytes)) };
   const x = start();
-  await x.open({ tl: timeline(), id: await demoIdOf(bytes.slice(0, 500_000)) });
+  await x.open(recording);
   x.p.keep(A, true);
   await x.p.flush();
   keepReplaced(x.p);
   x.p.keep(B, true);
-  const y = await nextDay(x.p, { tl: timeline(), id: await demoIdOf(ended(bytes)) });
+  await x.p.flush();
+  net.answer = (m, url) => (m === 'GET' && url.startsWith('/api/edits/older?') ? 'Another program is using it.' : null);
+  const y = await nextDay(x.p, done);
+  assert.deepEqual(y.p.items().map((it) => it.clipId), [A, B]);
   await y.p.flush();
-  assert.deepEqual(await versions(y.p), [1]);
+  net.answer = null;
+  const z = await nextDay(y.p, done);
+  await z.p.flush();
+  assert.ok((await versions(z.p)).includes(1));
+  assert.deepEqual(z.p.notes, [], 'they are not from before 3.2');
+  assert.equal(onDisk(key(done)).unread, undefined);
+  // and when nothing goes wrong
+  const other = recordingBytes(3, 20);
+  const first = start();
+  await first.open({ tl: timeline(), id: await demoIdOf(other.slice(0, 500_000)) });
+  first.p.keep(A, true);
+  await first.p.flush();
+  keepReplaced(first.p);
+  first.p.keep(B, true);
+  const second = await nextDay(first.p, { tl: timeline(), id: await demoIdOf(ended(other)) });
+  await second.p.flush();
+  assert.deepEqual(await versions(second.p), [1]);
+});
+
+test('what 3.1 had for a demo is not hidden by edits on an unfinished copy of it', async () => {
+  const bytes = recordingBytes(6, 20);
+  const copy: Demo = { tl: timeline({ end: 440, name: 'copy.dem' }), id: await demoIdOf(bytes.slice(0, 1_500_000)) };
+  const done: Demo = { tl: timeline(), id: await demoIdOf(ended(bytes)) };
+  inBrowser('kzds-projects', PATH, v6(done, 4));
+  const x = start();
+  assert.equal(kept(await x.open(copy)), 0);
+  x.p.keep(C, true);
+  // (the old storage cannot be read at first: the edits are shown all the same)
+  await x.p.flush();
+  browserFaults.open = 1e9;
+  const y = await nextDay(x.p, done, { path: PATH });
+  await y.p.flush();
+  assert.deepEqual([y.p.items().map((it) => it.clipId), y.p.notes, onDisk(key(done)).unread], [[C], [], true]);
+  browserFaults.open = 0;
+  const z = await nextDay(y.p, done, { path: PATH });
+  await z.p.flush();
+  assert.deepEqual([z.p.items().map((it) => it.clipId), z.p.notes, onDisk(key(done)).unread], [[C], [MORE], undefined]);
+  assert.ok((await versions(z.p)).includes(4));
 });
 
 /** Two demo files cut from one demo at the same start (the second one ends later), with the program's own writer. */
@@ -939,8 +981,11 @@ test('other edits in the file next to the demo are offered, and can be used or l
   // or left alone, for good
   const z = await nextDay(x.p, demo, { sidecar });
   assert.ok(z.p.sidecarOffer);
+  const count = (await versions(z.p)).length;
   z.p.keepMine();
   assert.equal(z.p.canUndo(), false);
+  await z.p.flush();
+  assert.equal((await versions(z.p)).length, count, 'nothing to go back to');
   z.p.keep(E, true);
   z.p.undo();
   const last = await nextDay(z.p, demo, { sidecar });
@@ -1061,7 +1106,7 @@ test('a demo that 3.1 saw while it was being recorded gets its edits when the ki
   assert.equal(kept(await start().open(again, { path: PATH })), 0, 'another recording under the same name');
 });
 
-test('several records of one demo: the one with the most work is used, the others are earlier versions', async () => {
+test('several records of one demo: the one that 3.1 showed is used, the others are earlier versions, and the panel says so', async () => {
   const demo = await newDemo();
   inBrowser('kzds-projects', PATH, v6(demo, 1));
   inBrowser('kzds-projects', 'match.dem', v6(demo, 4));
@@ -1069,13 +1114,111 @@ test('several records of one demo: the one with the most work is used, the other
   inBrowser('kzds-projects', 'D:\\copy2\\match.dem', v6(demo, 2));
   const x = start();
   await x.open(demo, { path: PATH });
-  assert.equal(kept(x.p), 4);
+  assert.equal(kept(x.p), 1, 'what the user saw yesterday, however much there is elsewhere');
   await x.p.flush();
-  const { list, use } = await x.p.olderVersions();
-  assert.deepEqual(list.map((v) => [v.date, v.items]).sort(), [[null, 1], [null, 2]].sort(), 'each once');
-  await use(list.find((v) => v.items === 2)!.name);
-  assert.equal(kept(x.p), 2);
+  assert.deepEqual(x.p.notes, [MORE]);
+  // dropped in, where 3.1 showed the other ones: still said, until the user has looked
+  const y = await nextDay(x.p, demo);
+  assert.deepEqual([kept(y.p), y.p.notes], [1, [MORE]]);
+  y.p.keep(B, true);
+  const { list, use } = await y.p.olderVersions();
+  assert.deepEqual(list.map((v) => [v.date, v.items]).filter(([date]) => date === null).sort(), [[null, 2], [null, 4]], 'each once');
+  assert.deepEqual(y.p.notes, []);
+  y.p.undo();
+  assert.deepEqual([kept(y.p), y.p.notes], [1, []], 'looking is nothing to undo');
+  const z = await nextDay(y.p, demo);
+  assert.deepEqual(z.p.notes, []);
+  await use(list.find((v) => v.items === 4)!.name).catch(() => {});
+  await (await z.p.olderVersions()).use(list.find((v) => v.items === 4)!.name);
+  assert.equal(kept(z.p), 4);
+  assert.equal(onDisk(key(demo)).unread, undefined);
 });
+
+test('nothing under the place a demo is opened from: the record with the most work is used', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', 'D:\\copy\\match.dem', v6(demo, 1));
+  inBrowser('kzds-projects', 'match.dem', v6(demo, 3));
+  inBrowser('kzds-projects', 'E:\\match.dem', v6(demo, 2));
+  // (3.1 kept an empty record for edits of 1.x that were taken away again: there is nothing in it to show)
+  inBrowser('kzds-projects', PATH, v6(demo, 0, { convertedFrom: 1 }));
+  const p = await start().open(demo, { path: PATH });
+  assert.equal(kept(p), 3);
+  await p.flush();
+  assert.deepEqual((await versions(p)).sort(), [1, 2]);
+  await p.flush();
+  assert.deepEqual([onDisk(key(demo)).more, (await versions(p)).length], [undefined, 2], 'looking at the list does not make it longer');
+  // the same path in other letter case is the same place
+  const other = await newDemo({ name: 'other.dem' });
+  inBrowser('kzds-projects', 'c:/Demos/OTHER.dem', v6(other, 1));
+  inBrowser('kzds-projects', 'other.dem', v6(other, 4));
+  assert.equal(kept(await start().open(other, { path: 'C:\\demos\\other.dem' })), 1);
+});
+
+test('an earlier version that cannot be kept is said for what it is, and looked for again the next time', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 3));
+  inBrowser('kzds-projects', 'match.dem', v6(demo, 2));
+  net.answer = (m) => (m === 'POST' ? FULL : null);
+  const x = start();
+  await x.open(demo, { path: PATH });
+  await until(() => !!x.p.notice());
+  assert.equal(x.p.notice()!.text, `Your edits are saved, but earlier versions of them could not be kept. ${FULL}`);
+  assert.deepEqual(x.p.notes, [], 'no word of versions that are not there');
+  await x.p.saveForClose();
+  assert.deepEqual([onDisk(key(demo)).movie.items.length, onDisk(key(demo)).unread], [3, true]);
+  quit(x.p);
+  net.answer = null;
+  const y = start();
+  await y.open(demo, { path: PATH });
+  await y.p.flush();
+  assert.deepEqual([kept(y.p), y.p.notes, y.p.notice()], [3, [MORE], null]);
+  assert.deepEqual((await versions(y.p)).sort(), [2, 3]);
+  assert.equal(onDisk(key(demo)).unread, undefined);
+  // the disk has room again while the program still runs
+  const other = await newDemo({ name: 'other.dem', end: 880 });
+  inBrowser('kzds-projects', PATH.replace('match', 'other'), v6(other, 3));
+  inBrowser('kzds-projects', 'other.dem', v6(other, 1));
+  net.answer = (m) => (m === 'POST' ? FULL : null);
+  await y.open(other, { path: PATH.replace('match', 'other') });
+  await until(() => !!y.p.notice());
+  assert.deepEqual(await versions(y.p), []);
+  y.p.keep(A, false);
+  await y.p.flush();
+  assert.match(y.p.notice()!.text, /^Your edits are saved, but/, 'the edits go on being saved');
+  await y.open(demo, { path: PATH });
+  assert.match(y.p.notice()!.text, /^Your edits of other\.dem are saved, but/);
+  net.answer = null;
+  y.p.notice()!.actions[0].run();
+  await until(() => !y.p.notice());
+  await y.p.flush();
+  assert.deepEqual([onDisk(key(other)).movie.items.length, onDisk(key(other)).unread], [2, undefined]);
+  await y.open(other);
+  assert.deepEqual(y.p.notes, [MORE]);
+  assert.deepEqual((await versions(y.p)).sort(), [1, 3], 'with the state 3.1 left');
+});
+
+for (const [when, change] of [
+  ['after the first save of it failed', async (x: Program) => { failWrites(FULL); await x.p.flush().catch(() => {}); }],
+  ['while the first save of it fails', async () => {}],
+] as [string, (x: Program) => Promise<void>][]) {
+  test(`the state 3.1 left is an earlier version also when the user goes on ${when}`, async () => {
+    const demo = await newDemo();
+    inBrowser('kzds-projects', PATH, v6(demo, 4));
+    const { release } = holdWrite();
+    const x = start();
+    await x.open(demo, { path: PATH });
+    if (when.startsWith('after')) release();
+    await change(x);
+    for (const id of [A, B, C]) x.p.removeItem(itemsOf(x.p, id)[0].id);
+    x.p.saveNow();
+    release();
+    await x.p.flush().catch(() => {});
+    failWrites(null);
+    await x.p.flush();
+    assert.deepEqual([onDisk(key(demo)).movie.items.length, onDisk(key(demo)).unread], [1, undefined]);
+    assert.deepEqual(await versions(x.p), [4]);
+  });
+}
 
 test('an earlier version that the server refuses does not stop the saving', async () => {
   const demo = await newDemo();
@@ -1086,7 +1229,7 @@ test('an earlier version that the server refuses does not stop the saving', asyn
   await x.open(demo, { path: PATH });
   await x.p.flush();
   assert.equal(x.p.notice(), null);
-  assert.equal(net.log.filter((l) => l.startsWith('POST')).length, 1, 'asked once');
+  assert.equal(net.log.filter((l) => l.startsWith('POST') && l.includes(key(demo))).length, 1, 'asked once');
   assert.equal(onDisk(key(demo)).movie.items.length, 3);
 });
 
@@ -1163,8 +1306,8 @@ test('a browser storage that cannot be read is not taken for an empty one', asyn
   browserFaults.open = 0;
   const z = await nextDay(y.p, other, { path: PATH });
   assert.deepEqual(z.p.items().map((it) => it.clipId), [E], 'the edits made since are the ones shown');
-  assert.deepEqual(z.p.notes, ['Edits from before version 3.2 were found. They are under "Earlier versions...".']);
   await z.p.flush();
+  assert.deepEqual(z.p.notes, [MORE]);
   assert.deepEqual([(await z.p.olderVersions()).list.map((v) => v.items), onDisk(key(other)).unread], [[3], undefined]);
   assert.deepEqual((await nextDay(z.p, other, { path: PATH })).p.notes, []);
 });

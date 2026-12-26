@@ -137,6 +137,8 @@ interface DemoState extends ProjectState {
 
 const BOMB_LABEL: Record<string, string> = { planted: 'Bomb planted', defused: 'Bomb defused', exploded: 'Bomb exploded' };
 
+const MORE_EDITS = 'There are more edits of this demo from before version 3.2. They are under "Earlier versions...".';
+
 export class Project {
   readonly app: StudioApp;
   private demo: DemoState | null = null;
@@ -176,8 +178,8 @@ export class Project {
 
   /** A message for the Clips panel (detection failed...). */
   message = '';
-  /** What there is to say about the edits of this demo since it was opened, for the Clips panel. */
-  notes: string[] = [];
+  /** What there was to say about the edits of this demo when it was opened (see notes). */
+  private said: string[] = [];
   /** The file next to the demo holds other edits than the ones saved here (useSidecar, keepMine). */
   sidecarOffer: Sidecar | null = null;
 
@@ -253,7 +255,7 @@ export class Project {
     this.app.flyPreview = false;
     this.target = { kind: 'movie' };
     this.message = '';
-    this.notes = [];
+    this.said = [];
     this.sidecarOffer = null;
     this.undoStack = [];
     this.redoStack = [];
@@ -298,7 +300,7 @@ export class Project {
       got = { kind: 'failed', reason: '', skippable: false };
     }
     if (this.demo !== d || this.app.timeline !== tl) return;
-    this.notes = sidecar === 'useless' ? ['The edits file next to this demo could not be used.'] : [];
+    this.said = sidecar === 'useless' ? ['The edits file next to this demo could not be used.'] : [];
     const usable = sidecar === 'useless' ? null : sidecar;
     if (got.kind === 'failed') {
       d.failed = { reason: got.reason, skippable: got.skippable };
@@ -339,10 +341,10 @@ export class Project {
     if (got.kind === 'found' || got.kind === 'newer') {
       try {
         const { kept, hidden } = this.putOn(d, tl, got.record);
-        if (kept === 1) this.notes.push('1 clip with your edits was not found by this version of the program. It is kept as you left it.');
-        else if (kept) this.notes.push(`${kept} clips with your edits were not found by this version of the program. They are kept as you left them.`);
-        if (hidden === 1) this.notes.push('1 clip with your edits has no place in this demo. It is not shown, but it stays saved.');
-        else if (hidden) this.notes.push(`${hidden} clips with your edits have no place in this demo. They are not shown, but they stay saved.`);
+        if (kept === 1) this.said.push('1 clip with your edits was not found by this version of the program. It is kept as you left it.');
+        else if (kept) this.said.push(`${kept} clips with your edits were not found by this version of the program. They are kept as you left them.`);
+        if (hidden === 1) this.said.push('1 clip with your edits has no place in this demo. It is not shown, but it stays saved.');
+        else if (hidden) this.said.push(`${hidden} clips with your edits have no place in this demo. They are not shown, but they stay saved.`);
         if (!d.facts.path && got.record.demo?.path) d.facts.path = String(got.record.demo.path);
       } catch (err) {
         console.error('[project] the saved edits could not be used', err);
@@ -356,12 +358,12 @@ export class Project {
     let write = false;
     if (got.kind === 'found' && !d.locked) {
       write = got.source !== 'file' || !!got.late;
+      if (got.more) d.more = true;
       const from = got.instead?.date ? formatDate(Date.parse(got.instead.date)) : 'before version 3.2';
-      if (got.instead) this.notes.push(`${got.instead.why === 'damaged' ? 'The saved edits of this demo were damaged.' : 'The file with the edits of this demo is gone.'} These are the ones from ${from}.`);
-      if (got.converted) this.notes.push('Edits made in an earlier version were converted. The old data is still on this PC.');
-      if (got.late && got.others?.length) this.notes.push('Edits from before version 3.2 were found. They are under "Earlier versions...".');
+      if (got.instead) this.said.push(`${got.instead.why === 'damaged' ? 'The saved edits of this demo were damaged.' : 'The file with the edits of this demo is gone.'} These are the ones from ${from}.`);
+      if (got.converted) this.said.push('Edits made in an earlier version were converted. The old data is still on this PC.');
     } else if (got.kind === 'none' && got.damaged) {
-      this.notes.push('The saved edits of this demo were damaged and could not be read. There is no earlier version of them.');
+      this.said.push('The saved edits of this demo were damaged and could not be read. There is no earlier version of them.');
     }
 
     let imported: Highlight | null = null;
@@ -375,7 +377,7 @@ export class Project {
         } catch (err) {
           console.error('[project] the edits file next to the demo could not be used', err);
           Object.assign(d, emptyState(d.detected));
-          this.notes.push('The edits file next to this demo could not be used.');
+          this.said.push('The edits file next to this demo could not be used.');
         }
       } else if (this.sameEdits(sidecar.part)) d.sidecar = { checksum: sidecar.checksum, replaces: d.sidecar?.replaces ?? [] };
       else this.sidecarOffer = sidecar;
@@ -389,8 +391,10 @@ export class Project {
     if (write) {
       // what came from elsewhere is kept when the first change replaces it; `others` are more edits
       // that were found for this demo
-      const elsewhere = !!imported || (got.kind === 'found' && (got.source === 'before' || got.source === 'recording'));
-      this.saveNow({ keepNext: elsewhere, others: got.kind === 'found' ? got.others : [] });
+      const found = got.kind === 'found' ? got : null;
+      const elsewhere = !!imported || found?.source === 'before' || found?.source === 'recording';
+      // (looked for again: the edits themselves are the ones in the file, so they keep their date)
+      this.saveNow({ keepNext: elsewhere, others: found?.others }, found?.late ? found.record.savedAt : undefined);
     } else if (!d.locked) this.store.unchanged(d.key, d.fileName, this.record(d));
     if (imported && this.screen === 'clips') this.select(imported.id, false);
     this.syncPreview();
@@ -412,12 +416,25 @@ export class Project {
     delete d.convertedFrom;
     delete d.sidecar;
     delete d.unread;
+    delete d.more;
     Object.assign(d, r.state);
     this.planCache = null;
     return r;
   }
 
+  /** Put another state of the edits in the place of this one (undo, an earlier version). What is still
+   *  to be read or to be looked at stays as it is. */
+  private putInstead(d: DemoState, tl: DemoTimeline, saved: SavedProject): void {
+    const { unread, more } = d;
+    this.putOn(d, tl, { ...saved, unread, more });
+  }
+
   // ------------------------------------------------------------ what there is to say about the saved edits
+
+  /** What there is to say about the edits of this demo, for the Clips panel. */
+  get notes(): string[] {
+    return this.demo?.more && this.hasOlder() ? [...this.said, MORE_EDITS] : this.said;
+  }
 
   /** Try to read the saved edits again, and go on without them (both set while that failed). */
   private reload: () => void = () => {};
@@ -440,8 +457,9 @@ export class Project {
     }
     const bad = this.store.problem(d?.key ?? '');
     if (bad) {
+      const edits = `Your edits ${bad.key === d?.key ? '' : `of ${bad.file} `}are`;
       return {
-        text: `Your edits ${bad.key === d?.key ? '' : `of ${bad.file} `}are not being saved. ${bad.reason}`,
+        text: bad.saved ? `${edits} saved, but earlier versions of them could not be kept. ${bad.reason}` : `${edits} not being saved. ${bad.reason}`,
         actions: [{ label: 'Try again', title: 'Save them now. It is also tried again by itself.', run: () => this.store.tryAgain() }],
       };
     }
@@ -485,7 +503,11 @@ export class Project {
    *  reject with a sentence. */
   async olderVersions(): Promise<{ list: OlderVersion[]; use: (name: string) => Promise<void> }> {
     const d = this.demo;
-    return d ? { list: await this.store.listOlder(d.key), use: (name) => this.useOlder(d, name) } : { list: [], use: async () => {} };
+    if (!d) return { list: [], use: async () => {} };
+    const list = await this.store.listOlder(d.key);
+    // the user sees them now: it is not said again
+    if (this.demo === d && d.more && list.length) this.noteDown(() => { delete d.more; });
+    return { list, use: (name) => this.useOlder(d, name) };
   }
 
   /** Put an older version in the place of the edits: one undo step, saved as usual (the version it
@@ -502,7 +524,7 @@ export class Project {
     let saved: SavedProject | null = null;
     try {
       saved = checkProject(raw);
-      if (saved) this.putOn(d, tl, saved);
+      if (saved) this.putInstead(d, tl, saved);
     } catch (err) { console.error('[project] an older version could not be used', err); saved = null; }
     if (!saved) throw new Error('This earlier version is damaged and cannot be used.');
     const damaged = d.locked?.why === 'broken' ? d.locked.raw : null;
@@ -530,12 +552,18 @@ export class Project {
   keepMine(): void {
     const d = this.demo, s = this.sidecarOffer;
     if (!d?.ready || !s) return;
-    this.commit();
-    d.sidecar = { checksum: s.checksum, replaces: d.sidecar?.replaces ?? [] };
     this.sidecarOffer = null;
-    // nothing to undo
+    this.noteDown(() => { d.sidecar = { checksum: s.checksum, replaces: d.sidecar?.replaces ?? [] }; });
+  }
+
+  /** Change something in the record that is no edit: there is nothing to undo, and the edits keep their
+   *  date (the version in the file is not one to go back to). */
+  private noteDown(change: () => void): void {
+    this.commit();
+    this.saveNow();
+    change();
     this.committed = this.fingerprint();
-    this.queueSave();
+    this.saveNow({}, this.store.savedAt(this.demo?.key ?? ''));
     this.emit();
   }
 
@@ -551,11 +579,11 @@ export class Project {
   }
 
   /** Hand the edits to the store, which writes them when they changed. */
-  saveNow(opts: Pick<SaveOptions, 'keepNext' | 'others'> = {}): void {
+  saveNow(opts: Pick<SaveOptions, 'keepNext' | 'others'> = {}, savedAt = new Date().toISOString()): void {
     if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
     const d = this.demo;
     if (!d || !d.ready || d.locked) return;
-    const facts = { demo: d.facts, savedAt: new Date().toISOString(), savedBy: programVersion() };
+    const facts = { demo: d.facts, savedAt, savedBy: programVersion() };
     if (this.store.save(d.key, d.fileName, this.record(d), facts, { ...opts, keep: d.keep })) d.keep = false;
   }
 
@@ -619,7 +647,7 @@ export class Project {
   private restoreSnapshot(json: string): void {
     const d = this.demo, tl = this.app.timeline;
     if (!d || !tl) return;
-    this.putOn(d, tl, JSON.parse(json) as SavedProject);
+    this.putInstead(d, tl, JSON.parse(json) as SavedProject);
     this.committed = this.fingerprint();
     this.afterReplace();
   }

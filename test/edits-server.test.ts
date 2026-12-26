@@ -148,12 +148,36 @@ test('a version the page has not seen is kept before it is replaced', async () =
   assert.deepEqual(onDisk(), rec(3));
 });
 
+test('a save that is sent once more without its mark does not take the place of what another window saved since', async () => {
+  const at = (r: Rec) => `&base=${encodeURIComponent(r.savedAt)}`;
+  await put({ ...rec(1), unread: true }, '&base=');
+  assert.deepEqual(await put(rec(1), at(rec(1))), { status: 200, body: { older: 0 } });
+  assert.deepEqual(onDisk(), rec(1), 'the mark is off');
+  await put({ ...rec(2), unread: true }, at(rec(1)));
+  await put(rec(9), at(rec(2)));
+  assert.equal((await put(rec(2), at(rec(2)))).status, 200);
+  assert.deepEqual(onDisk(), rec(9));
+});
+
 test('the newest 20 older versions stay', async () => {
   for (let i = 1; i <= OLDER_KEPT + 6; i++) await put(rec(i), '&keep=1');
   const names = older();
   assert.equal(names.length, OLDER_KEPT);
   assert.equal(names[0], '2026-12-26-100600-000.json');
   assert.equal(names.at(-1), '2026-12-26-102500-000.json');
+});
+
+test('edits from before 3.2 are not pushed out by newer versions', async () => {
+  // (they are kept under the time they were found)
+  const later = (i: number) => ({ ...rec(i), savedAt: new Date(Date.now() + i * 60_000).toISOString() });
+  await put(later(1));
+  const old = { version: 6, fileName: 'match.dem', movie: { items: [{ clipId: 'a' }] } };
+  await send('POST', old, '', '/older');
+  await send('POST', { ...old, fileName: 'other.dem' }, '', '/older');
+  for (let i = 2; i <= OLDER_KEPT + 5; i++) await put(later(i), '&keep=1');
+  const list = (await get('', '/older')).body as { date: string | null; items: number }[];
+  assert.deepEqual([list.length, list.filter((v) => v.date === null).length], [OLDER_KEPT + 2, 2]);
+  assert.deepEqual([list[0].items, list.at(-3)!.items], [OLDER_KEPT + 4, 5], 'and the newest 20 of the others');
 });
 
 test('a damaged file is put aside and the newest older version that can be read is used', async () => {

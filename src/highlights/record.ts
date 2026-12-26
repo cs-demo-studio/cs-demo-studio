@@ -69,9 +69,13 @@ export interface SavedProject {
    *  the search does not find any more. */
   clips: Highlight[];
   sidecar?: SidecarNote;
-  /** The browser storage of 3.1 and older could not be read when this record was started: it is
-   *  looked at again until it can be (./store.ts). */
+  /** Edits that were saved elsewhere before are not all here or among the older versions: they could
+   *  not be read when this record was started, or not be kept. They are looked for again when the
+   *  demo is opened (./store.ts). */
   unread?: true;
+  /** Versions before 3.2 had more edits of this demo than the ones that were taken over. They are
+   *  among the older versions; the panel says so until the user has looked there. */
+  more?: true;
   demo?: SavedDemo;
   /** When (ISO) and by which version of the program it was saved. */
   savedAt?: string;
@@ -106,6 +110,7 @@ export interface ProjectState {
   convertedFrom?: 1;
   sidecar?: SidecarNote;
   unread?: true;
+  more?: true;
   rest: Rest;
   /** By item id, or clip id for a rough cut. */
   edges: Map<string, Edge>;
@@ -171,6 +176,7 @@ export function checkProject(raw: unknown): SavedProject | null {
     ...(obj(note) && typeof note.checksum === 'string'
       ? { sidecar: { checksum: note.checksum, replaces: Array.isArray(note.replaces) ? note.replaces.filter((x): x is string => typeof x === 'string') : [] } } : {}),
     ...(v.unread === true ? { unread: true as const } : {}),
+    ...(v.more === true ? { more: true as const } : {}),
     ...(obj(v.demo) ? { demo: v.demo } : {}),
     ...(typeof v.savedAt === 'string' ? { savedAt: v.savedAt } : {}),
     ...(typeof v.savedBy === 'string' ? { savedBy: v.savedBy } : {}),
@@ -482,6 +488,7 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
       ...(saved.convertedFrom ? { convertedFrom: saved.convertedFrom } : {}),
       ...(saved.sidecar ? { sidecar: { checksum: saved.sidecar.checksum, replaces: [...saved.sidecar.replaces] } } : {}),
       ...(saved.unread ? { unread: true as const } : {}),
+      ...(saved.more ? { more: true as const } : {}),
     },
     kept,
     hidden: hidden.size,
@@ -544,6 +551,7 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
     ...(p.convertedFrom ? { convertedFrom: p.convertedFrom } : {}),
     ...(p.sidecar ? { sidecar: { checksum: p.sidecar.checksum, replaces: [...p.sidecar.replaces] } } : {}),
     ...(p.unread ? { unread: true as const } : {}),
+    ...(p.more ? { more: true as const } : {}),
   };
 }
 

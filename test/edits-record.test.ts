@@ -63,6 +63,14 @@ test('a piece that was cut out of a clip is one also while the clip is off the t
   assert.deepEqual(again(write(again(write(p), []).state, [])).state, p, 'also after a day on which the clip was not found');
 });
 
+test('the marks of the file come back: something is still to be read, something is still to be looked at', () => {
+  const p = project();
+  p.unread = p.more = true;
+  const rec = write(p);
+  assert.deepEqual([rec.unread, rec.more], [true, true]);
+  assert.deepEqual(again(rec).state, p);
+  assert.deepEqual(['unread' in write(project()), 'more' in write(project())], [false, false]);
+});
 
 test('the record carries a copy of every found clip that has an edit, as it was found', () => {
   const rec = write(project());

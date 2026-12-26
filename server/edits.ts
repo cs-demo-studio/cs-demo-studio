@@ -5,8 +5,10 @@
 // - a file is replaced in one step (writeFileSafely), so a crash or a full disk leaves the old one;
 // - before the first change in a run of the program, and then at most every ten minutes, the version
 //   that is about to be replaced is kept as edits/older/<key>/<date and time>.json. The newest 20
-//   stay. The page can ask for it at any time (keep=1, or keepnext=1 for the version it sends), and it
-//   also happens when the file on disk is not the one the page last saw (two windows on one demo);
+//   stay, and the ones from before 3.2, which have no date: they are other edits of the demo, not
+//   earlier states of these. The page can ask for a version to be kept at any time (keep=1, or keepnext=1
+//   for the one it sends), and it also happens when the file on disk is not the one the page last saw
+//   (two windows on one demo);
 // - a file that is damaged is put aside, and the newest older version that can be read is answered in
 //   its place;
 // - a file made by a newer version of the program is never replaced.
@@ -202,6 +204,11 @@ function olderName(savedAt: string | null): string {
   return `${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(':', '')}-${iso.slice(20, 23)}`;
 }
 
+/** The file holds edits from before 3.2 (they do not say when they were saved). */
+async function isUndated(file: string): Promise<boolean> {
+  try { return dateOf(JSON.parse(await fsp.readFile(file, 'utf8')) as SavedRecord) === null; } catch { return false; }
+}
+
 /** Keeps a version among the older ones and lets the ones over OLDER_KEPT go. Returns its file, or
  *  null when the same version is there already. */
 async function keepOlder(key: string, record: SavedRecord): Promise<string | null> {
@@ -215,7 +222,9 @@ async function keepOlder(key: string, record: SavedRecord): Promise<string | nul
   }
   const file = olderFile(key, name);
   await writeFileSafely(file, text);
-  for (const old of [...names, name].sort().reverse().slice(OLDER_KEPT)) await fsp.rm(olderFile(key, old), { force: true }).catch(() => {});
+  for (const old of [...names, name].sort().reverse().slice(OLDER_KEPT)) {
+    if (!await isUndated(olderFile(key, old))) await fsp.rm(olderFile(key, old), { force: true }).catch(() => {});
+  }
   return file;
 }
 
@@ -240,6 +249,8 @@ async function replaceEdits(key: string, record: unknown, opts: SaveOptions): Pr
     // the same save sent twice (its answer got lost, or the page was closing) replaces nothing
     const again = saved !== null && saved === dateOf(record);
     const strange = opts.base !== undefined && opts.base !== (saved ?? '');
+    // the page sends the version it last saw once more, without a mark; another window has saved since
+    if (strange && opts.base === dateOf(record)) return { older: await countOlder(key) };
     if (!again && (opts.keep || strange || last === undefined || Math.abs(Date.now() - last) >= KEEP_EVERY_MS)) {
       try {
         kept = await keepOlder(key, now.record);

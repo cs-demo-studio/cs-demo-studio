@@ -45,8 +45,9 @@ export interface DemoToFind {
 }
 
 export type OldEdits =
-  /** `best` is the record with the most work in it; `converted`: a 1.x record that was converted just
-   *  now. `others` belong to this demo too, as they were saved (1.x ones converted). */
+  /** `best` is what 3.1 showed when the demo was opened from this place, and if it had nothing there,
+   *  the record with the most work in it. `converted`: a 1.x record that was converted just now.
+   *  `others` belong to this demo too, as they were saved (1.x ones converted). */
   | { kind: 'found'; best: SavedProject; converted: boolean; others: unknown[] }
   | { kind: 'newer'; raw: unknown }
   /** There is a record, but something in it cannot be used. */
@@ -171,7 +172,9 @@ export async function findOldEdits(demo: DemoToFind): Promise<OldEdits | null> {
   const newer = hits.find((h) => (recordVersion(h.raw) ?? 0) > RECORD_VERSION);
   if (newer) return { kind: 'newer', raw: newer.raw };
   const work = (h: { project: SavedProject | null }): number => (h.project ? workIn(h.project) : -1);
-  hits.sort((a, b) => work(b) - work(a) || a.close - b.close);
+  // what the user knows comes first, however much there is elsewhere
+  const place = (h: (typeof hits)[number]): number => (h.close <= 2 && work(h) > 0 ? h.close : 3);
+  hits.sort((a, b) => place(a) - place(b) || work(b) - work(a) || a.close - b.close);
   const [best, ...others] = hits;
   if (!best) return null;
   if (!best.project) return { kind: 'broken', raw: best.raw };
