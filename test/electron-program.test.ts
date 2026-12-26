@@ -81,6 +81,17 @@ test('the report can be read by a person and sends nothing', () => program({}, a
   assert.deepEqual(p.e.events.filter((x) => /GET|browser|folder/.test(x)), [`folder: ${path.join(p.userData, 'logs')}`]);
 }));
 
+test('a graphics driver that hangs does not keep the report away', () => timed({}, async (p, tick) => {
+  await until(() => p.told().some((m) => m.kind === 'ready'));
+  p.e.app.getGPUInfo = () => new Promise(() => {});
+  let text = '';
+  void p.page.kzds.getReport(['Open demo: none']).then((t) => { text = t; });
+  await wait(20);
+  assert.equal(text, '');
+  await until(async () => { tick(500); await wait(1); return text; });
+  assert.match(text, /\nGraphics card: not known\n(.*\n)?Open demo: none\n/);
+}));
+
 // ------------------------------------------------------------------ closing
 
 test('closing waits for the page to save, then ends', () => program({}, async (p) => {

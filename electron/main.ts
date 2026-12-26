@@ -849,8 +849,9 @@ const aboutProgram = () => programLines({
 });
 
 async function aboutGraphics(): Promise<string[]> {
-  const info = await app.getGPUInfo('basic').catch(() => null);
-  let features: unknown = null;
+  // a driver that hangs must not keep the report from the person who needs it
+  let info: unknown = null, features: unknown = null;
+  await atMost(3000, app.getGPUInfo('basic').then((i) => { info = i; }));
   try { features = app.getGPUFeatureStatus(); } catch { /* left out */ }
   return graphicsLines(info, features);
 }
