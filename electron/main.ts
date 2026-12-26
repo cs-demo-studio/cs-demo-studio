@@ -448,7 +448,7 @@ function createWindow() {
     // stays hidden and running so a test can drive it over --remote-debugging-port; the line gives
     // the local server (for requests from the test) and the page address
     w.webContents.once('did-finish-load', () => process.stdout.write(`KZDS_SMOKE_READY ${serverUrl}?mute=1 page=${PAGE_URL}?mute=1\n`));
-  } else if (SMOKE) smokeTest(w, { url: PAGE_URL, server: serverUrl });
+  } else if (SMOKE) smokeTest(w, { url: PAGE_URL, server: serverUrl, version: app.getVersion(), userData: app.getPath('userData') }, () => app.quit());
   else w.once('ready-to-show', () => {
     pageReady = true;
     if (splash) splashSend({ kind: 'ready' });
