@@ -483,6 +483,10 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
         const speed = Math.sin(Math.PI * clamp01(p));
         const x = -e * w;
         const smear = speed * speed * w * 0.16;
+        // Under the copies the strip as it is. They have soft edges, and late in the pan the first of
+        // them end before the right edge: what this canvas held before would show through there.
+        g.drawImage(a, x, 0);
+        g.drawImage(b, x + w, 0);
         const n = smear > 1 ? 12 : 1;
         g.filter = smear > 1 ? `blur(${Math.min(6, smear / 30).toFixed(2)}px)` : 'none';
         for (let i = 0; i < n; i++) {

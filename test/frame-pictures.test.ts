@@ -1,6 +1,7 @@
 // What a frame of a clip or the movie shows: the real compositor (src/clips/compositor.ts) on small
-// canvases that really paint. A paused frame with motion blur gets better until it is the one an export
-// makes, and is made again when something it was made of has changed.
+// canvases that really paint. A frame depends on its moment only and never on what was drawn before
+// it; a paused frame with motion blur gets better until it is the one an export makes, and is made
+// again when something it was made of has changed.
 //   node test/frame-pictures.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -43,6 +44,33 @@ function settle(src: Source, t: number): { picture: Float64Array; draws: number 
   while (!src.settled && draws < 200) { picture = drawn(src, t); draws++; }
   return { picture, draws };
 }
+
+// ---------------------------------------------------------------- its moment, and nothing else
+
+for (const type of ['cut', 'fade', 'dip_black', 'whip', 'zoom', 'glitch'] as const) {
+  test(`${type}: a frame is the same whatever was drawn before it`, async () => {
+    const b = await bench();
+    const used = b.source(movie(type)), { outStart, transitionIn } = used.plan.pieces[1];
+    // clips and other places of the transition, back and forth, as a hand on the playhead does
+    for (const p of [0.02, 0.9, 0.35, 0.75, 0.5, 0.82, 0.66, 0.97]) {
+      const t = outStart + p * (transitionIn.duration || 0.5);
+      drawn(used, 1);
+      const picture = drawn(used, t);
+      assert.ok(apart(picture, drawn(b.source(movie(type)), t)) < 1e-6, `${p}: not the picture a new source draws`);
+      assert.ok(apart(picture, drawn(used, t)) < 1e-6, `${p}: not the same picture the second time`);
+    }
+  });
+}
+
+test('a whip pan between two pictures of one colour shows that colour up to every edge', async () => {
+  const b = await bench();
+  b.view.plain = [0.6, 0.5, 0.4, 1];
+  const src = b.source(movie('whip')), { outStart, transitionIn } = src.plan.pieces[1];
+  for (let p = 0.02; p < 1; p += 0.06) {
+    const picture = drawn(src, outStart + p * transitionIn.duration);
+    for (let i = 0; i < picture.length; i++) assert.ok(Math.abs(picture[i] - b.view.plain[i % 4]) < 1e-6, `${p.toFixed(2)}: pixel ${(i >> 2) % W}, ${Math.floor(i / 4 / W)}`);
+  }
+});
 
 test('whose eyes and which moment: the clip on the screen, in a transition the one that is more there', async () => {
   const b = await bench();
