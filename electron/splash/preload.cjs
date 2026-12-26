@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('splash', {
   onState: (cb) => { ipcRenderer.on('kzds:splash', (_ev, m) => cb(m)); ipcRenderer.send('kzds:splashListening'); },
+  asks: () => ipcRenderer.send('kzds:splashAsks'),
   choose: (answer) => ipcRenderer.send('kzds:splashChoice', answer),
   done: () => ipcRenderer.send('kzds:splashDone'),
 });

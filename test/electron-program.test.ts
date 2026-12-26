@@ -403,6 +403,97 @@ test('a splash that does not end by itself is taken away', () => timed({ setup: 
   assert.equal(p.main()!.visible, true);
 }));
 
+test('a splash that never comes up does not keep the program away, new version or not', async () => {
+  // its question stands on it, but nobody can see it
+  await timed({ setup: { splash: 'unseen' }, finds: NEW }, async (p, tick) => {
+    await until(() => { p.tape.wait(500); return p.tape.picks().includes('UPDATE NOW'); });
+    tick(8_100);
+    assert.deepEqual([p.main()!.visible, p.splash()], [true, undefined]);
+  });
+  for (const finds of [NEW, undefined]) await timed({ setup: { splash: 'never' }, finds }, async (p, tick) => {
+    await until(async () => (await status(p)).state !== 'checking');
+    tick(7_900);
+    assert.equal(p.main()!.visible, false, 'it may still come');
+    tick(200);
+    assert.deepEqual([p.main()!.visible, p.splash()], [true, undefined]);
+    assert.equal((await status(p)).state, finds ? 'available' : 'none', 'Settings has the new version');
+  });
+  // the page of the window is not ready either: there is no end of the splash to wait for
+  await timed({ setup: { splash: 'never', page: 'never' }, finds: NEW }, async (p, tick) => {
+    tick(14_900);
+    assert.equal(p.main()!.visible, false);
+    tick(200);
+    assert.equal(p.main()!.visible, true);
+  });
+});
+
+test('a splash that comes up but never shows its question is taken away', async () => {
+  await timed({ setup: { splash: 'frozen' }, finds: NEW }, async (p, tick) => {
+    await until(async () => (await status(p)).state === 'available');
+    tick(8_100);
+    assert.deepEqual([p.main()!.visible, p.splash()], [true, undefined]);
+  });
+  // it stops during the download, which then fails
+  await timed({ finds: NEW }, async (p, tick) => {
+    await p.pick('UPDATE NOW');
+    tick(60_000);
+    p.splash()!.webContents.removeAllListeners('fake:message');
+    p.updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
+    tick(7_900);
+    assert.equal(p.splash()?.visible, true);
+    tick(200);
+    assert.deepEqual([p.main()!.visible, p.splash()], [true, undefined]);
+  });
+});
+
+test('a question on the splash and a download have all the time they need', async () => {
+  for (const answer of ['at once', 'after an hour']) await timed({ finds: NEW }, async (p, tick) => {
+    const hour = () => { tick(60 * 60_000); assert.deepEqual([p.splash()?.visible, p.main()!.visible], [true, false]); };
+    await until(() => { p.tape.wait(500); return p.tape.picks().includes('UPDATE NOW'); });
+    if (answer !== 'at once') hour();
+    await p.pick('UPDATE NOW');
+    hour();
+    p.updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
+    await until(() => p.tape.picks().includes('RETRY'));
+    hour();
+    await p.pick('LATER');
+    await p.play();
+    assert.equal(p.main()!.visible, true);
+  });
+});
+
+test('UPDATE NOW while the program is just looking again: it says that it did not work, and can be left', () => timed({ finds: NEW }, async (p, tick) => {
+  await until(() => { p.tape.wait(500); return p.tape.picks().includes('UPDATE NOW'); });
+  p.updater.finds = null; // the answer takes its time
+  tick(4 * 60 * 60_000);
+  assert.equal((await status(p)).state, 'checking');
+  await p.pick('UPDATE NOW');
+  await until(() => p.tape.question().length);
+  assert.deepEqual([p.tape.question(), p.tape.picks()], [['TRACKING ERROR', 'THE UPDATE DID NOT DOWNLOAD.'], ['RETRY', 'LATER']]);
+}));
+
+test('LATER gives the splash its full time to play its end', () => timed({ finds: NEW }, async (p, tick) => {
+  await until(() => { p.tape.wait(500); return p.tape.picks().includes('LATER'); });
+  tick(7_900); // since the program could have gone on
+  p.tape.click('LATER');
+  tick(7_900);
+  assert.equal(p.splash()?.visible, true);
+  tick(200);
+  assert.equal(p.splash(), undefined);
+}));
+
+test('a second start waits for a splash that is coming up, and not for one that never does', async () => {
+  // a double click on the icon: nothing half finished is put on the screen
+  await program({ setup: { splash: 'never', page: 'never' } }, async (p) => {
+    p.e.app.emit('second-instance', {}, []);
+    assert.deepEqual([p.main()!.visible, !!p.splash()], [false, true]);
+  });
+  await program({ setup: { splash: 'never' }, finds: NEW }, async (p) => {
+    p.e.app.emit('second-instance', {}, []);
+    assert.deepEqual([p.main()!.visible, p.main()!.focused, p.splash()], [true, true, undefined]);
+  });
+});
+
 test('the splash closed before the page is ready: the window comes up, a second start finds it', () => program({ setup: { page: 'never' } }, async (p) => {
   p.splash()!.close();
   await until(() => p.main()!.visible, 2000); // at once, not after the wait for the page
@@ -478,8 +569,8 @@ test('OPEN THE PROGRAM, FINISH LATER: the download goes on, nothing installs by 
   assert.equal(p.e.app.ended, false);
 }));
 
-test('a download that ends while the splash still plays its last lines does not install either', async () => {
-  for (const when of ['after']) await program({ finds: NEW }, async (p) => {
+test('a download that ends while the splash still plays its last lines, or in the moment it was left, does not install either', async () => {
+  for (const when of ['after', 'before']) await program({ finds: NEW }, async (p) => {
     await p.pick('UPDATE NOW');
     p.tape.wait(1000);
     if (when === 'before') p.updater.emit('update-downloaded', { version: '3.3.0' }); // the page has not heard of it yet
@@ -509,7 +600,7 @@ test('a download that fails on the splash: try again, and then it is installed',
   await p.pick('UPDATE NOW');
   p.updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
   await until(() => p.tape.question().length);
-  assert.deepEqual(p.tape.question(), ['TRACKING ERROR', 'THE UPDATE DID NOT DOWNLOAD']);
+  assert.deepEqual(p.tape.question(), ['TRACKING ERROR', 'THE LAST DOWNLOAD FAILED: THE CONNECTION TO GITHUB BROKE OFF.']);
   await p.pick('RETRY');
   assert.equal(p.e.events.filter((x) => x === 'download').length, 2);
   p.updater.emit('update-downloaded', { version: '3.3.0' });
@@ -798,11 +889,46 @@ test('with keys, a signed update is offered after its signature was fetched, and
   assert.deepEqual(p.e.events.filter((x) => x.startsWith('GET')), ['latest.yml', 'latest.yml.sig'].map((f) => `GET https://github.com/dungeonmasterx69420/kill-zone-studio/releases/download/v3.3.0/${f}`));
   await p.pick('UPDATE NOW');
   const file = path.join(p.data, NAME);
+  // the file was swapped after the download
+  writeFileSync(file, Buffer.alloc(3000, 8));
+  p.updater.emit('update-downloaded', { version: '3.3.0', downloadedFile: file });
+  await until(() => p.tape.line() === 'EJECTING... 100%');
+  await until(() => p.tape.question().length);
+  assert.deepEqual(p.tape.question(), ['TRACKING ERROR', 'THE DOWNLOADED FILE WAS CHANGED ON THIS PC, SO IT WAS NOT INSTALLED.']);
+  assert.ok(!seen(p, 'installer'));
+  assert.equal(existsSync(file), false);
+  await p.pick('RETRY');
   writeFileSync(file, INSTALLER);
   p.updater.emit('update-downloaded', { version: '3.3.0', downloadedFile: file });
   await until(() => p.e.app.ended);
   assert.ok(seen(p, 'installer starts'));
 }));
+
+for (const [what, keys, harm, says] of [
+  ['the file is taken away', [], (f: string) => rmSync(f), 'The downloaded file is gone, so it was not installed. Often a virus scanner has removed it.'],
+  ['the signed file is taken away', [KEY], (f: string) => rmSync(f), 'The downloaded file is gone, so it was not installed. Often a virus scanner has removed it.'],
+  ['the signed file is changed', [KEY], (f: string) => writeFileSync(f, Buffer.alloc(3000, 8)), 'The downloaded file was changed on this PC, so it was not installed.'],
+] as const) {
+  test(`UPDATE NOW, but ${what} before it is started: the splash says why, and the program can be opened`, () => program({
+    finds: FOUND, keys: [...keys], setup: { fetch: github({ 'latest.yml': YML, 'latest.yml.sig': SIG }) },
+  }, async (p) => {
+    await p.pick('UPDATE NOW');
+    const file = path.join(p.data, NAME);
+    writeFileSync(file, INSTALLER);
+    p.updater.emit('update-downloaded', { version: '3.3.0', downloadedFile: file });
+    await until(() => p.tape.line() === 'EJECTING... 100%');
+    harm(file);
+    await until(() => p.tape.picks().length);
+    assert.deepEqual(p.tape.question(), ['TRACKING ERROR', says.toUpperCase()]);
+    assert.deepEqual(p.tape.picks(), ['RETRY', 'LATER']);
+    await p.pick('LATER');
+    await p.play();
+    assert.equal(p.main()!.visible, true);
+    assert.deepEqual(await status(p), { state: 'available', current: '3.2.0', version: '3.3.0', error: says });
+    assert.ok(!seen(p, 'installer'));
+    assert.equal(existsSync(path.join(p.userData, 'installing.json')), false);
+  }));
+}
 
 test('from Settings too: a file that was swapped is not started, and the window comes back', () => program({
   finds: FOUND, keys: [KEY], setup: { fetch: github({ 'latest.yml': YML, 'latest.yml.sig': SIG }) },

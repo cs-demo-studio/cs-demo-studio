@@ -8,10 +8,12 @@ import { splashPage } from './fake/splash.ts';
 function splash() {
   const answers: unknown[] = [];
   let tell: (ev: unknown, m: object) => void = () => {};
+  let asks = 0;
   const page = splashPage({
     on: (_channel, fn) => { tell = fn; },
     send: (channel, answer) => {
-      if (channel === 'kzds:splashChoice') answers.push(answer);
+      if (channel === 'kzds:splashAsks') asks++;
+      else if (channel === 'kzds:splashChoice') answers.push(answer);
       else if (channel === 'kzds:splashDone') answers.push('done');
     },
   });
@@ -19,6 +21,8 @@ function splash() {
     ...page,
     /** What the program heard from it. */
     answers,
+    /** How often it said that a question stands on it. */
+    asks: () => asks,
     say: (kind: string, more: object = {}) => tell({}, { kind, ...more }),
   };
   s.say('version', { current: '3.2.0' });
@@ -31,6 +35,7 @@ function asked() {
   s.wait(1600);
   assert.deepEqual(s.picks(), ['UPDATE NOW', 'LATER']);
   assert.deepEqual(s.question(), ['NEW TAPE: v3.3.0', 'YOU HAVE v3.2.0']);
+  assert.equal(s.asks(), 1);
   return s;
 }
 
@@ -56,8 +61,13 @@ test('during the download the program can be opened, with the keyboard or the mo
     leave(s);
     assert.deepEqual(s.answers, ['update', 'background']);
     assert.deepEqual(s.picks(), []);
-    // the download goes on without the splash showing it, and the program opens
+    // the download goes on without the splash showing it, and the program opens; also when the
+    // download came to its end in the same moment
     s.say('progress', { percent: 50 });
+    s.say('installing');
+    assert.notEqual(s.line(), 'EJECTING... 100%');
+    s.say('failed');
+    assert.deepEqual(s.picks(), []);
     s.say('ready');
     s.wait(3000);
     assert.deepEqual(s.answers, ['update', 'background', 'done']);
@@ -80,13 +90,15 @@ test('a download that failed can be tried again or left', () => {
   const s = asked();
   s.click('UPDATE NOW');
   s.wait(1000);
-  s.say('failed');
-  assert.deepEqual(s.question(), ['TRACKING ERROR', 'THE UPDATE DID NOT DOWNLOAD']);
+  s.say('failed', { why: 'The last download failed: the disk is full.' });
+  assert.deepEqual(s.question(), ['TRACKING ERROR', 'THE LAST DOWNLOAD FAILED: THE DISK IS FULL.']);
   assert.deepEqual(s.picks(), ['RETRY', 'LATER']);
+  assert.equal(s.asks(), 2);
   s.key('Enter');
   assert.deepEqual(s.answers, ['update', 'retry']);
   assert.deepEqual(s.picks(), ['OPEN THE PROGRAM, FINISH LATER']);
-  s.say('failed');
+  s.say('failed'); // without a reason
+  assert.deepEqual(s.question(), ['TRACKING ERROR', 'THE UPDATE DID NOT DOWNLOAD.']);
   s.key('Escape');
   s.say('ready');
   s.wait(3000);
@@ -110,4 +122,19 @@ test('once the installer is started there is nothing left to pick', () => {
   s.key('Escape');
   s.key('Enter');
   assert.deepEqual(s.answers, ['update']);
+});
+
+test('a file that is gone when it is to be installed: why, and the same ways on as after a failed download', () => {
+  for (const [key, answers] of [['Enter', ['update', 'retry']], ['Escape', ['update', 'later', 'done']]] as const) {
+    const s = ejecting();
+    s.say('failed', { why: 'The downloaded file is gone, so it was not installed. Often a virus scanner has removed it.' });
+    assert.deepEqual(s.question(), ['TRACKING ERROR', 'THE DOWNLOADED FILE IS GONE, SO IT WAS NOT INSTALLED. OFTEN A VIRUS SCANNER HAS REMOVED IT.']);
+    assert.equal(s.line(), '');
+    assert.deepEqual(s.picks(), ['RETRY', 'LATER']);
+    s.key(key);
+    s.say('ready');
+    s.wait(3000);
+    assert.deepEqual(s.answers, answers);
+    assert.deepEqual(s.picks(), key === 'Enter' ? ['OPEN THE PROGRAM, FINISH LATER'] : []);
+  }
 });

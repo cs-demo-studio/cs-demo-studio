@@ -6,10 +6,12 @@
 //   { kind: 'check', result: 'found', version }
 //   { kind: 'ready' }                        the main window can be shown
 //   { kind: 'progress', percent }            downloading the update
-//   { kind: 'failed' }                       the download failed
 //   { kind: 'installing' }                   the program closes to install
-// Answers: splash.choose('update' | 'later' | 'retry' | 'background'), splash.done() once the tear has
-// played. 'background': the download goes on while the program opens.
+//   { kind: 'failed', why }                  the download failed, or the file was gone when it was to
+//                                            be installed; why: a sentence for the person
+// Answers: splash.asks() when a question comes up, splash.choose('update' | 'later' | 'retry' |
+// 'background') and splash.done() once the tear has played. 'background': the download goes on while
+// the program opens.
 'use strict';
 
 const LINES = [
@@ -86,10 +88,10 @@ function ask() {
   menu(`NEW TAPE: v${s.version}`, `YOU HAVE v${s.current}`, ['UPDATE NOW', 'LATER'], false);
 }
 
-function failed() {
+function failed(why) {
   s.mode = 'failed';
   $('leave').hidden = true;
-  menu('TRACKING ERROR', 'THE UPDATE DID NOT DOWNLOAD', ['RETRY', 'LATER'], true);
+  menu('TRACKING ERROR', (why || 'The update did not download.').toUpperCase(), ['RETRY', 'LATER'], true);
 }
 
 function menu(head, note, items, error) {
@@ -103,6 +105,7 @@ function menu(head, note, items, error) {
   $('menu-note').textContent = note;
   document.querySelectorAll('#menu .item').forEach((el, i) => { el.textContent = items[i]; });
   select(0);
+  bridge.asks();
 }
 
 function select(i) {
@@ -184,8 +187,9 @@ bridge.onState((m) => {
     case 'check': if (s.check === null) { s.check = m.result; s.version = m.version || ''; decide(); } break;
     case 'ready': s.pageReady = true; decide(); break;
     case 'progress': if (s.mode === 'download') downloading(m.percent); break;
-    case 'failed': if (s.mode === 'download') failed(); break;
+    case 'failed': if (s.mode === 'download' || s.mode === 'installing') failed(m.why); break;
     case 'installing':
+      if (s.mode !== 'download') break; // the program opens: it was left a moment before
       s.mode = 'installing';
       $('leave').hidden = true;
       $('line').textContent = 'EJECTING...';

@@ -498,17 +498,19 @@ function setSplashEnabled(on: boolean) {
 const SPLASH_CHECK_MS = 3000;
 /** Longest wait for the page before its window is shown without it. */
 const PAGE_READY_MS = 15_000;
-/** Longest the splash may take to end once nothing holds it up any more. */
+/** Longest the splash may take to end, or to show a question, once the program could go on. */
 const SPLASH_END_MS = 8000;
 
 let splash: BrowserWindow | null = null;
 /** The splash waits for the first answer about updates. */
 let splashChecking = false;
-/** A question stands on the splash (update or not, try again or not). */
+/** A question stands on the splash (update or not, try again or not). Its page says so: what was only
+ *  sent to it may never have come up. */
 let splashAsking = false;
 /** The player chose UPDATE NOW (or RETRY): the download runs, and the installer follows by itself.
  *  With "OPEN THE PROGRAM, FINISH LATER" the download goes on and Settings has the rest. */
 let splashUpdating = false;
+let splashEnd: ReturnType<typeof setTimeout> | undefined;
 /** The main window may be shown: its page is ready, or there is no use in waiting for it. */
 let pageReady = false;
 let shownOnce = false;
@@ -586,7 +588,6 @@ function splashCheck() {
 function splashCheckResult(result: 'none' | 'found', version?: string) {
   if (!splashChecking) return;
   splashChecking = false;
-  splashAsking = result === 'found';
   splashSend({ kind: 'check', result, version });
 }
 
@@ -603,9 +604,10 @@ function splashFollow(s: UpdateStatus) {
     splashSend({ kind: 'installing' });
     setTimeout(() => { if (splashUpdating) void installUpdate(); }, 800);
   } else if (s.state === 'available') {
+    // the download failed, or the file was not there any more to install
     splashUpdating = false;
-    splashAsking = true;
-    splashSend({ kind: 'failed' });
+    splashSend({ kind: 'failed', why: s.error });
+    splashMustEnd();
   }
 }
 
@@ -618,14 +620,16 @@ function splashChoice(answer: string) {
   else if (!updates.download()) splashFollow({ ...updates.status, state: 'available' });
 }
 
-/** Nothing holds the splash up any more: it plays its end and says so. When it does not, because its
- *  page is stuck, it is taken away. */
+/** The program could go on now. The splash plays its end and says so, or it says that a question
+ *  stands on it. When it does neither, because its page is stuck, or when it never came up, so that
+ *  nobody can see a question, it is taken away. */
 function splashMustEnd() {
   const s = splash;
   if (!s || !pageReady) return;
-  setTimeout(() => {
-    if (splash !== s || splashAsking || splashUpdating) return;
-    console.warn('[splash] it did not end by itself');
+  clearTimeout(splashEnd);
+  splashEnd = setTimeout(() => {
+    if (splash !== s || (s.isVisible() && (splashAsking || splashUpdating))) return;
+    console.warn(`[splash] ${s.isVisible() ? 'it did not end by itself' : 'it did not come up'}`);
     endSplash();
   }, SPLASH_END_MS);
 }
@@ -657,6 +661,7 @@ ipcMain.on('kzds:splashListening', (ev) => {
   splashListening = true;
   for (const m of splashQueue.splice(0)) splash.webContents.send('kzds:splash', m);
 });
+ipcMain.on('kzds:splashAsks', (ev) => { if (splash && ev.sender === splash.webContents) splashAsking = true; });
 ipcMain.on('kzds:splashChoice', (ev, answer: string) => { if (splash && ev.sender === splash.webContents) splashChoice(answer); });
 ipcMain.on('kzds:splashDone', (ev) => { if (splash && ev.sender === splash.webContents) endSplash(); });
 
@@ -707,6 +712,8 @@ function createWindow() {
     setTimeout(() => {
       if (pageReady || win !== w) return;
       console.warn(`[window] the page is not ready after ${PAGE_READY_MS / 1000} s; showing the window without it`);
+      // a splash that has not come up by now never will: there is no end of it to wait for
+      if (splash && !splash.isVisible()) endSplash();
       pageIsReady();
     }, PAGE_READY_MS);
   }
@@ -972,6 +979,8 @@ if (SMOKE) {
       startAgain = true;
       return;
     }
+    // the page is ready and the splash has still not come up: it is not waited for any longer
+    if (splash && pageReady && !splash.isVisible()) endSplash();
     if (splash) { splash.focus(); return; }
     if (!win) return;
     if (win.isMinimized()) win.restore();
