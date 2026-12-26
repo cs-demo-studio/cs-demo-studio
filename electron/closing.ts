@@ -1,6 +1,6 @@
 // Closing the program without losing anything: ask while a video is being made, let the page save,
-// ask when it could not, stop the work. electron/main.ts gives the parts and closes afterwards.
-// Restarting for an update goes the same way.
+// ask when it could not. electron/main.ts gives the parts, then closes the window and stops the work
+// after it. Restarting for an update goes the same way.
 import type { Busy } from './busy.ts';
 
 /** How long the page may take to save before the program closes without its answer. */
@@ -20,7 +20,6 @@ export interface LeaveParts {
   save(): Promise<Saved>;
   /** "Your last edits could not be saved": true to go on without them. */
   confirmUnsaved(reason: string): Promise<boolean>;
-  stopWork(): Promise<unknown>;
 }
 
 /** Everything that has to happen before the window may close. `stay`: the person wants to keep the
@@ -30,7 +29,6 @@ export async function prepareToLeave(p: LeaveParts): Promise<'stay' | 'go' | 'go
   if (what && !(await p.confirmStop(what))) return 'stay';
   const saved = await p.save();
   if (saved.kind === 'failed' && !(await p.confirmUnsaved(saved.reason))) return 'stay';
-  await p.stopWork();
   return saved.kind === 'no answer' ? 'go at once' : 'go';
 }
 

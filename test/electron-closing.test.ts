@@ -27,14 +27,13 @@ function parts(o: { working?: 'export' | 'queue'; stop?: boolean; saved?: Saved;
     confirmStop: async (what) => { log.push(`ask about the ${what}`); return !!o.stop; },
     save: async () => { log.push('save'); return o.saved ?? { kind: 'saved' }; },
     confirmUnsaved: async (reason) => { log.push(`not saved: ${reason}`); return !!o.unsaved; },
-    stopWork: async () => { log.push('stop'); },
   };
 }
 
-test('closing saves, then stops the work', async () => {
+test('closing saves first', async () => {
   const p = parts({});
   assert.equal(await prepareToLeave(p), 'go');
-  assert.deepEqual(p.log, ['save', 'stop']);
+  assert.deepEqual(p.log, ['save']);
 });
 
 test('while a video or the queue is made it is asked about first', async () => {
@@ -43,7 +42,7 @@ test('while a video or the queue is made it is asked about first', async () => {
   assert.deepEqual(stay.log, ['ask about the export']);
   const go = parts({ working: 'queue', stop: true });
   assert.equal(await prepareToLeave(go), 'go');
-  assert.deepEqual(go.log, ['ask about the queue', 'save', 'stop']);
+  assert.deepEqual(go.log, ['ask about the queue', 'save']);
 });
 
 test('edits that could not be saved keep the program open unless the person says otherwise', async () => {
@@ -53,13 +52,13 @@ test('edits that could not be saved keep the program open unless the person says
   assert.deepEqual(stay.log, ['save', 'not saved: The disk is full.']);
   const go = parts({ saved, unsaved: true });
   assert.equal(await prepareToLeave(go), 'go');
-  assert.deepEqual(go.log, ['save', 'not saved: The disk is full.', 'stop']);
+  assert.deepEqual(go.log, ['save', 'not saved: The disk is full.']);
 });
 
 test('a page that does not answer is closed without asking it again', async () => {
   const p = parts({ saved: { kind: 'no answer' } });
   assert.equal(await prepareToLeave(p), 'go at once');
-  assert.deepEqual(p.log, ['save', 'stop']);
+  assert.deepEqual(p.log, ['save']);
 });
 
 test('a page that has nothing to save is not waited for', async () => {

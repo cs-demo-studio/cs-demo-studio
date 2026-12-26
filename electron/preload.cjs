@@ -5,10 +5,13 @@ const { contextBridge, ipcRenderer } = require('electron');
 // What the page wants to do before the window closes. The answer is null when all of it worked,
 // else the first reason why not.
 const saves = [];
+/** A reason in words. One that cannot be made into a text must not keep the answer back: without an
+ *  answer the program closes after a moment and does not say that nothing was saved. */
+const why = (reason) => { try { return String(reason?.message || reason); } catch { return ''; } };
 ipcRenderer.on('kzds:save', async (_ev, id) => {
   const done = await Promise.allSettled(saves.map(async (save) => save()));
   const bad = done.find((r) => r.status === 'rejected');
-  ipcRenderer.send('kzds:saved', id, bad ? String(bad.reason?.message || bad.reason) : null);
+  ipcRenderer.send('kzds:saved', id, bad ? why(bad.reason) : null);
 });
 
 contextBridge.exposeInMainWorld('kzds', {

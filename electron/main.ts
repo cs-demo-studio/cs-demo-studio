@@ -72,7 +72,7 @@ process.on('uncaughtException', (err) => {
   wentWrong = true;
   const message = 'Something went wrong in the program.';
   const detail = 'It goes on running. If something does not work any more, close it and start it again.\n\nTo tell us about it: Settings, "Report a problem...".';
-  if (app.isReady()) void ask({ type: 'warning', message, detail, buttons: ['OK'] });
+  if (app.isReady()) whenOpen(() => void ask({ type: 'warning', message, detail, buttons: ['OK'] }));
   else dialog.showErrorBox(APP_NAME, `${message}\n\n${detail}`);
 });
 
@@ -249,6 +249,21 @@ function forwardToServer(req: Request): Promise<Response> {
 
 /** The program is on its way out: closing, or restarting for an update. */
 let leaving = false;
+/** Messages and questions that came up on the way out, where they would stand alone for a moment and
+ *  vanish. They are shown when the program stays open after all. */
+const heldBack: (() => void)[] = [];
+function whenOpen(show: () => void): void {
+  if (leaving || allowQuit) heldBack.push(show); else show();
+}
+
+/** The program does not close after all. */
+function stayOpen(): void {
+  leaving = false;
+  if (splashUpdating) { splashUpdating = false; endSplash(); }
+  showMain();
+  for (const show of heldBack.splice(0)) show();
+}
+
 const pageSave = new PageSave((id) => win?.webContents.send('kzds:save', id));
 
 const STOP_TEXT: Record<Busy['what'], { message: string; quit: string; update: string; stay: string }> = {
@@ -260,13 +275,15 @@ const STOP_TEXT: Record<Busy['what'], { message: string; quit: string; update: s
   },
   queue: {
     message: 'The queue is still being rendered.',
-    quit: 'Quit now? The unfinished video is deleted. The other exports stay in the queue.',
-    update: 'Restart and update now? The unfinished video is deleted. The other exports stay in the queue.',
+    quit: 'Quit now? The unfinished video is deleted. All exports that are not done stay in the queue.',
+    update: 'Restart and update now? The unfinished video is deleted. All exports that are not done stay in the queue.',
     stay: 'Keep rendering',
   },
 };
 
-/** What has to happen before the program may end (electron/closing.ts). `stay`: it stays open. */
+/** What has to happen before the window may go (electron/closing.ts). `stay`: it stays open. The
+ *  window goes before its work is stopped: a page that is still there takes the end of its export for
+ *  a failure, and the queue keeps that. */
 async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at once'> {
   if (leaving) return 'stay'; // it is being asked right now
   leaving = true;
@@ -291,18 +308,12 @@ async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at 
         detail: `${reason ? `${reason}\n\n` : ''}If you close the program now, your last changes are lost.`,
         buttons: ['Keep the program open', 'Close anyway'], defaultId: 0, cancelId: 0,
       }) === 1,
-      stopWork: () => {
-        // from here on it is only cleaning up, nothing to look at
-        ending = action === 'quit';
-        if (win && !win.isDestroyed()) win.hide();
-        return stopAllWork();
-      },
     });
   } catch (err) {
     // whatever it was, it must not keep the person from closing the program
     console.error('[close] going on without the rest:', err);
   }
-  if (r === 'stay') leaving = false;
+  if (r === 'stay') stayOpen();
   return r;
 }
 
@@ -313,7 +324,8 @@ async function closeProgram(): Promise<void> {
   quitNow(r === 'go at once');
 }
 
-/** Quits without asking or waiting. A page that is stuck would never let its window close. */
+/** Quits without asking or waiting; what is still at work is stopped once the window is gone
+ *  (will-quit). A page that is stuck would never let its window close. */
 function quitNow(stuck = false): void {
   allowQuit = ending = true;
   if (stuck && win && !win.isDestroyed()) win.destroy();
@@ -424,6 +436,8 @@ async function sayNotInstalled(version: string): Promise<void> {
 
 /** Longest the program may still run after the installer was started. */
 const INSTALL_MS = 5000;
+/** Longest wait for a page to let its window close. */
+const CLOSE_MS = 2000;
 let installing = false;
 let stillHere: ReturnType<typeof setTimeout> | undefined;
 
@@ -432,33 +446,41 @@ async function installUpdate(): Promise<void> {
   if (updates.status.state !== 'ready') return;
   const version = updates.status.version ?? '';
   const r = await leave('update');
-  if (r === 'stay') {
-    splashUpdating = false;
-    endSplash();
-    return;
-  }
-  // the last look at the file, right before it is run
-  if (!(await updates.fileIsGood())) {
-    leaving = false;
-    showMain();
-    return;
-  }
+  if (r === 'stay') return;
+  // the page has saved: nothing more may be changed in it
+  if (win && !win.isDestroyed()) win.hide();
+  // the last look at the file, while everything could still go on as before
+  if (!(await updates.fileIsGood())) { stayOpen(); return; }
+  // the installer stops a program that is still running after a moment, so all work ends before it
+  installing = allowQuit = true;
+  await closeWindow(r === 'go at once');
+  await stopAllWork();
   if (!SPLASH_TEST) writeInstallNote(INSTALL_NOTE, { version, from: app.getVersion(), at: Date.now() });
   console.log(`[updates] installing version ${version}`);
   log.flushSync();
-  allowQuit = installing = true;
   try { updates.install(); } catch (err) { console.error('[updates] the installer could not be started:', err); }
-  if (r === 'go at once' && win && !win.isDestroyed()) win.destroy();
   // the library quits the program even when the installer was blocked, and the next start says so;
   // when it could not even try, the program is still here
   stillHere = setTimeout(() => {
-    allowQuit = leaving = installing = false;
+    allowQuit = installing = false;
     updates.installFailed();
-    splashUpdating = false;
+    createWindow();
     endSplash();
-    showMain();
+    stayOpen();
     void sayNotInstalled(version);
   }, INSTALL_MS);
+}
+
+/** Closes the window for good; the program goes on without it. */
+async function closeWindow(stuck: boolean): Promise<void> {
+  const w = win;
+  if (!w || w.isDestroyed()) return;
+  if (!stuck) {
+    const gone = new Promise<void>((resolve) => { w.once('closed', () => resolve()); });
+    w.close();
+    await atMost(CLOSE_MS, gone);
+  }
+  if (!w.isDestroyed()) w.destroy();
 }
 
 // ------------------------------------------------------------------ start-up splash
@@ -651,6 +673,7 @@ function logPage(w: BrowserWindow, name: string): void {
 }
 
 function createWindow() {
+  shownOnce = false;
   win = new BrowserWindow({
     width: 1600,
     height: 960,
@@ -696,7 +719,7 @@ function createWindow() {
   w.webContents.on('will-navigate', (ev, url) => {
     if (!url.startsWith(PAGE_URL)) { ev.preventDefault(); openOutside(url); }
   });
-  // the window is held until everything is saved and stopped, then closes by itself
+  // the window is held until everything is saved, then closes by itself
   w.on('close', (ev) => {
     if (allowQuit) return;
     ev.preventDefault();
@@ -727,15 +750,18 @@ function createWindow() {
     pageReady = true;
     endSplash();
     showMain();
-    void ask({
-      type: 'error',
-      message: 'The program could not load its window.',
-      detail: 'It gets its window through a connection inside this PC (127.0.0.1), and that connection failed. Often a security program blocks it. Allow this program there, then try again.\n\nIf that does not help, install the program again.',
-      buttons: ['Try again', 'Quit'], defaultId: 0, cancelId: 1,
-    }).then((r) => {
+    whenOpen(() => {
       if (w.isDestroyed()) return;
-      if (r === 0) void w.loadURL(PAGE_URL).catch(() => { /* comes here again */ });
-      else quitNow();
+      void ask({
+        type: 'error',
+        message: 'The program could not load its window.',
+        detail: 'It gets its window through a connection inside this PC (127.0.0.1), and that connection failed. Often a security program blocks it. Allow this program there, then try again.\n\nIf that does not help, install the program again.',
+        buttons: ['Try again', 'Quit'], defaultId: 0, cancelId: 1,
+      }).then((r) => {
+        if (w.isDestroyed()) return;
+        if (r === 0) void w.loadURL(PAGE_URL).catch(() => { /* comes here again */ });
+        else quitNow();
+      });
     });
   });
   // the page process crashed or was killed: its exports are lost; offer to load the page again
@@ -745,21 +771,25 @@ function createWindow() {
     void exportsApi?.cancelAllExports().catch(() => 0);
     if (SMOKE) {
       process.stdout.write(`KZDS_SMOKE_PAGE_GONE ${d.reason}\n`);
-      w.webContents.reload();
+      whenOpen(() => { if (!w.isDestroyed()) w.webContents.reload(); });
       return;
     }
     const why = d.reason === 'oom' ? 'It ran out of memory.' : d.reason === 'crashed' ? 'It crashed.' : `Reason: ${d.reason}.`;
-    void ask({
-      type: 'error',
-      message: 'The program window stopped working.',
-      detail: `${why} Reload it to go on; open the demo again after that.`,
-      buttons: ['Reload', 'Quit'],
-      defaultId: 0,
-      cancelId: 1,
-    }).then((r) => {
+    // a close that waits for this page goes on at once, and then there is nothing left to ask
+    whenOpen(() => {
       if (w.isDestroyed()) return;
-      if (r === 0) w.webContents.reload();
-      else quitNow();
+      void ask({
+        type: 'error',
+        message: 'The program window stopped working.',
+        detail: `${why} Reload it to go on; open the demo again after that.`,
+        buttons: ['Reload', 'Quit'],
+        defaultId: 0,
+        cancelId: 1,
+      }).then((r) => {
+        if (w.isDestroyed()) return;
+        if (r === 0) w.webContents.reload();
+        else quitNow();
+      });
     });
   });
   w.on('closed', () => {
@@ -914,8 +944,8 @@ function main() {
     else process.stdout.write(`KZDS_SMOKE_FAILED ${String((err as Error)?.message ?? err)}\n`);
     app.exit(1);
   });
-  // the splash can be closed before the main window is there
-  app.on('window-all-closed', () => { if (started) app.quit(); });
+  // the splash can be closed before the main window is there; for an update the window goes first
+  app.on('window-all-closed', () => { if (started && !installing) app.quit(); });
   // unfinished videos, kill-zone downloads and server files are stopped and their partial files
   // deleted before the program exits (the page cannot do it any more)
   let cleaned = false;

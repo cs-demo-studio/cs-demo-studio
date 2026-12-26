@@ -172,11 +172,36 @@ test('a page that has nothing to save, and a page that crashed, are not waited f
     p.main()!.close();
     await wait(50);
     const t = performance.now();
+    p.main()!.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', 'http://kzds.localhost/', true);
     p.main()!.webContents.crash();
     await until(() => p.e.app.ended);
     assert.ok(performance.now() - t < 2500);
+    assert.deepEqual(p.e.boxes, [], 'nothing is asked about a window that is closing');
   });
 });
+
+for (const [question, stay, begin] of [
+  ['a video is still being made', 'Keep exporting', (p: Program) => p.page.kzds.setBusy({ what: 'export', progress: 0.5 })],
+  ['the edits could not be saved', 'Keep the program open', (p: Program) => p.page.kzds.onBeforeClose(() => Promise.reject(new Error('made up')))],
+] as const) {
+  test(`a page that crashes while the person is asked because ${question}: when the program stays open, it can be reloaded`, () => program({}, async (p) => {
+    await open(p);
+    begin(p);
+    let answer: (s: string) => void = () => {};
+    p.e.answers.push(new Promise<string>((r) => { answer = r; }), 'Reload');
+    p.main()!.close();
+    await until(() => p.e.boxes.length === 1);
+    p.main()!.webContents.crash();
+    p.uncaught(new Error('made up')); // and what else has something to say
+    await wait(30);
+    assert.equal(p.e.boxes.length, 1, 'one question at a time');
+    p.e.answers.push('OK');
+    answer(stay);
+    await until(() => seen(p, 'reload'));
+    assert.deepEqual(p.e.boxes.slice(1).map((b) => b.message), ['The program window stopped working.', 'Something went wrong in the program.']);
+    assert.equal(p.e.app.ended, false);
+  }));
+}
 
 test('a page that hangs holds the program for three seconds, not longer', () => program({}, async (p) => {
   await open(p);
@@ -210,6 +235,16 @@ test('edits that could not be saved are asked about, every time', () => program(
   assert.equal(tries, 2);
   await until(() => /warning: \[close\] the edits were not saved: The disk is full/.test(p.log()));
 }));
+
+test('that nothing was saved is said also when nobody can say why', async () => {
+  for (const reason of [undefined, null, '', Object.create(null), { toString() { throw new Error('made up'); } }]) await program({ files: NO_SPLASH }, async (p) => {
+    await until(() => p.main()!.visible);
+    p.page.kzds.onBeforeClose(() => Promise.reject(reason));
+    p.main()!.close();
+    await until(() => p.e.boxes.length === 1, 2500); // and not only after the wait for a page that hangs
+    assert.equal(p.e.boxes[0].detail, 'If you close the program now, your last changes are lost.');
+  });
+});
 
 test('a second thing to save is waited for too, and one that fails is not hidden by one that worked', () => program({}, async (p) => {
   await open(p);
@@ -264,6 +299,19 @@ for (const how of ['its window is closed', 'its page crashed']) {
     assert.deepEqual([(await answer).status, JSON.parse(readFileSync(path.join(p.userData, 'settings.json'), 'utf8')).fetchServerFiles], [200, false]);
   }));
 }
+
+test('quitting in the middle of an export: the window goes first, so its page never sees the export fail', () => program({ answers: ['Quit'] }, async (p) => {
+  await open(p);
+  p.page.kzds.setBusy({ what: 'queue', progress: 0.5 });
+  const video = await exportFile(p);
+  let there: boolean | null = null;
+  p.main()!.on('closed', () => { there = existsSync(video.part); });
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.equal(p.e.boxes[0].detail, 'Quit now? The unfinished video is deleted. All exports that are not done stay in the queue.');
+  assert.equal(there, true, 'it was stopped while the page was still there');
+  assert.equal(existsSync(video.part), false);
+}));
 
 test('a page that crashed: the video it was making is given up at once, and the question can be seen', () => program({}, async (p) => {
   await open(p);
@@ -509,6 +557,83 @@ test('Restart and update saves first, asks while a video is made, and leaves a n
   assert.deepEqual([note.version, note.from], ['3.3.0', '3.2.0']);
 }));
 
+test('an update in the middle of an export: the window goes, the export is stopped, then the installer starts', () => program({ finds: NEW, files: NO_SPLASH, answers: ['Restart and update'] }, async (p) => {
+  await until(() => p.main()!.visible);
+  await p.page.kzds.checkForUpdates();
+  await until(async () => (await status(p)).state === 'available');
+  p.page.kzds.downloadUpdate();
+  p.updater.emit('update-downloaded', { version: '3.3.0' });
+  p.page.kzds.setBusy({ what: 'export', progress: 0.5 });
+  const video = await exportFile(p);
+  const order: string[] = [];
+  const stopped = () => (existsSync(video.part) ? 'the export is still there' : 'the export is stopped');
+  p.main()!.on('closed', () => order.push(`the window goes, ${stopped()}`));
+  const start = p.updater.quitAndInstall;
+  p.updater.quitAndInstall = () => { order.push(`the installer starts, ${stopped()}`); start.call(p.updater); };
+  p.page.kzds.installUpdate();
+  await until(() => p.e.app.ended);
+  assert.deepEqual(order, ['the window goes, the export is still there', 'the installer starts, the export is stopped']);
+  assert.equal(p.e.app.relaunched, 0);
+}));
+
+test('Restart and update, but the file is gone: the window comes back as it was, and a video goes on', () => program({ finds: NEW, files: NO_SPLASH, answers: ['Restart and update'] }, async (p) => {
+  await until(() => p.main()!.visible);
+  await p.page.kzds.checkForUpdates();
+  await until(async () => (await status(p)).state === 'available');
+  p.page.kzds.downloadUpdate();
+  p.updater.emit('update-downloaded', { version: '3.3.0', downloadedFile: path.join(p.data, 'gone.exe') });
+  p.page.kzds.setBusy({ what: 'export', progress: 0.5 });
+  const video = await exportFile(p);
+  const page = p.page.kzds;
+  p.page.kzds.installUpdate();
+  await until(async () => (await status(p)).state === 'available');
+  await until(() => p.main()!.visible);
+  assert.equal((await status(p)).error, 'The downloaded file is gone, so it was not installed. Often a virus scanner has removed it.');
+  assert.deepEqual(p.e.events.filter((x) => x.startsWith('main')).slice(-2), ['main hidden', 'main shown']);
+  assert.equal(p.page.kzds, page, 'the page is still the same one');
+  assert.equal(await video.append(), 204);
+  assert.equal(p.e.awake.size, 1);
+  assert.ok(!seen(p, 'installer'));
+}));
+
+test('a page that crashes on the way to an update is asked about only when the program stays', async () => {
+  for (const file of ['there', 'gone']) await program({ finds: NEW, files: NO_SPLASH, answers: ['Reload'] }, async (p) => {
+    await until(() => p.main()!.visible);
+    await p.page.kzds.checkForUpdates();
+    await until(async () => (await status(p)).state === 'available');
+    p.page.kzds.downloadUpdate();
+    const setup = path.join(p.data, 'setup.exe');
+    if (file === 'there') writeFileSync(setup, 'made up');
+    p.updater.emit('update-downloaded', { version: '3.3.0', downloadedFile: setup });
+    p.page.kzds.onBeforeClose(() => new Promise(() => {}));
+    p.page.kzds.installUpdate();
+    await wait(50);
+    p.main()!.webContents.crash();
+    if (file === 'there') {
+      await until(() => p.e.app.ended);
+      assert.deepEqual([p.e.boxes, seen(p, 'installer starts')], [[], true]);
+    } else {
+      await until(() => seen(p, 'reload'));
+      assert.deepEqual([p.e.boxes.map((b) => b.message), p.main()!.visible], [['The program window stopped working.'], true]);
+    }
+  });
+});
+
+test('a second start while the installer is at work does not bring the old program back', () => program({ finds: NEW, files: NO_SPLASH }, async (p) => {
+  await until(() => p.main()!.visible);
+  await p.page.kzds.checkForUpdates();
+  await until(async () => (await status(p)).state === 'available');
+  p.page.kzds.downloadUpdate();
+  p.updater.emit('update-downloaded', { version: '3.3.0' });
+  p.updater.quitAndInstall = () => { p.e.events.push('installer starts'); }; // it is still ending
+  p.page.kzds.installUpdate();
+  await until(() => seen(p, 'installer starts'));
+  p.e.events.length = 0;
+  p.e.app.emit('second-instance', {}, []);
+  await wait(20);
+  assert.deepEqual([p.e.events, p.e.app.relaunched, p.e.windows.length], [[], 0, 0]);
+}));
+
 test('the program looks for new versions by itself: a moment after the start, and every four hours', () => timed({ files: NO_SPLASH }, async (p, tick) => {
   const checks = () => p.e.events.filter((x) => x === 'check').length;
   tick(2_900);
@@ -518,6 +643,27 @@ test('the program looks for new versions by itself: a moment after the start, an
   await until(async () => (await status(p)).state === 'none');
   tick(4 * 60 * 60_000);
   assert.equal(checks(), 2);
+}));
+
+test('UPDATE NOW, but the edits cannot be saved: the splash goes and the program is there', () => program({ finds: NEW, answers: ['Keep the program open'] }, async (p) => {
+  p.page.kzds.onBeforeClose(() => Promise.reject(new Error('The disk is full.')));
+  await p.pick('UPDATE NOW');
+  p.updater.emit('update-downloaded', { version: '3.3.0' });
+  await until(() => p.e.boxes.length === 1);
+  await until(() => p.main()!.visible);
+  assert.deepEqual([p.splash(), seen(p, 'installer'), (await status(p)).state], [undefined, false, 'ready']);
+}));
+
+test('a page that hangs right after it has saved does not keep an update back', () => program({ finds: NEW, files: NO_SPLASH }, async (p) => {
+  await until(() => p.main()!.visible);
+  await p.page.kzds.checkForUpdates();
+  await until(async () => (await status(p)).state === 'available');
+  p.page.kzds.downloadUpdate();
+  p.updater.emit('update-downloaded', { version: '3.3.0' });
+  p.main()!.stuck = true;
+  p.page.kzds.installUpdate();
+  await until(() => p.e.app.ended, 8000);
+  assert.ok(seen(p, 'installer starts'));
 }));
 
 test('edits that cannot be saved keep an update from restarting the program', () => program({ finds: NEW }, async (p) => {
@@ -575,7 +721,7 @@ test('an installer that is still at work is given its time before anything is sa
 }));
 
 for (const [from, how] of [['the splash', 'refused'], ['Settings', 'refused'], ['Settings', 'an error']]) {
-  test(`an installer that could not even be tried (${how}), from ${from}: the program is still there and says so`, () => timed({ finds: NEW }, async (p, tick) => {
+  test(`an installer that could not even be tried (${how}), from ${from}: the program opens its window again and says so`, () => timed({ finds: NEW }, async (p, tick) => {
     p.updater.installer = 'refused';
     if (how !== 'refused') p.updater.quitAndInstall = () => { p.e.events.push('installer refused'); throw new Error('made up'); };
     if (from === 'Settings') { await p.pick('LATER'); await p.play(); p.page.kzds.downloadUpdate(); } else await p.pick('UPDATE NOW');
@@ -583,10 +729,14 @@ for (const [from, how] of [['the splash', 'refused'], ['Settings', 'refused'], [
     if (from === 'Settings') p.page.kzds.installUpdate(); else tick(800);
     await until(() => seen(p, 'installer refused'));
     await wait(20);
+    assert.equal(p.main(), undefined);
+    p.e.events.length = 0;
+    const before = p.page.kzds;
     tick(5000);
-    assert.equal(p.e.boxes[0].message, 'Version 3.3.0 was not installed.');
-    assert.equal(p.main()!.visible, true);
+    assert.deepEqual(p.e.events.filter((x) => /main|box/.test(x)), ['main maximized', 'main shown', 'box: Version 3.3.0 was not installed.']);
+    assert.equal(p.e.boxes[0].on, 'main');
     assert.equal(p.splash(), undefined);
+    await until(() => p.page.kzds !== before); // the page is loaded anew
     assert.deepEqual(await status(p), { state: 'available', current: '3.2.0', version: '3.3.0', error: 'It could not be installed.' });
     assert.equal(existsSync(path.join(p.userData, 'installing.json')), false);
     // closing asks the page again, as if nothing had happened
