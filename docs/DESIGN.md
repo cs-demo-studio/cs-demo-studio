@@ -672,23 +672,27 @@ size itself.
 
 Pictures (`src/clips/pictures.ts`, `src/clips/card.ts`). A driver update, a driver that hangs or a wake-up
 can take the graphics card away at any moment, and drawing then does nothing and reports nothing. What
-happens when the graphics process is started again (measured on Windows 10, Chromium 156): the page hears
-of it up to 70 ms late; the card's own encoder reports an error; the processor's encoder does too, or never
-answers again, or, in the first moments of a video, gives back the pictures it was given half a second
-later, all of them black; the 2D canvases come back after half a second and the 3D view after about one,
-empty; after the third restart the 3D view stays away until the program is started again. So:
+happens when the graphics process is started again (measured on Windows 10 with Chromium 156 and a GeForce
+RTX 2070): the page hears of it up to 0.3 seconds late; the card's own encoder reports an error; the
+processor's encoder does too, or never answers again, or, in the first moments of a video, gives back the
+pictures it was given half a second later, all of them black; the 2D canvases come back after half a second
+and the 3D view after 1 to 1.5, empty; after the third restart the 3D view stays away until the program is
+started again. So:
 
 - A picture is kept as a `VideoFrame` and handed to the encoder only when the card has passed a mark behind
-  it (a WebGL fence) and is still there one turn of the page later. What comes out of the encoder counts
-  only when a mark that was set after it has passed as well.
+  it (a WebGL fence) and is still there one turn of the page later. What comes out of the encoder is held
+  back (`H264Encoder.keep`) until a mark that was set after it has passed as well. Behind the last pictures
+  there is no mark: they count when the card answers a direct question (`Card.answers`).
 - After a loss the export waits up to 20 seconds ("Waiting for the graphics card...") and goes on at the
   first picture that does not count yet, after a restart with a new encoder in the same file. When that one
-  writes another kind of stream the video starts again from the beginning.
+  writes another kind of stream the video starts again from the beginning. The page gets 200 ms to paint its
+  own canvases again first.
 - When the card's encoder fails, gives nothing for 30 seconds or takes the card away twice, the processor
   makes the video again, once, and the finished video says so. The card's encoder is then left alone until
   the program is started again (`leaveHardware`, sessionStorage "kzds.hardwareEncoderOut"). The sound
   encoder gets a second try as well.
-- Without a 3D view since the page was loaded (`ViewerApi.standIn`) nothing is exported.
+- Without a 3D view since the page was loaded (`ViewerApi.standIn`) no video is made. Demo files do not need
+  the view.
 
 Waiting counts only time in which the PC was awake (`Patience` in `src/clips/wait.ts`), so a sleep does not
 end an export, and Cancel ends every wait.

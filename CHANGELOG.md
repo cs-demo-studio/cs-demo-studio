@@ -98,6 +98,7 @@ Opening demos:
   connected, and a game folder on such a drive stays the chosen one. If the settings file is damaged, the
   program says so once instead of losing them silently. If another program has it open, the program says that
   and lets you try again.
+- A match from kill-zone.net is no longer lost when a virus scanner looks at the new demo at the wrong moment.
 - Picking another demo pauses the one that is open, and it goes on when you cancel. Dropping several demos, or
   demos during an export, no longer leaves a pile of windows.
 - When a demo was moved or deleted meanwhile, the program says so in plain words.
@@ -122,7 +123,9 @@ Exports:
 
 - When the graphics card restarted during an export, for example through a driver update, the rest of the video
   was black and the program said "Video exported". Now the export waits for the card and goes on, or stops and
-  says so. Without a 3D view it does not begin.
+  says so.
+- Without a 3D view an export made a video of the kill feed and the clock on black and said "Video exported".
+  Now it says at once that the graphics card does not answer, and what to do.
 - When the graphics card's video encoder fails or hangs, the processor makes the video instead of it being
   lost, and the finished video says so.
 - A finished video is no longer lost when a virus scanner, a backup or OneDrive looks at it at the wrong
@@ -131,8 +134,10 @@ Exports:
 - Windows no longer goes to sleep while a video is exported or the queue runs, also while the sound is mixed or
   the next demo loads. An export that was interrupted by sleep goes on afterwards instead of being deleted.
 - Cancel works at every moment, also when an encoder has stopped answering.
-- Problems with the video folder are said in plain words before the work begins: the drive is not connected,
-  the disk is full, Windows does not allow it. The top of a drive can be the video folder.
+- Problems with the video folder are said in plain words before the work begins: the drive is not connected or
+  not ready, the disk is full, Windows does not allow it. Some were only called "unknown error".
+- The top of a drive, for example a whole memory stick, can be the video folder and the download folder. Before,
+  the program said that Windows does not allow it, which was not true.
 - A size or frame rate this PC cannot make is said as that, instead of "This PC has no H.264 video encoder". A
   check that went wrong is made again and no longer greys out a format until the next start.
 - A video that came out without sound or without its map says so, in the window and in the queue.
@@ -148,6 +153,8 @@ Render queue:
   the next demo began to load.
 - An export remembers which recording it is from. When the game has recorded over that demo, the queue says so
   instead of making a video of the wrong match.
+- A clip that you queued from a dropped demo while the game was still recording it can be rendered once you drop
+  the finished recording in. Before, the queue went on asking for a demo that was already open.
 - A video keeps the Radar, Scoreboard and Whiteout boxes as they were when you queued it.
 - A saved queue that cannot be read for a moment is no longer lost, and the program says when the queue is not
   being saved.
