@@ -186,6 +186,7 @@ export class Updates {
   async fileIsGood(): Promise<boolean> {
     if (this.status.state !== 'ready' || !this.offer) return false;
     const { version, signed } = this.offer;
+    if (!signed && this.p.keys.length) return false; // cannot happen, and must not
     let problem = 'The downloaded file is gone, so it was not installed. Often a virus scanner has removed it.';
     if (this.file) {
       try {

@@ -180,6 +180,8 @@ test('the Windows user name is taken out of paths', () => {
   for (const t of ['C:\\Users\\Public\\Videos\\a.mp4', 'jsmithson\\x and D:\\jsmiths\\y', 'maps/de_dust2.bsp', 'jsmith killed bot with ak47']) assert.equal(hide(t), t);
   assert.equal(hide(hide('C:\\Users\\Jo Smith\\a')), 'C:\\Users\\<user>\\a');
   assert.equal(userNameFilter('', '')('C:\\x'), 'C:\\x');
+  assert.equal(userNameFilter('C:\\Users\\a+b (c)$1', 'x')('D:\\a+b (c)$1\\y'), 'D:\\<user>\\y');
+  assert.equal(userNameFilter('C:\\Users\\\ud800', 'x')('C:\\Users\\\ud800\\y'), 'C:\\Users\\<user>\\y');
 });
 
 test('the log itself never holds the user name', async () => {

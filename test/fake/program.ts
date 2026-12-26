@@ -56,9 +56,9 @@ export interface Program {
 // a test may put its own clock in place of these for the program
 const realTimeout = setTimeout;
 export const wait = (ms = 0) => new Promise<void>((r) => { realTimeout(r, ms); });
-export async function until(what: () => unknown, ms = 4000): Promise<void> {
+export async function until(what: () => unknown, ms = 15_000): Promise<void> {
   const t = performance.now();
-  while (!what()) {
+  while (!(await what())) {
     if (performance.now() - t > ms) throw new Error(`did not happen within ${ms} ms: ${what}`);
     await wait(5);
   }

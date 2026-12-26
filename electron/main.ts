@@ -52,7 +52,11 @@ const log = new StudioLog({ clean: userNameFilter() });
 logConsole(log);
 // a console that was closed is no reason to stop
 for (const out of [process.stdout, process.stderr]) out?.on?.('error', () => {});
-process.on('exit', () => log.flushSync());
+process.on('exit', () => {
+  // a log that does not end like this is one of a program that crashed or was stopped
+  log.write('info', '[close] the program has ended');
+  log.flushSync();
+});
 process.on('warning', (w) => log.write('warn', w.stack ?? String(w)));
 process.on('unhandledRejection', (reason) => console.error('[crash] nothing handled this rejection:', reason));
 let wentWrong = false;

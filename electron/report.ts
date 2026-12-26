@@ -61,7 +61,7 @@ export function userNameFilter(home = os.homedir(), user = userName()): (text: s
   // a path that ends with it: up to the next space
   const last = new RegExp(`(${users})([^\\\\/:*?"<>|\\s%]+)`, 'gi');
   const names = new Set([home.split(/[\\/]/).filter(Boolean).pop() ?? '', user].filter((n) => n && !SHARED.test(n)));
-  for (const n of [...names]) names.add(encodeURIComponent(n));
+  for (const n of [...names]) try { names.add(encodeURIComponent(n)); } catch { /* a name with half a character in it */ }
   const own = [...names].map((n) => new RegExp(`(${slash})${escape(n)}(?=${slash}|["'\`<>|:*?,;()\\[\\]\\s]|$)`, 'gim'));
   return (text) => {
     let t = text.replace(folder, hide);
