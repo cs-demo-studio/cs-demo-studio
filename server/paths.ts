@@ -19,6 +19,6 @@ export const DEFAULT_OUTPUT_DIR = ownFolder(process.env.KZDS_VIDEOS_DIR || path.
 
 /** Default folder for demos downloaded from match sites: Downloads\CS Demo Studio when
  *  installed (OneDrive folder backup does not sync Downloads, and HLTV demos are about 100 MB each). */
-export const DEFAULT_DOWNLOAD_DIR = installed
+export const DEFAULT_DOWNLOAD_DIR = installed || process.env.KZDS_DOWNLOADS_DIR
   ? ownFolder(process.env.KZDS_DOWNLOADS_DIR || path.join(os.homedir(), 'Downloads'))
   : path.join(PROJECT_ROOT, 'data', 'demos');

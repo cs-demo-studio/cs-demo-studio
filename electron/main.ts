@@ -25,6 +25,7 @@ import { failedInstall, removeInstallNote, settleTime, writeInstallNote } from '
 import { logConsole, StudioLog, textOf } from './log.ts';
 import { MadeUpUpdate } from './madeupupdate.ts';
 import { graphicsLines, programLines, REPORT_LINES, reportText, userNameFilter } from './report.ts';
+import { newsOf, notSaid, rememberSaid } from './said.ts';
 import { smokeTest } from './smoke.ts';
 import { smallFiles } from './updatecheck.ts';
 import { UPDATE_KEYS } from './updatekeys.ts';
@@ -47,12 +48,16 @@ app.disableDomainBlockingFor3DAPIs();
 const SMOKE = !!process.env.KZDS_SMOKE;
 const SMOKE_HOLD = process.env.KZDS_SMOKE === 'hold';
 const SMOKE_AUTO_DIR = SMOKE && !process.env.KZDS_SMOKE_DIR;
+/** A second folder with settings and edits, which is not used (server/names.ts). */
+let otherData: string | null = null;
 if (SMOKE) {
-  app.setPath('userData', process.env.KZDS_SMOKE_DIR || path.join(app.getPath('temp'), `kzds-smoke-${process.pid}`));
+  app.setPath('userData', path.resolve(process.env.KZDS_SMOKE_DIR || path.join(app.getPath('temp'), `kzds-smoke-${process.pid}`)));
   process.env.KZDS_KZ_OFFLINE ??= '1';
 } else {
   // before anything asks for it: settings and edits, the browser storage, the lock of a single start
-  app.setPath('userData', dataFolder(app.getPath('appData')));
+  const data = dataFolder(app.getPath('appData'));
+  app.setPath('userData', data.folder);
+  otherData = data.other;
 }
 
 // The log (electron/log.ts) takes everything from here on; it is written once this start of the
@@ -317,6 +322,11 @@ async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at 
         detail: `${reason ? `${reason}\n\n` : ''}If you close the program now, your last changes are lost.`,
         buttons: ['Keep the program open', 'Close anyway'], defaultId: 0, cancelId: 0,
       }) === 1,
+      confirmStuck: async () => SMOKE || await ask({
+        type: 'warning', message: 'The program does not answer right now.',
+        detail: 'Your last changes may not be saved yet. Wait a moment and close it again. If you close it now, they are lost.',
+        buttons: ['Wait', 'Close anyway'], defaultId: 0, cancelId: 0,
+      }) === 1,
     });
   } catch (err) {
     // whatever it was, it must not keep the person from closing the program
@@ -444,6 +454,18 @@ async function sayNotInstalled(version: string): Promise<void> {
     buttons: ['Open the download page', 'Close'], defaultId: 0, cancelId: 1,
   });
   if (r === 0) openOutside(releasePage(version));
+}
+
+/** What a person is told once: the new name, a second data folder (electron/said.ts). */
+const SAID = path.join(app.getPath('userData'), 'said.json');
+let news = SMOKE ? [] : notSaid(SAID, newsOf(app.getPath('userData'), otherData));
+async function sayNews(): Promise<void> {
+  const now = news;
+  news = [];
+  for (const n of now) {
+    await ask({ type: 'info', ...n.text, buttons: ['OK'] });
+    rememberSaid(SAID, n.id);
+  }
 }
 
 /** Longest the program may still run after the installer was started. */
@@ -659,6 +681,7 @@ function showMain(): void {
   if (!shownOnce) win.maximize();
   shownOnce = true;
   win.show();
+  void sayNews();
   if (!notInstalled) return;
   const note = notInstalled;
   setTimeout(() => {
@@ -889,6 +912,7 @@ async function aboutGraphics(): Promise<string[]> {
 function startLog(): void {
   log.open(path.join(app.getPath('userData'), 'logs'));
   log.start(...aboutProgram());
+  if (otherData) console.warn(`[start] there are settings and edits in a second folder, which is not used: ${otherData}`);
   let done = false;
   const graphics = () => {
     if (done) return;

@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import type { UpdateStatus } from '../src/app/desktop.ts';
 import { releasePage } from '../src/core/links.ts';
@@ -203,15 +204,38 @@ for (const [question, stay, begin] of [
   }));
 }
 
-test('a page that hangs holds the program for three seconds, not longer', () => program({}, async (p) => {
+test('a page that hangs: after three seconds the person is asked, and can wait or close', () => program({}, async (p) => {
   await open(p);
-  p.page.kzds.onBeforeClose(() => new Promise(() => {}));
+  let hangs = true;
+  p.page.kzds.onBeforeClose(() => (hangs ? new Promise(() => {}) : Promise.resolve()));
   p.main()!.stuck = true; // such a page does not let its window close either
+  p.e.answers.push('Wait');
   const t = performance.now();
   p.main()!.close();
-  await until(() => p.e.app.ended);
+  await until(() => p.e.boxes.length === 1);
   const took = performance.now() - t;
   assert.ok(took > 2500 && took < 6000, `${took} ms`);
+  assert.deepEqual([p.e.boxes[0].message, p.e.boxes[0].buttons], ['The program does not answer right now.', ['Wait', 'Close anyway']]);
+  await wait(50);
+  assert.deepEqual([p.e.app.ended, p.main()!.visible], [false, true]);
+  // once more, and it still hangs
+  p.e.answers.push('Close anyway');
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.equal(p.e.boxes.length, 2);
+}));
+
+test('a page that hung and has come to itself closes without a question', () => program({ answers: ['Wait'] }, async (p) => {
+  await open(p);
+  let hangs = true, saved = 0;
+  p.page.kzds.onBeforeClose(() => (hangs ? new Promise(() => {}) : Promise.resolve().then(() => { saved++; })));
+  p.main()!.close();
+  await until(() => p.e.boxes.length === 1);
+  hangs = false;
+  await until(() => !p.e.app.quitting);
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.deepEqual([p.e.boxes.length, saved], [1, 1]);
 }));
 
 test('edits that could not be saved are asked about, every time', () => program({}, async (p) => {
@@ -982,6 +1006,15 @@ test('only web pages are opened in the browser', () => program({ files: NO_SPLAS
   p.page.kzds.openExternal('https://example.com/a');
   assert.deepEqual(p.e.events.filter((x) => x.startsWith('browser')), ['browser: https://example.com/a']);
 }));
+
+test('a test run takes its folder also when it is not a full path', async () => {
+  const folder = path.join(os.tmpdir(), `kzds-relative-${process.pid}`);
+  try {
+    await program({ env: { KZDS_SMOKE: 'hold', KZDS_SMOKE_DIR: path.relative(process.cwd(), folder) } }, async (p) => {
+      assert.equal(p.e.app.getPath('userData'), folder);
+    });
+  } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); }
+});
 
 test('a test run shows no window and no box, opens nothing outside, and writes its own log', () => program({
   env: { KZDS_SMOKE: 'hold' }, finds: NEW,
