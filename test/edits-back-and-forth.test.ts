@@ -351,6 +351,7 @@ test('the edits of 1.x that 3.1 converts by itself when it opens the demo are no
   dayIn31(demo, LIST, addOwn(30));
   const p = await dayHere(demo);
   assert.deepEqual([movie(p), older(demo)], [[A, A, C, own(30)], [first]]);
+  assert.deepEqual(p.notes, [MORE], '3.1 threw out what is on the clips it does not find, so there is more in the version before');
   // the one of 1.x is still there, and nobody converts it again
   assert.deepEqual(movie(await dayHere(demo)), [A, A, C, own(30)]);
   // nor is it told of when 3.1 had converted it before the demo was opened here at all

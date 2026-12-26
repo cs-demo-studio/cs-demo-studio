@@ -28,7 +28,8 @@ import { isStartOf, recordingKey } from '../core/demoid.ts';
 import { httpEdits, isRefused, nowhere, type EditsApi, type EditsAnswer, type OlderVersion, type SaveRequest } from './editsapi.ts';
 import { closestFirst, findOldEdits, OldStorageError, type DemoToFind, type OldFinds, type OldRecord } from './oldstorage.ts';
 import {
-  checkProject, importedIn, newerRecord, readProject, RECORD_VERSION, recordVersion, workIn, workSum, workText, writeProject, type SavedProject, type SeenBefore,
+  checkProject, importedIn, newerRecord, readProject, RECORD_VERSION, recordVersion, rewrittenBy31, workIn, workSum, workText, writeProject, type SavedProject,
+  type SeenBefore,
 } from './record.ts';
 
 export interface DemoToLoad extends DemoToFind {
@@ -291,9 +292,11 @@ export class EditsStore {
       const now = best.project!, imported = importedIn(now);
       // the file next to the demo was read, unless what came out of it is not in these edits
       const sidecar = importedIn(got.record).every((id) => imported.includes(id)) ? record.sidecar : undefined;
+      // 3.1 throws edits out by itself when it does not find their clip: they are only in the version that gives way
+      const lost = workSum(rewrittenBy31(got.record, demo.detected, demo.tl), demo.detected) !== workSum(got.record, demo.detected);
       return {
         kind: 'found', record: { ...now, before: notes, ...(sidecar ? { sidecar } : {}) }, source: 'before', older: got.older, converted: best.converted,
-        ...(workIn(got.record) ? { others: [raw, ...add], keep: true } : { others: add }), more: more || !!record.more, ...(got.base === undefined ? {} : { base: got.base }),
+        ...(workIn(got.record) ? { others: [raw, ...add], keep: true } : { others: add }), more: more || lost || !!record.more, ...(got.base === undefined ? {} : { base: got.base }),
       };
     }
     const late = !!unread || add.length > 0 || JSON.stringify(notes) !== JSON.stringify(before);
