@@ -154,7 +154,7 @@ async function changesOf(next: Partial<StudioConfig>, cur: StudioConfig): Promis
   const video = folder(next.outputDir, cur.outputDir);
   if (video !== undefined) out.outputDir = video;
   const downloads = folder(next.downloadDir, cur.downloadDir);
-  if (downloads) out.downloadDir = downloads;
+  if (downloads !== undefined) out.downloadDir = downloads;
   if (Array.isArray(next.demoDirs)) {
     const dirs = next.demoDirs.filter((d) => typeof d === 'string').map(typed).filter(Boolean);
     if (dirs.length !== cur.demoDirs.length || dirs.some((d, i) => d !== cur.demoDirs[i])) out.demoDirs = dirs;

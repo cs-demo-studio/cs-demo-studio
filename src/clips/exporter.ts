@@ -188,7 +188,7 @@ async function exportWithBestMethod(
   signal: AbortSignal | undefined,
   extras: ExportExtras,
 ): Promise<ExportResult> {
-  if (!app.timeline) throw new Error('Open the demo of this highlight before exporting it.');
+  if (!app.timeline) throw new Error('Open the demo of this clip before exporting it.');
   throwIfAborted(signal);
   const seconds = planJob(job).duration;
   if (!(seconds > 0)) throw new Error('There is nothing to export: every clip is empty.');

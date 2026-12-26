@@ -151,7 +151,7 @@ export class PlayersPanel {
       h('div.num', { style: `width:${W_R}px`, title: 'Kills this round' }, 'R'),
       h('div', { style: `flex:none;width:${W_STATUS}px` }, 'Status'),
     ));
-    this.allRow = h('div.vg-list-row.players-row.players-all', { title: 'Show the highlights of every player' },
+    this.allRow = h('div.vg-list-row.players-row.players-all', { title: 'Show the clips of every player' },
       h('div.players-key', { style: 'flex:none;width:18px' }, ''), h('div', null, 'All players'));
     this.allRow.addEventListener('click', () => this.app.set({ highlightPlayer: null }));
     frag.push(this.allRow);
@@ -175,7 +175,7 @@ export class PlayersPanel {
           status: h('div.players-status', { style: `flex:none;width:${W_STATUS}px` }),
         };
         row.el.append(row.key, row.name, row.k, row.d, row.r, row.status);
-        row.el.title = `${p.name}${p.isRecorder ? ' (recorded this demo)' : ''}${p.isBot ? ' (bot)' : ''}${p.steamId ? '\n' + p.steamId : ''}\nIn the demo ${Math.round(p.coverage * 100)}% of the live rounds.\nClick to watch and show this player's highlights; click again to show everybody's.`;
+        row.el.title = `${p.name}${p.isRecorder ? ' (recorded this demo)' : ''}${p.isBot ? ' (bot)' : ''}${p.steamId ? '\n' + p.steamId : ''}\nIn the demo ${Math.round(p.coverage * 100)}% of the live rounds.\nClick to watch and show this player's clips; click again to show everybody's.`;
         row.el.addEventListener('click', () => this.pick(p.slot));
         this.rows.set(p.slot, row);
         frag.push(row.el);

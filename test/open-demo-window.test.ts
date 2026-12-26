@@ -15,6 +15,7 @@ const saved = new Map<string, string>();
 Object.assign(globalThis, { localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } } });
 const { DemoBrowser } = await import('../src/ui/demobrowser.ts');
 const { DownloadLines } = await import('../src/ui/downloads.ts');
+const { droppedFiles } = await import('../src/ui/dom.ts');
 
 // ------------------------------------------------------------------ the made-up site
 
@@ -96,6 +97,21 @@ async function onKz(w: Window_): Promise<void> {
 beforeEach(() => { saved.clear(); jobs = {}; asked = []; });
 
 // ------------------------------------------------------------------ tabs
+
+test('a folder dropped on the window is told from the files, whatever its name', () => {
+  type Drop = Parameters<typeof droppedFiles>[0];
+  /** What a browser hands over: a folder is among the files too, and there may be text with them. */
+  const drop = (...names: string[]) => ({
+    files: names.map((n) => ({ name: n.replace(/\/$/, '') })),
+    items: [{ kind: 'string' }, ...names.map((n) => ({ kind: 'file', webkitGetAsEntry: () => ({ isDirectory: n.endsWith('/') }) }))],
+  }) as unknown as Drop;
+  const seen = (d: Drop) => { const r = droppedFiles(d); return [r.files.map((f) => f.name), r.folders]; };
+  assert.deepEqual(seen(drop('a.dem', 'a.studio.json')), [['a.dem', 'a.studio.json'], false]);
+  assert.deepEqual(seen(drop('my demos/')), [[], true]);
+  assert.deepEqual(seen(drop('old.dem/', 'b.dem')), [['b.dem'], true]);
+  assert.deepEqual(seen({ files: [{ name: 'c.dem' }], items: [] } as unknown as Drop), [['c.dem'], false]);
+  assert.deepEqual(seen(null), [[], false]);
+});
 
 test('the first start shows the demos of this PC, and says where they are looked for; the site is not contacted', async () => {
   const w = program();

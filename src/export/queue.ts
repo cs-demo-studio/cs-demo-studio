@@ -168,7 +168,7 @@ export async function isItsDemo(e: QueueEntry, id: DemoId | null): Promise<boole
 
 /** Why an entry fails whose demo's place another demo has taken. */
 export function otherDemoText(e: QueueEntry): string {
-  return `The demo at ${e.demoPath} is not the one ${e.format === 'mp4' ? 'this video was made from' : 'these clips are from'}.`;
+  return `There is another demo at ${e.demoPath} now than when this was added to the queue.`;
 }
 
 /** Why an entry cannot be rendered now, in words for its line; '' when it can (its demo is open,

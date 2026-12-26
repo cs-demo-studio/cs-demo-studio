@@ -71,6 +71,12 @@ export function errorText(err: unknown): string {
   return String(err);
 }
 
+/** What was dropped on the window: the files, and whether there were folders, which cannot be read here. */
+export function droppedFiles(drop: Pick<DataTransfer, 'files' | 'items'> | null): { files: File[]; folders: boolean } {
+  const kinds = [...(drop?.items ?? [])].filter((i) => i.kind === 'file').map((i) => !!i.webkitGetAsEntry?.()?.isDirectory);
+  return { files: [...(drop?.files ?? [])].filter((_, k) => !kinds[k]), folders: kinds.includes(true) };
+}
+
 /** From dropped or picked files: the demo, and its "<name>.studio.json" edits file when it came
  *  along (the one named after the demo, else the only .studio.json among them). */
 export function pickDemoFiles(files: File[]): { dem: File | null; sidecar: File | undefined } {

@@ -318,7 +318,7 @@ test('another recording has the place of the demo: said, and no video of the wro
   await lineUp(p, B, B, C);
   folder.set(B, bytesOf(77));
   await clock.run(p.queue.renderAll());
-  const other = ['failed', `The demo at ${B} is not the one this video was made from.`];
+  const other = ['failed', `There is another demo at ${B} now than when this was added to the queue.`];
   assert.deepEqual(p.queue.entries.map((e) => [e.state, e.note]), [other, other, ['done', '']]);
   assert.deepEqual(opening.log, ['b.dem', 'c.dem', 'a.dem'], 'one look is enough');
 });

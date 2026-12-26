@@ -15,7 +15,7 @@ import { errorText, h } from './ui/dom.ts';
 import { loadMarlett, menuBackground } from './ui/gameres.ts';
 import { MainWindow } from './ui/mainwindow.ts';
 import { openDemoFacts, setReportFacts } from './ui/report.ts';
-import { openSettings } from './ui/settings.ts';
+import { NO_GAME, openSettings } from './ui/settings.ts';
 import { messageBox } from './ui/widgets.ts';
 
 async function boot(): Promise<void> {
@@ -117,7 +117,7 @@ async function boot(): Promise<void> {
   // (while the settings cannot be read, the right folder is most likely in them)
   if (!cfg?.unread && !(await gameFilesFound(cfg, fs))) {
     await openSettings(api, {
-      note: 'Counter-Strike 1.6 was not found. Choose the Half-Life folder.',
+      note: NO_GAME,
       onSaved: (_cfg, gameChanged) => { if (gameChanged) location.reload(); },
     });
   }

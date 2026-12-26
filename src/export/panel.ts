@@ -26,6 +26,8 @@ import { highlightName, itemLength, roundText } from '../highlights/edit.ts';
 import { runDemoExport, runExport } from '../highlights/exportdialog.ts';
 import type { ExportFormat, Project } from '../highlights/project.ts';
 import type { Highlight, HudMode, VerticalView } from '../highlights/types.ts';
+import { errorText } from '../ui/dom.ts';
+import { messageBox } from '../ui/widgets.ts';
 import { entryMakes, stateText, type QueueEntry } from './queue.ts';
 import type { ExportQueue } from './queuerun.ts';
 
@@ -348,7 +350,7 @@ export class ExportPanel {
       small('Up', () => q.move(e.id, -1), 'Render this one earlier', index === 0),
       small('Down', () => q.move(e.id, 1), 'Render this one later', last),
       small('Remove', () => q.remove(e.id), e.state === 'done' ? 'Take this off the list. The file stays.' : 'Take this off the queue'),
-      e.state === 'done' ? small('Show in folder', () => { q.reveal(e.id).catch((err: unknown) => console.warn('[queue] the file could not be shown', err)); }, e.file ?? '') : null,
+      e.state === 'done' ? small('Show in folder', () => { q.reveal(e.id).catch((err: unknown) => messageBox('Export queue', errorText(err))); }, e.file ?? '') : null,
       e.state === 'failed' || e.state === 'cancelled' ? small('Try again', () => q.again(e.id), 'Put this back in line') : null);
     return el(`div.ex-q-row.is-${e.state}`, null,
       el('div.ex-q-top', null,

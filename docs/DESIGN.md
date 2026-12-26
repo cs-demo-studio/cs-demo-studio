@@ -30,8 +30,8 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   previous/next kill, a round strip (one cell per round, winner colour, the watched player's kills
   as marks with 3K/4K/ACE badges); click a round to jump to its start (end of freeze time).
 - Players panel: "All players" and both teams, K/D, kills this round; click a player to watch them
-  and show their highlights, click them again (or "All players") to show everybody's.
-- Kills-per-round table for the watched player and the rounds list, as two tabs under the players.
+  and show their clips, click them again (or "All players") to show everybody's.
+- The Rounds list under the players: score, how each round ended, and the watched player's kills in it.
 - Making a video is three screens, picked in the top bar (`StudioState.screen`): Clips, Edit,
   Export. The project of the open demo (`src/highlights/project.ts`) holds what all three work on.
   - Clips (`src/highlights/`): highlights are found automatically per player (`detect.ts`, numbers
@@ -1350,8 +1350,8 @@ frame back / forward, Escape clears the marks. Edit: J / K / L play backwards / 
 previous/next clip edge, Home/End, I / O range for new effects, Q / W trim the start / end of the
 clip under the playhead to the playhead, S split, M marker, Delete removes the picked clip, effect,
 key, speed point or marker, Escape clears the picks, F fly camera on / off, C camera key at the
-playhead (fly camera on), V field of view key at the playhead (fly camera off), R speed point at
-the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split.
+playhead (fly camera on), V field of view key at the playhead (fly camera off), G focus key and R speed
+point at the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split.
 
 ## Testing
 

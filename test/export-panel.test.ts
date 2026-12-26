@@ -22,7 +22,7 @@ after(() => { clock.uninstall(); Object.assign(console, { info, warn }); });
 beforeEach(() => { reset(); forgetEncoders(); console.info = console.warn = () => {}; });
 
 type RenderOutput = RenderJob['output'];
-interface Screen { panel: InstanceType<typeof ExportPanel>; output: () => RenderOutput; pick(o: Partial<RenderOutput>): void; show(screen: string): void; change(what: object): void; text(): string; options(field: string): string[]; problem: { text: string } }
+interface Screen { panel: InstanceType<typeof ExportPanel>; output: () => RenderOutput; pick(o: Partial<RenderOutput>): void; show(screen: string): void; change(what: object): void; text(): string; options(field: string): string[]; problem: { text: string }; queue: Record<string, unknown> }
 
 function open(output: Partial<RenderOutput> = {}, over: Record<string, unknown> = {}): Screen {
   const said = new Set<() => void>(), problem = { text: '' };
@@ -35,11 +35,11 @@ function open(output: Partial<RenderOutput> = {}, over: Record<string, unknown> 
     targetParts: () => [], targetJob: (): RenderJob => job(8, project.output, { speed: { points: [{ id: 's', time: 100, speed: 0.8, easeIn: 0, easeOut: 0 }], keepLength: false } }), targetName: () => 'x',
     on: (f: () => void) => { said.add(f); }, setOutput(o: Partial<RenderOutput>) { project.output = { ...project.output, ...o }; emit(); },
   };
-  const queue = { entries: [], running: false, on: (f: () => void) => { said.add(f); }, nowOpen: () => ({ path: 'x.dem', fromFile: false, size: 0 }), problem: () => problem.text, renderable: () => 0, blocked: () => '' };
+  const queue: Record<string, unknown> = { entries: [], running: false, on: (f: () => void) => { said.add(f); }, nowOpen: () => ({ path: 'x.dem', fromFile: false, size: 0 }), problem: () => problem.text, renderable: () => 0, blocked: () => '' };
   const panel = new ExportPanel(app as unknown as Args[0], project as unknown as Args[1], queue as unknown as Args[2]);
   const el = panel.el as unknown as SmallElement;
   return {
-    panel, problem,
+    panel, problem, queue,
     output: () => project.output,
     pick: (o) => project.setOutput(o),
     show(screen) { app.state = { ...app.state, screen }; emit(); },
@@ -192,6 +192,24 @@ test('an export has the encoder to itself', async () => {
   s.change({ exporting: false });
   await checked();
   assert.deepEqual(off(s.options('Size')), []);
+});
+
+test('"Show in folder" of a finished export says why when its file is gone', async () => {
+  const s = open();
+  await checked();
+  const asked: string[] = [];
+  Object.assign(s.queue, {
+    entries: [{ id: 'q1', name: 'clip one', demoName: 'x.dem', demoPath: 'x.dem', format: 'mp4', state: 'done', progress: 1, note: '', file: 'D:\\Videos\\clip one.mp4', job: job(8, s.output()) }],
+    reveal: async (id: string) => { asked.push(id); throw new Error('The file is not there any more: D:\\Videos\\clip one.mp4'); },
+  });
+  s.change({});
+  const body = (globalThis as unknown as { document: { body: SmallElement } }).document.body, windows = () => body.querySelectorAll('.vg-modal-layer');
+  (s.panel.el as unknown as SmallElement).querySelectorAll('.vg-button').find((b) => b.textContent === 'Show in folder')!.click();
+  await clock.run(pause(10));
+  assert.deepEqual([asked, windows().length], [['q1'], 1]);
+  assert.match(windows()[0].textContent, /The file is not there any more: D:\\Videos\\clip one\.mp4/);
+  windows()[0].querySelectorAll('.dlg-btn')[0].click();
+  assert.equal(windows().length, 0);
 });
 
 test('a queue that cannot be saved says so, also without a demo', async () => {

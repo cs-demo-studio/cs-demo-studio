@@ -452,7 +452,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     g.font = `${Math.round(h / 30)}px ${FONT_UI}`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
-    g.fillText('Open the demo of this highlight to see it.', w / 2, h / 2);
+    g.fillText('Open the demo of this clip to see it.', w / 2, h / 2);
   }
 
   // ------------------------------------------------------------ transitions

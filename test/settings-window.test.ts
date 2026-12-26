@@ -75,7 +75,7 @@ test('the game was not found: OK does not pass for a yes to the folder that was 
   await s.press('OK');
   assert.match(asks(), /^Counter-Strike 1\.6 is not in C:\\games\\hl\./);
   await s.press('Choose the folder');
-  assert.deepEqual([windows().length, s.sent.length, s.says()], [1, 0, []], 'the window stays, and nothing was saved');
+  assert.deepEqual([windows().length, s.sent.length, s.says()], [1, 0, ['Counter-Strike 1.6 was not found. Choose the Half-Life folder.']], 'the window stays and says why, and nothing was saved');
   // the other settings can be changed all the same
   s.fields[3].value = 'E:\\videos';
   await s.press('OK');
@@ -131,6 +131,17 @@ test('the tick for the splash is saved with the rest: not when a folder is refus
   tick().checked = false;
   await s.press('OK');
   assert.deepEqual(told, [false]);
+});
+
+test('the splash asks about a new version only in the installed program, and only there its tooltip says so', async (t) => {
+  t.after(() => { delete (globalThis as { kzds?: unknown }).kzds; });
+  for (const [status, asks] of [[{ state: 'none' }, true], [{ state: 'available', version: '9.9.9', portable: true }, false], [{ state: 'dev' }, false]] as const) {
+    Object.assign(globalThis, { kzds: { getSplash: async () => true, setSplash() {}, getUpdateStatus: async () => status, onUpdate: () => () => {}, version: '3.2.0' } });
+    const s = await open(t);
+    const label = windows()[0].querySelectorAll('label').find((l) => l.textContent.includes('Show the splash at start'))!;
+    assert.equal(/asks whether to install it/.test(label.title), asks, JSON.stringify(status));
+    await s.press('Cancel');
+  }
 });
 
 test('a demo folder that was just added and is not there is named once, one from before is not', async (t) => {

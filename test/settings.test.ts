@@ -94,6 +94,7 @@ test('a new demo folder that is not there is taken and named', async () => {
   assert.equal((await put({ demoDirs: ['\\\\server\\share'] })).status, 400);
   assert.equal((await put({ outputDir: '' })).body.error, 'The video folder must be a full path, for example C:\\Users\\you\\Videos');
   assert.equal((await put({ downloadDir: 'Demos' })).body.error, 'The download folder "Demos" must be a full path, for example C:\\Users\\you\\Downloads');
+  assert.equal((await put({ downloadDir: '' })).body.error, 'The download folder must be a full path, for example C:\\Users\\you\\Downloads');
   // Explorer copies a path with quotes around it
   const quoted = await put({ demoDirs: [`"${gone}"`] });
   assert.deepEqual([quoted.status, quoted.body.demoDirs], [200, [gone]]);

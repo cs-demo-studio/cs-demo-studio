@@ -106,7 +106,10 @@ Opening demos:
 - A match from kill-zone.net is no longer lost when a virus scanner looks at the new demo at the wrong moment.
 - Picking another demo pauses the one that is open, and it goes on when you cancel. Dropping several demos, or
   demos during an export, no longer leaves a pile of windows.
-- When a demo was moved or deleted meanwhile, the program says so in plain words.
+- When a demo was moved or deleted meanwhile, the program says so in plain words. When you drop a folder, it
+  says what to do with it.
+- An emptied download folder is refused with the reason, as an emptied video folder is. The old one stayed
+  without a word.
 
 Watching and editing:
 
@@ -124,6 +127,10 @@ Watching and editing:
   were cut off there, "Counter-Terrori...". They are in the tooltip.
 - A line such as "The HUD failed to draw" goes away once the HUD works again. It stayed until the program was
   started again.
+- After the window had been minimised once, "Reload now" in Settings and "Reload" after a crash left an empty
+  window that heard no click until you minimised it again.
+- In a narrow window the notes in the top bar could push the Settings button out of the window. Long names
+  without spaces no longer run over the edge of a window.
 - A paused frame with motion blur or focus could miss a weapon or a player whose file arrived a moment late.
 
 Exports:
@@ -148,6 +155,10 @@ Exports:
 - A size or frame rate this PC cannot make is said as that, instead of "This PC has no H.264 video encoder". A
   check that went wrong is made again and no longer greys out a format until the next start.
 - A video that came out without sound or without its map says so, in the window and in the queue.
+- When the program's window got smaller during an export, "Cancel" and "Close" could be outside of it, and
+  nothing else could be pressed. The same happened when many exports of the queue had failed. Error texts of
+  exports can be copied now.
+- "Show in folder" of a finished export in the queue says why when its file is gone. It did nothing.
 - Exporting demo files no longer fails when a clip starts in the first moments of a recording, and a demo file
   that could not be written completely no longer stays in the folder.
 - Exports at very high quality onto a slow disk no longer stop with "Body larger than 67108864 bytes", and

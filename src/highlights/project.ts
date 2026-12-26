@@ -281,7 +281,7 @@ export class Project {
         d.detected = detectHighlights(tl, this.app.map);
       } catch (err) {
         console.error('[project] detection failed', err);
-        this.message = `Highlights could not be found: ${(err as Error)?.message ?? err}`;
+        this.message = 'The program could not look for clips in this demo. "Report a problem..." in Settings shows why. You can still add clips of your own.';
       }
       void this.load(d, tl, beside);
     }, 30);
@@ -489,7 +489,7 @@ export class Project {
 
   /** What the panels show in place of the clips until `ready`. */
   get waitText(): string {
-    return this.demo?.failed ? 'The clips are shown as soon as your edits have been read.' : 'Looking for highlights...';
+    return this.demo?.failed ? 'The clips are shown as soon as your edits have been read.' : 'Looking for clips...';
   }
 
   /** Give up saved edits that cannot be used: they go to the older versions, and saving is on again. */

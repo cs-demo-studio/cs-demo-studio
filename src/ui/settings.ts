@@ -21,6 +21,9 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** What the dialog says at its top while the game is not found: at the first start, and as long as that is so. */
+export const NO_GAME = 'Counter-Strike 1.6 was not found. Choose the Half-Life folder.';
+
 /** What the dialog says at its top while the settings file cannot be read. */
 const UNREAD = 'Another program is using the settings file. These are not your settings. Close this window and open it again in a moment.';
 
@@ -53,7 +56,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   const close = () => { dlg.close(); closed(); };
   const game = h('input.vg-input', { type: 'text', spellcheck: false, title: 'The Half-Life folder with cstrike and valve' });
   const demos = h('textarea.vg-input', { rows: 4, spellcheck: false, placeholder: 'One folder per line', title: 'The cstrike folder is always listed' });
-  const out = h('input.vg-input', { type: 'text', spellcheck: false, title: 'Exported highlight videos' });
+  const out = h('input.vg-input', { type: 'text', spellcheck: false, title: 'Exported videos and demo files' });
   const dl = h('input.vg-input', { type: 'text', spellcheck: false, title: 'Demos downloaded from kill-zone.net' });
   const status = h('div.vg-label-dim.settings-status');
   // server files: fetch on or off, how much has been fetched, and a button to delete it
@@ -62,10 +65,13 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   const fetched = h('div.vg-label-dim');
   // the start-up splash (installed program only); saved with OK like the rest
   const d = desktop();
-  const splash = d ? checkBox('Show the splash at start', true, () => {},
-    'The camcorder screen when the program starts. It also checks for a new version and asks whether to install it.') : null;
+  const splash = d ? checkBox('Show the splash at start', true, () => {}, 'The camcorder screen when the program starts.') : null;
   let splashWas: boolean | null = null;
-  if (d && splash) void d.getSplash().then((on) => { splash.checked = splashWas = on; }, () => {});
+  if (d && splash) {
+    void d.getSplash().then((on) => { splash.checked = splashWas = on; }, () => {});
+    // (a portable copy is not asked: it cannot install anything)
+    void d.getUpdateStatus().then((s) => { if (!s.portable && s.state !== 'dev') splash.el.title += ' It also checks for a new version and asks whether to install it.'; }, () => {});
+  }
   const removeFetched = button('Delete fetched files', async () => {
     removeFetched.disabled = true;
     try { await clearContent(); } catch (err) { setText(status, errorText(err)); status.className = 'vg-label settings-status is-error'; }
@@ -96,7 +102,10 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   };
   const notThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingDemoDirs?.length }, missingText(cfg.missingDemoDirs ?? []));
   const gameNotThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingGameDir }, `${missingText([cfg.missingGameDir ?? ''])}. Until it is back, the program uses the folder above.`);
-  const note = opts.note ?? (cfg.unread ? UNREAD : cfg.note);
+  // The game was not found: the folder in the field is only a guess. (One that was chosen and is not there right
+  // now is named under the field.)
+  const guessed = cfg.gameFound === false && !cfg.missingGameDir;
+  const note = opts.note ?? (cfg.unread ? UNREAD : cfg.note ?? (guessed ? NO_GAME : undefined));
   const field = (label: string, ctl: HTMLInputElement | HTMLTextAreaElement, append = false) => h('div.settings-field', null,
     h('div.vg-field', null, h('label.vg-label', null, label), ctl, browse(ctl, append)));
   dlg.body.insertBefore(h('div.settings-body', null,
@@ -128,8 +137,8 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     if (fetchFiles.checked !== (cfg.fetchServerFiles !== false)) patch.fetchServerFiles = fetchFiles.checked;
     ok.disabled = true;
     try {
-      // The game was not found, so the folder in the field is only a guess, and OK must not sound like a yes to it.
-      if (cfg.gameFound === false && !cfg.missingGameDir && patch.gameDir === undefined) {
+      // OK must not sound like a yes to it
+      if (guessed && patch.gameDir === undefined) {
         const goOn = await messageBox('Settings', `Counter-Strike 1.6 is not in ${cfg.gameDir}.\n\nThe program takes maps, models and sounds from the game. Without it there is little to see or hear.`, ['Choose the folder', 'Go on without it']) === 1;
         if (!goOn) { game.focus(); return; }
       }

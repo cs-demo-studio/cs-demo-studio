@@ -7,7 +7,7 @@ import { CameraControl } from '../app/cameracontrol.ts';
 import { installKeys } from '../app/keys.ts';
 import type { DemoInfo } from '../contract/types.ts';
 import { APP_NAME } from '../core/product.ts';
-import { formatBytes, formatDuration, h, pickDemoFiles, setText, toggleClass } from './dom.ts';
+import { droppedFiles, formatBytes, formatDuration, h, pickDemoFiles, setText, toggleClass } from './dom.ts';
 import { DownloadLines } from './downloads.ts';
 import { PlayersPanel } from './players.ts';
 import { RoundsList } from './roundslist.ts';
@@ -15,7 +15,7 @@ import { RoundStrip } from './roundstrip.ts';
 import { Scrubber } from './scrubber.ts';
 import { TransportBar } from './transport.ts';
 import { ViewArea, type Aspect } from './viewarea.ts';
-import { button } from './widgets.ts';
+import { button, messageBox } from './widgets.ts';
 import { reportNote } from '../app/serverfiles.ts';
 import { openServerFiles } from './serverfiles.ts';
 import { markNewVersion } from './updates.ts';
@@ -182,10 +182,11 @@ export class MainWindow {
       ev.preventDefault();
       depth = 0;
       this.dropHint.hidden = true;
-      const files = [...(ev.dataTransfer?.files ?? [])];
+      const { files, folders } = droppedFiles(ev.dataTransfer);
       const { dem, sidecar } = pickDemoFiles(files);
       const f = dem ?? files[0];
       if (f) openFile(f, sidecar);
+      else if (folders) void messageBox('Open Demo', 'That is a folder. Drop a .dem file, or add the folder under "Demo folders" in Settings: its demos are in the list then.');
     });
   }
 }
