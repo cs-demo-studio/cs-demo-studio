@@ -181,6 +181,7 @@ class Library extends EventEmitter implements UpdaterLibrary {
   autoDownload = true;
   autoInstallOnAppQuit = true;
   disableWebInstaller = false;
+  requestHeaders: Record<string, string> | null = null;
   checks = 0;
   downloads = 0;
   installs: unknown[][] = [];
