@@ -142,11 +142,14 @@ class TrimParser extends DemoParser {
     if (this.phase !== 'before' || !this.inPlayback) return;
     const seq = this.incomingSeq;
     const e = this.ring[seq & 255];
+    // A frame can repeat the sequence number of the one before it and carry only reliable data (every
+    // recording has one near its start): the client data of that number is still the first one's.
+    const was = this.window.get(seq & 255), same = was?.seq === seq ? was : null;
     this.window.set(seq & 255, {
       seq, p: q - 9, serverTime: this.serverTime,
       ent: e && e.seq === seq ? e : null,
-      cd: this.cdThisFrame ? this.cdRing[seq & 255] : null,
-      weapons: this.cdThisFrame ? this.wRing[seq & 255] : null,
+      cd: this.cdThisFrame ? this.cdRing[seq & 255] : same?.cd ?? null,
+      weapons: this.cdThisFrame ? this.wRing[seq & 255] : same?.weapons ?? null,
     });
     this.lastSeqBefore = seq;
   }
