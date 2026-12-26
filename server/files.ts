@@ -6,21 +6,31 @@ import path from 'node:path';
 /** What Windows answers while a virus scanner, a backup or OneDrive has a file open. */
 const HELD = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
-const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException | undefined)?.code ?? '';
-const sleep = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+export const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException | undefined)?.code ?? '';
+export const isHeld = (err: unknown): boolean => HELD.has(codeOf(err));
+
+/** Waits `ms`, or less when `stop` fires. */
+export function pause(ms: number, stop?: AbortSignal): Promise<void> {
+  return new Promise<void>((resolve) => {
+    if (stop?.aborted) { resolve(); return; }
+    const done = () => { clearTimeout(timer); stop?.removeEventListener('abort', done); resolve(); };
+    const timer = setTimeout(done, ms);
+    stop?.addEventListener('abort', done);
+  });
+}
 
 /** Renames a file (over an existing one, if there is one). While another program holds it, it is
  *  tried again for up to `waitMs`; the last error is thrown. */
 export async function renameWithRetry(from: string, to: string, waitMs = 15_000): Promise<void> {
   const until = performance.now() + waitMs;
-  for (let pause = 50; ; pause = Math.min(1000, pause * 2)) {
+  for (let ms = 50; ; ms = Math.min(1000, ms * 2)) {
     try {
       await fsp.rename(from, to);
       return;
     } catch (err) {
       const left = until - performance.now();
-      if (!HELD.has(codeOf(err)) || left <= 0) throw err;
-      await sleep(Math.min(pause, left));
+      if (!isHeld(err) || left <= 0) throw err;
+      await pause(Math.min(ms, left));
     }
   }
 }
