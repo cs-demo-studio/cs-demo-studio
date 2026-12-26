@@ -70,6 +70,7 @@
 .sf-status { min-height: 16px; padding-top: 2px; }
 .settings-files { display: flex; align-items: center; gap: 8px; padding-left: 100px; }
 .settings-files .vg-check { flex: none; }
+.settings-rate { flex: none; display: flex; align-items: center; gap: 8px; color: var(--BaseText); }
 .settings-files .vg-label-dim { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .studio-left {

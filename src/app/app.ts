@@ -1,5 +1,6 @@
-// The AppContext implementation: playback state, events, the main loop (requestAnimationFrame)
-// that advances demo time, renders the viewer and the HUD overlay and drives the live sound.
+// The AppContext implementation: playback state, events, and the main loop that advances demo time,
+// renders the viewer and the HUD overlay when there is something new to see, and drives the live
+// sound.
 import type { GameFS } from '../core/gamefs.ts';
 import type {
   AppContext, AppState, CameraResult, CameraSpec, CsHud, FrameSource, GameAudioApi, HudOptions, Listener,
@@ -8,7 +9,11 @@ import type {
 import type { DemoTimeline } from '../contract/types.ts';
 import type { ServerFilesReport } from './serverfiles.ts';
 import type { AnalysisModule } from './modules.ts';
+import { ErrorLine } from './errorline.ts';
+import { Pace, pictureRate, PictureWatch } from './pictures.ts';
 import { TimelineStats } from './stats.ts';
+import { listenerFor } from '../clips/audioplan.ts';
+import { onCanvasBack, paintAgain } from '../core/canvas.ts';
 import { deadRecorder } from '../core/goldsrc.ts';
 
 type EventName = 'timeline' | 'state' | 'tick';
@@ -25,11 +30,20 @@ export interface ViewSurface {
 export interface ModuleProblems {
   viewer: string | null;
   map: string | null;
+  /** The models of the demo could not be loaded. */
+  models: string | null;
   hud: string | null;
   audio: string | null;
   analysis: string | null;
+  /** The picture, or the HUD on it, could not be drawn just now; gone again once it works. */
   render: string | null;
+  hudDraw: string | null;
 }
+
+/** Milliseconds without two requests for a picture close together after which nobody can see the
+ *  window, and the step of the timer that runs meanwhile. */
+const UNSEEN_AFTER = 250;
+const UNSEEN_STEP = 50;
 
 export const SPEEDS = [0.25, 0.5, 1, 2, 4, 8];
 
@@ -100,7 +114,7 @@ export class StudioApp implements AppContext {
     screen: 'clips',
     volume: 0.8,
   };
-  readonly problems: ModuleProblems = { viewer: null, map: null, hud: null, audio: null, analysis: null, render: null };
+  readonly problems: ModuleProblems = { viewer: null, map: null, models: null, hud: null, audio: null, analysis: null, render: null, hudDraw: null };
 
   /** Last camera the viewer used (for free camera start, audio listener, "not in demo" note). */
   lastCamera: CameraResult | null = null;
@@ -135,10 +149,27 @@ export class StudioApp implements AppContext {
   private listeners: Record<EventName, Set<() => void>> = { timeline: new Set(), state: new Set(), tick: new Set() };
   private audioCtx: AudioContext | null = null;
   private lastNow = 0;
+  /** When the screen last asked for a picture, and when it last did so twice in a row. */
+  private askedAt = -Infinity;
+  private seenAt = -Infinity;
+  /** The last call of the timer below, and whether that one came late. */
+  private timedAt = -Infinity;
+  private late = false;
+  /** Nobody has seen the window since the last picture. */
+  private unseen = true;
+  private pace = new Pace();
+  private picture = new PictureWatch();
+  /** ViewerApi.changes after the last picture drawn here. */
+  private viewerSeen: number | undefined = undefined;
+  /** The graphics card took the last picture away. */
+  private wasLost = false;
   private sized = { w: 0, h: 0, dpr: 0, cw: 0, ch: 0 };
   private renderErrors = 0;
   private hudErrors = 0;
   private audioErrors = 0;
+  private renderLine = new ErrorLine((t) => { this.problems.render = t; });
+  private hudLine = new ErrorLine((t) => { this.problems.hudDraw = t; });
+  private audioLine = new ErrorLine((t) => { this.problems.audio = t; });
   private running = false;
 
   constructor(fs: GameFS, api: ServerApiClient, viewer: ViewerApi, opts: { muted?: boolean } = {}) {
@@ -146,6 +177,7 @@ export class StudioApp implements AppContext {
     this.api = api;
     this.viewer = viewer;
     this.muted = !!opts.muted;
+    onCanvasBack(() => this.redraw());
   }
 
   // ---------------------------------------------------------------- events
@@ -273,6 +305,7 @@ export class StudioApp implements AppContext {
 
   attachSurface(s: ViewSurface): void {
     this.surface = s;
+    paintAgain(s.overlay, () => this.redraw());
   }
 
   // ---------------------------------------------------------------- demo
@@ -291,9 +324,10 @@ export class StudioApp implements AppContext {
     this.map = null;
     this.audio = null;
     this.lastCamera = null;
+    for (const l of [this.renderLine, this.hudLine, this.audioLine]) l.reset();
     this.problems.map = null;
+    this.problems.models = null;
     this.problems.audio = null;
-    this.problems.render = null;
     this.renderErrors = this.hudErrors = this.audioErrors = 0;
     this.demoFile = null;
     this.demoSidecar = null;
@@ -349,20 +383,62 @@ export class StudioApp implements AppContext {
 
   // ---------------------------------------------------------------- main loop
 
+  /**
+   * The loop runs with the screen (requestAnimationFrame), but no faster than "Pictures per second" in
+   * Settings. Every step lets time go on, draws the view when there is something new to see, feeds the
+   * sound and tells the panels ('tick').
+   *
+   * A minimised window is asked for one picture a second or none. That is how it is noticed here (the
+   * program keeps the page awake for exports, so the browser never calls it hidden): then a timer
+   * takes over, which lets the demo and its sound go on and draws nothing.
+   */
   start(): void {
     if (this.running) return;
     this.running = true;
     const loop = (now: number) => {
-      const dt = this.lastNow ? Math.min(0.25, Math.max(0, (now - this.lastNow) / 1000)) : 0;
-      this.lastNow = now;
-      try {
-        this.frame(dt);
-      } catch (err) {
-        console.error('[app] frame failed', err);
-      }
+      this.screenAsks(now);
       requestAnimationFrame(loop);
     };
     requestAnimationFrame(loop);
+    setInterval(() => this.outOfSight(), UNSEEN_STEP);
+  }
+
+  /** The screen can show a new picture at `now`. */
+  private screenAsks(now: number): void {
+    // the first call after a break may be the one a minimised window gets a second: wait for the next
+    if (performance.now() - this.askedAt < UNSEEN_AFTER) {
+      // (a picture that somebody else left on the 3D canvas is not left there for a moment)
+      if (this.unseen || this.viewerMoved() || this.pace.ready(now, pictureRate())) this.step(now, true);
+      this.seenAt = performance.now();
+    }
+    this.askedAt = performance.now();
+  }
+
+  private outOfSight(): void {
+    const now = performance.now();
+    // the page itself was busy for a moment: the screen could not ask either, and gets its chance first
+    const late = now - this.timedAt > UNSEEN_AFTER;
+    if (late && !this.late) this.seenAt = now;
+    this.late = late;
+    this.timedAt = now;
+    if (now - this.seenAt < UNSEEN_AFTER) return;
+    this.unseen = true;
+    this.step(now, false);
+  }
+
+  private step(now: number, seen: boolean): void {
+    const dt = this.lastNow ? Math.min(seen ? 0.25 : 2, Math.max(0, (now - this.lastNow) / 1000)) : 0;
+    // (the screen's clock may be a little behind the timer's)
+    this.lastNow = Math.max(this.lastNow, now);
+    if (seen && this.unseen) {
+      this.unseen = false;
+      this.picture.again();
+    }
+    try {
+      this.frame(dt, seen);
+    } catch (err) {
+      console.error('[app] frame failed', err);
+    }
   }
 
   /** The camera the viewer should use now. */
@@ -372,72 +448,110 @@ export class StudioApp implements AppContext {
     return c;
   }
 
-  private frame(dt: number): void {
+  /** `dt` seconds later. `seen`: somebody can see the window. */
+  private frame(dt: number, seen = true): void {
     const surf = this.surface;
     if (!surf) { this.emit('tick'); return; }
-    const { width, height } = surf.size();
-    const dpr = window.devicePixelRatio || 1;
-    const pw = Math.max(1, Math.round(width * dpr)), ph = Math.max(1, Math.round(height * dpr));
-    const overlay = surf.overlay;
-    if (overlay.width !== pw || overlay.height !== ph) { overlay.width = pw; overlay.height = ph; }
-    const ctx = overlay.getContext('2d');
 
     // an export renders through the same viewer: leave it alone until the export ends
     if (this.exporting()) {
-      if (this.state.playing) { this.state = { ...this.state, playing: false }; this.emit('state'); }
-      this.emit('tick');
-      return;
-    }
-
-    // a clip or movie preview owns the view
-    if (this.frameSource) {
-      const src = this.frameSource;
       if (this.state.playing) {
-        this.frameTime += dt * this.frameRate;
-        const stop = this.frameRate < 0 ? this.frameTime <= 0 : this.frameTime >= src.duration;
-        if (stop) {
-          this.frameTime = this.frameRate < 0 ? 0 : src.duration;
-          this.frameRate = 1;
-          this.state = { ...this.state, playing: false };
-          this.emit('state');
-        }
-      }
-      // (playing, the view is the movie itself and the fly camera waits where it is)
-      if (this.flyPreview && !this.state.playing) this.beforeRender?.(dt);
-      if (ctx && width > 0 && height > 0) {
-        try {
-          src.draw(ctx, pw, ph, this.frameTime);
-        } catch (err) {
-          if (this.renderErrors++ === 0) console.error('[app] FrameSource.draw failed', err);
-          this.problems.render = `The preview failed to draw: ${(err as Error).message}`;
-        }
-      }
-      this.emit('tick');
-      return;
-    }
-
-    const tl = this.timeline;
-    if (!tl) {
-      ctx?.clearRect(0, 0, pw, ph);
-      this.emit('tick');
-      return;
-    }
-
-    if (this.state.playing) {
-      let t = this.state.time + dt * this.state.speed;
-      if (t >= tl.info.endTime) {
-        t = tl.info.endTime;
-        this.state = { ...this.state, time: t, playing: false };
+        this.state = { ...this.state, playing: false };
         this.audio?.stopAll();
         this.emit('state');
-      } else {
-        this.state = { ...this.state, time: t };
       }
+      this.emit('tick');
+      return;
     }
-    this.beforeRender?.(dt);
 
-    if (width < 2 || height < 2) { this.emit('tick'); return; }
+    this.advance(dt);
+    // (while a preview plays the view is the movie itself, and the fly camera waits where it is)
+    if (this.timeline && (!this.frameSource || (this.flyPreview && !this.state.playing))) this.beforeRender?.(dt);
+    const drawn = seen && this.drawView(surf);
+    const sound = this.problems.audio;
+    this.playSound(drawn);
+    for (const l of [this.renderLine, this.hudLine, this.audioLine]) l.pass(dt);
+    // ("no sound" next to the volume follows the state, not every step)
+    if (this.problems.audio !== sound) this.emit('state');
+    this.emit('tick');
+  }
 
+  /** The demo, or the preview that has the view, goes on while it plays, and stops at its end. */
+  private advance(dt: number): void {
+    if (!this.state.playing) return;
+    const src = this.frameSource, tl = this.timeline;
+    if (src) {
+      this.frameTime += dt * this.frameRate;
+      if (this.frameRate < 0 ? this.frameTime > 0 : this.frameTime < src.duration) return;
+      this.frameTime = this.frameRate < 0 ? 0 : src.duration;
+      this.frameRate = 1;
+      this.state = { ...this.state, playing: false };
+    } else {
+      if (!tl) return;
+      const t = this.state.time + dt * this.state.speed;
+      if (t < tl.info.endTime) { this.state = { ...this.state, time: t }; return; }
+      this.state = { ...this.state, time: tl.info.endTime, playing: false };
+    }
+    this.audio?.stopAll();
+    this.emit('state');
+  }
+
+  // ---------------------------------------------------------------- the picture
+
+  /** Draw the view again although nothing drawView() compares has changed: what is drawn over it did
+   *  (the camera paths of the Edit screen), or a canvas had to be painted anew. */
+  redraw(): void { this.picture.again(); }
+
+  /** Somebody else drew with the viewer (a clip picture, an export that has ended), or a game file
+   *  arrived, or the 3D view came back. */
+  private viewerMoved(): boolean {
+    return this.viewer.changes !== this.viewerSeen && !this.viewer.lost && !this.exporting();
+  }
+
+  /**
+   * Draw the view if the picture on the screen is not the right one any more. This is the one place
+   * that decides it: the list below holds everything a picture depends on. The state is a new object
+   * after every change, also after the ones that send no event (camera keys, dragging the view); a
+   * clip or a movie that was edited is a new source. True when the view could be drawn.
+   */
+  private drawView(surf: ViewSurface): boolean {
+    const { width, height } = surf.size();
+    const dpr = window.devicePixelRatio || 1;
+    const overlay = surf.overlay, ctx = overlay.getContext('2d');
+    const src = this.frameSource, tl = this.timeline;
+    // the graphics card restarted: a picture drawn now would be lost (the view says so, ViewArea)
+    if (this.viewer.lost || src?.lost || ctx?.isContextLost?.()) { this.wasLost = true; return false; }
+    if (this.wasLost || this.viewerMoved()) { this.wasLost = false; this.picture.again(); }
+    if (!this.picture.wants([
+      this.state, src, this.frameTime, this.flyPreview, this.scoreboardHeld,
+      tl, this.map, this.hud, this.viewer, width, height, dpr,
+    ])) return true;
+
+    const pw = Math.max(1, Math.round(width * dpr)), ph = Math.max(1, Math.round(height * dpr));
+    if (overlay.width !== pw || overlay.height !== ph) { overlay.width = pw; overlay.height = ph; }
+    try {
+      // a clip or movie preview owns the view
+      if (src) { if (ctx && width > 0 && height > 0) this.drawPreview(src, ctx, pw, ph); }
+      else if (!tl) ctx?.clearRect(0, 0, pw, ph);
+      else if (width >= 2 && height >= 2) this.drawDemo(tl, ctx, pw, ph, width, height, dpr);
+    } finally {
+      this.viewerSeen = this.viewer.changes;
+      this.picture.drew(src?.settled === false);
+    }
+    return true;
+  }
+
+  private drawPreview(src: FrameSource, ctx: CanvasRenderingContext2D, pw: number, ph: number): void {
+    try {
+      src.draw(ctx, pw, ph, this.frameTime);
+      this.renderLine.worked();
+    } catch (err) {
+      if (this.renderErrors++ === 0) console.error('[app] FrameSource.draw failed', err);
+      this.renderLine.failed(`The preview failed to draw: ${(err as Error).message}`);
+    }
+  }
+
+  private drawDemo(tl: DemoTimeline, ctx: CanvasRenderingContext2D | null, pw: number, ph: number, width: number, height: number, dpr: number): void {
     // keep the viewer at the view size; re-apply if someone else (the exporter) resized it
     const c = this.viewer.canvas;
     if (this.sized.w !== width || this.sized.h !== height || this.sized.dpr !== dpr || c.width !== this.sized.cw || c.height !== this.sized.ch) {
@@ -453,8 +567,7 @@ export class StudioApp implements AppContext {
       snap = tl.sample(time);
     } catch (err) {
       if (this.renderErrors++ === 0) console.error('[app] timeline.sample failed', err);
-      this.problems.render = `The demo could not be sampled at ${time.toFixed(2)} s: ${(err as Error).message}`;
-      this.emit('tick');
+      this.renderLine.failed(`The demo could not be sampled at ${time.toFixed(2)} s: ${(err as Error).message}`);
       return;
     }
     try {
@@ -465,51 +578,56 @@ export class StudioApp implements AppContext {
         fov: 90,
         flashWhiteout: this.state.showWhiteout,
       });
-      if (this.problems.render && this.renderErrors === 0) this.problems.render = null;
+      this.renderLine.worked();
     } catch (err) {
       if (this.renderErrors++ === 0) console.error('[app] viewer.render failed', err);
-      this.problems.render = `The 3D view failed to draw: ${(err as Error).message}`;
+      this.renderLine.failed(`The 3D view failed to draw: ${(err as Error).message}`);
     }
 
-    if (ctx) {
-      ctx.clearRect(0, 0, pw, ph);
-      if (this.state.showHud && this.hud) {
-        const opts: HudOptions = {
-          status: true,
-          killFeed: true,
-          crosshair: camera.mode === 'pov',
-          scoreboard: this.scoreboardHeld,
-          recordedScoreboard: this.state.showScoreboard && camera.mode === 'pov',
-          spectatorBars: camera.mode === 'pov' && deadRecorder(tl, time, this.state.watched),
-          radar: this.state.showRadar,
-          scale: 1,
-        };
-        try {
-          // The game adds its HUD sprites to the picture. That needs the picture under them, so the
-          // 3D frame is copied onto the overlay first (the overlay then covers the viewer's canvas).
-          const frame = this.viewer.canvas;
-          if (frame.width > 0 && frame.height > 0) ctx.drawImage(frame, 0, 0, pw, ph);
-          this.hud.draw(ctx, pw, ph, tl, time, this.state.watched, opts);
-        } catch (err) {
-          if (this.hudErrors++ === 0) console.error('[app] hud.draw failed', err);
-          this.problems.hud = `The HUD failed to draw: ${(err as Error).message}`;
-        }
-      }
+    if (!ctx) return;
+    ctx.clearRect(0, 0, pw, ph);
+    if (!this.state.showHud || !this.hud) { this.hudLine.worked(); return; }
+    const opts: HudOptions = {
+      status: true,
+      killFeed: true,
+      crosshair: camera.mode === 'pov',
+      scoreboard: this.scoreboardHeld,
+      recordedScoreboard: this.state.showScoreboard && camera.mode === 'pov',
+      spectatorBars: camera.mode === 'pov' && deadRecorder(tl, time, this.state.watched),
+      radar: this.state.showRadar,
+      scale: 1,
+    };
+    try {
+      // The game adds its HUD sprites to the picture. That needs the picture under them, so the
+      // 3D frame is copied onto the overlay first (the overlay then covers the viewer's canvas).
+      const frame = this.viewer.canvas;
+      if (frame.width > 0 && frame.height > 0) ctx.drawImage(frame, 0, 0, pw, ph);
+      this.hud.draw(ctx, pw, ph, tl, time, this.state.watched, opts);
+      this.hudLine.worked();
+    } catch (err) {
+      if (this.hudErrors++ === 0) console.error('[app] hud.draw failed', err);
+      this.hudLine.failed(`The HUD failed to draw: ${(err as Error).message}`);
     }
+  }
 
-    if (this.audio && this.audioCtx) {
-      const cam = this.lastCamera;
-      const listener: Listener = cam
-        ? { origin: cam.origin, angles: cam.angles, slot: camera.mode === 'pov' ? cam.slot : null }
-        : { origin: [0, 0, 0], angles: [0, 0, 0], slot: null };
-      try {
-        this.audio.update(this.audioCtx, time, this.state.playing, this.state.speed, listener);
-      } catch (err) {
-        if (this.audioErrors++ === 0) console.error('[app] audio.update failed', err);
-        this.problems.audio = `Game sound failed: ${(err as Error).message}`;
-      }
+  // ---------------------------------------------------------------- the sound
+
+  /** Feed the live mixer. `drawn`: the view shows this moment, so the camera it used is the listener's. */
+  private playSound(drawn: boolean): void {
+    const audio = this.audio, ctx = this.audioCtx, tl = this.timeline;
+    if (!audio || !ctx || !tl || this.frameSource) return;
+    const { time, playing, speed } = this.state;
+    const camera = this.cameraSpec();
+    const cam = this.lastCamera;
+    const listener: Listener = drawn && cam
+      ? { origin: cam.origin, angles: cam.angles, slot: camera.mode === 'pov' ? cam.slot : null }
+      : listenerFor(tl, camera, time);
+    try {
+      audio.update(ctx, time, playing, speed, listener);
+      this.audioLine.worked();
+    } catch (err) {
+      if (this.audioErrors++ === 0) console.error('[app] audio.update failed', err);
+      this.audioLine.failed(`Game sound failed: ${(err as Error).message}`);
     }
-
-    this.emit('tick');
   }
 }

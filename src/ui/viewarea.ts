@@ -111,7 +111,9 @@ export class ViewArea implements ViewSurface {
     const lines: string[] = [];
     if (p.viewer) lines.push(p.viewer);
     if (hasDemo && p.map) lines.push(p.map);
+    if (hasDemo && p.models) lines.push(p.models);
     if (p.hud) lines.push(p.hud);
+    if (hasDemo && p.hudDraw) lines.push(p.hudDraw);
     if (hasDemo && p.render) lines.push(p.render);
     const key = lines.join('\n');
     if (key !== this.lastNoteKey) {
