@@ -40,7 +40,7 @@ export const KZ_SITES: KzSite[] = [
   { id: 'nyc', name: 'kill-zone nyc pugs', url: 'https://nyc.kill-zone.net/stats/' },
 ];
 
-import { readJsonFile, writeJsonFile } from '../files.ts';
+import { EntryFile } from '../files.ts';
 import { DATA_DIR, DEFAULT_DOWNLOAD_DIR } from '../paths.ts';
 
 const INDEX_FILE = path.join(DATA_DIR, 'killzone-downloads.json');
@@ -54,23 +54,9 @@ function siteOff(): boolean { return process.env.KZDS_KZ_OFFLINE === '1'; }
 export function setKzDownloadDir(dir: string) { downloadDir = dir; }
 export function kzDownloadDir() { return downloadDir; }
 
-type DownloadIndex = Record<string, string>; // "nyc/12" -> absolute .dem path
+/** Where each downloaded demo is: "nyc/12" -> absolute .dem path. */
+const downloads = new EntryFile<string>(INDEX_FILE);
 
-async function readIndex(): Promise<DownloadIndex> {
-  const r = await readJsonFile(INDEX_FILE);
-  return r.kind === 'found' && !Array.isArray(r.value) ? r.value as DownloadIndex : {};
-}
-/** Notes where a demo was saved. One after the other: two downloads can end at the same moment. */
-let indexTurn: Promise<unknown> = Promise.resolve();
-function noteDownload(key: string, file: string): Promise<void> {
-  const mine = indexTurn.then(async () => {
-    const idx = await readIndex();
-    idx[key] = file;
-    await writeJsonFile(INDEX_FILE, idx);
-  });
-  indexTurn = mine.catch(() => { /* the caller hears of it */ });
-  return mine;
-}
 async function existing(file: unknown): Promise<string | null> {
   if (typeof file !== 'string' || !file.toLowerCase().endsWith('.dem')) return null;
   try { return (await fsp.stat(file)).isFile() ? file : null; } catch { return null; }
@@ -79,8 +65,7 @@ async function existing(file: unknown): Promise<string | null> {
 /** Downloaded demos that are still on disk, wherever the download folder was at the time. The demo
  *  list includes them, so they stay openable after the download folder changes. */
 export async function downloadedDemoFiles(): Promise<string[]> {
-  const idx = await readIndex();
-  const files = await Promise.all(Object.values(idx).map((f) => existing(f)));
+  const files = await Promise.all(Object.values(await downloads.entries()).map((f) => existing(f)));
   return files.filter((f): f is string => !!f);
 }
 
@@ -182,7 +167,7 @@ export async function listMatches(siteId: string, force = false, stop?: AbortSig
 }
 
 async function attachLocal(matches: KzMatch[]): Promise<KzMatch[]> {
-  const idx = await readIndex();
+  const idx = await downloads.entries();
   return Promise.all(matches.map(async (mt) => ({ ...mt, localFile: await existing(idx[`${mt.site}/${mt.id}`]) })));
 }
 
@@ -416,8 +401,7 @@ async function runDownload(job: KzJob, run: Run) {
   const checkStop = () => { if (run.stopped) throw new KzError(STOPPED); };
   checkStop();
   const site = siteById(job.site);
-  const idx = await readIndex();
-  const have = await existing(idx[`${job.site}/${job.match}`]);
+  const have = await existing((await downloads.entries())[`${job.site}/${job.match}`]);
   if (have) { job.file = have; job.state = 'done'; return; }
   if (siteOff()) throw new KzError('Test run: kill-zone.net is not contacted.');
 
@@ -497,8 +481,7 @@ async function runDownload(job: KzJob, run: Run) {
     } else {
       throw new KzError('kill-zone.net sent something that is neither a zip file nor a demo.');
     }
-    // (the demo is there either way: without the note the list offers it for download again)
-    await noteDownload(`${job.site}/${job.match}`, demFile).catch((err: unknown) => console.warn(`[kz] could not note the download: ${(err as Error)?.message ?? err}`));
+    await downloads.change((all) => { all[`${job.site}/${job.match}`] = demFile; return true; });
     job.file = demFile;
     job.state = 'done';
   } catch (err) {

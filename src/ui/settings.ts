@@ -20,6 +20,9 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** What the dialog says at its top while the settings file cannot be read. */
+const UNREAD = 'Another program is using the settings file. These are not your settings. Close this window and open it again in a moment.';
+
 /** "Not there right now: D:\demos" for the line under the demo folders. */
 export function missingText(dirs: string[]): string {
   return dirs.length ? `Not there right now: ${dirs.join(', ')}` : '';
@@ -89,11 +92,14 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     }, { cls: 'settings-browse' });
   };
   const notThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingDemoDirs?.length }, missingText(cfg.missingDemoDirs ?? []));
+  const gameNotThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingGameDir }, `${missingText([cfg.missingGameDir ?? ''])}. Until it is back, the program uses the folder above.`);
+  const note = opts.note ?? (cfg.unread ? UNREAD : cfg.note);
   const field = (label: string, ctl: HTMLInputElement | HTMLTextAreaElement, append = false) => h('div.settings-field', null,
     h('div.vg-field', null, h('label.vg-label', null, label), ctl, browse(ctl, append)));
   dlg.body.insertBefore(h('div.settings-body', null,
-    opts.note ? h('div.vg-label.settings-note', null, opts.note) : null,
+    note ? h('div.vg-label.settings-note', null, note) : null,
     field('Game folder', game),
+    gameNotThere,
     field('Demo folders', demos, true),
     notThere,
     field('Download folder', dl),
@@ -108,13 +114,14 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   dl.value = cfg.downloadDir;
 
   const save = async () => {
-    const patch: StudioConfig = {
-      gameDir: game.value.trim(),
-      demoDirs: demos.value.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
-      outputDir: out.value.trim(),
-      downloadDir: dl.value.trim(),
-      fetchServerFiles: fetchFiles.checked,
-    };
+    // only what was changed here: the rest may have been changed elsewhere, or not be the person's choice
+    const patch: Partial<StudioConfig> = {};
+    const dirs = demos.value.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+    if (game.value.trim() !== cfg.gameDir) patch.gameDir = game.value.trim();
+    if (dirs.join('\n') !== cfg.demoDirs.join('\n')) patch.demoDirs = dirs;
+    if (out.value.trim() !== cfg.outputDir) patch.outputDir = out.value.trim();
+    if (dl.value.trim() !== cfg.downloadDir) patch.downloadDir = dl.value.trim();
+    if (fetchFiles.checked !== (cfg.fetchServerFiles !== false)) patch.fetchServerFiles = fetchFiles.checked;
     if (d && splash) d.setSplash(splash.checked);
     setText(status, 'Saving...');
     status.className = 'vg-label-dim settings-status';

@@ -1,5 +1,6 @@
 // Files the program must not lose: a write that leaves either the old file or the whole new one,
-// a rename that waits while another program holds the file, and plain sentences for what went wrong.
+// a rename that waits while another program holds the file, lists that are changed entry by entry, and
+// plain sentences for what went wrong.
 import { promises as fsp } from 'node:fs';
 import path from 'node:path';
 
@@ -59,8 +60,16 @@ export type JsonRead =
   | { kind: 'damaged'; keptAs: string | null }
   | { kind: 'failed'; error: unknown };
 
+/** Renames a damaged file to "<name>.damaged.json". Answers that name, or null when even that failed. */
+export async function putAside(file: string): Promise<string | null> {
+  const keptAs = `${file.replace(/\.json$/i, '')}.damaged.json`;
+  try { await renameWithRetry(file, keptAs, 1_000); return keptAs; } catch { return null; }
+}
+
 /** Reads a JSON file the program wrote itself. A damaged one is never written over: it is renamed
- *  to "<name>.damaged.json" first, so what was left of it can still be looked at. */
+ *  to "<name>.damaged.json" first, so what was left of it can still be looked at. Whoever writes next
+ *  must do so only after `found` and `none`, and after `damaged` only when it was put aside: a file that
+ *  could not be read is most likely whole, and only held by another program for a while. */
 export async function readJsonFile(file: string): Promise<JsonRead> {
   let text: string;
   try {
@@ -69,16 +78,103 @@ export async function readJsonFile(file: string): Promise<JsonRead> {
     return codeOf(err) === 'ENOENT' ? { kind: 'none' } : { kind: 'failed', error: err };
   }
   try {
-    const value: unknown = JSON.parse(text);
+    // (an editor may have put a byte order mark in front)
+    const value: unknown = JSON.parse(text.replace(/^\uFEFF/, ''));
     if (value && typeof value === 'object') return { kind: 'found', value };
   } catch { /* not JSON */ }
-  const keptAs = `${file.replace(/\.json$/i, '')}.damaged.json`;
-  try {
-    await renameWithRetry(file, keptAs, 1_000);
-    return { kind: 'damaged', keptAs };
-  } catch {
-    return { kind: 'damaged', keptAs: null };
+  return { kind: 'damaged', keptAs: await putAside(file) };
+}
+
+type Change<T> = (entries: Record<string, T>) => boolean;
+
+/**
+ * A JSON file with one entry per thing (the downloaded demos, the fetched files) that is changed entry
+ * by entry, one change after the other. While it cannot be read or written, nothing in it is replaced:
+ * the changes wait, are part of every answer already, and are written once the file is free again.
+ */
+export class EntryFile<T> {
+  private readonly file: string;
+  private readonly tryAgainMs: number;
+  /** What was read last, with the changes that wait. */
+  private known: Record<string, T> = {};
+  private waiting: Change<T>[] = [];
+  private turn: Promise<unknown> = Promise.resolve();
+  private later: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(file: string, tryAgainMs = 5_000) { this.file = file; this.tryAgainMs = tryAgainMs; }
+
+  /** All entries. */
+  entries(): Promise<Record<string, T>> {
+    return this.inTurn(async () => { await this.settle(); return this.known; });
   }
+
+  /** Changes entries: `change` gets all of them and says whether it changed any. It may be called again
+   *  with entries that were read anew. Resolves when the file is written, or cannot be right now. */
+  change(change: Change<T>): Promise<void> {
+    return this.inTurn(async () => { this.waiting.push(change); await this.settle(change); });
+  }
+
+  /** Forgets everything and deletes the file. */
+  clear(): Promise<void> {
+    return this.inTurn(async () => {
+      await fsp.rm(this.file, { force: true });
+      this.known = {};
+      this.waiting = [];
+    });
+  }
+
+  private inTurn<R>(work: () => Promise<R>): Promise<R> {
+    const mine = this.turn.then(work);
+    this.turn = mine.catch(() => {});
+    return mine;
+  }
+
+  /** Reads the file and writes the changes that wait. `newest`: the one that is not in `known` yet. */
+  private async settle(newest?: Change<T>): Promise<void> {
+    const r = await this.read();
+    if (!r) { newest?.(this.known); this.tryLater('it could not be read'); return; }
+    const now = r.entries;
+    let changed = r.lost && Object.keys(now).length > 0;
+    for (const c of this.waiting) if (c(now)) changed = true;
+    this.known = now;
+    if (changed) {
+      try { await writeJsonFile(this.file, now); } catch (err) { this.tryLater(String((err as Error)?.message ?? err)); return; }
+    }
+    this.waiting = [];
+    if (this.later) { clearTimeout(this.later); this.later = null; }
+  }
+
+  /** null: it is there, but nobody knows what is in it right now. `lost`: it was damaged and is put aside;
+   *  these are the entries that were known before. */
+  private async read(): Promise<{ entries: Record<string, T>; lost: boolean } | null> {
+    // (once it is known to be held, it is looked at once each time)
+    for (let tries = this.later ? 1 : 4; ; ) {
+      const r = await readJsonFile(this.file);
+      if (r.kind === 'none') return { entries: {}, lost: false };
+      if (r.kind === 'found' && !Array.isArray(r.value)) return { entries: r.value as Record<string, T>, lost: false };
+      const aside = r.kind === 'damaged' ? r.keptAs : r.kind === 'found' ? await putAside(this.file) : null;
+      if (aside) {
+        console.warn(`[files] ${this.file} was damaged; it was put aside as ${path.basename(aside)}`);
+        return { entries: this.known, lost: true };
+      }
+      if (--tries <= 0) return null;
+      await sleep(100);
+    }
+  }
+
+  private tryLater(why: string): void {
+    if (!this.waiting.length || this.later) return;
+    console.warn(`[files] ${this.file} is not changed for now: ${why}`);
+    this.later = setTimeout(() => { this.later = null; void this.inTurn(() => this.settle()).catch(() => {}); }, this.tryAgainMs);
+    this.later.unref();
+  }
+}
+
+/** Whether an error says that another program has the file open. A rename onto a file that is held fails
+ *  with the code of a folder without the right to write, but there the new file could not be made either. */
+export function heldByAnother(err: unknown): boolean {
+  const code = codeOf(err);
+  return code === 'EBUSY' || ((err as NodeJS.ErrnoException | undefined)?.syscall === 'rename' && HELD.has(code));
 }
 
 /** A plain sentence for a file operation that failed. `where` is the folder or file as the person
