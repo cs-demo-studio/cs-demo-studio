@@ -81,6 +81,7 @@ test('warnings and errors of the page, crashes and errors nobody caught are in t
   await open(p);
   const page = p.main()!.webContents;
   page.emit('console-message', { level: 'info', message: 'not this', sourceId: '', lineNumber: 1 });
+  page.emit('console-message', { level: 'error', message: 'ResizeObserver loop completed with undelivered notifications.', sourceId: '', lineNumber: 0 });
   page.emit('console-message', { level: 'error', message: 'Uncaught TypeError: x is undefined', sourceId: 'http://kzds.localhost/assets/index-abc.js?x=1', lineNumber: 12 });
   p.e.app.emit('child-process-gone', {}, { type: 'GPU', reason: 'crashed', exitCode: 34 });
   p.main()!.emit('unresponsive');
@@ -88,7 +89,7 @@ test('warnings and errors of the page, crashes and errors nobody caught are in t
   p.uncaught(new Error('made up again'));
   await wait(300);
   const log = p.log();
-  assert.doesNotMatch(log, /not this/);
+  assert.doesNotMatch(log, /not this|ResizeObserver/);
   assert.match(log, /ERROR: \[page\] Uncaught TypeError: x is undefined \(index-abc\.js:12\)/);
   assert.match(log, /ERROR: \[crash\] GPU ended: crashed \(34\)/);
   assert.match(log, /warning: \[window\] the page does not answer/);

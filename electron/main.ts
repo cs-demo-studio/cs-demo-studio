@@ -706,6 +706,7 @@ ipcMain.on('kzds:splashDone', (ev) => { if (splash && ev.sender === splash.webCo
 function logPage(w: BrowserWindow, name: string): void {
   w.webContents.on('console-message', (ev) => {
     if (ev.level !== 'warning' && ev.level !== 'error') return;
+    if (ev.message.startsWith('ResizeObserver loop')) return; // sizes that settle one picture later; an error in name only
     if (!app.isPackaged && /^(%c)?Electron Security Warning/.test(ev.message)) return; // a page long, in runs from source only
     const from = ev.sourceId ? ` (${ev.sourceId.split(/[?#]/)[0].split('/').pop()}:${ev.lineNumber})` : '';
     log.write(ev.level === 'error' ? 'error' : 'warn', `[${name}] ${ev.message}${from}`);
