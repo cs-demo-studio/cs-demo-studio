@@ -16,14 +16,17 @@ after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDel
 const DATA = path.join(dir, 'data'), TMP = path.join(DATA, 'tmp');
 process.env.KZDS_DATA_DIR = DATA;
 
-// what the server's idle timer does at every tick
-let tick: () => void = () => {};
-const { setInterval: realInterval, setTimeout: realTimeout } = globalThis;
+// the server's idle timer: it goes on by hand
+const ticks = new Map<unknown, () => void>();
+const tick = (): void => { for (const f of [...ticks.values()]) f(); };
+const { setInterval: realInterval, clearInterval: realClear, setTimeout: realTimeout } = globalThis;
 globalThis.setInterval = ((fn: () => void, ms: number) => {
   if (ms !== 30_000) return realInterval(fn, ms);
-  tick = fn;
-  return { unref() {} };
+  const timer = { unref() {} };
+  ticks.set(timer, fn);
+  return timer;
 }) as typeof setInterval;
+globalThis.clearInterval = ((t: Parameters<typeof clearInterval>[0]) => { if (!ticks.delete(t)) realClear(t); }) as typeof clearInterval;
 
 // ffmpeg is played by a small script: it writes a file that already looks whole, then does what `ffmpeg` says
 let ffmpeg: 'works' | 'hangs' = 'works';
@@ -42,13 +45,14 @@ childProcess.spawn = ((_: string, args: string[], o: SpawnOptions) => {
 syncBuiltinESMExports();
 
 const server = await import('../server/export.ts');
+const { isWholeVideo } = await import('../server/finished.ts');
 let videos = '', n = 0;
 const c = callsTo(server, () => videos);
 const video = madeUpVideo();
 writeFileSync(path.join(dir, 'video.bin'), video.file);
 
 const real = { ...fs.promises };
-type Faults = Partial<Record<'rename' | 'link' | 'rm' | 'open' | 'mkdir' | 'statfs', (...a: string[]) => unknown>>;
+type Faults = Partial<Record<'rename' | 'link' | 'rm' | 'open' | 'mkdir' | 'readdir' | 'statfs', (...a: string[]) => unknown>>;
 /** Replaces calls of the file system; a stand-in that returns undefined lets the real one do it. */
 function broken(f: Faults): void {
   for (const [name, fn] of Object.entries(f)) {
@@ -80,6 +84,12 @@ afterEach(() => {
 
 const inFolder = () => (existsSync(videos) ? readdirSync(videos).sort() : []);
 const markers = () => (existsSync(TMP) ? readdirSync(TMP) : []);
+/** What the only marker says. */
+const marked = (): unknown => {
+  const files = markers().filter((f) => f.endsWith('.json'));
+  assert.equal(files.length, 1);
+  return JSON.parse(readFileSync(path.join(TMP, files[0]), 'utf8'));
+};
 const whole = (name: string) => assert.deepEqual(readFileSync(path.join(videos, name)), Buffer.from(video.file), `${name} is the whole video`);
 const begin = async (name: string): Promise<string> => { const r = await c.begin(name); assert.equal(r.status, 200, JSON.stringify(r.json)); return String(r.json.id); };
 /** A video of which only the name is missing. */
@@ -147,6 +157,7 @@ test('the other program does not let go: the file gets its name all the same, an
   whole('a clip.mp4');
   assert.deepEqual(inFolder(), ['a clip.mp4', 'a clip.mp4.part']);
   assert.equal(fs.statSync(path.join(videos, 'a clip.mp4')).nlink, 2, 'one file with two names, not twice the room');
+  assert.deepEqual(marked(), { part: path.join(videos, 'a clip.mp4.part'), named: path.join(videos, 'a clip.mp4') }, 'the next start would not make a second video of it');
   held = false;
   await until(() => inFolder().length === 1 && !markers().length);
   whole('a clip.mp4');
@@ -168,6 +179,25 @@ test('the same with a program that really has the file open', { skip: process.pl
   } finally { holder.stdin.end('\n'); }
   await until(() => inFolder().length === 1 && !markers().length);
   whole('a clip.mp4');
+});
+
+test('whether a video is complete', async () => {
+  const file = path.join(dir, 'looked at.mp4');
+  const looks = async (bytes: Uint8Array): Promise<boolean> => { writeFileSync(file, bytes); return isWholeVideo(file); };
+  const changed = (at: number, bytes: number[]): Uint8Array => { const b = video.file.slice(); b.set(bytes, at); return b; };
+  const boxAt = (type: string): number => Buffer.from(video.file).indexOf(type, 0, 'latin1') - 4;
+  assert.equal(await looks(video.file), true);
+  assert.equal(await looks(video.bytes), false, 'the sizes that are written last are missing');
+  for (const patch of video.patches) {
+    const b = video.bytes.slice();
+    b.set(patch.bytes, patch.offset);
+    assert.equal(await looks(b), false, 'one of them is');
+  }
+  assert.equal(await looks(video.file.subarray(0, video.file.length - 1)), false, 'cut off');
+  assert.equal(await looks(changed(boxAt('moov') + 4, [...Buffer.from('free')])), false, 'without its index');
+  assert.equal(await looks(changed(boxAt('mdat') + 4, [...Buffer.from('free')])), false, 'without a picture');
+  assert.equal(await looks(new Uint8Array(0)), false);
+  assert.equal(await isWholeVideo(path.join(dir, 'not there.mp4')), false);
 });
 
 test('a disk that knows no second names gets a copy', async () => {
@@ -259,6 +289,7 @@ test('the program ends while a video waits for its name: that takes a few second
   broken(heldFile(() => true));
   const finish = c.finish(id);
   await wait(100);
+  assert.equal(server.activeExportCount(), 1, 'the program has to wait for it');
   const t = performance.now();
   await server.cancelAllExports();
   const took = performance.now() - t;
@@ -345,6 +376,18 @@ test('the next start goes by the marker', async () => {
   await nextStart();
   assert.deepEqual(inFolder(), ['b (2).mp4', 'b.mp4', 'c.mp4', 'd.mp4', 'e.mp4', 'old.mp4']);
   assert.deepEqual(markers(), []);
+});
+
+test('the first export does not take itself for something left behind', async () => {
+  const fresh = await import(`../server/export.ts?start=${++n}`) as typeof server, f = callsTo(fresh, () => videos);
+  // (looking at what is left takes as long as it takes, and finds the marker of this export)
+  broken({ readdir: () => wait(200).then(() => real.readdir(TMP)) });
+  const id = String((await f.begin('a clip')).json.id);
+  await wait(500);
+  assert.deepEqual([inFolder(), markers().length], [['a clip.mp4.part'], 1]);
+  await f.send(id, video);
+  assert.equal((await f.finish(id)).status, 200);
+  whole('a clip.mp4');
 });
 
 test('what cannot be settled at a start is left to the next one', async () => {
@@ -471,8 +514,17 @@ test('a demo file has its name only when it is whole', async () => {
   assert.deepEqual([inFolder(), markers()], [['round 4 (2).dem', 'round 4.dem', 'round 4.studio.json'], []]);
   // held for a moment by whoever looks at new files
   let tries = 0;
-  broken({ rename: (from) => (from.endsWith('.dem.part') && ++tries <= 2 ? fail('EBUSY') : undefined) });
+  broken({ rename: (from) => {
+    if (!from.endsWith('.dem.part') || ++tries > 2) return undefined;
+    // (the next start could not see it from the file, as it can with a video)
+    assert.deepEqual(marked(), { part: at('round 5.dem.part'), whole: at('round 5.dem') });
+    return fail('EBUSY');
+  } });
   assert.deepEqual((await save('round 5')).json, { file: at('round 5.dem') });
+  assert.equal(tries, 3);
+  leftBehind({ part: at('round 6.dem.part'), whole: at('round 6.dem') }, { 'round 6.dem.part': demo });
+  await nextStart();
+  assert.deepEqual(readFileSync(at('round 6.dem')), demo);
 });
 
 test('a demo file that could not be written completely does not stay', async () => {
@@ -540,6 +592,7 @@ test('ffmpeg: ending the program while the sound is added stops ffmpeg and leave
   const mux = started.at(-1)!;
   assert.equal(mux.exitCode, null);
   assert.equal(server.activeExportCount(), 1);
+  assert.deepEqual(marked(), { part: at('old way.mp4.part'), ffmpeg: true }, 'it looks whole and is not');
   await server.cancelAllExports();
   assert.ok(mux.killed && (mux.exitCode !== null || mux.signalCode !== null), 'it has ended');
   assert.deepEqual([inFolder(), markers(), server.activeExportCount()], [[], [], 0]);
