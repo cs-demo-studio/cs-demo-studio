@@ -205,8 +205,8 @@ export function outputText(o: { width: number; height: number; fps: number }): s
 
 // ---------------------------------------------------------------- how large a video will be
 
-/** About how many bytes a video of `seconds` has: what its bit rates come to. Encoders use a little less
- *  as a rule. */
+/** About how many bytes a video of `seconds` has: what its bit rates come to. Real ones had between a
+ *  quarter less and a twentieth more. */
 export function expectedBytes(o: { width: number; height: number; fps: number; crf: number }, seconds: number): number {
   return Math.round(((videoBitrate(o.width, o.height, o.fps, o.crf) + AAC_BITRATE) * Math.max(0, seconds)) / 8);
 }

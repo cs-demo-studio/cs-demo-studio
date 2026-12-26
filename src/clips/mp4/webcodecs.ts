@@ -17,8 +17,9 @@
 // Encoders also fail, and some stop answering without a word, for example when the graphics card
 // restarts under them. So nothing here waits for one without a limit (waitFor), and an answer that
 // came about because an encoder failed its try is not remembered for long: only its own "no" to a
-// format counts as one. When the graphics card's encoder fails in the middle of a video it is out for
-// the rest of the run (leaveHardware).
+// format counts as one. When the graphics card's encoder fails in the middle of a video and the
+// processor takes over, or when it takes the card down with it, it is out for the rest of the run
+// (leaveHardware).
 import { pause, Patience, throwIfAborted, untilAborted } from '../wait.ts';
 import { AAC_BITRATE, avcCodecString, avcLevel, colorCodes, raiseAvcLevel, toUnits, videoBitrate, type AvcProfile } from './codec.ts';
 import type { Mp4Color, Mp4Sample } from './mux.ts';

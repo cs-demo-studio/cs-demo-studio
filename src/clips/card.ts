@@ -102,8 +102,8 @@ export class Card {
     } catch { return null; }
   }
 
-  /** The card is done with everything before the mark. A card that has just gone away says so too, so ask
-   *  a turn later whether it is still there. */
+  /** The card is done with everything before the mark. It may have gone away right after that, so ask a turn
+   *  later whether it is still there. */
   passed(mark: WebGLSync | null): boolean {
     if (!mark) return true;
     const gl = this.gl!;

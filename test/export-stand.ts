@@ -6,8 +6,9 @@
 // and whether it was drawn on a card that was there from its beginning to its end (`picturesIn`).
 //
 // The stand-ins do what was measured on Windows with Chromium 156 when the graphics process is started again:
-// the page hears of it a moment late, a fence says "done" on a card that is gone, the graphics card's encoder
-// reports an error, the processor's never answers again, and everything drawn before is lost.
+// the page hears of it a moment late, the graphics card's encoder reports an error, the processor's never
+// answers again, everything drawn before is lost, and the third time the 3D view does not come back. In one
+// thing they are worse than that: right before the page hears of it, every fence says "done".
 import type { AppContext, RenderOptions } from '../src/contract/modules.ts';
 import type { RenderJob } from '../src/highlights/types.ts';
 
