@@ -1,19 +1,26 @@
 // "Earlier versions": the older versions of the open demo's edits (server/edits.ts keeps them) and
 // going back to one of them.
+import { whenDemoOpens } from '../app/loaddemo.ts';
 import { errorText, formatDate, h, setText } from '../ui/dom.ts';
 import { button, Dialog, ListView, messageBox } from '../ui/widgets.ts';
 import type { OlderVersion } from './editsapi.ts';
 import type { Project } from './project.ts';
 
 export async function openVersions(project: Project): Promise<void> {
+  // it is about the open demo: when another one begins to open, it goes, or does not come up at all
+  let dlg: Dialog | null = null, over = false;
+  const leave = (): void => { over = true; off(); dlg?.close(); };
+  const off = whenDemoOpens(leave);
   let older: Awaited<ReturnType<Project['olderVersions']>>;
   try {
     older = await project.olderVersions();
   } catch (err) {
-    await messageBox('Earlier versions', errorText(err));
+    if (!over) await messageBox('Earlier versions', errorText(err));
+    off();
     return;
   }
-  const dlg = new Dialog('Earlier versions', { width: 540 });
+  if (over) return;
+  dlg = new Dialog('Earlier versions', { width: 540, onClose: leave });
   const status = h('div.vg-label-dim.versions-status', null, `Undo brings back what you have now. It is also kept as an earlier version.${
     older.list.some((v) => !v.date) ? ' The ones that say "before" were made with a version before 3.2.' : ''}`);
   const take = async (v: OlderVersion | null): Promise<void> => {
@@ -21,7 +28,7 @@ export async function openVersions(project: Project): Promise<void> {
     use.disabled = true;
     try {
       await older.use(v.name);
-      dlg.close();
+      leave();
     } catch (err) {
       setText(status, errorText(err));
       use.disabled = false;
@@ -39,7 +46,7 @@ export async function openVersions(project: Project): Promise<void> {
   use.disabled = true;
   list.setRows(older.list);
   dlg.body.insertBefore(h('div.versions-body', null, list.el, status), dlg.buttons);
-  dlg.buttons.append(use, button('Close', () => dlg.close(), { cls: 'dlg-btn' }));
+  dlg.buttons.append(use, button('Close', leave, { cls: 'dlg-btn' }));
   dlg.open();
   list.select(older.list[0] ?? null);
   list.el.focus();

@@ -21,6 +21,7 @@ registerHooks({
 });
 const { openDemo, reopenDemo, waitWhilePicking } = await import('../src/app/loaddemo.ts');
 const { openServerFiles } = await import('../src/ui/serverfiles.ts');
+const { openVersions } = await import('../src/highlights/versions.ts');
 const { noteDamaged, takeDamaged } = await import('../src/core/damaged.ts');
 const { prepareServerFiles } = await import('../src/app/serverfiles.ts');
 const { mockTimeline } = await import('./ui-mock.ts');
@@ -178,6 +179,23 @@ test('demos dropped during an export: one window says to wait, however many ther
   assert.deepEqual(titles(), []);
   await openDemo(p.app, listed('a.dem'));
   assert.equal(titles().length, 1, 'and it is said again the next time');
+  press('OK');
+  await wait(1);
+});
+
+test('an export that begins while a demo loads keeps the demo it needs', async () => {
+  const p = program();
+  await openDemo(p.app, listed('first.dem'));
+  let exporting = false;
+  p.app.exporting = () => exporting;
+  const r = openDemo(p.app, listed('second.dem'));
+  await wait(TIME.parse / 2);
+  exporting = true;
+  assert.equal(await r, 'failed');
+  assert.deepEqual([openName(p), mapsInMemory, titles(), said('.vg-label')], ['first.dem', 1, ['Open Demo'], 'Wait for the export to finish.']);
+  press('OK');
+  exporting = false;
+  assert.deepEqual([await openDemo(p.app, listed('second.dem')), openName(p)], ['open', 'second.dem']);
 });
 
 test('Cancel and Escape leave the demo that is open, and an abort signal does the same', async () => {
@@ -212,6 +230,37 @@ test('the open demo waits while another one is picked, and goes on when none was
   picking.onShown();
   picking.onClosed(false);
   assert.equal(playing(), false, 'it was paused before');
+});
+
+test('the window with the earlier versions of the open demo goes, or does not come, when another one opens', async () => {
+  const p = program(), used: string[] = [];
+  await openDemo(p.app, listed('first.dem'));
+  let answer = () => {};
+  const list = [{ name: 'a', date: '2026-12-26T10:00:00.000Z', items: 3, clips: 3, others: 0 }];
+  const project = { olderVersions: () => new Promise((r) => { answer = () => r({ list, use: async (n: string) => { used.push(n); } }); }) } as unknown as Parameters<typeof openVersions>[0];
+  // on the screen when the next demo begins to open
+  let shows = openVersions(project);
+  answer();
+  await shows;
+  assert.deepEqual(titles(), ['Earlier versions']);
+  let r = openDemo(p.app, listed('second.dem'));
+  await wait(5);
+  assert.deepEqual(titles(), ['Loading second.dem']);
+  await r;
+  // still asked for at that moment
+  shows = openVersions(project);
+  r = openDemo(p.app, listed('third.dem'));
+  await wait(5);
+  answer();
+  await Promise.all([shows, r]);
+  assert.deepEqual([titles(), used], [[], []]);
+  // and it works as ever: one is used, and the window goes
+  shows = openVersions(project);
+  answer();
+  await shows;
+  press('Use this one');
+  await wait(1);
+  assert.deepEqual([titles(), used], [[], ['a']]);
 });
 
 test('the open demo does not play on while another one loads', async () => {

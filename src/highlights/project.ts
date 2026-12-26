@@ -131,6 +131,8 @@ interface DemoState extends ProjectState {
   /** Keep the version in the demo's file when it is replaced next: the user is about to replace all
    *  of it. */
   keep: boolean;
+  /** The file next to the demo that the user does not want to be asked about (keepMine): its checksum. */
+  leftAlone?: string;
   /** Ends the reading of its saved edits. */
   stop: AbortController;
 }
@@ -432,10 +434,11 @@ export class Project {
   }
 
   /** Put another state of the edits in the place of this one (undo, an earlier version). What is still
-   *  to be read or to be looked at, and what was seen of older versions, stays as it is. */
+   *  to be read or to be looked at, what was seen of older versions, and a file next to the demo that is
+   *  to be left alone, stays as it is. */
   private putInstead(d: DemoState, tl: DemoTimeline, saved: SavedProject): void {
-    const { unread, more, before } = d;
-    this.putOn(d, tl, { ...saved, unread, more, before });
+    const { unread, more, before, leftAlone } = d;
+    this.putOn(d, tl, { ...saved, unread, more, before, ...(leftAlone ? { sidecar: { checksum: leftAlone } } : {}) });
   }
 
   // ------------------------------------------------------------ what there is to say about the saved edits
@@ -563,6 +566,7 @@ export class Project {
     const d = this.demo, s = this.sidecarOffer;
     if (!d?.ready || !s) return;
     this.sidecarOffer = null;
+    d.leftAlone = s.checksum;
     this.noteDown(() => { d.sidecar = { checksum: s.checksum }; });
   }
 

@@ -999,9 +999,18 @@ test('other edits in the file next to the demo are offered, and can be used or l
   assert.equal((await versions(z.p)).length, count, 'nothing to go back to');
   z.p.keep(E, true);
   z.p.undo();
-  const last = await nextDay(z.p, demo, { sidecar });
+  let last = await nextDay(z.p, demo, { sidecar });
   assert.deepEqual([last.p.sidecarOffer, last.p.items().length], [null, 2]);
-  assert.ok((await nextDay(last.p, demo, { sidecar: beside([]) })).p.sidecarOffer, 'a newer file is offered again');
+  const newer = beside([]);
+  last = await nextDay(last.p, demo, { sidecar: newer });
+  assert.ok(last.p.sidecarOffer, 'a newer file is offered again');
+  // left alone after an edit: that one can still be undone, and the file is not asked about again all the same
+  last.p.keep(E, true);
+  last.p.commit();
+  last.p.keepMine();
+  last.p.undo();
+  last = await nextDay(last.p, demo, { sidecar: newer });
+  assert.deepEqual([last.p.sidecarOffer, last.p.items().length], [null, 2]);
 });
 
 test('a file next to the demo that 3.1 had read is not offered as something else', async () => {
