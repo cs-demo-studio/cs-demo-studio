@@ -62,8 +62,8 @@ export function whyText(reason: string): string {
   switch (reason) {
     case 'no connection': return 'The address does not answer';
     case 'no answer': return 'The address stopped answering';
-    case 'silent before': return 'The address did not answer a moment ago, so it was not asked again';
-    case 'skipped': return 'You opened the demo without waiting for it';
+    case 'silent before': return 'No answer a moment ago';
+    case 'skipped': return 'You did not wait for it';
     case 'address refused': return 'The address is not on the internet';
     case 'empty file': return 'The address sent an empty file';
     default: return `Not fetched: ${reason}`;

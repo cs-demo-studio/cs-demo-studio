@@ -323,7 +323,7 @@ test('an address that never answers is given up after its first two files, and n
   const second = await fetchModels(s.url, 40);
   assert.ok(second.ms < 200, `took ${second.ms} ms`);
   assert.equal(s.asked(), before);
-  assert.deepEqual(second.reasons.map(whyText), ['The address did not answer a moment ago, so it was not asked again']);
+  assert.deepEqual(second.reasons.map(whyText), ['No answer a moment ago']);
   // unless the person asks for it
   await fetchModels(s.url, 5, { again: true });
   assert.ok(s.asked() > before);
