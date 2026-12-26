@@ -312,9 +312,20 @@ export function startContentJob(address: string, files: ContentRequestFile[], ha
 /** For tests: resolves when the job has ended. */
 export function contentJobFinished(id: string): Promise<void> { return jobs.get(id)?.finished ?? Promise.resolve(); }
 
-/** Stop every running fetch (the program is quitting). */
-export function stopAllContentJobs(): void {
-  for (const j of jobs.values()) j.ctrl.abort();
+/** How many fetches are running. */
+export function activeContentJobs(): number {
+  return [...jobs.values()].filter((j) => j.job.state === 'running').length;
+}
+
+/** Stop every running fetch and wait, at most waitMs, until their half files are deleted (the
+ *  program is quitting). Returns how many were stopped. */
+export async function stopAllContentJobs(waitMs = 5_000): Promise<number> {
+  const running = [...jobs.values()].filter((j) => j.job.state === 'running');
+  for (const j of running) j.ctrl.abort();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([Promise.all(running.map((j) => j.finished)), new Promise<void>((r) => { timer = setTimeout(r, waitMs); })]);
+  clearTimeout(timer);
+  return running.length;
 }
 
 /** How much is in the folder of fetched files. */
