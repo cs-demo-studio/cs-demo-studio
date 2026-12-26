@@ -32,7 +32,8 @@ export interface QueueEntry {
   /** False for a demo dropped into the window as a file: the program has no path to open it
    *  from, so the entry can only be rendered while that demo is the open one. */
   reopen: boolean;
-  /** Bytes of the demo file when it is known (a dropped file), to tell two files of one name apart. */
+  /** Bytes of the demo file when it is known (a dropped file). Where there is no `demoKey`, it tells two
+   *  files of one name apart. */
   demoSize: number;
   /** What the demo is known by (src/core/demoid.ts): another recording may have its path by now. '' in
    *  entries of 3.1.0 and older. */
@@ -145,13 +146,18 @@ export interface OpenDemo {
   fromFile: boolean;
   /** Bytes of that file (0: not known). */
   size: number;
+  /** What entries know it by (QueueEntry.demoKey): its key, and those it had while less of it was
+   *  recorded. Missing: it is not known what is in it. */
+  keys?: readonly string[];
 }
 
-/** The entry's demo is the one that is open. */
+/** The entry's demo is the one that is open. A demo from the list is told by its path here (what has that
+ *  place now is looked at when it is rendered), a dropped one by what is in it. */
 export function demoIsOpen(e: QueueEntry, open: OpenDemo): boolean {
-  if (!open.path || open.path !== e.demoPath) return false;
-  if (e.reopen) return !open.fromFile;
-  return open.fromFile && (!e.demoSize || !open.size || e.demoSize === open.size);
+  if (!open.path || open.path !== e.demoPath || e.reopen === open.fromFile) return false;
+  if (e.reopen) return true;
+  if (e.demoKey && open.keys) return open.keys.includes(e.demoKey);
+  return !e.demoSize || !open.size || e.demoSize === open.size;
 }
 
 /** The open demo is the one the entry was made from. It is one that has grown or ended since, too: the

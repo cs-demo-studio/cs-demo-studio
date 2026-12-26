@@ -20,6 +20,7 @@ import { demoIsLoading, openDemo, type DemoSource } from '../app/loaddemo.ts';
 import { clearEl, el, Modal, Progress, vgButton } from '../clips/dom.ts';
 import { exportJob } from '../clips/exporter.ts';
 import type { DemoEntry } from '../contract/modules.ts';
+import type { DemoId } from '../core/demoid.ts';
 import { demoExportName, FrameThumb, saveDemoParts } from '../highlights/exportdialog.ts';
 import type { Project } from '../highlights/project.ts';
 import {
@@ -44,6 +45,8 @@ export class ExportQueue {
   private store: QueueStore;
   private listeners = new Set<() => void>();
   private ctrl: AbortController | null = null;
+  /** OpenDemo.keys of the demo that is open, the keys that were compared with it, and the end of that. */
+  private known = { id: null as DemoId | null, keys: [] as readonly string[], asked: new Set<string>(), asking: Promise.resolve() };
 
   constructor(app: StudioApp, project: Project) {
     this.app = app;
@@ -82,8 +85,32 @@ export class ExportQueue {
 
   /** The demo that is open, as the queue needs to know it. */
   nowOpen(): OpenDemo {
-    const app = this.app;
-    return { path: app.timeline ? app.state.demoPath : null, fromFile: !!app.demoFile, size: app.demoFile?.size ?? 0 };
+    const app = this.app, id = app.timeline ? app.demoId : null;
+    return { path: app.timeline ? app.state.demoPath : null, fromFile: !!app.demoFile, size: app.demoFile?.size ?? 0, ...(id ? { keys: this.keysOf(id) } : {}) };
+  }
+
+  /** What the entries of dropped demos know this one by. An entry that was made while the game was still
+   *  recording has an earlier key: comparing that takes a moment, and the list is told when it is one. */
+  private keysOf(id: DemoId): readonly string[] {
+    if (this.known.id !== id) this.known = { id, keys: [id.key], asked: new Set([id.key]), asking: Promise.resolve() };
+    const k = this.known;
+    for (const e of this.entries) {
+      if (e.reopen || !e.demoKey || k.asked.has(e.demoKey)) continue;
+      k.asked.add(e.demoKey);
+      const is = isItsDemo(e, id).catch(() => false);
+      k.asking = k.asking.then(async () => {
+        if (!(await is)) return;
+        k.keys = [...k.keys, e.demoKey];
+        if (k === this.known) this.emit();
+      });
+    }
+    return k.keys;
+  }
+
+  /** Resolves when all entries were compared with the demo that is open. */
+  private async compared(): Promise<void> {
+    this.nowOpen();
+    await this.known.asking;
   }
 
   /** Why an entry cannot be rendered right now ('' when it can). */
@@ -187,6 +214,7 @@ export class ExportQueue {
     const app = this.app, p = this.project;
     if (this.running || p.exporting) return;
     await this.loaded;
+    await this.compared();
     if (this.running || p.exporting || !this.renderable()) return;
     this.running = true;
     p.exporting = true;
@@ -256,6 +284,8 @@ export class ExportQueue {
           app.pause();
         }
         if (!(await isItsDemo(next, app.demoId))) { fail(otherDemoText(next)); continue; }
+        // (Cancel right between two of them: this one has not begun)
+        if (ctrl.signal.aborted) break;
 
         this.set(patchEntry(this.entries, id, { state: 'rendering', progress: 0, note: '', file: null }));
         let shown = -1;

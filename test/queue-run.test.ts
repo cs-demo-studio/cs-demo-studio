@@ -266,6 +266,16 @@ test('Cancel in the middle of a video: that one is cancelled, the others wait', 
   busyAllTheTime();
 });
 
+test('Cancel right between two videos: the next one has not begun, and is still waiting', async () => {
+  const p = await program();
+  await lineUp(p, A, A);
+  let pressed = false;
+  p.queue.on(() => { if (!pressed && states(p.queue)[0] === 'done') { pressed = true; queueMicrotask(() => p.queue.cancel()); } });
+  await clock.run(p.queue.renderAll());
+  assert.deepEqual(states(p.queue), ['done', 'waiting']);
+  assert.equal(p.api.log.filter((x) => x === 'room').length, 1);
+});
+
 test('Cancel when a video only waits for its name: it is done, and the run ends', async () => {
   const p = await program();
   await lineUp(p, A, A);
@@ -342,6 +352,36 @@ test('the game went on recording the demo: it is still the same one', async () =
     await clock.run(p.queue.renderAll());
     assert.deepEqual([states(p.queue), p.queue.entries[0].note], [['done'], '']);
   }
+});
+
+test('a demo dropped in while the game was recording it, and once more when that was over: it is the same one', async () => {
+  const file = (bytes: Uint8Array): File => new File([bytes as BufferSource as never], 'demo.dem');
+  for (const [then, now] of [[bytesOf(5, 300_000), bytesOf(5, 700_000)], [bytesOf(5, 300_000), bytesOf(5, 3 * ID_BYTES, true)], [bytesOf(5, 2 * ID_BYTES), bytesOf(5, 3 * ID_BYTES, true)]]) {
+    const p = await program(file(then));
+    assert.ok(p.queue.addTarget());
+    assert.deepEqual([p.queue.renderable(), p.queue.blocked(p.queue.entries[0])], [1, '']);
+    // another demo of the same name, just as large: not touched, and not failed either
+    await clock.run(openDemo(p.app, { kind: 'file', file: file(bytesOf(6, then.length)) }));
+    await clock.run(p.queue.renderAll());
+    assert.deepEqual([states(p.queue), p.queue.blocked(p.queue.entries[0])], [['waiting'], 'Open demo.dem again to render this: it was dropped in as a file.']);
+    // its own one: the list hears of it by itself
+    await clock.run(openDemo(p.app, { kind: 'file', file: file(now) }));
+    let heard = 0;
+    p.queue.on(() => { if (p.queue.renderable()) heard++; });
+    p.queue.nowOpen();
+    await clock.run(until(() => heard > 0, 'the news'));
+    assert.equal(p.queue.blocked(p.queue.entries[0]), '');
+    await clock.run(p.queue.renderAll());
+    assert.deepEqual([states(p.queue), opening.log], [['done'], ['demo.dem', 'demo.dem']], 'and it is not loaded again');
+  }
+});
+
+test('"Render all" right after a dropped demo is open waits until it is known which entries are its own', async () => {
+  const p = await program(new File([bytesOf(5, 300_000) as BufferSource as never], 'demo.dem'));
+  p.queue.addTarget();
+  await clock.run(openDemo(p.app, { kind: 'file', file: new File([bytesOf(5, 700_000) as BufferSource as never], 'demo.dem') }));
+  await clock.run(p.queue.renderAll());
+  assert.deepEqual(states(p.queue), ['done']);
 });
 
 test('a video queued with 3.1.0 knows neither its demo nor its boxes, and is made as before', async () => {

@@ -162,6 +162,24 @@ test('the open demo: by path, and a dropped file only as a dropped file', () => 
   assert.match(blockedReason(dropped, nothingOpen), /dropped in as a file/);
 });
 
+test('a dropped demo is known by what is in it, and by its size only when nothing better is known', () => {
+  const dropped = (over: Partial<QueueRequest>) => makeEntry(video({ demoPath: 'x.dem', demoName: 'x.dem', reopen: false, demoSize: 5000, ...over }))!;
+  // the game went on recording: larger by now, and with another key of its own
+  const grown = { path: 'x.dem', fromFile: true, size: 9000, keys: ['now', 'then'] };
+  const e = dropped({ demoKey: 'then' });
+  assert.equal(demoIsOpen(e, grown), true);
+  assert.equal(blockedReason(e, grown), '');
+  assert.equal(nextToRender([e], grown), e);
+  // another demo of that name, also one that is just as large
+  assert.equal(demoIsOpen(e, { ...grown, size: 5000, keys: ['another'] }), false);
+  assert.equal(demoIsOpen(e, { ...grown, path: 'y.dem' }), false);
+  assert.equal(demoIsOpen(e, { ...grown, fromFile: false }), false);
+  // an entry of 3.1.0, and a demo of which it is not known what is in it
+  const old = dropped({}), { keys: _, ...nobodyKnows } = grown;
+  assert.deepEqual([demoIsOpen(old, grown), demoIsOpen(old, { ...grown, size: 5000 })], [false, true]);
+  assert.deepEqual([demoIsOpen(e, nobodyKnows), demoIsOpen(e, { ...nobodyKnows, size: 5000 })], [false, true]);
+});
+
 test('a run takes the entries of the open demo first, then the others in list order', () => {
   const a0 = makeEntry(video({ name: 'a0' }), 'a0')!;
   const b0 = makeEntry(video({ name: 'b0', demoPath: DEMO_B, demoName: 'b.dem' }), 'b0')!;
