@@ -151,7 +151,16 @@ async function workWithTheOldOne(demoFolder: string): Promise<string[]> {
   // the Edit screen
   app.set({ screen: 'edit' }); app.pause(); await wait(500);
   const pick = (i: number) => { P.range = { a: null, b: null }; P.sel = { kind: 'item', id: P.items()[i].id }; };
-  const at = async (i: number, seconds: number) => { const it = P.items()[i]; P.seekItem(it.id, it.start + seconds); await wait(200); };
+  /** Puts the playhead into a clip. A PC without a graphics card takes its time to get there. */
+  const at = async (i: number, seconds: number) => {
+    const it = P.items()[i];
+    for (let n = 0; n < 60; n++) {
+      if (n % 20 === 0) P.seekItem(it.id, it.start + seconds);
+      await wait(200);
+      const now = P.itemAt(P.outTime());
+      if (now?.item.id === it.id && Math.abs(now.demo - it.start - seconds) < 0.1) return;
+    }
+  };
   for (const type of ['xray', 'hud', 'blur', 'fov', 'focus', 'camera']) { pick(0); did(`effect ${type}`, P.addEffect(type)); }
   await at(1, 1);
   for (const kind of ['orbit', 'follow', 'push', 'victim']) { did(`camera move ${kind}`, P.addMove(kind)); await at(1, 1); }
