@@ -22,7 +22,7 @@ import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from 
 import {
   addClip, addMarker, cameraBehind, cameraKey, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
   isEditedItem, isFocus, isKeyed, isPath, isRawDraft, itemsOfClip, jobForClip, jobForItems, keyAt, keysOf, makeEffect, makeMove, manualHighlight, MIN_PIECE,
-  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, piecesOf, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeItem, removeKey,
+  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, piecesOf, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeKey,
   removeMarker, resetClip, round3, splitItem, takeOff, trimClip, trimItem, type CameraMoveKind, type CameraPose, type FocusAimValues,
 } from './edit.ts';
 import type { OlderVersion } from './editsapi.ts';
@@ -791,10 +791,10 @@ export class Project {
     delete d.drafts[h.id];
   }
 
-  /** Take a clip off the timeline. Its edit waits with the clip: every piece with its effects, speed,
-   *  transition and markers. */
-  private takeOffTimeline(d: DemoState, clipId: string): void {
-    const left = takeOff(d.movie, clipId, d.drafts[clipId]);
+  /** Take a clip, or with `itemId` one piece of it, off the timeline. Its edit waits with the clip:
+   *  every piece with its effects, speed, transition and markers. */
+  private takeOffTimeline(d: DemoState, clipId: string, itemId?: string): void {
+    const left = takeOff(d.movie, clipId, d.drafts[clipId], itemId);
     const h = this.byId(clipId);
     // a raw clip leaves nothing behind
     if (!left.length || (h && !inMovie(d.movie, clipId) && isRawDraft(left, h))) delete d.drafts[clipId];
@@ -943,7 +943,9 @@ export class Project {
     if (!d || !at) return false;
     const second = splitItem(d.movie, at.item.id, at.demo);
     if (!second) return false;
-    // an end that lies past the end of this demo went along with the second half
+    // a piece that waits behind the item waits behind its second half now, and an end that lies past
+    // the end of this demo went along with that half
+    for (const w of d.drafts[at.item.clipId] ?? []) if (w.after === at.item.id) w.after = second.id;
     const end = d.edges.get(at.item.id)?.end;
     if (end) d.edges.set(second.id, { end });
     this.sel = { kind: 'item', id: second.id };
@@ -952,10 +954,37 @@ export class Project {
     return true;
   }
 
-  /** Delete an item; the rest closes up. */
+  /** Take an item off the movie; the rest closes up. Its edit waits with the clip and comes back when
+   *  the clip is ticked again. */
   removeItem(id: string): boolean {
-    const d = this.demo;
-    if (!d || !removeItem(d.movie, id)) return false;
+    const d = this.demo, it = this.item(id);
+    if (!d || !it) return false;
+    this.takeOffTimeline(d, it.clipId, id);
+    this.fixPicks();
+    this.range = { a: null, b: null };
+    this.touch();
+    this.commit();
+    return true;
+  }
+
+  /** The clip has something that startOver would take away: a cut, an effect, a speed change, a
+   *  transition, a marker, a piece that waits, or another range than on the Clips screen. */
+  canStartOver(clipId: string): boolean {
+    const d = this.demo, h = this.byId(clipId);
+    return !!d && !!h && (!!d.drafts[clipId] || (inMovie(d.movie, clipId) && !isRawDraft(piecesOf(d.movie, clipId), h)));
+  }
+
+  /** Throw a clip's edit away: it is on the timeline raw again, where its first piece was, with the
+   *  start and end it has on the Clips screen. One undo step. */
+  startOver(clipId: string): boolean {
+    const d = this.demo, h = this.byId(clipId);
+    if (!d || !h || this.exporting || !this.canStartOver(clipId)) return false;
+    const at = d.movie.items.findIndex((it) => it.clipId === clipId);
+    removeClip(d.movie, clipId);
+    delete d.drafts[clipId];
+    dropRest(d, clipId);
+    this.speedNote = null;
+    if (at >= 0) this.sel = { kind: 'item', id: addClip(d.movie, h, null, at)[0].id };
     this.fixPicks();
     this.range = { a: null, b: null };
     this.touch();

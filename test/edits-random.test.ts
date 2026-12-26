@@ -57,6 +57,7 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
     moveItem: () => it && p.moveItem(it.id, Math.floor(rnd() * p.items().length)),
     transition: () => it && p.setTransition(it.id, pick(TRANSITION_ORDER)),
     removeItem: () => it && p.removeItem(it.id),
+    startOver: () => it && chance(0.4) && p.startOver(it.clipId),
     addEffect: () => p.addEffect(pick(['xray', 'fov', 'hud', 'camera', 'blur', 'focus'])),
     addMove: () => p.addMove(pick(['orbit', 'follow', 'push', 'victim'])),
     moveToPath: () => it && e && p.moveToPath(it.id, e.id),

@@ -531,6 +531,10 @@ const look = (p: ProjectT, id: string) => itemsOf(p, id).map((it) => ({ ...it, m
 for (const [how, off] of [
   ['unticking', (p) => p.keep(A, false)],
   ['throwing away and bringing back', (p) => { p.discard(A); p.discard(A, false); }],
+  ['"Remove from movie", piece by piece', (p) => { for (const it of itemsOf(p, A)) p.removeItem(it.id); }],
+  ['"Remove from movie", the last piece first', (p) => { for (const it of itemsOf(p, A).reverse()) p.removeItem(it.id); }],
+  ['the Delete key', (p) => { for (const it of itemsOf(p, A)) { p.sel = { kind: 'item', id: it.id }; p.deleteSelection(); } }],
+  ['one piece by the button and the rest by unticking', (p) => { p.removeItem(itemsOf(p, A)[1].id); p.keep(A, false); }],
 ] as [string, (p: Project) => void][]) {
   test(`${how} keeps every piece of an edit; ticking the clip brings all of it back`, async () => {
     const demo = await newDemo();
@@ -568,6 +572,49 @@ test('a clip whose edit waits is listed also when its player was mostly out of v
   x.p.addEffect('xray');
   x.p.keep(A, false);
   assert.equal(listed(), true);
+});
+
+test('a piece that was cut out waits in its place while the rest stays in the movie', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await editScreen(x);
+  for (const t of [220, 223]) { x.p.seekItem(itemsOf(x.p, A).at(-1)!.id, t); assert.ok(x.p.splitAtPlayhead()); await wait(); }
+  const [one, middle, last] = itemsOf(x.p, A);
+  x.p.removeItem(middle.id);
+  assert.deepEqual(itemsOf(x.p, A).map((it) => it.id), [one.id, last.id]);
+  await wait();
+  // the piece before it is cut again: it goes behind the second half
+  x.p.seekItem(one.id, 218.5);
+  assert.ok(x.p.splitAtPlayhead());
+  await wait();
+  const y = await nextDay(x.p, demo);
+  assert.equal(y.p.items().length, 3);
+  y.p.keep(A, false);
+  y.p.keep(A, true);
+  assert.deepEqual(y.p.items().map((it) => it.start), [217.037, 218.5, 220, 223]);
+});
+
+test('"Start over" drops the edit of one clip, in its place, as one undo step', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  await workOn(x);
+  const { p } = x;
+  p.trimClip(clipOf(p, A), 216, clipOf(p, A).end);
+  p.commit();
+  const before = edits(p);
+  p.removeItem(itemsOf(p, A)[1].id);
+  assert.equal(p.canStartOver(A), true);
+  assert.equal(p.canStartOver(B), false, 'a raw clip has nothing to start over');
+  assert.ok(p.startOver(A));
+  assert.deepEqual(p.items().map((it) => it.clipId), [B, A, C]);
+  assert.deepEqual([range(p.items()[1]), p.items()[1].effects, p.items()[1].transitionIn, p.movie().markers], [[216, 226.13], [], 'cut', []]);
+  assert.deepEqual([p.canStartOver(A), p.clipEdited(A), p.selectedItem()?.clipId], [false, false, A]);
+  p.undo();
+  p.undo();
+  assert.deepEqual(edits(p), before);
 });
 
 test('one clip by itself is exported with the transitions between its own pieces', async () => {

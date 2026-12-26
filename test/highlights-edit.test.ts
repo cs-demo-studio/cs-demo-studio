@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import {
   addClip, addMarker, cameraKey, cloneEffect, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
   itemsOfClip, jobForClip, jobForItems, keyAt, makeEffect, MIN_KEY_GAP, moveEffect, moveItem, moveKey, newFov, newItem, newPath,
-  piecesOf, putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeItem, removeKey, removeMarker, resetClip, resizeEffect,
-  shiftEffect, splitItem, takeOff, trimClip, trimItem, validEffect, victimsOf,
+  piecesOf, putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect,
+  splitItem, takeOff, trimClip, trimItem, validEffect, victimsOf,
 } from '../src/highlights/edit.ts';
 import { evalPath } from '../src/clips/campath.ts';
 import { planJob } from '../src/clips/plan.ts';
@@ -103,7 +103,7 @@ test('trim an item edge: inside the demo, never shorter than the minimum', () =>
   near(it.end, 120);
 });
 
-test('delete closes up, reorder moves, markers go with their item', () => {
+test('taking a piece off closes up, reorder moves, markers go with their item', () => {
   const m = emptyMovie();
   const a = hl({ id: 'a' }), b = hl({ id: 'b' }), c = hl({ id: 'c' });
   const [ia] = addClip(m, a), [ib] = addClip(m, b), [ic] = addClip(m, c);
@@ -113,10 +113,10 @@ test('delete closes up, reorder moves, markers go with their item', () => {
   assert.equal(moveItem(m, 0, 2), true);
   assert.deepEqual(m.items.map((x) => x.id), [ib.id, ic.id, ia.id]);
   assert.equal(moveItem(m, 1, 1), false);
-  assert.equal(removeItem(m, ib.id), true);
+  assert.equal(takeOff(m, 'b', [], ib.id).length, 1);
   assert.deepEqual(m.items.map((x) => x.id), [ic.id, ia.id]);
   assert.equal(m.markers.length, 0);
-  assert.equal(removeItem(m, ib.id), false);
+  assert.equal(takeOff(m, 'b', [], ib.id).length, 0);
   const mk = addMarker(m, ia.id, 99)!;
   assert.equal(removeMarker(m, mk.id), true);
   assert.equal(removeMarker(m, mk.id), false);
@@ -420,8 +420,8 @@ test('trim and reorder: the keys stay with their item and keep their demo times'
   plan = planJob(job());
   assert.equal(plan.pieces[0].cameras.length, 0);
   assert.deepEqual(plan.at(6 + 0.5).layers[0].camera, { mode: 'free', ...evalPath(path.keys, 100.5)! });
-  // deleting the other clip closes the movie up; the path's item now starts at 0
-  assert.ok(removeItem(m, ib.id));
+  // taking the other clip off closes the movie up; the path's item now starts at 0
+  assert.equal(takeOff(m, b.id).length, 1);
   plan = planJob(job());
   assert.deepEqual(plan.at(0.5).layers[0].camera, { mode: 'free', ...evalPath(path.keys, 100.5)! });
 });

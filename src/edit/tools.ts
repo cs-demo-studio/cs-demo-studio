@@ -51,6 +51,9 @@ const KEEP_LENGTH_TITLE = 'Changing the speed line leaves the clip as long on sc
   + 'the points you are not changing all get faster or slower by one factor to make up for it, as far as 0.1x and 4x allow.';
 const EMPTY_HINT = 'The movie is empty. Keep clips on the Clips screen to put them on the timeline.';
 const PICK_HINT = 'Click a clip on the timeline to pick it. Effects and transitions stay on the clip until you export.';
+const REMOVE_TITLE = 'Take this clip off the movie. Its edit waits with it: tick the clip on the Clips screen to bring both back.';
+const START_OVER_TITLE = 'Throw away what you did to this clip here: cuts, effects, speed, transitions and markers. '
+  + 'It stays in the movie, raw, with the start and end it has on the Clips screen. Undo brings the edit back.';
 
 export class EditTools {
   readonly el: HTMLElement;
@@ -231,7 +234,7 @@ export class EditTools {
         r.badge ? el('span.et-badge', null, r.badge) : null,
         el('span.num.et-len', null, r.length));
       if (r.id === picked) { row.classList.add('is-selected'); pickedRow = row; }
-      const x = el('button.vg-button.is-small.hl-x', { type: 'button', title: 'Take this clip off the movie' }, 'x');
+      const x = el('button.vg-button.is-small.hl-x', { type: 'button', title: REMOVE_TITLE }, 'x');
       x.disabled = p.exporting;
       x.addEventListener('click', (ev) => { ev.stopPropagation(); p.removeItem(r.id); });
       row.append(x);
@@ -305,13 +308,14 @@ export class EditTools {
     const kills = h ? h.kills.filter((k) => k.time >= item.start && k.time <= item.end).length : 0;
     const chosen = p.sel?.kind === 'effect' ? p.sel.id : p.sel?.kind === 'key' ? p.sel.effect : null;
     const length = p.itemOutLength(item).toFixed(1);
+    const edited = p.canStartOver(item.clipId);
     const key = JSON.stringify([
-      item.id, item.start, item.end, h ? [h.id, h.playerName, roundText(h), h.badges] : null, kills, item.effects, chosen, hasRange, p.exporting, length,
+      item.id, item.start, item.end, h ? [h.id, h.playerName, roundText(h), h.badges] : null, kills, item.effects, chosen, hasRange, p.exporting, length, edited,
     ]);
     if (key === this.itemKey) return;
     this.itemKey = key;
 
-    const itemId = item.id;
+    const itemId = item.id, clipId = item.clipId;
     this.itemTitle.textContent = h ? `${h.playerName}, ${roundText(h)}` : 'Clip';
     // a clip whose speed was changed: how long it is on screen, and how much of the demo that is
     const demoLength = fmtLength(itemLength(item)), shown = fmtLength(p.itemOutLength(item));
@@ -356,8 +360,9 @@ export class EditTools {
       list,
     );
     list.scrollTop = keep;
-    this.itemFoot.replaceChildren(vgButton('Remove from movie', () => { p.removeItem(itemId); },
-      { disabled: p.exporting, title: 'Take this clip off the movie timeline' }));
+    this.itemFoot.replaceChildren(
+      vgButton('Remove from movie', () => { p.removeItem(itemId); }, { disabled: p.exporting, title: REMOVE_TITLE }),
+      vgButton('Start over', () => { p.startOver(clipId); }, { disabled: p.exporting || !edited, title: START_OVER_TITLE }));
   }
 
   // ------------------------------------------------------------ the picked item's speed line

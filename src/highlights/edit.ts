@@ -229,15 +229,6 @@ export function removeClip(movie: Movie, clipId: string): number {
   return gone.size;
 }
 
-/** Delete one item; the ones after it close up. */
-export function removeItem(movie: Movie, id: string): boolean {
-  const n = movie.items.length;
-  movie.items = movie.items.filter((it) => it.id !== id);
-  if (movie.items.length === n) return false;
-  movie.markers = movie.markers.filter((m) => m.itemId !== id);
-  return true;
-}
-
 /**
  * Split an item at demo time t into two. Both halves keep the effects that reach into them, so an
  * effect across the split keeps its shape: a camera path or a field of view effect across it is in
