@@ -4,6 +4,10 @@
 //   node test/open-demo.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import type { DemoTimeline, Vec3 } from '../src/contract/types.ts';
 import type { TimelineData } from '../src/contract/modules.ts';
 import { killsByRound } from '../src/demo/analysis.ts';
@@ -14,6 +18,8 @@ import { detectHighlights } from '../src/highlights/detect.ts';
 import { DEFAULT_SHOWS, makeDemo, type MadeUpDemo } from './made-up-demo.ts';
 
 const T = [1, 2, 3, 4, 5], CT = [6, 7, 8, 9, 10];
+/** Delta recorded the default match himself. */
+const RECORDER = 4;
 const GOLF = 'Golf with a name of 31 letters.';
 const NAMES = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', GOLF, 'Hotel', 'India', 'Juliett'];
 
@@ -62,15 +68,16 @@ for (const [kind, demo, tl] of BOTH) {
   test(`${kind}: map, server and length`, () => {
     const i = tl.info;
     assert.deepEqual([i.mapName, i.gameDir, i.serverName, i.netProtocol, i.skyName, i.maxClients], ['de_dust2', 'cstrike', 'Made-up server', 48, 'des', 32]);
-    assert.deepEqual([i.hltv, i.recorderSlot], kind === 'an HLTV demo' ? [true, 0] : [false, 1]);
+    assert.deepEqual([i.hltv, i.recorderSlot], kind === 'an HLTV demo' ? [true, 0] : [false, RECORDER]);
+    assert.deepEqual(i.sky, { color: [255, 255, 200], vec: [0.5, 0.5, Math.fround(-0.7)] }, 'the sun');
     assert.deepEqual([i.startTime, i.frameCount], [0, 3600]);
     near(i.endTime, 120 - 1 / 30, 1e-4, 'end');
   });
 
   test(`${kind}: the players with names, teams and models`, () => {
-    assert.deepEqual(tl.players.map((p) => [p.slot, p.name, p.team]), NAMES.map((name, i) => [i + 1, name, i < 5 ? 'T' : 'CT']));
+    assert.deepEqual(tl.players.map((p) => [p.slot, p.userId, p.name, p.team, p.coverage]), NAMES.map((name, i) => [i + 1, 101 + i, name, i < 5 ? 'T' : 'CT', 1]));
     assert.equal(tl.players.length, DEFAULT_SHOWS.players);
-    assert.deepEqual(tl.players.filter((p) => p.isRecorder).map((p) => p.name), tl === ownTl ? ['Alpha'] : []);
+    assert.deepEqual(tl.players.filter((p) => p.isRecorder).map((p) => p.name), tl === ownTl ? ['Delta'] : []);
     const at = tl.sample(10);
     assert.deepEqual(at.players.map((p) => p.slot), [...T, ...CT]);
     assert.equal(at.players[0].model, 'models/player/terror/terror.mdl');
@@ -116,7 +123,7 @@ for (const [kind, demo, tl] of BOTH) {
 
   test(`${kind}: everybody is where he was, moves, and lies where he fell`, () => {
     // in a player's own recording the game draws the others an update and a bit behind
-    const behind = (slot: number) => (tl === ownTl && slot !== 1 ? 0.04 : 0);
+    const behind = (slot: number) => (tl === ownTl && slot !== RECORDER ? 0.04 : 0);
     for (const t of [1.5, 4, 6.5, 13, 34.2, 47, 64, 78, 95]) {
       for (const p of tl.sample(t).players) {
         if (!p.present) continue;
@@ -129,7 +136,11 @@ for (const [kind, demo, tl] of BOTH) {
       assert.ok(distance(from.origin, to.origin) > 100, `player ${slot} runs`);
       assert.ok(Math.hypot(...tl.playerAt(slot, 6)!.velocity) > 70, `player ${slot} has a speed`);
       assert.ok(tl.playerAt(slot, 7)!.distance > tl.playerAt(slot, 5)!.distance + 150, `player ${slot} covers ground`);
+      const way = Array.from({ length: 240 }, (_, i) => tl.playerAt(slot, i / 2)!.distance);
+      assert.ok(way.every((d, i) => !i || d >= way[i - 1]), `the way of player ${slot} never gets shorter`);
+      assert.equal(tl.playerAt(slot, 7)!.ducking, false);
     }
+    if (tl === hltvTl) assert.deepEqual([7.9, 8].map((t) => tl.playerAt(6, t)!.sequence), [33, 104], 'he falls the moment he is hit');
     const dead = tl.playerAt(6, 20)!;
     assert.deepEqual([dead.alive, dead.sequence, dead.gaitSequence, dead.weapon], [false, 104, 0, null], 'fallen, hit in the head');
     assert.ok(distance(dead.origin, demo.placeOf(6, 8)) < 0.1);
@@ -148,7 +159,7 @@ for (const [kind, demo, tl] of BOTH) {
   test(`${kind}: the bomb, shots, sounds, blood and chat`, () => {
     const at = demo.placeOf(2, 70);
     assert.deepEqual(tl.bombEvents.map((b) => [b.time, b.type, b.slot]), [[70, 'planted', 2], [84, 'exploded', null]]);
-    near(distance(tl.bombEvents[0].origin!, [at[0], at[1], 0]), 0, 0.2, 'where it was planted');
+    for (const b of tl.bombEvents) near(distance(b.origin!, [at[0], at[1], 0]), 0, 0.2, `where it was ${b.type}`);
     assert.deepEqual([69, 71, 83, 85].map((t) => tl.sample(t).entities.map((e) => `${e.index} ${e.kind} ${e.model}`)), [[], ['40 studio models/w_c4.mdl'], ['40 studio models/w_c4.mdl'], []]);
     assert.deepEqual([tl.playerAt(2, 65)!.hasBomb, tl.playerAt(2, 71)!.hasBomb], [true, false]);
     assert.ok(tl.effects.some((e) => e.type === 'bomb_explosion' && e.time === 84));
@@ -170,6 +181,10 @@ for (const [kind, demo, tl] of BOTH) {
     assert.deepEqual(tl.chat.map((c) => [tl.nameAt(c.slot, c.time), c.text, c.dead, c.teamOnly]), [['Juliett', 'gg', false, false]]);
     assert.deepEqual(tl.textMessages!.map((m) => [m.time, m.place, m.args[0]]), [
       [21, 'center', '#Terrorists_Win'], [55, 'center', '#CTs_Win'], [70, 'center', '#Bomb_Planted'], [84, 'center', '#Target_Bombed'], [111.5, 'center', '#CTs_Win'],
+    ]);
+    const GO = '%!MRAD_LOCKNLOAD', T_WIN = '%!MRAD_terwin', CT_WIN = '%!MRAD_ctwin';
+    assert.deepEqual(tl.audioMessages!.map((m) => [m.time, m.sound]), [
+      [3, GO], [21, T_WIN], [33, GO], [55, CT_WIN], [63, GO], [70, '%!MRAD_BOMBPL'], [84, T_WIN], [93, GO], [111.5, CT_WIN],
     ]);
   });
 
@@ -274,44 +289,49 @@ test('who is alive is also known from the kills and the round starts alone', () 
   assert.deepEqual(clips(tl), CLIPS);
 });
 
-test("a player's recording: the part cut out carries the weapon in his hands on", () => {
+test("a player's recording: the part cut out carries his guns on", () => {
   // nothing in the program reads these records, the game does when it plays the part
   class Weapons extends DemoParser {
     seen = new Map<string, string>();
     protected override netFrame(q: number, time: number): void {
       super.netFrame(q, time);
-      const held = this.wRing[this.incomingSeq & 255]?.map((r, id) => (r ? `${id}: ${[...r]}` : '')).filter(Boolean).join(' ');
-      if (this.inPlayback) this.seen.set(this.serverTime.toFixed(3), held ?? '');
+      const guns = this.wRing[this.incomingSeq & 255]?.map((r, id) => (r ? `${id}: ${[...r]}` : '')).filter(Boolean).join(' ');
+      if (this.inPlayback) this.seen.set(this.serverTime.toFixed(3), guns ?? '');
     }
   }
   const read = (bytes: Uint8Array) => { const p = new Weapons(bytes); p.run(); return p.seen; };
-  const all = read(own.bytes), part = read(trimDemo(own.bytes, { start: 40, end: 50 }).bytes);
-  // number 28, the AK-47: rounds in the clip and once more its number
-  assert.deepEqual([all.get('1007.000'), all.get('1013.000'), all.get('1041.000')], ['28: 30,28,0', '28: 28,28,0', '28: 30,28,0']);
+  const all = read(own.bytes), part = read(trimDemo(own.bytes, { start: 62, end: 72 }).bytes);
+  // number 26, the Desert Eagle, and 28, the AK-47: rounds in the clip and once more the number
+  assert.deepEqual(['1007.000', '1025.000', '1062.000', '1071.000'].map((t) => all.get(t)), ['26: 7,26,0 28: 30,28,0', '26: 7,26,0 28: 29,28,0', '26: 7,26,0 28: 30,28,0', '26: 6,26,0 28: 30,28,0']);
   assert.ok(part.size > 300);
-  for (const [t, held] of part) assert.equal(held, all.get(t), `server time ${t}`);
+  for (const [t, guns] of part) assert.equal(guns, all.get(t), `server time ${t}`);
 });
 
 test("a player's recording: his own HUD, his eyes, and what he could not see", () => {
   const hud = (t: number) => { const h = ownTl.recorderHudAt(t)!; return [h.health, h.armor, h.money, h.weapon, h.clip, h.reserve]; };
   assert.deepEqual(hud(5), [100, 100, 800, 'ak47', 30, 90]);
-  assert.deepEqual(hud(13), [100, 100, 1400, 'ak47', 28, 90]);
-  assert.deepEqual(hud(31), [100, 100, 1700, 'ak47', 30, 90], 'a full clip in the next round');
-  assert.equal(hud(47)[0], 0);
-  const eyes = ownTl.sample(7).pov!, me = own.placeOf(1, 7);
-  assert.deepEqual([eyes.viewModel, eyes.spectating, eyes.viewEntity, eyes.fov], ['models/v_ak47.mdl', false, 1, 90]);
+  assert.deepEqual(hud(22), [100, 100, 1100, 'ak47', 29, 90], 'he has killed Juliett');
+  assert.deepEqual(hud(31), [100, 100, 1100, 'ak47', 30, 90], 'a full clip in the next round');
+  assert.equal(hud(43)[0], 0);
+  assert.deepEqual([hud(66), hud(69)], [[100, 100, 1100, 'deagle', 7, 90], [100, 100, 1400, 'ak47', 30, 90]], 'the pistol for one shot');
+  const eyes = ownTl.sample(7).pov!, me = own.placeOf(RECORDER, 7);
+  assert.deepEqual([eyes.viewModel, eyes.spectating, eyes.viewEntity, eyes.fov], ['models/v_ak47.mdl', false, RECORDER, 90]);
   assert.ok(distance(eyes.origin, [me[0], me[1], me[2] + 17]) < 5, 'the camera is in his head');
+  assert.equal(ownTl.sample(66).pov!.viewModel, 'models/v_deagle.mdl');
 
-  // dead from 46 on: he watches Bravo, whose health the game then tells him, until Bravo dies too
-  const dead = ownTl.sample(47).pov!, bravo = own.placeOf(2, 47);
-  assert.deepEqual([dead.spectating, dead.viewEntity, ownTl.healthAt(2, 47), ownTl.healthAt(5, 47)], [true, 2, 100, null]);
-  assert.ok(distance(dead.origin, [bravo[0], bravo[1], bravo[2] + 17]) < 5);
-  assert.equal(ownTl.sample(56).pov!.viewEntity, 7);
+  // Dead from 42 on: he watches Alpha, whose health the game then tells him, and Bravo when Alpha dies
+  // too. His game says that he is where they are; his body stays where he fell.
+  const dead = ownTl.sample(43).pov!, alpha = own.placeOf(1, 43);
+  assert.deepEqual([dead.spectating, dead.viewEntity, ownTl.healthAt(1, 43), ownTl.healthAt(5, 43)], [true, 1, 100, null]);
+  assert.ok(distance(dead.origin, [alpha[0], alpha[1], alpha[2] + 17]) < 5);
+  assert.deepEqual([47, 56].map((t) => ownTl.sample(t).pov!.viewEntity), [2, 7]);
+  assert.deepEqual([43, 47, 56].map((t) => distance(ownTl.playerAt(RECORDER, t)!.origin, own.placeOf(RECORDER, 42)) < 7), [true, true, true]);
   assert.equal(ownTl.sample(61).pov!.spectating, false, 'alive again in the next round');
 
-  // the other team comes into view when the freeze time is over
+  // the other team comes into view when the freeze time is over; until then its players keep their place
   assert.deepEqual([1, 31, 61].map((t) => ownTl.sample(t).players.filter((p) => p.present).map((p) => p.slot)), [T, T, T]);
   assert.deepEqual(ownTl.sample(3.1).players.filter((p) => p.present).map((p) => p.slot), [...T, ...CT]);
+  assert.ok(distance(ownTl.playerAt(6, 31)!.origin, own.placeOf(6, 29)) < 0.1);
 });
 
 test("an HLTV demo: no own view, everybody in every frame, and everybody's health", () => {
@@ -368,7 +388,87 @@ test('other matches: map, players, rounds, team kills and falls', () => {
   assert.deepEqual(bombs.rounds.map((r) => [r.bombPlantTime, r.endTime, r.winner, r.reason]), [[8, 22, 'T', '#Target_Bombed'], [40, 45, 'T', '#Terrorists_Win']]);
   assert.deepEqual([12, 42, 46].map((t) => { const c = bombs.roundClockAt(t); return [c.phase, Math.round(c.secondsLeft)]; }), [['bomb', 10], ['bomb', 12], ['over', 0]]);
 
+  // the last of them recorded it, for want of a fourth player; another one when asked for
+  assert.deepEqual([names.slice(0, 2), names].map((players) => open(makeDemo({ players, seconds: 20, rounds: 1 }).bytes).info.recorderSlot), [2, 4]);
+  assert.equal(open(makeDemo({ seconds: 20, rounds: 1, recorder: 9 }).bytes).info.recorderSlot, 9);
+
   assert.throws(() => makeDemo({ players: ['a', 'x'.repeat(32)] }), /31 bytes/);
+  assert.throws(() => makeDemo({ recorder: 11 }), /no player 11/);
   assert.throws(() => makeDemo({ kills: [{ time: 5, killer: 1, victim: 6 }, { time: 6, killer: 2, victim: 6 }] }), /dead already/);
   assert.throws(() => makeDemo({ kills: [{ time: 31, killer: 1, victim: 6 }] }), /freeze time/);
+  assert.throws(() => makeDemo({ restarts: [4] }), /no round follows/);
+  assert.throws(() => makeDemo({ swap: 5 }), /cannot change in round 5/);
+  assert.throws(() => makeDemo({ plants: [{ time: 40, slot: 1, defused: 39 }] }), /defused before it is planted/);
+  assert.throws(() => makeDemo({ restarts: [1] }), /won before/, 'the default match has a winner in every round');
+});
+
+for (const hltv of [false, true]) {
+  test(`a match as pug servers play it, ${hltv ? 'an HLTV demo' : "a player's recording"}: warm-up, a defused bomb, half time`, () => {
+    // The warm-up ends with a restart. After two rounds the sides change, the game is restarted once
+    // more, and the server gets the score back.
+    const demo = makeDemo({
+      hltv, seconds: 180, rounds: 6, restarts: [1, 4], swap: 4, recorder: 2, players: NAMES.slice(0, 6), plants: [{ time: 38, slot: 1, defused: 47 }],
+      kills: [
+        { time: 10, killer: 1, victim: 4 }, { time: 12, killer: 1, victim: 5, headshot: true },
+        { time: 70, killer: 6, victim: 1, weapon: 'm4a1' }, { time: 72, killer: 6, victim: 2, weapon: 'm4a1' }, { time: 75, killer: 6, victim: 3, weapon: 'm4a1' },
+        { time: 130, killer: 1, victim: 4 }, { time: 131, killer: 2, victim: 5, weapon: 'usp' }, { time: 135, killer: 1, victim: 6 },
+        { time: 160, killer: 5, victim: 5, weapon: 'grenade' },
+      ],
+    });
+    const tl = open(demo.bytes), s = stats(demo.bytes);
+    assert.deepEqual([s.errors, s.userMsgErrors, s.missingDeltaBase], [0, 0, 0]);
+    assert.deepEqual(tl.rounds.map((r) => [r.number, r.liveNumber, r.warmup, r.startTime, r.endTime, r.winner, r.reason, r.scoreT, r.scoreCT]), [
+      [1, 0, true, 0, 30, null, '#Game_will_restart_in', 0, 0],
+      [2, 1, false, 30, 47, 'CT', '#Bomb_Defused', 0, 1],
+      [3, 2, false, 60, 75, 'CT', '#CTs_Win', 0, 2],
+      [4, 0, true, 90, 120, null, '#Game_will_restart_in', 2, 0],
+      [5, 3, false, 120, 135, 'CT', '#CTs_Win', 2, 1],
+      [6, 4, false, 150, 175, 'CT', '#Target_Saved', 2, 2],
+    ]);
+    assert.deepEqual(tl.bombEvents.map((b) => [b.time, b.type, b.slot]), [[38, 'planted', 1], [47, 'defused', null]]);
+    assert.deepEqual([46, 48].map((t) => tl.sample(t).entities.length), [1, 0], 'the bomb is gone');
+
+    // who played for which side, and in whose clothes
+    const FIRST = [1, 2, 3], SECOND = [4, 5, 6];
+    assert.deepEqual([80, 100, 122].map((t) => tl.aliveAt('T', t)), [[], SECOND, SECOND]);
+    assert.deepEqual([80, 100, 122].map((t) => tl.aliveAt('CT', t)), [SECOND, FIRST, FIRST]);
+    assert.deepEqual(tl.kills.map((k) => [k.killerTeam, k.victimTeam, k.teamKill]), [
+      ['T', 'CT', false], ['T', 'CT', false], ['CT', 'T', false], ['CT', 'T', false], ['CT', 'T', false],
+      ['CT', 'T', false], ['CT', 'T', false], ['CT', 'T', false], ['T', 'T', false],
+    ]);
+    assert.deepEqual(tl.players[0].teams, [{ time: 0, team: 'T' }, { time: 90, team: 'CT' }]);
+    assert.deepEqual([65, 125].map((t) => tl.playerAt(1, t)!.model), ['models/player/terror/terror.mdl', 'models/player/urban/urban.mdl']);
+
+    // the scoreboard starts again with the game; the clips leave out the rounds that do not count
+    const score = (t: number) => tl.players.map((p) => { const i = tl.scoreInfoAt!(p.slot, t)!; return `${i.frags}-${i.deaths}`; }).join(' ');
+    assert.deepEqual([29, 31, 119, 121, 179].map(score), [
+      '2-0 0-0 0-0 0-1 0-1 0-0', '0-0 0-0 0-0 0-0 0-0 0-0', '0-1 0-1 0-1 0-0 0-0 3-0', '0-0 0-0 0-0 0-0 0-0 0-0', '2-0 1-0 0-0 0-1 -1-2 0-1',
+    ]);
+    assert.deepEqual(detectHighlights(tl, null).map((h) => [h.playerName, h.badges.join(' + '), h.liveRound, h.start, h.end]), [['Foxtrot', '3K', 2, 67, 77], ['Alpha', '2K', 3, 127, 137]]);
+    // (his own grenade is no kill of his)
+    assert.deepEqual(killsByRound(tl, 5).map((r) => [r.kills, r.died]), [[0, true], [0, false], [0, false], [0, false], [0, true], [0, true]]);
+  });
+}
+
+test('after a restart the match goes on when the sides have changed, else another one begins', () => {
+  // three rounds, a restart in the fourth, two more; the server counts from 0 again
+  const play = (swap?: number) => open(makeDemo({ seconds: 72, rounds: 6, restarts: [4], swap, kills: [] }).bytes).rounds.map((r) => `${r.liveNumber} ${r.scoreT}:${r.scoreCT}`);
+  assert.deepEqual(play(5), ['1 0:1', '2 0:2', '3 0:3', '0 0:3', '4 0:1', '5 0:2']);
+  assert.deepEqual(play(), ['1 0:1', '2 0:2', '3 0:3', '0 0:3', '0 0:1', '0 0:2'], 'the longer match counts');
+});
+
+test('as a program it writes the demo, also when the project is in a linked folder', () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-made-up-')), link = path.join(dir, 'link');
+  try {
+    symlinkSync(path.join(import.meta.dirname, '..'), link, 'junction');
+    for (const [name, root, args] of [['plain', path.join(import.meta.dirname, '..'), []], ['linked', link, ['--hltv', '--map', 'de_nuke']]] as const) {
+      const file = path.join(dir, `${name}.dem`), r = spawnSync(process.execPath, [path.join(root, 'test', 'made-up-demo.ts'), file, ...args], { encoding: 'utf8', windowsHide: true });
+      assert.deepEqual([r.status, r.stdout.trim()], [0, JSON.stringify(DEFAULT_SHOWS)], `${name}: ${r.stderr}`);
+      assert.deepEqual(new Uint8Array(readFileSync(file)), name === 'plain' ? own.bytes : makeDemo({ hltv: true, map: 'de_nuke' }).bytes, name);
+    }
+  } finally {
+    // (the link first: what it leads to must stay)
+    rmSync(link, { recursive: false, force: true });
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
 });

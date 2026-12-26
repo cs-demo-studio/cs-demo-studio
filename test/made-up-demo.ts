@@ -23,16 +23,25 @@ export interface MadeUpKill {
   weapon?: string;
 }
 
-/** A planted bomb. It goes off BOMB_SECONDS later unless the round is won before that. */
-export interface MadeUpPlant { time: number; slot: number }
+/** A planted bomb. It goes off BOMB_SECONDS later, unless it is defused (at the time `defused`) or the
+ *  round is won before that. */
+export interface MadeUpPlant { time: number; slot: number; defused?: number }
 
 export interface MadeUpOptions {
   map?: string;
-  /** Recorded by an HLTV proxy. Otherwise player 1 recorded it himself. */
+  /** Recorded by an HLTV proxy. Otherwise a player recorded it himself. */
   hltv?: boolean;
+  /** The number of that player: 4, or the last one when there are fewer. */
+  recorder?: number;
   /** Length in seconds. The rounds share it evenly. */
   seconds?: number;
   rounds?: number;
+  /** Rounds (from 1) that nobody wins: the game is restarted in them, as before a match begins, and
+   *  every score is 0 again. */
+  restarts?: number[];
+  /** From this round on everybody plays for the other side. When the game is restarted in it, the
+   *  score of the teams goes on afterwards, as match plugins do it at half time. */
+  swap?: number;
   /** Frames a second. */
   fps?: number;
   /** One name per player, 31 bytes at most as in the game. The first half are the Terrorists. */
@@ -44,16 +53,21 @@ export interface MadeUpOptions {
 export interface MadeUpRound {
   start: number;
   freezeEnd: number;
-  /** When it was decided. */
+  /** When it was decided, or the game was restarted. */
   end: number;
-  winner: Side;
+  /** Null when the game was restarted in it. */
+  winner: Side | null;
   reason: string;
   plant: MadeUpPlant | null;
+  /** The score of the teams when it starts and after it. */
+  before: Record<Side, number>;
+  score: Record<Side, number>;
 }
 
 export interface MadeUpDemo {
   bytes: Uint8Array;
   server: string;
+  /** With the side each one starts on. */
   players: { slot: number; name: string; team: Side }[];
   rounds: MadeUpRound[];
   kills: Required<MadeUpKill>[];
@@ -107,13 +121,15 @@ const FREEZE_SECONDS = 3;
 const BOMB_SECONDS = 14;
 /** From the end of a round to the next one, at least. */
 const PAUSE_SECONDS = 5;
+/** A restart of the game is announced this long before. */
+const RESTART_SECONDS = 3;
 /** How long a round lasts by the server's clock. */
 const ROUND_SECONDS = 105;
 /** The server's clock at the start of the demo. */
 const SERVER_START = 1000;
 const MAX_CLIENTS = 32;
-/** The player who records, and an HLTV proxy, which takes the last player number. */
-const RECORDER = 1, PROXY = MAX_CLIENTS;
+/** An HLTV proxy takes the last player number. */
+const PROXY = MAX_CLIENTS;
 /** Number of the planted bomb among the entities. */
 const BOMB_ENTITY = 40;
 /** How many frames back the deltas of a frame point. A proxy sits next to the server, a player's game
@@ -145,53 +161,77 @@ const SPREAD = [0.02, -0.01], KICK = 150;
 
 /** Everything that happens, before a byte is written. All times are times of the demo's frames. */
 function planMatch(o: MadeUpOptions) {
-  const { hltv = false, map = 'de_dust2', fps = 30, seconds = 120, rounds: count = 4, players: names = NAMES } = o;
+  const { hltv = false, map = 'de_dust2', fps = 30, seconds = 120, rounds: count = 4, players: names = NAMES, restarts = [], swap = Infinity } = o;
   const frames = Math.round(seconds * fps), each = seconds / count;
   const timeOf = (frame: number): number => Math.fround(frame / fps);
   const snap = (t: number): number => timeOf(Math.round(t * fps));
   if (each < FREEZE_SECONDS + PAUSE_SECONDS + 1) throw new Error(`rounds of ${each} seconds are too short`);
   if (names.length < 2 || names.length >= MAX_CLIENTS) throw new Error(`${names.length} players`);
   for (const n of names) if (bytesOf(n).length > 31) throw new Error(`the game has room for 31 bytes of a name: ${n}`);
+  for (const n of restarts) if (!(n >= 1 && n < count)) throw new Error(`no round follows a restart in round ${n}`);
+  if (o.swap !== undefined && !(swap > 1 && swap <= count)) throw new Error(`the sides cannot change in round ${swap}`);
 
   const players = names.map((name, i) => ({ slot: i + 1, name, team: (i < names.length / 2 ? 'T' : 'CT') as Side }));
-  const teamOf = (slot: number): Side => players[slot - 1].team;
+  /** The one who records: a player, or the proxy. */
+  const recorder = hltv ? PROXY : o.recorder ?? Math.min(4, names.length);
+  if (!hltv && !players[recorder - 1]) throw new Error(`no player ${recorder} to record`);
+  /** The side of a player in round n (from 0). */
+  const sideIn = (slot: number, n: number): Side => (n + 1 < swap ? players[slot - 1].team : players[slot - 1].team === 'T' ? 'CT' : 'T');
   const inTime = <E extends { time: number }>(list: E[]): E[] => list
     .filter((e) => Math.round(e.time * fps) < frames).map((e) => ({ ...e, time: snap(e.time) })).sort((a, b) => a.time - b.time);
   const isDefault = !o.kills && names.length === NAMES.length;
   const kills = inTime(o.kills ?? (isDefault ? KILLS : [])).map((k) => ({ headshot: false, weapon: 'ak47', ...k }));
-  const plants = inTime(o.plants ?? (isDefault ? PLANTS : []));
+  const plants = inTime(o.plants ?? (isDefault ? PLANTS : [])).map((p) => ({ ...p, ...(p.defused === undefined ? {} : { defused: snap(p.defused) }) }));
   for (const k of kills) if (!players[k.victim - 1] || (k.killer && !players[k.killer - 1])) throw new Error(`no such player in the kill at ${k.time}`);
 
   const rounds: MadeUpRound[] = [];
   /** Per round: when each player died. */
   const deaths: Map<number, number>[] = [];
+  let score: Record<Side, number> = { T: 0, CT: 0 };
   for (let n = 0; n < count; n++) {
     const start = snap(n * each), freezeEnd = snap(n * each + FREEZE_SECONDS), next = n + 1 < count ? snap((n + 1) * each) : Infinity;
-    const plant = plants.find((p) => p.time >= start && p.time < next) ?? null;
-    // the time runs out or the bomb goes off, unless a team is dead before
-    let end = snap((n + 1) * each - PAUSE_SECONDS), winner: Side = 'CT', reason = '#Target_Saved';
+    const plant = plants.find((p) => p.time >= start && p.time < next) ?? null, restarted = restarts.includes(n + 1);
+    // the time runs out or the bomb goes off, unless it is defused or a team is dead before
+    let end = snap((n + 1) * each - PAUSE_SECONDS), winner: Side | null = 'CT', reason = '#Target_Saved';
     if (plant) {
-      if (plant.time + BOMB_SECONDS > end) throw new Error(`the bomb of ${plant.time} cannot go off in its round`);
-      end = snap(plant.time + BOMB_SECONDS); winner = 'T'; reason = '#Target_Bombed';
+      const goesOff = snap(plant.time + BOMB_SECONDS), { defused = Infinity } = plant;
+      if (Math.min(goesOff, defused) > end) throw new Error(`the bomb of ${plant.time} cannot go off in its round`);
+      if (defused <= plant.time) throw new Error(`the bomb of ${plant.time} is defused before it is planted`);
+      if (defused < goesOff) { end = defused; reason = '#Bomb_Defused'; } else { end = goesOff; winner = 'T'; reason = '#Target_Bombed'; }
     }
     const died = new Map<number, number>();
+    let won = !!plant;
     for (const k of kills) {
       if (k.time < start || k.time >= next) continue;
       if (k.time < freezeEnd) throw new Error(`nobody dies in the freeze time, as at ${k.time}`);
       if (died.has(k.victim)) throw new Error(`player ${k.victim} is dead already at ${k.time}`);
       died.set(k.victim, k.time);
-      const side = teamOf(k.victim);
-      if (k.time > end || players.some((p) => p.team === side && !died.has(p.slot))) continue;
+      const side = sideIn(k.victim, n);
+      if (k.time > end || players.some((p) => sideIn(p.slot, n) === side && !died.has(p.slot))) continue;
+      won = true;
       // a planted bomb still goes off when all Terrorists are dead
       if (side === 'CT') { end = k.time; winner = 'T'; reason = '#Terrorists_Win'; }
       else if (!plant || k.time < plant.time) { end = k.time; winner = 'CT'; reason = '#CTs_Win'; }
     }
-    rounds.push({ start, freezeEnd, end, winner, reason, plant });
+    if (restarted) {
+      if (won) throw new Error(`round ${n + 1} is won before the game is restarted`);
+      end = Math.min(next, snap(next - RESTART_SECONDS) + RESTART_SECONDS); winner = null; reason = '#Game_will_restart_in';
+    }
+    if (n + 1 === swap) score = { T: score.CT, CT: score.T };
+    const before = score;
+    if (winner) score = { ...score, [winner]: score[winner] + 1 };
+    rounds.push({ start, freezeEnd, end, winner, reason, plant, before, score });
     deaths.push(died);
+    if (restarted && n + 1 !== swap) score = { T: 0, CT: 0 };
   }
 
   const numberAt = (time: number): number => { let n = 0; while (n + 1 < count && rounds[n + 1].start <= time) n++; return n; };
   const roundAt = (time: number): MadeUpRound => rounds[numberAt(time)];
+  const teamOf = (slot: number, time: number): Side => sideIn(slot, numberAt(time));
+  /** The game was restarted right before the round of this moment. */
+  const isRestarted = (time: number): boolean => restarts.includes(numberAt(time));
+  /** The last restart before this moment: kills and money are counted from there. */
+  const gameStart = (time: number): number => { let n = numberAt(time); while (n && !restarts.includes(n)) n--; return rounds[n].start; };
   const diedAt = (slot: number, time: number): number => deaths[numberAt(time)].get(slot) ?? Infinity;
   /** The kill a player makes next in this round. */
   const nextKill = (slot: number, time: number) => kills.find((k) => k.killer === slot && k.time >= time && numberAt(k.time) === numberAt(time));
@@ -200,8 +240,8 @@ function planMatch(o: MadeUpOptions) {
    *  The dead lie where they fell. */
   const placeOf = (slot: number, time: number): Vec3 => {
     const moved = Math.max(0, Math.min(time, diedAt(slot, time)) - roundAt(time).freezeEnd);
-    const out = Math.min(1, moved / 1.5), angle = moved * 2 + slot, side = teamOf(slot) === 'T' ? -1 : 1;
-    const mates = players.filter((p) => p.team === teamOf(slot)), last = mates.length - 1;
+    const out = Math.min(1, moved / 1.5), angle = moved * 2 + slot, side = teamOf(slot, time) === 'T' ? -1 : 1;
+    const mates = players.filter((p) => teamOf(p.slot, time) === teamOf(slot, time)), last = mates.length - 1;
     const lane = (slot - mates[0].slot - last / 2) * (320 / Math.max(4, last));
     return [
       GROUND[0] + side * (310 - 160 * out) + 40 * out * Math.cos(angle),
@@ -212,26 +252,29 @@ function planMatch(o: MadeUpOptions) {
   /** He looks at the player he kills next, else straight ahead. */
   const yawOf = (slot: number, time: number): number => {
     const t = Math.min(time, diedAt(slot, time)), k = nextKill(slot, t);
-    if (!k || k.victim === slot) return teamOf(slot) === 'T' ? 0 : 180;
+    if (!k || k.victim === slot) return teamOf(slot, time) === 'T' ? 0 : 180;
     const from = placeOf(slot, t), to = placeOf(k.victim, t);
     return (Math.atan2(to[1] - from[1], to[0] - from[0]) * 180) / Math.PI;
   };
   /** In his hands: what he kills with next, else his team's rifle. */
-  const weaponOf = (slot: number, time: number): Weapon => WEAPONS[nextKill(slot, time)?.weapon ?? ''] ?? GUN[teamOf(slot)];
+  const weaponOf = (slot: number, time: number): Weapon => WEAPONS[nextKill(slot, time)?.weapon ?? ''] ?? GUN[teamOf(slot, time)];
   /** Whom the recording player watches: 0 while he lives, then a team mate, then anybody. */
   const watchedAt = (time: number): number => {
-    if (time < diedAt(RECORDER, time)) return 0;
+    if (time < diedAt(recorder, time)) return 0;
     const living = players.filter((p) => time < diedAt(p.slot, time));
-    return (living.find((p) => p.team === teamOf(RECORDER)) ?? living[0] ?? players[RECORDER - 1]).slot;
+    return (living.find((p) => teamOf(p.slot, time) === teamOf(recorder, time)) ?? living[0] ?? players[recorder - 1]).slot;
   };
-  const modelOf = (slot: number): string => PLAYER_MODELS[teamOf(slot)][slot % 4];
+  const modelOf = (slot: number, time: number): string => PLAYER_MODELS[teamOf(slot, time)][slot % 4];
 
   const models = [
     `maps/${map}.bsp`, ...[...PLAYER_MODELS.T, ...PLAYER_MODELS.CT].map((n) => `models/player/${n}/${n}.mdl`),
     ...Object.values(WEAPONS).flatMap((w) => [`models/p_${w.file}.mdl`, `models/v_${w.file}.mdl`]),
     'models/w_c4.mdl', 'sprites/bloodspray.spr', 'sprites/blood.spr', 'sprites/zerogxplode.spr',
   ];
-  return { hltv, map, server: 'Made-up server', models, fps, frames, timeOf, players, rounds, kills, teamOf, roundAt, diedAt, placeOf, yawOf, weaponOf, watchedAt, modelOf };
+  return {
+    hltv, recorder, map, server: 'Made-up server', models, fps, frames, timeOf, players, rounds, kills, teamOf, roundAt, isRestarted, gameStart, diedAt,
+    placeOf, yawOf, weaponOf, watchedAt, modelOf,
+  };
 }
 type Match = ReturnType<typeof planMatch>;
 
@@ -311,11 +354,17 @@ function message(w: MsgWriter, name: Message, fill?: (body: MsgWriter) => void):
 /** What a player is before anything else is known of him. */
 const BASELINE = record(PLAYER, { framerate: 1, sequence: STAND, solid: 3 });
 
+/** Name and model of a player. */
+function writeInfo(w: MsgWriter, slot: number, info: string): void { w.u8(13); w.u8(slot - 1); w.i32(100 + slot); text(w, info); w.bytes(padded(16)); }
+function writePlayer(w: MsgWriter, match: Match, slot: number, time: number): void {
+  writeInfo(w, slot, `\\name\\${match.players[slot - 1].name}\\model\\${match.modelOf(slot, time)}`);
+}
+
 function writeLoading(w: MsgWriter, match: Match): void {
   const { hltv, map, players, models } = match;
   w.u8(11);   // serverinfo
   w.i32(48); w.i32(1); w.i32(0); w.bytes(padded(16));
-  w.u8(MAX_CLIENTS); w.u8((hltv ? PROXY : RECORDER) - 1); w.u8(1);
+  w.u8(MAX_CLIENTS); w.u8(match.recorder - 1); w.u8(1);
   text(w, 'cstrike'); text(w, hltv ? 'HLTV' : match.server); text(w, `maps/${map}.bsp`); text(w, ''); w.u8(0);
   if (hltv) { w.u8(50); w.u8(0); }   // hltv: a proxy records
 
@@ -338,9 +387,8 @@ function writeLoading(w: MsgWriter, match: Match): void {
   for (const v of [255, 255, 200, 0.5, 0.5, -0.7]) w.f32(v);
   text(w, 'des');
 
-  const info = (slot: number, s: string): void => { w.u8(13); w.u8(slot - 1); w.i32(100 + slot); text(w, s); w.bytes(padded(16)); };
-  for (const p of players) info(p.slot, `\\name\\${p.name}\\model\\${match.modelOf(p.slot)}`);
-  if (hltv) info(PROXY, '\\name\\HLTV\\*hltv\\1');
+  for (const p of players) writePlayer(w, match, p.slot, 0);
+  if (hltv) writeInfo(w, PROXY, '\\name\\HLTV\\*hltv\\1');
 
   w.u8(43);   // resourcelist
   w.startBits();
@@ -370,15 +418,15 @@ const serverTime = (time: number): number => Math.fround(SERVER_START + time);
 function entitiesAt(match: Match, time: number): Entities {
   const { hltv, models, players, kills, roundAt, diedAt, placeOf, weaponOf, modelOf } = match;
   const out: Entities = new Map(), round = roundAt(time);
-  for (const { slot, team } of players) {
+  for (const { slot } of players) {
     const died = diedAt(slot, time), dead = time >= died, frozen = time < round.freezeEnd;
     // a server sends a player only what is near him: here the other team, once the freeze time is over
-    if (!hltv && !dead && frozen && team !== match.teamOf(RECORDER)) continue;
-    const [x, y, z] = placeOf(slot, time), weapon = weaponOf(slot, time);
+    if (!hltv && !dead && frozen && match.teamOf(slot, time) !== match.teamOf(match.recorder, time)) continue;
+    const [x, y, z] = placeOf(slot, time), weapon = weaponOf(slot, time), model = modelOf(slot, time);
     const head = kills.some((k) => k.victim === slot && k.time === died && k.headshot);
     out.set(slot, record(PLAYER, {
       'origin[0]': x, 'origin[1]': y, 'origin[2]': z, 'angles[1]': match.yawOf(slot, time), framerate: 1,
-      modelindex: fileNumber(models, `models/player/${modelOf(slot)}/${modelOf(slot)}.mdl`),
+      modelindex: fileNumber(models, `models/player/${model}/${model}.mdl`),
       ...(dead
         ? { animtime: stampOf(serverTime(died)), sequence: head ? DIE_HEAD : DIE }
         : { animtime: stampOf(serverTime(time)), sequence: weapon.sequence, gaitsequence: frozen ? STAND : RUN, solid: 3, weaponmodel: fileNumber(models, `models/p_${weapon.file}.mdl`) }),
@@ -426,16 +474,17 @@ function writeNews(w: MsgWriter, match: Match, frame: number, time: number): voi
   const round = match.roundAt(time);
   /** The scoreboard line of a player after the first n kills. */
   const scoreInfo = (slot: number, n: number): void => {
-    const past = kills.slice(0, n), won = past.filter((k) => k.killer === slot && k.victim !== slot);
-    const frags = won.reduce((sum, k) => sum + (teamOf(k.victim) === teamOf(slot) ? -1 : 1), 0), deaths = past.filter((k) => k.victim === slot).length;
-    message(w, 'ScoreInfo', (b) => { b.u8(slot); b.u16(frags); b.u16(deaths); b.u16(0); b.u16(teamOf(slot) === 'T' ? 1 : 2); });
+    const past = kills.slice(0, n).filter((k) => k.time >= match.gameStart(time)), deaths = past.filter((k) => k.victim === slot).length;
+    // (killing a team mate or himself costs one)
+    const frags = past.reduce((sum, k) => sum + (k.killer !== slot ? 0 : teamOf(k.victim, k.time) === teamOf(slot, k.time) ? -1 : 1), 0);
+    message(w, 'ScoreInfo', (b) => { b.u8(slot); b.u16(frags); b.u16(deaths); b.u16(0); b.u16(teamOf(slot, time) === 'T' ? 1 : 2); });
   };
-  const teamScores = (): void => {
-    for (const side of ['CT', 'T'] as const) message(w, 'TeamScore', (b) => { text(b, side === 'T' ? 'TERRORIST' : 'CT'); b.u16(rounds.filter((r) => r.winner === side && r.end <= time).length); });
+  const teamScores = (score: Record<Side, number>): void => {
+    for (const side of ['CT', 'T'] as const) message(w, 'TeamScore', (b) => { text(b, side === 'T' ? 'TERRORIST' : 'CT'); b.u16(score[side]); });
   };
   const status = (slot: number, flags: number): void => message(w, 'ScoreAttrib', (b) => { b.u8(slot); b.u8(flags); });
   const health = (slot: number, value: number): void => message(w, 'HealthInfo', (b) => { b.u8(slot); b.i32(value); });
-  const centre = (line: string): void => message(w, 'TextMsg', (b) => { b.u8(4); text(b, line); });
+  const centre = (...lines: string[]): void => message(w, 'TextMsg', (b) => { b.u8(4); for (const line of lines) text(b, line); });
   const radio = (line: string): void => message(w, 'SendAudio', (b) => { b.u8(0); text(b, line); b.u16(100); });
   const roundTime = (seconds: number): void => message(w, 'RoundTime', (b) => b.u16(seconds));
   const explosion = (at: Vec3): void => { w.u8(23); w.u8(17); place(w, at); w.u16(fileNumber(models, 'sprites/zerogxplode.spr')); w.u8(30); w.u8(200); };
@@ -449,13 +498,17 @@ function writeNews(w: MsgWriter, match: Match, frame: number, time: number): voi
   if (time === round.start) {
     message(w, 'BombPickup');
     message(w, 'ShowTimer');
-    for (const { slot, team } of players) {
+    for (const { slot } of players) {
+      // other clothes for the other side
+      if (time && match.modelOf(slot, time) !== match.modelOf(slot, match.timeOf(frame - 1))) writePlayer(w, match, slot, time);
       status(slot, slot === round.plant?.slot ? 2 : 0);   // 2 = has the bomb
-      message(w, 'TeamInfo', (b) => { b.u8(slot); text(b, team === 'T' ? 'TERRORIST' : 'CT'); });
+      message(w, 'TeamInfo', (b) => { b.u8(slot); text(b, teamOf(slot, time) === 'T' ? 'TERRORIST' : 'CT'); });
       scoreInfo(slot, kills.filter((k) => k.time < time).length);
       if (hltv) health(slot, 100);
     }
-    teamScores();
+    // a restart sets the clock and the score; a match plugin puts the score back
+    if (match.isRestarted(time)) { teamScores({ T: 0, CT: 0 }); if (hltv) roundTime(FREEZE_SECONDS); }
+    teamScores(round.before);
     // a proxy is told that the round is new, a player how long he has to wait
     if (hltv) for (const v of [0, 0x80 | 100]) message(w, 'HLTV', (b) => { b.u8(0); b.u8(v); });
     else { message(w, 'ResetHUD'); roundTime(FREEZE_SECONDS); }
@@ -483,12 +536,14 @@ function writeNews(w: MsgWriter, match: Match, frame: number, time: number): voi
     centre('#Bomb_Planted');
     radio('%!MRAD_BOMBPL');
   }
-  if (time === round.end) {
+  if (round.winner && time === round.end) {
     if (round.plant && round.reason === '#Target_Bombed') explosion(placeOf(round.plant.slot, round.plant.time));
-    teamScores();
+    teamScores(round.score);
     centre(round.reason);
+    if (round.reason === '#Bomb_Defused') radio('%!MRAD_BOMBDEF');
     radio(round.winner === 'T' ? '%!MRAD_terwin' : '%!MRAD_ctwin');
   }
+  if (!round.winner && time === match.timeOf(Math.round((round.end - RESTART_SECONDS) * match.fps))) centre(round.reason, String(RESTART_SECONDS), 'SECONDS');
   if (frame === match.frames - 1) message(w, 'SayText', (b) => { b.u8(players.length); text(b, '#Cstrike_Chat_All'); text(b, ''); text(b, 'gg'); });
 }
 
@@ -515,7 +570,7 @@ const shotOf = (k: MadeUpKill): string | null => (k.killer && k.weapon !== 'gren
 function writeShots(w: MsgWriter, match: Match, entities: Entities, time: number): void {
   for (const k of match.kills) {
     const script = shotOf(k);
-    if (k.time !== time || !script || (!match.hltv && k.killer === RECORDER)) continue;
+    if (k.time !== time || !script || k.killer === match.recorder) continue;
     w.u8(3);
     w.startBits();
     w.bits(1, 5); w.bits(fileNumber(EVENTS, script), 10);
@@ -528,12 +583,23 @@ function writeShots(w: MsgWriter, match: Match, entities: Entities, time: number
 
 // ------------------------------------------------------------------ the recording player
 
+/** The guns he has in the course of the demo, by their numbers. */
+function gunsOf(match: Match): Weapon[] {
+  const { recorder, kills, rounds } = match;
+  const all = [...rounds.map((r) => GUN[match.teamOf(recorder, r.start)]), ...kills.filter((k) => k.killer === recorder).map((k) => WEAPONS[k.weapon])];
+  return [...new Set(all)].filter((g) => g?.clip > 0).sort((a, b) => a.id - b.id);
+}
+/** The rounds left in the clip of one of them: full at the start of a round, one less with every shot. */
+function clipAt(match: Match, gun: Weapon, time: number): number {
+  const { start } = match.roundAt(time);
+  return gun.clip - match.kills.filter((k) => k.killer === match.recorder && WEAPONS[k.weapon] === gun && k.time >= start && k.time <= time).length;
+}
+
 /** What his HUD shows. */
 function hudAt(match: Match, time: number) {
-  const watched = match.watchedAt(time), weapon = match.weaponOf(RECORDER, time), { start } = match.roundAt(time);
-  const mine = match.kills.filter((k) => k.killer === RECORDER && k.time <= time);
-  const fired = mine.filter((k) => k.time >= start && WEAPONS[k.weapon] === weapon).length;
-  return { watched, health: watched ? 0 : 100, money: 800 + 300 * mine.length, weapon, clip: weapon.clip < 0 ? -1 : weapon.clip - fired };
+  const { recorder } = match, watched = match.watchedAt(time), weapon = match.weaponOf(recorder, time);
+  const won = match.kills.filter((k) => k.killer === recorder && k.time <= time && k.time >= match.gameStart(time)).length;
+  return { watched, health: watched ? 0 : 100, money: 800 + 300 * won, weapon, clip: weapon.clip < 0 ? -1 : clipAt(match, weapon, time) };
 }
 
 /** The numbers on his HUD that changed since the last frame, all of them at the start of a round. */
@@ -549,22 +615,26 @@ function writeHud(w: MsgWriter, match: Match, frame: number, time: number): void
   if (now.watched && now.watched !== old?.watched) message(w, 'SpecHealth2', (b) => { b.u8(100); b.u8(now.watched); });
 }
 
-/** His client data and the clip of the weapon in his hands, as the difference to an earlier frame. */
+/** Where he is to the server and to his own game: once he is dead, with the player he watches. */
+const ownPlace = (match: Match, time: number): Vec3 => match.placeOf(match.watchedAt(time) || match.recorder, time);
+
+/** His client data and the clips of his guns, as the difference to an earlier frame. */
 function writeClient(w: MsgWriter, match: Match, time: number, base: Frame | null): Pick<Frame, 'client' | 'weapons'> {
-  const { watched, health, weapon, clip } = hudAt(match, time), [x, y, z] = match.placeOf(RECORDER, time);
+  const { watched, health, weapon } = hudAt(match, time), [x, y, z] = ownPlace(match, time), guns = gunsOf(match);
   const client = record(CLIENT, {
     'origin[0]': x, 'origin[1]': y, 'origin[2]': z, health, fov: 90, m_iId: weapon.id, viewmodel: viewModel(match, time),
-    weapons: watched ? 0 : (1 << weapon.id) | (1 << WEAPONS.knife.id), iuser1: watched ? 4 : 0, iuser2: watched,
+    weapons: watched ? 0 : [weapon, WEAPONS.knife, ...guns].reduce((bits, g) => bits | (1 << g.id), 0), iuser1: watched ? 4 : 0, iuser2: watched,
   });
-  const weapons = new Map(base?.weapons), held = record(WEAPON, { m_iId: weapon.id, m_iClip: clip });
+  const weapons = new Map(guns.map((g) => [g.id, record(WEAPON, { m_iId: g.id, m_iClip: clipAt(match, g, time) })]));
   w.startBits();
   w.bit1(base ? 1 : 0);
   if (base) w.bits(base.seq & 255, 8);
   encode(w, CLIENT, client, base?.client ?? null, 0);
-  if (!same(held, weapons.get(weapon.id))) {
-    w.bit1(1); w.bits(weapon.id, 6);
-    encode(w, WEAPON, held, weapons.get(weapon.id) ?? null, 0);
-    weapons.set(weapon.id, held);
+  for (const [id, now] of weapons) {
+    const old = base?.weapons.get(id);
+    if (same(now, old)) continue;
+    w.bit1(1); w.bits(id, 6);
+    encode(w, WEAPON, now, old ?? null, 0);
   }
   w.bit1(0);
   w.endBits();
@@ -574,11 +644,11 @@ function writeClient(w: MsgWriter, match: Match, time: number, base: Frame | nul
 /** The camera: his own eyes, while he is dead those of the player he watches, for a proxy a fixed place. */
 function viewAt(match: Match, time: number): { eye: Vec3; yaw: number } {
   if (match.hltv) return { eye: [GROUND[0], GROUND[1] - 200, GROUND[2] + 120], yaw: 90 };
-  const slot = match.watchedAt(time) || RECORDER, [x, y, z] = match.placeOf(slot, time);
-  return { eye: [x, y, z + 17], yaw: match.yawOf(slot, time) };
+  const [x, y, z] = ownPlace(match, time);
+  return { eye: [x, y, z + 17], yaw: match.yawOf(match.watchedAt(time) || match.recorder, time) };
 }
 function viewModel(match: Match, time: number): number {
-  return fileNumber(match.models, `models/v_${match.weaponOf(match.watchedAt(time) || RECORDER, time).file}.mdl`);
+  return fileNumber(match.models, `models/v_${match.weaponOf(match.watchedAt(time) || match.recorder, time).file}.mdl`);
 }
 
 // ------------------------------------------------------------------ the file
@@ -587,18 +657,18 @@ function viewModel(match: Match, time: number): number {
 interface Frame { seq: number; entities: Entities; client: Float64Array | null; weapons: Map<number, Float64Array> }
 
 export function makeDemo(options: MadeUpOptions = {}): MadeUpDemo {
-  const match = planMatch(options), { hltv, map } = match;
+  const match = planMatch(options), { hltv, map, recorder } = match;
   const out = new MsgWriter();
   const frameHeader = (type: number, time: number, frame: number): void => { out.u8(type); out.f32(time); out.i32(frame); };
 
   /** A network frame: the recording game's view, the numbers of the packet, the packet. */
   const netFrame = (type: number, time: number, frame: number, seq: number, body: Uint8Array): void => {
-    const info = new DataView(new ArrayBuffer(P.INFO_SIZE)), { eye, yaw } = viewAt(match, time), me = hltv ? PROXY : RECORDER;
+    const info = new DataView(new ArrayBuffer(P.INFO_SIZE)), { eye, yaw } = viewAt(match, time);
     const floats = (at: number, ...v: number[]) => v.forEach((x, i) => info.setFloat32(at + i * 4, x, true));
     const ints = (...v: [number, number][]) => v.forEach(([at, x]) => info.setInt32(at, x, true));
     floats(P.RP_VIEWORG, ...eye); floats(P.RP_VIEWANGLES, 0, yaw, 0); floats(P.RP_CL_VIEWANGLES, 0, yaw, 0); floats(P.RP_VIEWHEIGHT, 0, 0, 17);
-    floats(P.RP_SIMORG, ...(hltv ? eye : match.placeOf(RECORDER, time))); floats(P.RP_FRAMETIME, 1 / match.fps); floats(P.RP_TIME, time);
-    ints([P.RP_ONGROUND, 1], [P.RP_SPECTATOR, hltv ? 1 : 0], [P.RP_MAXCLIENTS, MAX_CLIENTS], [P.RP_VIEWENTITY, me], [P.RP_PLAYERNUM, me - 1]);
+    floats(P.RP_SIMORG, ...(hltv ? eye : ownPlace(match, time))); floats(P.RP_FRAMETIME, 1 / match.fps); floats(P.RP_TIME, time);
+    ints([P.RP_ONGROUND, 1], [P.RP_SPECTATOR, hltv ? 1 : 0], [P.RP_MAXCLIENTS, MAX_CLIENTS], [P.RP_VIEWENTITY, recorder], [P.RP_PLAYERNUM, recorder - 1]);
     if (!hltv) ints([P.INFO_VIEWMODEL, viewModel(match, time)]);
     frameHeader(type, time, frame);
     out.bytes(new Uint8Array(info.buffer));
@@ -634,11 +704,11 @@ export function makeDemo(options: MadeUpOptions = {}): MadeUpDemo {
     // his own shots: the server does not send them to him, his game writes them down itself
     for (const k of match.kills) {
       const script = shotOf(k);
-      if (hltv || k.time !== time || k.killer !== RECORDER || !script) continue;
+      if (k.time !== time || k.killer !== recorder || !script) continue;
       const shot = new DataView(new ArrayBuffer(84)), args = 12;
       shot.setInt32(4, fileNumber(EVENTS, script), true);
-      shot.setInt32(args + 4, RECORDER, true);
-      [...match.placeOf(RECORDER, time), 0, match.yawOf(RECORDER, time)].forEach((v, j) => shot.setFloat32(args + 8 + j * 4, v, true));
+      shot.setInt32(args + 4, recorder, true);
+      [...match.placeOf(recorder, time), 0, match.yawOf(recorder, time)].forEach((v, j) => shot.setFloat32(args + 8 + j * 4, v, true));
       SPREAD.forEach((v, j) => shot.setFloat32(args + 48 + j * 4, v, true));
       shot.setInt32(args + 56, KICK, true);
       frameHeader(6, time, i + 1);
@@ -665,11 +735,15 @@ export function makeDemo(options: MadeUpOptions = {}): MadeUpDemo {
   return { bytes, server: match.server, players: match.players, rounds: match.rounds, kills: match.kills, placeOf: match.placeOf };
 }
 
-if (typeof process !== 'undefined' && import.meta.filename && import.meta.filename === (await import('node:path')).resolve(process.argv[1] ?? '')) {
-  const args = process.argv.slice(2), at = args.indexOf('--map');
-  const map = at >= 0 ? args.splice(at, 2)[1] : undefined;
-  const file = args.find((a) => !a.startsWith('--'));
-  if (!file) { console.error('usage: node test/made-up-demo.ts <file.dem> [--hltv] [--map <name>]'); process.exit(2); }
-  (await import('node:fs')).writeFileSync(file, makeDemo({ hltv: args.includes('--hltv'), map }).bytes);
-  console.log(JSON.stringify(DEFAULT_SHOWS));
+if (typeof process !== 'undefined' && import.meta.filename && process.argv[1]) {
+  const { existsSync, realpathSync, writeFileSync } = await import('node:fs');
+  // run as a program (the project may be in a linked folder: this file has its real path)
+  if (existsSync(process.argv[1]) && realpathSync(process.argv[1]) === import.meta.filename) {
+    const args = process.argv.slice(2), at = args.indexOf('--map');
+    const map = at >= 0 ? args.splice(at, 2)[1] : undefined;
+    const file = args.find((a) => !a.startsWith('--'));
+    if (!file) { console.error('usage: node test/made-up-demo.ts <file.dem> [--hltv] [--map <name>]'); process.exit(2); }
+    writeFileSync(file, makeDemo({ hltv: args.includes('--hltv'), map }).bytes);
+    console.log(JSON.stringify(DEFAULT_SHOWS));
+  }
 }
