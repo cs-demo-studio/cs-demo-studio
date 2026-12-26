@@ -11,6 +11,12 @@ import { graphicsLines, programLines, reportText, userNameFilter } from '../elec
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-log-test-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 const read = (folder: string, name = 'studio.log') => readFileSync(path.join(folder, name), 'utf8');
+async function until(what: () => boolean): Promise<void> {
+  for (const t = performance.now(); !what();) {
+    assert.ok(performance.now() - t < 15_000, `did not happen: ${what}`);
+    await new Promise((r) => { setTimeout(r, 10); });
+  }
+}
 
 test('lines from before the folder is known are written too, with date and time', async () => {
   const folder = path.join(dir, 'a', 'logs');
@@ -84,6 +90,38 @@ test('an error of every drawn picture leaves a few lines, and their number', asy
   assert.match(lines.at(-1)!, /\[log\] \d+ more times: cannot draw$/);
 });
 
+test('an error that is written at once every time it comes costs no more lines than any other', async () => {
+  const folder = path.join(dir, 'at-once');
+  let clock = 0;
+  const log = new StudioLog({ clock: () => clock });
+  log.open(folder);
+  log.write('info', 'before');
+  for (let i = 0; i < 60 * 60; i++) { // a minute
+    log.write('error', 'nothing caught this error: made up\n    at x (main.mjs:1:1)');
+    log.flushSync();
+    clock += 1000 / 60;
+  }
+  const lines = read(folder).split('\n').filter(Boolean);
+  assert.match(lines[0], /before$/);
+  assert.match(lines[1], /ERROR: nothing caught this error: made up$/);
+  assert.ok(lines.length <= 7, lines.join('\n'));
+  assert.match((await log.lastLines(60)).at(-1)!, /\[log\] \d+ more times: nothing caught this error: made up$/);
+});
+
+test('the last line is the last one, also after a flood, and says before it what was only counted', () => {
+  const folder = path.join(dir, 'last');
+  const log = new StudioLog({ clock: () => 0 });
+  log.open(folder);
+  for (let i = 0; i < 500; i++) { log.write('info', `line ${i}`); log.write('warn', 'the same'); }
+  log.end('the program has ended');
+  const lines = read(folder).split('\n').filter(Boolean);
+  assert.match(lines.at(-1)!, /the program has ended$/);
+  assert.match(lines.at(-2)!, /\[log\] 499 more times: the same$/);
+  assert.match(lines.at(-3)!, /\d+ more lines came too fast/);
+  log.end();
+  assert.equal(read(folder).split('\n').filter(Boolean).length, lines.length, 'nothing twice');
+});
+
 test('lines that differ but come too fast are counted, and the log goes on afterwards', async () => {
   let clock = 0;
   const log = new StudioLog({ clock: () => clock });
@@ -106,6 +144,19 @@ test('nothing that is wrong with the disk reaches the program', async () => {
   assert.match((await log.lastLines(5)).join('\n'), /one\n.*ERROR: two$/);
   log.flushSync();
   assert.equal(readFileSync(taken, 'utf8'), 'x');
+  // and once the disk is there again the log goes on, with what waited
+  const back = path.join(dir, 'back');
+  writeFileSync(back, 'x');
+  let clock = 0;
+  const later = new StudioLog({ clock: () => clock });
+  later.open(back);
+  later.write('info', 'while it was away');
+  await later.lastLines(1);
+  rmSync(back);
+  clock += 60_000;
+  later.write('info', 'afterwards');
+  await until(() => existsSync(path.join(back, 'studio.log')));
+  assert.match(read(back), /while it was away\n.*afterwards\n$/);
   // endless lines while nothing can be written stay a small amount of memory
   for (let i = 0; i < 20_000; i++) log.start(`line ${i}`);
   assert.ok((log as unknown as { waiting: string[] }).waiting.length <= 2000);
@@ -182,6 +233,21 @@ test('the console of the program goes into the log and is still printed', async 
   assert.match(text, /ERROR: failed: Error: made up\n\s+at /);
 });
 
+test('printing something never fails, whatever it is', async () => {
+  const log = new StudioLog();
+  const target = { debug() {}, info() {}, log() {}, warn() {}, error() {} } as unknown as Console;
+  logConsole(log, target);
+  const inspected = { [Symbol.for('nodejs.util.inspect.custom')]() { throw new Error('made up'); } };
+  const text = { toString() { throw new Error('made up'); } };
+  target.error('[crash] nothing caught this error:', inspected);
+  target.warn('%s is not there', text);
+  target.log(Object.create(null), Symbol('x'), new Proxy({}, { get() { throw new Error('made up'); } }));
+  const lines = (await log.lastLines(20)).map((l) => l.slice(20));
+  assert.equal(lines[0], 'ERROR: [crash] nothing caught this error: (something that cannot be shown)');
+  assert.equal(lines[1], 'warning: %s is not there { toString: [Function: toString] }', 'what can be shown is shown');
+  assert.equal(lines.length, 3);
+});
+
 test('the Windows user name is taken out of paths', () => {
   const hide = userNameFilter('C:\\Users\\Jo Smith', 'jsmith');
   assert.equal(hide('open C:\\Users\\Jo Smith\\Videos\\a.mp4'), 'open C:\\Users\\<user>\\Videos\\a.mp4');
@@ -227,6 +293,8 @@ test('the report has the PC, the open demo and the last 60 lines', () => {
   assert.match(text, /\nGraphics card: NVIDIA GeForce RTX 2070, driver 32\.0\.16\.2124\nGraphics features: webgl enabled, video_encode disabled_software\n/);
   assert.match(text, /\nOpen demo: de_inferno, 34:12\nGame: found\n\nLast 60 lines of the log:\nline 40\n/);
   assert.equal(lines.at(-1), 'line 99');
+  // a page that says too much does not push the rest away
+  assert.equal(reportText([], Array(100).fill('from the page'), []).match(/from the page/g)!.length, 20);
 });
 
 test('graphics facts that are missing or strange do not break the report', () => {

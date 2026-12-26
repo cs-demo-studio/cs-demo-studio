@@ -205,12 +205,21 @@ export class StudioLog {
     if (this.waiting.length) this.later();
   }
 
-  /** Writes what waits at once: the program is ending or has just gone wrong. A text whose writing
-   *  has begun at that very moment is written here as well: better twice than not at all. */
-  flushSync(): void {
-    if (!this.folder) return;
+  /** The program is ending: what was only counted so far, `last` as the last line, all of it now. */
+  end(last?: string): void {
     try {
       this.noteLeftOut();
+      if (last) this.add(last);
+    } catch { /* then without them */ }
+    this.flushSync();
+  }
+
+  /** Writes what waits at once: something has just gone wrong. What was only counted stays counted,
+   *  so an error that comes again and again costs nothing here. A text whose writing has begun at
+   *  that very moment is written as well: better twice than not at all. */
+  flushSync(): void {
+    if (!this.folder || (!this.waiting.length && !this.writing)) return;
+    try {
       mkdirSync(this.folder, { recursive: true });
       const size = () => { try { return statSync(this.file).size; } catch { return 0; } };
       const w = this.writing;
@@ -250,13 +259,20 @@ export class StudioLog {
   }
 }
 
+/** What the console prints for these values. One that cannot be made into a text is said to be that:
+ *  writing something down must never be an error of its own. */
+export function textOf(...a: unknown[]): string {
+  try { return format(...a); } catch { /* one by one */ }
+  return a.map((v) => { try { return format(v); } catch { return '(something that cannot be shown)'; } }).join(' ');
+}
+
 /** From now on everything this process prints goes into the log as well. */
 export function logConsole(log: StudioLog, target: Console = console): void {
   for (const [name, level] of [['debug', 'info'], ['log', 'info'], ['info', 'info'], ['warn', 'warn'], ['error', 'error']] as const) {
     const print = target[name].bind(target) as (...a: unknown[]) => void;
     target[name] = (...a: unknown[]) => {
       try { print(...a); } catch { /* the console that started the program is gone */ }
-      log.write(level, format(...a));
+      log.write(level, textOf(...a));
     };
   }
 }

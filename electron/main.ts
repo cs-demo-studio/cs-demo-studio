@@ -20,7 +20,7 @@ import { releaseFile, releasePage } from '../src/core/links.ts';
 import { BusyState, readBusy, type Busy } from './busy.ts';
 import { atMost, PageSave, prepareToLeave } from './closing.ts';
 import { failedInstall, removeInstallNote, settleTime, writeInstallNote } from './installnote.ts';
-import { logConsole, StudioLog } from './log.ts';
+import { logConsole, StudioLog, textOf } from './log.ts';
 import { MadeUpUpdate } from './madeupupdate.ts';
 import { graphicsLines, programLines, REPORT_LINES, reportText, userNameFilter } from './report.ts';
 import { smallFiles } from './updatecheck.ts';
@@ -54,10 +54,9 @@ logConsole(log);
 for (const out of [process.stdout, process.stderr]) out?.on?.('error', () => {});
 process.on('exit', () => {
   // a log that does not end like this is one of a program that crashed or was stopped
-  log.write('info', '[close] the program has ended');
-  log.flushSync();
+  log.end('[close] the program has ended');
 });
-process.on('warning', (w) => log.write('warn', w.stack ?? String(w)));
+process.on('warning', (w) => log.write('warn', textOf(w)));
 process.on('unhandledRejection', (reason) => console.error('[crash] nothing handled this rejection:', reason));
 let wentWrong = false;
 /** An error that nothing caught: it is written down, said once per run, and the program goes on. */
@@ -65,7 +64,7 @@ process.on('uncaughtException', (err) => {
   console.error('[crash] nothing caught this error:', err);
   log.flushSync();
   if (SMOKE) {
-    process.stdout.write(`KZDS_SMOKE_FAILED ${String(err?.message ?? err)}\n`);
+    process.stdout.write(`KZDS_SMOKE_FAILED ${textOf(err?.message ?? err)}\n`);
     if (!SMOKE_HOLD) app.exit(1);
     return;
   }
@@ -711,7 +710,7 @@ function createWindow() {
   });
   w.on('session-end', () => {
     allowQuit = true;
-    log.flushSync();
+    log.end();
   });
   w.webContents.on('did-navigate', pageIsGone);
   w.on('unresponsive', () => console.warn('[window] the page does not answer'));

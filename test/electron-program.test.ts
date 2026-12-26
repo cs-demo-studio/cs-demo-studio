@@ -97,6 +97,29 @@ test('warnings and errors of the page, crashes and errors nobody caught are in t
   assert.equal(p.e.app.ended, false);
 }));
 
+test('an error nobody caught that comes again and again is counted, and the report has room for the rest', () => program({}, async (p) => {
+  await open(p);
+  console.log('[export] something useful');
+  const err = new Error('made up');
+  for (let i = 0; i < 300; i++) { p.uncaught(err); if (i % 30 === 0) await wait(5); }
+  assert.match(p.log(), /something useful\n.*ERROR: \[crash\] nothing caught this error: Error: made up\n/, 'the first one is written at once');
+  const report = await p.page.kzds.getReport();
+  assert.match(report, /something useful/);
+  assert.match(report, /\[log\] 299 more times: \[crash\] nothing caught this error: Error: made up$/);
+  assert.equal(p.log().match(/made up/g)!.length, 2);
+  assert.equal(p.e.boxes.length, 1);
+}));
+
+test('an error that cannot even be written down does not end the program', () => program({}, async (p) => {
+  await open(p);
+  const inspected = { [Symbol.for('nodejs.util.inspect.custom')]() { throw new Error('made up'); } };
+  p.uncaught(inspected);
+  p.uncaught(inspected, 'unhandledRejection');
+  assert.equal(p.e.boxes.length, 1);
+  await until(() => /nothing handled this rejection: \(something that cannot be shown\)/.test(p.log()));
+  assert.match(p.log(), /nothing caught this error: \(something that cannot be shown\)/);
+}));
+
 test('the report can be read by a person and sends nothing', () => program({}, async (p) => {
   await open(p);
   const text = await p.page.kzds.getReport(['Open demo: de_inferno, 34:12', 'Counter-Strike 1.6: found']);
