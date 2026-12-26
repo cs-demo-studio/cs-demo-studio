@@ -37,7 +37,9 @@ async function program(files: Record<string, string | Buffer>, o: { keys?: strin
   const base = mkdtempSync(path.join(dir, 'p-'));
   const at = `/${owner}/${repo}/releases`;
   const seen: Record<string, number> = {};
+  const asked: http.IncomingHttpHeaders[] = [];
   const srv = http.createServer((q, r) => {
+    asked.push(q.headers);
     const url = q.url!.split('?')[0];
     if (url === `${at}.atom`) { r.end(`<?xml version="1.0"?><feed><entry><title>3.3.0</title><link href="https://github.com/${owner}/${repo}/releases/tag/v3.3.0"/><content>notes</content></entry></feed>`); return; }
     if (url === `${at}/latest`) { r.end(JSON.stringify({ tag_name: 'v3.3.0' })); return; }
@@ -79,7 +81,7 @@ async function program(files: Record<string, string | Buffer>, o: { keys?: strin
     for (let i = 0; i < 1500 && !want.includes(updates.status.state); i++) await new Promise((r) => { setTimeout(r, 10); });
     assert.ok(want.includes(updates.status.state), `${updates.status.state}, not ${want}: ${log.join('\n')}`);
   };
-  return { updates, library, states, log, started, until, pending: path.join(base, `${PKG.name}-updater`, 'pending', NAME) };
+  return { updates, library, states, log, started, asked, base, until, pending: path.join(base, `${PKG.name}-updater`, 'pending', NAME) };
 }
 const good = { 'latest.yml': YML, 'latest.yml.sig': sign(null, Buffer.from(YML), privateKey).toString('base64'), [NAME]: INSTALLER };
 
@@ -93,6 +95,22 @@ test('a signed release goes all the way: found, checked, downloaded, looked at a
   assert.equal(await p.updates.fileIsGood(), true);
   p.updates.install();
   assert.deepEqual(p.started, [[p.pending, '--updated', '--force-run']]);
+});
+
+test('nothing in the requests tells one copy from another', async () => {
+  const p = await program(good);
+  p.updates.check();
+  await p.until('available');
+  p.updates.download();
+  await p.until('ready');
+  assert.ok(p.asked.length >= 5, `${p.asked.length} requests`);
+  // the library keeps its number for this copy here
+  const number = readFileSync(path.join(p.base, '.updaterId'), 'utf8').trim();
+  assert.match(number, /^[0-9a-f-]{36}$/);
+  for (const headers of p.asked) {
+    assert.ok(!JSON.stringify(headers).includes(number), JSON.stringify(headers));
+    assert.ok(!headers['x-user-staging-id'], 'empty, or not there');
+  }
 });
 
 test('the same without keys, as in 3.1.0', async () => {

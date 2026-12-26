@@ -34,21 +34,22 @@ their HLTV demos for you.
   from 1280x720 up to 3840x2160, in 16:9, 4:3 or vertical 9:16, at 30, 60, 120 or 240 fps, or as a
   trimmed `.dem` demo file you can play in the game.
 - **Footage for your own editor, and a render queue.** Three quality steps up to a high bit rate,
-  the HUD as edited, as kill feed and crosshair only, or off, and vertical video drawn from the
-  3D scene at that shape. Line up several exports, also from different demos, and render them
-  all in one go.
+  the HUD as edited, as kill feed and crosshair only, or off. A vertical video is not cut out of the
+  middle: the scene is drawn tall. Line up several exports, also from different demos, and render
+  them all in one go.
 - **Three screens: Clips, Edit, Export.** On **Clips** you set where each clip starts and ends and
   keep the ones you want. **Edit** puts the kept clips on one timeline: split, trim, delete and
   reorder them (the rest closes up by itself), add x-ray, slow motion and speed ramps, HUD on or
   off, field of view keys to zoom, another player's view or a camera path you fly and key yourself,
   ready-made camera moves (orbit, follow from behind, push in on a kill, the victim's view),
   motion blur as a camera makes it (every frame averaged from many moments of the demo) and real
-  depth of field with focus on a player or a distance and keyed focus pulls,
+  depth of field, with the focus on a player or a distance and moving between them,
   and pick a transition between clips. Clips and the movie play with the game's sound, as the
   finished video will have it. **Export**
   makes the video. Edits are saved per demo, can be undone, and are only rendered when you export.
-- **Keeps your work.** Edits belong to the demo itself, so you can move or rename it. The last 20
-  earlier versions are kept, and when something cannot be saved the program says so and keeps trying.
+- **Keeps your work.** Edits belong to the demo itself, so you can move or rename it. While you work, an
+  earlier version is kept every ten minutes, and one from before you began; the last 20 stay. When something
+  cannot be saved, the program says so and keeps trying.
 
 ## What you need
 
@@ -71,10 +72,12 @@ Download the latest version from the
   repository's Releases for a new version while its start-up splash plays. If there is one, it asks
   whether to update now or later; Settings can update any time.
 - **Portable**: `CS-Demo-Studio-<version>-portable.zip`. Unzip anywhere and run
-  `CS Demo Studio.exe`. It tells you when there is a new version, and you download it yourself.
+  `CS Demo Studio.exe`. When there is a new version, its button reads **Settings (update)**, and Settings
+  has a button that opens the download page.
 
-It was called Kill-Zone Demo Studio up to version 3.1. An older version updates itself to this one,
-with all settings and edits.
+It was called Kill-Zone Demo Studio up to version 3.1. An installed copy updates itself to this one (from
+version 1.0.2 on). A portable copy up to 3.1 does not look for new versions: download the new zip once. Both
+go on with your settings and edits.
 
 **Windows SmartScreen:** the program has no code signing certificate, so Windows does not know who made
 it. The first time you run it Windows may show "Windows protected your PC". Click **More info**, then
@@ -82,8 +85,8 @@ it. The first time you run it Windows may show "Windows protected your PC". Clic
 
 ### Check the file
 
-GitHub shows a SHA-256 next to every file on the Releases page. Windows works out the one of the file you
-have (in PowerShell, in the folder of the download):
+GitHub shows a SHA-256, a kind of fingerprint, next to every file on the Releases page. PowerShell shows you
+the one of the file you have (open it in the folder of the download):
 
 ```powershell
 Get-FileHash .\CS-Demo-Studio-Setup-3.2.0.exe
@@ -91,14 +94,14 @@ Get-FileHash .\CS-Demo-Studio-Setup-3.2.0.exe
 
 When both are the same, you have the file that is on GitHub. From version 3.2.0 on you can also check
 that it was built by GitHub from the source code in this repository. That needs GitHub's command line
-tool, [gh](https://cli.github.com/):
+tool, [gh](https://cli.github.com/), and a free GitHub account (sign in once with `gh auth login`):
 
 ```powershell
 gh attestation verify .\CS-Demo-Studio-Setup-3.2.0.exe --repo dungeonmasterx69420/kill-zone-studio
 ```
 
-Updates are checked by the program itself: it only takes a new version that carries the maker's
-signature.
+Updates are checked by the program itself: from version 3.2.0 on it only takes a new version that carries
+the maker's signature.
 
 ## How to use it
 
@@ -161,6 +164,7 @@ On the Edit screen:
 | Q / W | Trim the start / end of the clip to the playhead |
 | S | Split the clip at the playhead |
 | M | Add a marker |
+| R | Add a speed point at the playhead |
 | F | Fly camera on / off (WASD and mouse drag, Q / E down / up, Shift for faster) |
 | C | Add a camera key at the playhead (fly camera on) |
 | V | Add a field of view key at the playhead (fly camera off) |
@@ -173,8 +177,11 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 ### Where files go
 
 - Settings and edits: `%APPDATA%\CS Demo Studio` (edits are one file per demo in its `edits` folder,
-  with the earlier versions next to them)
-- Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings)
+  with the earlier versions next to them). Files fetched from servers are in its `server-files` folder,
+  4 GB at most; **Delete fetched files** in Settings empties it
+- Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings). Next to an exported
+  demo file lies a small `.studio.json` with its edits: keep the two together, and the edits are there
+  when the demo is opened in the program again
 - Demos downloaded from kill-zone.net: `Downloads\CS Demo Studio` (changeable in Settings)
 
 If you had version 3.1 or older, these folders keep the name Kill-Zone Demo Studio, with everything in
@@ -188,17 +195,21 @@ these network requests only:
 - the **kill-zone.net** tab of Open Demo reads the public match list from nyc.kill-zone.net when the
   tab is shown, and downloads a match's demo when you ask for it. The program starts with the tab you
   used last, and the first time with your own demos;
-- opening a demo fetches the server files that are in none of your game folders (maps, models,
-  sounds and sprites only) from the download address that server gave its players, which is
-  written in the demo. The request is the one the game itself makes for such a file (it names
-  the file and says "Half-Life"), with nothing about you in it. "Get missing server files" in Settings turns it off;
+- opening a demo fetches the server files that are in none of your game folders (maps with their
+  textures and sky pictures, models, sounds and sprites, nothing else) from the download address that
+  server gave its players. The address is written in the demo, and it is asked without a question. The
+  request is the one the game itself makes for such a file (it names the file and says "Half-Life"),
+  with nothing about you in it. "Get missing server files" in Settings turns it off;
 - it asks this repository's GitHub Releases for a new version when it starts and every four hours. An
   update is only downloaded when you say so.
 
+As with every web page, whoever runs these places sees the internet address (IP) that asks.
+
 Everything else, including exporting clips, works without a connection, and so does opening a demo
-whose files are all on your PC. "Report a problem..." in Settings shows a text with the version, your
-Windows, the graphics card and the last lines of the program's log. It is only sent when you paste it
-somewhere yourself.
+whose files are all on your PC. "Report a problem..." in Settings shows a text about the program and this PC
+(version, Windows, processor, memory, graphics card, the open demo's map) with the last lines of the
+program's log. Names of demos and videos can be in it, so read it first. It is only sent when you paste
+it somewhere yourself.
 
 ## Build from source
 
@@ -210,6 +221,9 @@ git clone https://github.com/dungeonmasterx69420/kill-zone-studio.git
 cd kill-zone-studio
 npm ci
 ```
+
+If PowerShell says that running scripts is disabled, use the Command Prompt for the `npm` commands, or allow
+scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 | Command | What it does |
 |---|---|

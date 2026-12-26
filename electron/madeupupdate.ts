@@ -8,6 +8,7 @@ export class MadeUpUpdate extends EventEmitter implements UpdaterLibrary {
   autoDownload = false;
   autoInstallOnAppQuit = false;
   disableWebInstaller = true;
+  requestHeaders = null;
   private tries = 0;
 
   async checkForUpdates(): Promise<void> {

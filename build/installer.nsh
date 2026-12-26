@@ -1,0 +1,52 @@
+; Added to the installer by electron-builder. Up to version 3.1 the program and its file had another name.
+; The installer's own script does not expect that: it would throw away the old icons and taskbar pin, and
+; every shortcut a person made would lead nowhere. So the old file name stays as a second name of the program
+; file (a hard link, it takes no room), in every copy that had it once.
+; Tried by the job "upgrade" of .github/workflows/ci.yml (tools/upgrade-test.ts).
+
+!define OLD_PRODUCT_NAME "Kill-Zone Demo Studio"
+
+; the folder is known, nothing has been changed yet
+!macro customInit
+  Var /GLOBAL hadOldName
+  StrCpy $hadOldName "false"
+  ${if} ${FileExists} "$INSTDIR\${OLD_PRODUCT_NAME}.exe"
+    StrCpy $hadOldName "true"
+    ; Icons and pins are kept when the program file is there under its present name: give it that name.
+    ${ifNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\${APP_EXECUTABLE_FILENAME}", w "$INSTDIR\${OLD_PRODUCT_NAME}.exe", p 0)'
+    ${endIf}
+    ; After UPDATE NOW version 3.1 waits to be stopped. The script looks for the program by its folder with
+    ; PowerShell, which finds nothing when there is an apostrophe in the user's name.
+    ${if} ${isUpdated}
+      Sleep 1500
+      nsExec::Exec `"$SYSDIR\cmd.exe" /C taskkill /F /IM "${OLD_PRODUCT_NAME}.exe" /FI "USERNAME eq %USERNAME%"`
+      Pop $0
+    ${endIf}
+  ${endIf}
+!macroend
+
+; the program is there, and so are the icons, kept or made anew
+!macro customInstall
+  ; Icons of the old version have the new name now, but still lead to the file with the old one. What is left
+  ; under the old name is from a version that could not be removed first (its uninstaller was gone).
+  ${if} $oldStartMenuLink != $newStartMenuLink
+    ${if} ${FileExists} "$newStartMenuLink"
+      CreateShortCut "$newStartMenuLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+      WinShell::SetLnkAUMI "$newStartMenuLink" "${APP_ID}"
+    ${endIf}
+    Delete "$oldStartMenuLink"
+  ${endIf}
+  ${if} $oldDesktopLink != $newDesktopLink
+    ${if} ${FileExists} "$newDesktopLink"
+      CreateShortCut "$newDesktopLink" "$appExe" "" "$appExe" 0 "" "" "${APP_DESCRIPTION}"
+      WinShell::SetLnkAUMI "$newDesktopLink" "${APP_ID}"
+    ${endIf}
+    Delete "$oldDesktopLink"
+  ${endIf}
+  ${if} $hadOldName == "true"
+    Delete "$INSTDIR\${OLD_PRODUCT_NAME}.exe"
+    System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\${OLD_PRODUCT_NAME}.exe", w "$appExe", p 0)'
+  ${endIf}
+  ClearErrors
+!macroend

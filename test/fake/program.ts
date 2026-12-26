@@ -77,6 +77,10 @@ export interface StartOptions {
   files?: Record<string, string>;
   /** The data folder is one of version 3.1, when the program had another name. */
   oldFolder?: boolean;
+  /** There is such a folder with settings next to the one that is used. */
+  otherWork?: boolean;
+  /** Files in the person's local app data folder, where the updater keeps its downloads. */
+  localFiles?: string[];
   /** The portable copy has no uninstaller next to it. */
   portable?: boolean;
   env?: Record<string, string>;
@@ -94,13 +98,17 @@ export async function start(o: StartOptions = {}): Promise<Program> {
   const data = mkdtempSync(path.join(os.tmpdir(), 'kzds-program-test-'));
   const userData = path.join(data, 'appData', o.oldFolder ? OLD_APP_NAME : APP_NAME);
   mkdirSync(userData, { recursive: true });
+  const put = (file: string) => { mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, '{}'); };
+  if (o.otherWork) put(path.join(data, 'appData', OLD_APP_NAME, 'settings.json'));
+  for (const f of o.localFiles ?? []) put(path.join(data, 'localAppData', f));
   for (const d of ['videos', 'downloads', 'temp', 'install', 'game/cstrike/maps']) mkdirSync(path.join(data, d), { recursive: true });
   for (const [name, text] of Object.entries(o.files ?? {})) writeFileSync(path.join(userData, name), text);
   if (!o.portable) writeFileSync(path.join(data, 'install', 'Uninstall Program.exe'), '');
   for (const k of ['KZDS_SMOKE', 'KZDS_SMOKE_DIR', 'KZDS_SPLASH_TEST', 'KZDS_DATA_DIR', 'KZDS_VIDEOS_DIR', 'KZDS_DOWNLOADS_DIR']) delete process.env[k];
   // a game folder of its own: without one the server looks for the game on this PC, which takes its
   // time, and where there is none it does not save any settings
-  Object.assign(process.env, { KZDS_KZ_OFFLINE: '1', CS16_DIR: path.join(data, 'game') }, o.env);
+  // The updater's folder too: the program empties the one of version 3.1, which may be installed here.
+  Object.assign(process.env, { KZDS_KZ_OFFLINE: '1', CS16_DIR: path.join(data, 'game'), LOCALAPPDATA: path.join(data, 'localAppData') }, o.env);
   keys = o.keys ?? [];
 
   const e = await import(IN_PLACE.electron + run) as Fake;

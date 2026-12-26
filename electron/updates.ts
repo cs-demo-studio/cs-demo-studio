@@ -12,6 +12,7 @@ export interface UpdaterLibrary {
   autoDownload: boolean;
   autoInstallOnAppQuit: boolean;
   disableWebInstaller: boolean;
+  requestHeaders: Record<string, string> | null;
   on(event: string, listener: (...args: any[]) => void): unknown;
   checkForUpdates(): Promise<unknown>;
   downloadUpdate(): Promise<unknown>;
@@ -61,6 +62,9 @@ export class Updates {
     lib.autoInstallOnAppQuit = false;
     // this program's installer never fetches a second file
     lib.disableWebInstaller = true;
+    // The library makes up a number for every copy, keeps it and sends it along, so that versions can be
+    // handed out step by step. That is not done here, and nobody shall be told apart: it goes out empty.
+    lib.requestHeaders = { 'x-user-staging-id': '' };
     if (p.mode === 'off') return;
     lib.on('update-not-available', () => {
       if (this.holdsUpdate()) return;

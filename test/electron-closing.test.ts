@@ -19,7 +19,7 @@ const content = await import('../server/content.ts');
 after(() => rmSync(dataDir, { recursive: true, force: true }));
 
 /** The parts of a close, with a list of what happened. */
-function parts(o: { working?: 'export' | 'queue'; stop?: boolean; saved?: Saved; unsaved?: boolean }): LeaveParts & { log: string[] } {
+function parts(o: { working?: 'export' | 'queue'; stop?: boolean; saved?: Saved; unsaved?: boolean; stuck?: boolean }): LeaveParts & { log: string[] } {
   const log: string[] = [];
   return {
     log,
@@ -27,6 +27,7 @@ function parts(o: { working?: 'export' | 'queue'; stop?: boolean; saved?: Saved;
     confirmStop: async (what) => { log.push(`ask about the ${what}`); return !!o.stop; },
     save: async () => { log.push('save'); return o.saved ?? { kind: 'saved' }; },
     confirmUnsaved: async (reason) => { log.push(`not saved: ${reason}`); return !!o.unsaved; },
+    confirmStuck: async () => { log.push('no answer'); return !!o.stuck; },
   };
 }
 
@@ -55,8 +56,16 @@ test('edits that could not be saved keep the program open unless the person says
   assert.deepEqual(go.log, ['save', 'not saved: The disk is full.']);
 });
 
-test('a page that does not answer is closed without asking it again', async () => {
-  const p = parts({ saved: { kind: 'no answer' } });
+test('a page that does not answer: the person is asked, and then it is closed without asking the page again', async () => {
+  const stay = parts({ saved: { kind: 'no answer' } });
+  assert.equal(await prepareToLeave(stay), 'stay');
+  const go = parts({ saved: { kind: 'no answer' }, stuck: true });
+  assert.equal(await prepareToLeave(go), 'go at once');
+  assert.deepEqual([stay.log, go.log], [['save', 'no answer'], ['save', 'no answer']]);
+});
+
+test('a page whose process has ended is no reason to ask', async () => {
+  const p = parts({ saved: { kind: 'gone' } });
   assert.equal(await prepareToLeave(p), 'go at once');
   assert.deepEqual(p.log, ['save']);
 });
@@ -109,14 +118,14 @@ test('a page that hangs is given up after the limit, one that is gone at once', 
   t = performance.now();
   const waiting = slow.ask();
   slow.gone();
-  assert.deepEqual(await waiting, { kind: 'no answer' });
+  assert.deepEqual(await waiting, { kind: 'gone' });
   assert.ok(performance.now() - t < 1000);
   // the page that comes after it has not said yet that it has something to save
   assert.deepEqual(await slow.ask(), { kind: 'saved' });
   // a window that cannot be reached any more
   const dead = new PageSave(() => { throw new Error('Object has been destroyed'); }, 60_000);
   dead.want();
-  assert.deepEqual(await dead.ask(), { kind: 'no answer' });
+  assert.deepEqual(await dead.ask(), { kind: 'gone' });
 });
 
 test('stopping the work never keeps the program from closing', { timeout: 20_000 }, async () => {

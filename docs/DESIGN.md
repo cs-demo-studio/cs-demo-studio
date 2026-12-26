@@ -100,9 +100,14 @@ Two kinds of demos:
   loads the server; videos go to `Videos\CS Demo Studio`, downloads to
   `Downloads\CS Demo Studio`.
 - The name (`src/core/product.ts`): up to version 3.1 the program had another one. A folder with the
-  old name in any of these three places stays in use (`server/names.ts`), and nothing is moved. These
-  names were kept because data and updates hang on them: the app id, the page's address, the database
-  names, the `kzds` and `studio.` keys and the format of the edits file next to a demo.
+  old name in any of these three places stays in use (`server/names.ts`), and nothing is moved: in app
+  data until there are settings or edits in one with the new name, in Videos and Downloads until there is
+  a video or a demo in one. When there is work in both app data folders the one with the new name is used,
+  and the program says so once and names the other (`electron/said.ts`, which also says once that the
+  program has a new name). A minute after its start an installed copy deletes the folder of the
+  old updater (`%LOCALAPPDATA%\killzone-demo-studio-updater`). These names were kept because data and
+  updates hang on them: the app id, the page's address, the database names, the `kzds` and `studio.` keys
+  and the format of the edits file next to a demo.
 
 ```
 src/contract/   shared types and module interfaces
@@ -130,6 +135,7 @@ electron/       installed program
   closing.ts, busy.ts     saving before the end; work under way (awake, taskbar, questions)
   updates.ts, updatecheck.ts, updatekeys.ts, updatetext.ts, installnote.ts   updates
   log.ts, report.ts       logs/studio.log and the text of a problem report
+  said.ts                 what a person is told once
   smoke.ts                the launch check of a build
   preload.cjs, splash/    what the pages get of the program; the start screen
 src/hud/, src/audio/    CS 1.6 HUD and game sound
@@ -542,15 +548,15 @@ Exports have their own frame rate and nothing to do with it.
 
 Whether a picture is due is decided in one place, `StudioApp.drawView`, by comparing everything a picture
 depends on with the last one: the state, the preview's source and time, the fly camera, the scoreboard held
-open, demo, map, HUD, size and pixel ratio, and two numbers of the viewer. Two pictures follow the last
+open, demo, map, HUD, size and pixel ratio, and `ViewerApi.changes`. Two pictures follow the last
 change, because a muzzle flash lasts one drawn frame. Nothing is drawn after that: an open demo that is
 paused costs nothing. So a new thing that changes the picture belongs in `app.state` or in that list;
 something without a value to compare calls `StudioApp.redraw()`.
 
 - `ViewerApi.changes` moves with every picture and setting of the viewer and with every game file that
   arrives.
-- `ViewerApi.contents` moves only when a picture that was kept may be out of date: a file arrived, another
-  map or demo, the view came back. Whoever keeps a picture has it in the key.
+- `ViewerApi.contents` is for whoever keeps a picture, as a part of its key: it moves only when that picture
+  may be out of date (a file arrived, another map or demo, the view came back).
 
 A minimised window is noticed by how rarely the screen asks for a picture; time and sound then go on by a
 timer and nothing is drawn. A window that is only covered still draws, because the program keeps its page
@@ -563,7 +569,8 @@ that the view is gone and `viewer.restored(ms)` waits for it. The page hears of 
 a second late, and what is drawn until then is black. So whoever keeps a picture asks
 `viewer.answers()` after taking it (`src/render/lostview.ts`: one pixel, half a millisecond), as the clip
 pictures do. `electron/main.ts` turns off Chromium's rule that takes 3D away from a page after the second
-restart within two minutes.
+restart within two minutes. After three in a short time Chromium gives the card up for good; the view then
+says to close and open the program.
 
 "The HUD failed to draw" and lines like it (`src/app/errorline.ts`) go away once a second has passed without
 a failure.
@@ -919,8 +926,9 @@ once more, also an address that was given up, and then offers to open the demo a
 Limits besides the ones above: 1200 requests for one demo, redirects included, and three other hosts
 that redirects may lead to; no ports below 1024 but 80 and 443. The folder is kept under 4 GB: above it
 the files that were used longest ago go first, never those of the job that is running (`used` in
-`server-files.json`). A full disk ends the job with that reason. Half files are deleted when a job ends,
-when the program quits (`stopAllContentJobs`) and at the next start.
+`server-files.json`). A full disk ends the job with that reason. Half files are deleted when a job ends and
+when the program quits (`stopAllContentJobs`); those of a crash before the next fetch, or when Settings
+is opened.
 
 Damaged files. A map or a model comes from strangers too. `src/formats/bsp.ts` (`treeEnds`: a tree
 that runs in a circle) and `src/formats/mdl.ts` (`checkList`: counts and places outside the file or
@@ -965,9 +973,10 @@ seconds, also when another demo is open by then, and `src/highlights/notice.ts` 
 on every screen. The program closes only after the last save (see the next chapter); in a plain browser
 the last state is sent when the page goes away.
 
-Taking a clip off the movie. A clip that leaves in one go (its tick, thrown away) comes back exactly as it
-was: a piece that was cut out while others stayed is marked with `after` and stays out. A clip whose last
-piece was taken off by itself comes back whole. "Start over" makes it raw again.
+Taking a clip off the movie. A clip that leaves in one go (its tick, thrown away) comes back with all its
+pieces and effects, at the end of the movie: a piece that was cut out while others stayed is marked with
+`after` and stays out. A clip whose last piece was taken off by itself comes back whole. "Start over" makes
+it raw again.
 
 Browser storage of older versions (`src/highlights/oldstorage.ts`: "kzds-projects" up to 3.1, with a copy
 per version that changed the format, and "kzds-highlights" of 1.x) is only read, so an older version still
@@ -983,8 +992,9 @@ second time.
 ## Closing, the log and problem reports
 
 Closing (`electron/closing.ts`): while something is being made the person is asked first; then the page
-saves (`window.kzds.onBeforeClose`, 3 seconds at most); a save that fails is said, with "Keep the program
-open" and "Close anyway"; then the window goes, and only then the work is stopped (exports, downloads,
+saves (`window.kzds.onBeforeClose`); a save that fails is said, with "Keep the program open" and "Close
+anyway", and so is a page that has not answered after 3 seconds, with "Wait" and "Close anyway"; then the
+window goes, and only then the work is stopped (exports, downloads,
 fetches of server files, writes that have begun; 10 seconds at most). The window goes first because a page
 that is still there would take the end of its export for a failure. When Windows shuts down the page is
 told to save and nothing is held up. Messages that come up on the way out are held back and shown only when
@@ -994,21 +1004,24 @@ Work under way (`setBusy` in `src/app/desktop.ts`, `electron/busy.ts`): Windows 
 button shows the progress and flashes at the end, and closing asks.
 
 A window always comes. The start screen is taken away 8 seconds after the page of the program was ready
-unless a question or a download is really on it, at once when the program is started a second time, and
-after 15 seconds when the page is not ready either; the program's window is then shown as it is. A page
+unless a question or a download is really on it, and after 15 seconds when the page is not ready either; the
+program's window is then shown as it is. One that has still not come up is given up at once when the
+program is started a second time. A page
 that cannot be loaded, or has crashed, is said and can be loaded again.
 
 The log (`electron/log.ts`): `<data>/logs/studio.log` and, before it, `studio.old.log`, at most 1 MB each.
-Everything the program and its page write to the console is in it. Lines that repeat are counted. The
-Windows user name is taken out of every path before a line is written. "Report a problem..." in Settings
-shows version, Windows, graphics card and the last lines, to be read and copied; nothing is sent.
+Everything the program writes to the console is in it, and the warnings and errors of its page. Lines that
+repeat are counted. The Windows user name is taken out of every path before a line is written.
+`<data>/updates.log` has the updater library's own messages in full. "Report a problem..." in Settings
+shows facts about the program and the PC, the open demo's map and the last lines of the log, to be read
+and copied; nothing is sent.
 
 Small files that must not get lost go through `server/files.ts`: written under another name and renamed
 (`renameWithRetry` waits for a virus scanner that holds the file), read with one of four answers (found,
 none, damaged, failed), a damaged one put aside as `<name>.damaged.json`. `plainFileError` turns a file
-error into a sentence. A damaged settings file is said once, and fetching from servers stays off until the
-settings were saved again. Saving settings checks only what was changed, so a folder on a drive that is
-not there does not keep the others from being saved.
+error into a sentence. A damaged settings file is said until the settings are saved again, and fetching from
+servers stays off until the person ticks its box. Saving settings checks only what was changed, so a folder
+on a drive that is not there does not keep the others from being saved.
 
 ## Updates and releases
 
@@ -1022,11 +1035,17 @@ base64 of the 64 bytes of an Ed25519 signature over the exact bytes of `latest.y
 every value the updater is going to use; the downloaded installer is hashed once more right before it is
 started. A version without a valid signature is not offered, and Settings says so. With an empty list of
 keys nothing is checked. A copy only knows the keys it was built with, so a new key has to come in a
-release that is signed with an old one.
+release that is signed with an old one. The library's number for a copy (`x-user-staging-id`, for handing
+out versions step by step) goes out empty.
 
 Installing: save, hide the window, check the file; when it is good, close the window, stop the work, write
 `<data>/installing.json`, start the installer. When the next start is still the old version, it says once
 that the update was not installed. How a release is made is in [RELEASING.md](RELEASING.md).
+
+The installer is electron-builder's, with a few steps of its own in `build/installer.nsh`, because the
+program file got a new name after version 3.1. Without them the old icons and a taskbar pin would be deleted
+and a person's own shortcuts would lead nowhere. A copy that had the old file name once keeps it as a second
+name of the program (a hard link).
 
 ## Module interfaces (see src/contract/modules.ts for the exact types)
 
@@ -1057,7 +1076,7 @@ that the update was not installed. How a release is made is in [RELEASING.md](RE
 | GET | `/api/file?path=maps/de_dust2.bsp` | | game file bytes (the game folders, then the fetched server files) or 404; with `&optional=1` a missing file gives 204 with no body (`GameFS.readTextIfExists`, for the player's `.cfg` files) |
 | GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier kill-zone downloads) |
 | GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
-| GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now) and once a `note` when the settings file was damaged |
+| GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now) and, when the settings file was damaged, a `note` until the settings are saved |
 | PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog |
 | GET | `/api/edits?key=` | | the saved edits of a demo: found (`record`, `older`: how many earlier versions, `instead`: an earlier one stands in) or none |
 | PUT | `/api/edits?key=[&keep=1][&keepnext=1][&base=]` | JSON record | `{ older }`; `keep` keeps the replaced version, `keepnext` the next one, `base` is the version the page saw last; 409 when the file is of a newer version |
@@ -1224,7 +1243,8 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
   starts the program with `KZDS_SMOKE=1`: hidden, with throwaway settings, no updates, no kill-zone.net and
   no message box. The program (`electron/smoke.ts`) waits for its windows, opens the demo from the list,
   waits for the first picture, ticks a clip, loads the page again and looks whether the tick is still there,
-  prints one `KZDS_SMOKE {json}` line and quits. `tools/smoke-report.ps1` decides: every `console.error` and
+  prints one `KZDS_SMOKE {json}` line and quits. It does not play, edit or export anything.
+  `tools/smoke-report.ps1` decides: every `console.error` and
   every warning that starts with the name of a part refuses the build, apart from game files that are not
   there. `StudioApp.problems` is what the check listens to, so a part that does not work has to note it
   there.

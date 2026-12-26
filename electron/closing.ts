@@ -3,14 +3,16 @@
 // after it. Restarting for an update goes the same way.
 import type { Busy } from './busy.ts';
 
-/** How long the page may take to save before the program closes without its answer. */
+/** How long the page may take to save before the person is asked whether to close without its answer. */
 export const SAVE_MS = 3000;
 
 export type Saved =
   | { kind: 'saved' }
   | { kind: 'failed'; reason: string }
-  /** The page is stuck, or its process ended meanwhile. */
-  | { kind: 'no answer' };
+  /** The page is stuck. */
+  | { kind: 'no answer' }
+  /** Its process has ended: there is nobody left who could save. */
+  | { kind: 'gone' };
 
 export interface LeaveParts {
   /** What is being made right now, null for nothing. */
@@ -20,6 +22,8 @@ export interface LeaveParts {
   save(): Promise<Saved>;
   /** "Your last edits could not be saved": true to go on without them. */
   confirmUnsaved(reason: string): Promise<boolean>;
+  /** "The program does not answer": true to close it without its last edits. */
+  confirmStuck(): Promise<boolean>;
 }
 
 /** Everything that has to happen before the window may close. `stay`: the person wants to keep the
@@ -29,7 +33,8 @@ export async function prepareToLeave(p: LeaveParts): Promise<'stay' | 'go' | 'go
   if (what && !(await p.confirmStop(what))) return 'stay';
   const saved = await p.save();
   if (saved.kind === 'failed' && !(await p.confirmUnsaved(saved.reason))) return 'stay';
-  return saved.kind === 'no answer' ? 'go at once' : 'go';
+  if (saved.kind === 'no answer' && !(await p.confirmStuck())) return 'stay';
+  return saved.kind === 'no answer' || saved.kind === 'gone' ? 'go at once' : 'go';
 }
 
 /** Asks the page to save and waits for its answer. The page says once that it has something to save
@@ -60,7 +65,7 @@ export class PageSave {
         resolve(s);
       };
       this.waiting.push({ id, done });
-      try { this.send(id); } catch { done({ kind: 'no answer' }); }
+      try { this.send(id); } catch { done({ kind: 'gone' }); }
     });
   }
 
@@ -73,7 +78,7 @@ export class PageSave {
   /** The page was loaded anew, or its process ended. */
   gone(): void {
     this.wanted = false;
-    for (const w of [...this.waiting]) w.done({ kind: 'no answer' });
+    for (const w of [...this.waiting]) w.done({ kind: 'gone' });
   }
 }
 
