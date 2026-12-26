@@ -235,6 +235,11 @@ async function onOneFolder(old: string, now: string): Promise<void> {
     const data = path.join(run, 'data'), downloads = path.join(run, 'downloads'), videos = path.join(run, 'videos');
     const env = { ...prepare(run, path.join(downloads, OLD_APP_NAME)), KZDS_DOWNLOADS_DIR: downloads, KZDS_VIDEOS_DIR: videos };
     mkdirSync(path.join(videos, OLD_APP_NAME), { recursive: true });
+    // another demo, which the new version only opens before the old one goes on with it
+    const OTHER = 'another';
+    writeFileSync(path.join(downloads, OLD_APP_NAME, `${OTHER}.dem`), makeDemo({ seconds: 90, rounds: 3, kills: [
+      { time: 9, killer: 2, victim: 7, headshot: true }, { time: 12, killer: 2, victim: 8 }, { time: 40, killer: 6, victim: 1, headshot: true }, { time: 70, killer: 3, victim: 9, headshot: true },
+    ] }).bytes);
     const session = async <T>(exe: string, work: (page: Page) => Promise<T>): Promise<T> => {
       const p = startProgram(exe, env, data);
       running.push(p);
@@ -243,31 +248,67 @@ async function onOneFolder(old: string, now: string): Promise<void> {
       await closeProgram(p, page);
       return r;
     };
+    /** The clips in the movie of the open demo. */
+    const movie = (page: Page): Promise<string[]> => page.run('studioProject.items().map((it) => it.clipId)');
+    /** Opens the other demo after the first one and does something with it. */
+    const withOther = async (page: Page, work = ''): Promise<string[]> => {
+      await page.run(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Open Demo...').click()`);
+      const problem = await page.call(openFromList, OTHER);
+      if (problem) throw new Error(problem);
+      if (work) await page.run(work);
+      return movie(page);
+    };
+    /** A clip more, and the first one off the movie. */
+    const goOn = (from: number): string => `(() => { const P = studioProject, h = P.addManual(${from}, ${from + 4}); P.keep(h.id, true); P.removeItem(P.items()[0].id); return P.flush(); })()`;
 
+    let otherBefore: string[] = [];
     const before = await session(old, async (page) => {
       await look(page);
       const done = await page.call(workWithTheOldOne, path.join(run, 'my demos'));
       step(`old version: ${done.join(', ')}`);
       assert.deepEqual(done.filter((d) => d.startsWith('NOT ')), [], 'the old version could not do all of it');
-      return page.call(whatIsThere);
+      const there = await page.call(whatIsThere);
+      otherBefore = await withOther(page, '(() => { const P = studioProject; for (const h of P.all().slice(0, 2)) P.keep(h.id, true); return P.flush(); })()');
+      return there;
     });
     assert.ok((before.movie as unknown[]).length === 3 && (before.queue as unknown[]).length === 1, 'the old version has a movie and a queue');
+    assert.equal(otherBefore.length, 2);
 
     const changed = await session(now, async (page) => {
       sameWork(await look(page), before, 'new version, first start');
       step('new version: everything is there');
       // and it goes on working with it
-      await page.run('(() => { const P = studioProject, h = P.addManual(40, 44); P.keep(h.id, true); P.removeItem(P.items()[0].id); return P.flush(); })()');
-      return page.call(whatIsThere);
+      await page.run(goOn(40));
+      const there = await page.call(whatIsThere);
+      assert.deepEqual(await withOther(page), otherBefore, 'new version: the other demo');
+      return there;
     });
     assert.notDeepEqual(changed.movie, before.movie);
     await session(now, async (page) => sameWork(await look(page), changed, 'new version, second start'));
     step('new version: its own changes are there after another start');
     assert.ok(readdirSync(path.join(data, 'edits')).some((f) => f.endsWith('.json')), 'the edits are in files');
 
-    // somebody goes back: the old version finds what it left, untouched
-    await session(old, async (page) => sameWork(await look(page), before, 'old version again'));
-    step('old version again: everything is as it left it');
+    // somebody goes back: the old version finds what it left, untouched, and he works on there
+    const [there, otherThere] = await session(old, async (page) => {
+      sameWork(await look(page), before, 'old version again');
+      step('old version again: everything is as it left it');
+      await page.run(goOn(50));
+      return [await movie(page), await withOther(page, goOn(60))];
+    });
+    // and comes again: on the first demo there is work of both, on the other one only of the old version
+    await session(now, async (page) => {
+      sameWork(await look(page), changed, 'new version again');
+      const said = await page.run<string>(`document.querySelector('.hl-tools').innerText`);
+      assert.match(said, /There are more edits of this demo.*Earlier versions/s, 'the Clips panel says so');
+      const older = await page.run<string[][]>(`(async () => {
+        const P = studioProject, { list } = await P.olderVersions(), one = (name) => fetch('/api/edits/older?' + new URLSearchParams({ key: P.demo.key, name })).then((r) => r.json());
+        return Promise.all(list.map(async (v) => (await one(v.name)).movie.items.map((it) => it.clipId)));
+      })()`);
+      assert.ok(older.some((m) => JSON.stringify(m) === JSON.stringify(there)), `the work of the old version is among the earlier ones: ${JSON.stringify({ there, older })}`);
+      assert.deepEqual(await withOther(page), otherThere, 'new version again: the newer work on the other demo is on the screen');
+      assert.notDeepEqual(otherThere, otherBefore);
+    });
+    step('new version again: it tells of the work that was done in the old one, and shows it where it did nothing itself');
   } finally {
     for (const p of running) if (p.exitCode === null) p.kill();
     await sleep(500);
