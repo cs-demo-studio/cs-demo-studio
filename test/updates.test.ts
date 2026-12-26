@@ -335,6 +335,13 @@ test('a downloaded file that a virus scanner took away is said, with and without
   }
 });
 
+test('a file nobody asked for is not offered', async () => {
+  const p = program({ keys: [] });
+  p.lib.emit('update-available', { version: '3.3.0' });
+  p.lib.emit('update-downloaded', { version: '3.3.0', downloadedFile: setup('unasked.exe') });
+  assert.equal(p.updates.status.state, 'available');
+});
+
 test('a version that is not the signed one is not installed', async () => {
   const p = program();
   p.updates.check();

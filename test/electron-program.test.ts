@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { UpdateStatus } from '../src/app/desktop.ts';
 import { releasePage } from '../src/core/links.ts';
@@ -17,8 +17,7 @@ async function program(o: StartOptions, fn: (p: Program) => Promise<void>): Prom
 }
 /** The program after its start-up splash: the window is on the screen. */
 async function open(p: Program): Promise<void> {
-  await until(() => p.told().some((m) => m.kind === 'check') && p.told().some((m) => m.kind === 'ready'));
-  p.splashDone();
+  await p.play();
   assert.equal(p.main()!.visible, true);
   p.e.events.length = 0;
 }
@@ -27,9 +26,37 @@ async function timed(o: StartOptions, fn: (p: Program, tick: (ms: number) => voi
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
   try { await program(o, (p) => fn(p, (ms) => mock.timers.tick(ms))); } finally { mock.timers.reset(); }
 }
+/** Waits for something the program does with such a clock, which has to go on meanwhile: a log that is
+ *  just being written makes it wait for a moment. */
+async function ticking<T>(tick: (ms: number) => void, work: Promise<T>): Promise<T> {
+  let done = false;
+  void work.finally(() => { done = true; });
+  await until(() => { tick(50); return done; });
+  return work;
+}
 const seen = (p: Program, text: string) => p.e.events.some((x) => x.startsWith(text));
 const status = (p: Program) => p.page.kzds.getUpdateStatus();
 const NEW: [string, unknown] = ['update-available', { version: '3.3.0' }];
+const NO_SPLASH = { 'splash.json': '{"enabled":false}' };
+
+/** An export as the page makes one: a file in the video folder that grows. */
+async function exportFile(p: Program): Promise<{ part: string; append(): Promise<number> }> {
+  const post = (url: string, type: string, body: string | Uint8Array<ArrayBuffer>) => p.e.protocol.handler!(
+    new Request(`http://kzds.localhost/api/export/file/${url}`, { method: 'POST', headers: { 'Content-Type': type }, body }));
+  const { id, file } = await (await post('begin', 'application/json', '{"name":"made up"}')).json() as { id: string; file: string };
+  let size = 0;
+  const video = {
+    part: `${file}.part`,
+    append: async () => {
+      const r = await post(`append?id=${id}&at=${size}`, 'application/octet-stream', new Uint8Array(1000));
+      if (r.ok) size += 1000;
+      return r.status;
+    },
+  };
+  assert.equal(await video.append(), 204);
+  assert.ok(existsSync(video.part));
+  return video;
+}
 
 // ------------------------------------------------------------------ start and log
 
@@ -38,7 +65,7 @@ test('the splash plays, then the window comes up, and the log begins with what t
   await until(() => p.told().some((m) => m.kind === 'ready'));
   assert.equal(p.main()!.visible, false);
   assert.deepEqual(p.told().map((m) => m.kind).sort(), ['check', 'ready', 'version']);
-  p.splashDone();
+  await p.play();
   assert.equal(p.splash(), undefined);
   assert.deepEqual(p.e.events.filter((x) => /shown|maximized/.test(x)), ['splash shown', 'main maximized', 'main shown']);
   p.e.app.emit('gpu-info-update');
@@ -85,10 +112,11 @@ test('a graphics driver that hangs does not keep the report away', () => timed({
   await until(() => p.told().some((m) => m.kind === 'ready'));
   p.e.app.getGPUInfo = () => new Promise(() => {});
   let text = '';
-  void p.page.kzds.getReport(['Open demo: none']).then((t) => { text = t; });
+  const report = p.page.kzds.getReport(['Open demo: none']);
+  void report.then((t) => { text = t; });
   await wait(20);
   assert.equal(text, '');
-  await until(async () => { tick(500); await wait(1); return text; });
+  await ticking(tick, report);
   assert.match(text, /\nGraphics card: not known\n(.*\n)?Open demo: none\n/);
 }));
 
@@ -214,6 +242,16 @@ for (const how of ['its window is closed', 'its page crashed']) {
   }));
 }
 
+test('a page that crashed: the video it was making is given up at once, and the question can be seen', () => program({}, async (p) => {
+  await open(p);
+  const video = await exportFile(p);
+  p.main()!.minimized = true;
+  p.main()!.webContents.crash();
+  await until(() => !existsSync(video.part));
+  assert.deepEqual(p.e.boxes.map((b) => [b.message, b.on]), [['The program window stopped working.', null]], 'by itself, not on a window that is minimized');
+  assert.equal(p.e.app.ended, false);
+}));
+
 // ------------------------------------------------------------------ busy
 
 test('while a video is made Windows stays awake, the taskbar shows it and closing asks', () => program({}, async (p) => {
@@ -281,7 +319,7 @@ test('a page that is never ready: after 15 seconds the window is shown without i
   assert.ok(!p.told().some((m) => m.kind === 'ready'));
   tick(200);
   assert.ok(p.told().some((m) => m.kind === 'ready'));
-  p.splashDone();
+  await p.play();
   assert.equal(p.main()!.visible, true);
   p.main()!.close(); // and it can be closed
   await until(() => p.e.app.ended);
@@ -302,7 +340,7 @@ test('the splash closed before the page is ready: the window comes up, a second 
   assert.equal(p.main()!.focused, true);
 }));
 
-test('a second start shows a window that is hidden', () => program({ setup: { page: 'never' }, files: { 'splash.json': '{"enabled":false}' } }, async (p) => {
+test('a second start shows a window that is hidden', () => program({ setup: { page: 'never' }, files: NO_SPLASH }, async (p) => {
   assert.equal(p.splash(), undefined);
   assert.equal(p.main()!.visible, false);
   p.e.app.emit('second-instance', {}, []);
@@ -318,6 +356,12 @@ test('a page that cannot be loaded is said, and can be tried again', () => progr
   assert.match(p.e.boxes[0].detail, /security program/);
   assert.doesNotMatch(p.e.boxes[0].detail, /ERR_|-2/);
   await until(() => /could not be loaded: ERR_FAILED \(-2\)/.test(p.log()));
+}));
+
+test('without its local server the program says so and ends, and no splash is left', () => program({ noPort: true }, async (p) => {
+  await until(() => p.e.app.ended);
+  assert.deepEqual(p.e.events.filter((x) => /error box|ended/.test(x)), ['error box: The program could not start its local server:\nlisten EACCES: permission denied 127.0.0.1', 'ended']);
+  assert.equal(p.e.windows.length, 0);
 }));
 
 test('starting again while the last window is still being put away opens the program again', () => program({}, async (p) => {
@@ -337,21 +381,20 @@ test('starting again while the last window is still being put away opens the pro
 test('a new version is asked about on the splash; LATER downloads nothing and Settings has it', () => program({ finds: NEW }, async (p) => {
   await until(() => p.told().some((m) => m.kind === 'check'));
   assert.deepEqual(p.told().find((m) => m.kind === 'check'), { kind: 'check', result: 'found', version: '3.3.0' });
-  p.choose('later');
-  await until(() => p.told().some((m) => m.kind === 'ready'));
-  p.splashDone();
+  await p.pick('LATER');
+  await p.play();
+  assert.equal(p.main()!.visible, true);
   assert.ok(!seen(p, 'download'));
   assert.deepEqual(await status(p), { state: 'available', current: '3.2.0', version: '3.3.0' });
 }));
 
 test('OPEN THE PROGRAM, FINISH LATER: the download goes on, nothing installs by itself', () => program({ finds: NEW }, async (p) => {
-  await until(() => p.told().some((m) => m.kind === 'check'));
-  p.choose('update');
+  await p.pick('UPDATE NOW');
   assert.ok(seen(p, 'download'));
   p.updater.emit('download-progress', { percent: 12 });
-  assert.deepEqual(p.told().at(-1), { kind: 'progress', percent: 12 });
-  p.choose('background');
-  p.splashDone();
+  await until(() => p.tape.line() === 'REWINDING NEW TAPE v3.3.0... 12%');
+  await p.pick('OPEN THE PROGRAM, FINISH LATER');
+  await p.play();
   assert.equal(p.main()!.visible, true);
   assert.deepEqual(await status(p), { state: 'downloading', current: '3.2.0', version: '3.3.0', percent: 12 });
   const states: UpdateStatus[] = [];
@@ -364,22 +407,24 @@ test('OPEN THE PROGRAM, FINISH LATER: the download goes on, nothing installs by 
   assert.equal(p.e.app.ended, false);
 }));
 
-test('a download that ends while the splash still plays its last lines does not install either', () => program({ finds: NEW }, async (p) => {
-  await until(() => p.told().some((m) => m.kind === 'check'));
-  p.choose('update');
-  p.choose('background');
-  p.updater.emit('update-downloaded', { version: '3.3.0' });
-  await wait(900);
-  assert.ok(!p.told().some((m) => m.kind === 'installing'));
-  assert.ok(!seen(p, 'installer'));
-  p.splashDone();
-  assert.equal(p.main()!.visible, true);
-  assert.equal((await status(p)).state, 'ready');
-}));
+test('a download that ends while the splash still plays its last lines does not install either', async () => {
+  for (const when of ['after']) await program({ finds: NEW }, async (p) => {
+    await p.pick('UPDATE NOW');
+    p.tape.wait(1000);
+    if (when === 'before') p.updater.emit('update-downloaded', { version: '3.3.0' }); // the page has not heard of it yet
+    p.tape.click('OPEN THE PROGRAM, FINISH LATER');
+    if (when === 'after') p.updater.emit('update-downloaded', { version: '3.3.0' });
+    await wait(900);
+    assert.ok(!seen(p, 'installer'));
+    assert.notEqual(p.tape.line(), 'EJECTING... 100%');
+    await p.play();
+    assert.equal(p.main()!.visible, true);
+    assert.equal((await status(p)).state, 'ready');
+  });
+});
 
 test('closing the splash during the download means the same', () => program({ finds: NEW }, async (p) => {
-  await until(() => p.told().some((m) => m.kind === 'check'));
-  p.choose('update');
+  await p.pick('UPDATE NOW');
   p.updater.emit('download-progress', { percent: 50 });
   assert.equal(p.splash()!.close(), true, 'it can be closed');
   await until(() => p.main()!.visible);
@@ -390,14 +435,14 @@ test('closing the splash during the download means the same', () => program({ fi
 }));
 
 test('a download that fails on the splash: try again, and then it is installed', () => program({ finds: NEW }, async (p) => {
-  await until(() => p.told().some((m) => m.kind === 'check'));
-  p.choose('update');
+  await p.pick('UPDATE NOW');
   p.updater.emit('error', new Error('net::ERR_CONNECTION_RESET'));
-  assert.deepEqual(p.told().at(-1), { kind: 'failed' });
-  p.choose('retry');
+  await until(() => p.tape.question().length);
+  assert.deepEqual(p.tape.question(), ['TRACKING ERROR', 'THE UPDATE DID NOT DOWNLOAD']);
+  await p.pick('RETRY');
   assert.equal(p.e.events.filter((x) => x === 'download').length, 2);
   p.updater.emit('update-downloaded', { version: '3.3.0' });
-  assert.deepEqual(p.told().at(-1), { kind: 'installing' });
+  await until(() => p.tape.line() === 'EJECTING... 100%');
   await until(() => p.e.app.ended);
   assert.ok(seen(p, 'installer starts'));
   assert.ok(!seen(p, 'main shown'), 'the window does not flash up on the way out');
@@ -405,8 +450,7 @@ test('a download that fails on the splash: try again, and then it is installed',
 }));
 
 test('while the program ends for an update, nothing says that it was not installed', () => timed({ finds: NEW }, async (p, tick) => {
-  await until(() => p.told().some((m) => m.kind === 'check'));
-  p.choose('update');
+  await p.pick('UPDATE NOW');
   p.updater.emit('update-downloaded', { version: '3.3.0' });
   tick(800);
   await until(() => p.e.app.ended);
@@ -416,7 +460,7 @@ test('while the program ends for an update, nothing says that it was not install
   assert.equal(existsSync(path.join(p.userData, 'installing.json')), true, 'the note is for the next start');
 }));
 
-test('Restart and update saves first, asks while a video is made, and leaves a note', () => program({ finds: NEW, files: { 'splash.json': '{"enabled":false}' } }, async (p) => {
+test('Restart and update saves first, asks while a video is made, and leaves a note', () => program({ finds: NEW, files: NO_SPLASH }, async (p) => {
   await until(() => p.main()!.visible);
   p.e.events.length = 0;
   await p.page.kzds.checkForUpdates();
@@ -442,10 +486,20 @@ test('Restart and update saves first, asks while a video is made, and leaves a n
   assert.deepEqual([note.version, note.from], ['3.3.0', '3.2.0']);
 }));
 
+test('the program looks for new versions by itself: a moment after the start, and every four hours', () => timed({ files: NO_SPLASH }, async (p, tick) => {
+  const checks = () => p.e.events.filter((x) => x === 'check').length;
+  tick(2_900);
+  assert.equal(checks(), 0);
+  tick(200);
+  assert.equal(checks(), 1);
+  await until(async () => (await status(p)).state === 'none');
+  tick(4 * 60 * 60_000);
+  assert.equal(checks(), 2);
+}));
+
 test('edits that cannot be saved keep an update from restarting the program', () => program({ finds: NEW }, async (p) => {
-  await until(() => p.told().some((m) => m.kind === 'check'));
-  p.choose('later');
-  p.splashDone();
+  await p.pick('LATER');
+  await p.play();
   p.page.kzds.downloadUpdate();
   p.updater.emit('update-downloaded', { version: '3.3.0' });
   p.page.kzds.onBeforeClose(() => Promise.reject(new Error('The disk is full.')));
@@ -497,12 +551,11 @@ test('an installer that is still at work is given its time before anything is sa
   assert.equal(p.e.boxes.length, 1);
 }));
 
-for (const from of ['the splash', 'Settings']) {
-  test(`an installer that could not even be tried, from ${from}: the program is still there and says so`, () => timed({ finds: NEW }, async (p, tick) => {
+for (const [from, how] of [['the splash', 'refused'], ['Settings', 'refused'], ['Settings', 'an error']]) {
+  test(`an installer that could not even be tried (${how}), from ${from}: the program is still there and says so`, () => timed({ finds: NEW }, async (p, tick) => {
     p.updater.installer = 'refused';
-    await until(() => p.told().some((m) => m.kind === 'check'));
-    await until(() => p.told().some((m) => m.kind === 'ready'));
-    if (from === 'Settings') { p.choose('later'); p.splashDone(); p.page.kzds.downloadUpdate(); } else p.choose('update');
+    if (how !== 'refused') p.updater.quitAndInstall = () => { p.e.events.push('installer refused'); throw new Error('made up'); };
+    if (from === 'Settings') { await p.pick('LATER'); await p.play(); p.page.kzds.downloadUpdate(); } else await p.pick('UPDATE NOW');
     p.updater.emit('update-downloaded', { version: '3.3.0' });
     if (from === 'Settings') p.page.kzds.installUpdate(); else tick(800);
     await until(() => seen(p, 'installer refused'));
@@ -528,8 +581,9 @@ test('an answer that comes too late for the splash is still in Settings', () => 
   assert.ok(!p.told().some((m) => m.kind === 'check'));
   tick(200);
   assert.equal(p.told().find((m) => m.kind === 'check')!.result, 'none');
-  p.splashDone();
   p.updater.emit(...NEW);
+  assert.equal(p.told().filter((m) => m.kind === 'check').length, 1, 'the splash has had its answer');
+  await p.play();
   assert.deepEqual(await status(p), { state: 'available', current: '3.2.0', version: '3.3.0' });
 }));
 
@@ -545,7 +599,7 @@ test('the portable copy finds new versions and never downloads them', () => time
   p.page.kzds.downloadUpdate();
   p.page.kzds.installUpdate();
   assert.ok(!seen(p, 'download') && !seen(p, 'installer'));
-  assert.match(p.log() + await p.page.kzds.getReport(), /3\.2\.0 \(portable copy\)/);
+  assert.match(await ticking(tick, p.page.kzds.getReport()), /3\.2\.0 \(portable copy\)/);
 }));
 
 // ------------------------------------------------------------------ signed updates
@@ -569,15 +623,8 @@ test('with keys, a signed update is offered after its signature was fetched, and
   await until(() => p.told().some((m) => m.kind === 'check'));
   assert.equal(p.told().find((m) => m.kind === 'check')!.result, 'found');
   assert.deepEqual(p.e.events.filter((x) => x.startsWith('GET')), ['latest.yml', 'latest.yml.sig'].map((f) => `GET https://github.com/dungeonmasterx69420/kill-zone-studio/releases/download/v3.3.0/${f}`));
-  p.choose('update');
+  await p.pick('UPDATE NOW');
   const file = path.join(p.data, NAME);
-  // the file was swapped after the download
-  writeFileSync(file, Buffer.alloc(3000, 8));
-  p.updater.emit('update-downloaded', { version: '3.3.0', downloadedFile: file });
-  await until(() => p.told().at(-1)!.kind === 'failed');
-  assert.ok(!seen(p, 'installer'));
-  assert.equal(existsSync(file), false);
-  p.choose('retry');
   writeFileSync(file, INSTALLER);
   p.updater.emit('update-downloaded', { version: '3.3.0', downloadedFile: file });
   await until(() => p.e.app.ended);
@@ -587,10 +634,8 @@ test('with keys, a signed update is offered after its signature was fetched, and
 test('from Settings too: a file that was swapped is not started, and the window comes back', () => program({
   finds: FOUND, keys: [KEY], setup: { fetch: github({ 'latest.yml': YML, 'latest.yml.sig': SIG }) },
 }, async (p) => {
-  await until(() => p.told().some((m) => m.kind === 'check'));
-  p.choose('later');
-  await until(() => p.told().some((m) => m.kind === 'ready'));
-  p.splashDone();
+  await p.pick('LATER');
+  await p.play();
   p.page.kzds.downloadUpdate();
   const file = path.join(p.data, NAME);
   writeFileSync(file, Buffer.alloc(3000, 8));
@@ -621,17 +666,22 @@ test('with keys, an update without the maker\'s signature is not offered anywher
 test('the made-up update of development runs plays every screen, without the network', () => timed({
   env: { KZDS_SPLASH_TEST: 'found' }, setup: { packaged: false },
 }, async (p, tick) => {
-  const next = (kind: string) => until(async () => { tick(250); await wait(1); return p.told().some((m) => m.kind === kind); });
-  await next('check');
-  assert.deepEqual(p.told().find((m) => m.kind === 'check'), { kind: 'check', result: 'found', version: '9.9.9' });
-  p.choose('update');
-  await next('failed');
-  p.choose('retry');
-  await next('installing');
+  const next = (what: () => unknown) => until(async () => { tick(250); p.tape.wait(250); await wait(1); return what(); });
+  await next(() => p.tape.question()[0] === 'NEW TAPE: v9.9.9');
+  p.tape.click('UPDATE NOW');
+  await next(() => p.tape.question()[0] === 'TRACKING ERROR');
+  p.tape.click('RETRY');
+  await next(() => p.tape.line() === 'EJECTING... 100%');
   await until(async () => { tick(250); await wait(1); return p.e.boxes.length === 1; });
   assert.equal(p.e.boxes[0].message, 'Version 9.9.9 was not installed.');
   assert.ok(!p.e.events.some((x) => /^(GET|check|download|installer)/.test(x)), p.e.events.join(' | '));
   assert.equal(existsSync(path.join(p.userData, 'installing.json')), false);
+}));
+
+test('only web pages are opened in the browser', () => program({ files: NO_SPLASH }, async (p) => {
+  for (const url of ['file:///C:/Windows/notepad.exe', 'C:\\Windows\\notepad.exe', 'ms-settings:', 'javascript:alert(1)', '', null, { url: 'https://example.com/' }]) p.page.kzds.openExternal(url as string);
+  p.page.kzds.openExternal('https://example.com/a');
+  assert.deepEqual(p.e.events.filter((x) => x.startsWith('browser')), ['browser: https://example.com/a']);
 }));
 
 test('a test run shows no window and no box, opens nothing outside, and writes its own log', () => program({

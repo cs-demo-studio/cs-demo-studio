@@ -1,6 +1,7 @@
-// Runs electron/main.ts itself in plain Node, with the stand-ins of electron.ts and updater.ts and
-// the real preload script between it and a made-up page. Every start() is a program of its own with
-// its own data folder: all modules below it are loaded anew.
+// Runs electron/main.ts itself in plain Node, with the stand-ins of electron.ts and updater.ts, the
+// real preload script between it and a made-up page, and the real page of the start-up splash
+// (splash.ts). Every start() is a program of its own with its own data folder: all modules below it
+// are loaded anew.
 import http from 'node:http';
 import { registerHooks } from 'node:module';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -9,6 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import type { DesktopBridge } from '../../src/app/desktop.ts';
+import { splashPage, type SplashPage } from './splash.ts';
 
 type Fake = typeof import('./electron.ts');
 type Updater = typeof import('./updater.ts');
@@ -45,10 +47,14 @@ export interface Program {
   page: { kzds: DesktopBridge; close(): void };
   /** What the splash was told so far, by kind. */
   told(): { kind: string; [k: string]: unknown }[];
-  choose(answer: string): void;
-  splashDone(): void;
-  /** An error nothing in the program caught. */
-  uncaught(err: Error): void;
+  /** The splash's own page. Its clock stands still unless the test moves it. */
+  tape: SplashPage;
+  /** Plays the splash until this can be picked on it, and picks it. */
+  pick(what: string): Promise<void>;
+  /** Plays the splash to its end. */
+  play(): Promise<void>;
+  /** An error, or a rejected promise, that nothing in the program caught. */
+  uncaught(err: unknown, how?: 'uncaughtException' | 'unhandledRejection'): void;
   log(): string;
   end(): Promise<void>;
 }
@@ -71,6 +77,8 @@ export interface StartOptions {
   /** The portable copy has no uninstaller next to it. */
   portable?: boolean;
   env?: Record<string, string>;
+  /** The local server does not get a port. */
+  noPort?: boolean;
   finds?: Updater['autoUpdater']['finds'];
   /** The public keys this program was built with. */
   keys?: string[];
@@ -82,11 +90,13 @@ export async function start(o: StartOptions = {}): Promise<Program> {
   const run = `?run=${++runs}`;
   const data = mkdtempSync(path.join(os.tmpdir(), 'kzds-program-test-'));
   const userData = path.join(data, 'userData');
-  for (const d of ['userData', 'videos', 'downloads', 'temp', 'install']) mkdirSync(path.join(data, d));
+  for (const d of ['userData', 'videos', 'downloads', 'temp', 'install', 'game/cstrike/maps']) mkdirSync(path.join(data, d), { recursive: true });
   for (const [name, text] of Object.entries(o.files ?? {})) writeFileSync(path.join(userData, name), text);
   if (!o.portable) writeFileSync(path.join(data, 'install', 'Uninstall Program.exe'), '');
   for (const k of ['KZDS_SMOKE', 'KZDS_SMOKE_DIR', 'KZDS_SPLASH_TEST', 'KZDS_DATA_DIR', 'KZDS_VIDEOS_DIR', 'KZDS_DOWNLOADS_DIR']) delete process.env[k];
-  Object.assign(process.env, { KZDS_KZ_OFFLINE: '1' }, o.env);
+  // a game folder of its own: without one the server looks for the game on this PC, which takes its
+  // time, and where there is none it does not save any settings
+  Object.assign(process.env, { KZDS_KZ_OFFLINE: '1', CS16_DIR: path.join(data, 'game') }, o.env);
   keys = o.keys ?? [];
 
   const e = await import(IN_PLACE.electron + run) as Fake;
@@ -114,9 +124,16 @@ export async function start(o: StartOptions = {}): Promise<Program> {
   };
 
   Object.assign(e.setup, { data, root: ROOT }, o.setup);
+  let tape: SplashPage | null = null;
+  const loadSplash = (w: NonNullable<ReturnType<typeof splash>>) => {
+    tape = splashPage({
+      send: (channel, ...a) => { if (!w.isDestroyed()) e.ipcMain.emit(channel, { sender: w.webContents }, ...structuredClone(a)); },
+      on: (channel, fn) => { w.webContents.on('fake:message', (c: string, a: unknown[]) => { if (c === channel) setImmediate(() => fn({}, ...structuredClone(a))); }); },
+    });
+  };
   e.setup.created = (w) => {
-    if (w.kind === 'splash') queueMicrotask(() => e.ipcMain.emit('kzds:splashListening', { sender: w.webContents }));
-    else w.webContents.on('fake:page', () => loadPage(w));
+    if (w.kind === 'main') w.webContents.on('fake:page', () => loadPage(w));
+    else if (e.setup.splash === 'ready' || e.setup.splash === 'unseen') queueMicrotask(() => loadSplash(w));
   };
   updater.finds = o.finds === undefined ? updater.finds : o.finds;
   e.answers.push(...o.answers ?? []);
@@ -129,6 +146,7 @@ export async function start(o: StartOptions = {}): Promise<Program> {
   const left: (() => void)[] = [];
   http.createServer = ((...a: Parameters<typeof createServer>) => {
     const srv = createServer(...a);
+    if (o.noPort) srv.listen = () => { setImmediate(() => srv.emit('error', new Error('listen EACCES: permission denied 127.0.0.1'))); return srv; };
     left.push(() => { srv.close(); srv.closeAllConnections(); });
     return srv;
   }) as typeof createServer;
@@ -143,9 +161,13 @@ export async function start(o: StartOptions = {}): Promise<Program> {
   const p: Program = {
     e, updater, data, userData, main, splash, page,
     told: () => e.sent.filter((s) => s.to === 'splash' && s.channel === 'kzds:splash').map((s) => s.args[0] as { kind: string }),
-    choose: (answer) => { e.ipcMain.emit('kzds:splashChoice', { sender: splash()!.webContents }, answer); },
-    splashDone: () => { e.ipcMain.emit('kzds:splashDone', { sender: splash()!.webContents }); },
-    uncaught: (err) => { for (const l of process.listeners('uncaughtException')) if (!before.get('uncaughtException')!.includes(l as never)) l(err, 'uncaughtException'); },
+    get tape() { if (!tape) throw new Error('there is no splash that plays'); return tape; },
+    // (a second click right after the first one does not count on the splash)
+    pick: async (what) => { await until(() => { p.tape.wait(700); return p.tape.picks().includes(what); }); p.tape.click(what); },
+    play: () => until(() => { p.tape.wait(500); return !splash(); }),
+    uncaught: (err, how = 'uncaughtException') => {
+      for (const l of process.listeners(how as 'exit')) if (!before.get(how)!.includes(l)) (l as (e: unknown) => void)(err);
+    },
     log: () => { try { return readFileSync(path.join(userData, 'logs', 'studio.log'), 'utf8'); } catch { return ''; } },
     end: async () => {
       Object.assign(console, { debug, log, info, warn, error });
@@ -157,7 +179,7 @@ export async function start(o: StartOptions = {}): Promise<Program> {
       rmSync(data, { recursive: true, force: true, maxRetries: 5 });
     },
   };
-  await until(main);
-  if (e.setup.page === 'ready') await until(() => page.kzds);
+  await until(() => main() || e.app.ended);
+  if (e.setup.page === 'ready' && main()) await until(() => page.kzds);
   return p;
 }

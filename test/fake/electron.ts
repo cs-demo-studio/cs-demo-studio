@@ -13,6 +13,9 @@ export const setup = {
   version: '3.2.0',
   /** ready: loads and can be shown. fails: net::ERR_FAILED. never: no answer. */
   page: 'ready' as 'ready' | 'fails' | 'never',
+  /** ready: it comes up and its script plays. unseen: its script plays, but it is never painted.
+   *  frozen: it comes up and does nothing. never: not even that. */
+  splash: 'ready' as 'ready' | 'unseen' | 'frozen' | 'never',
   fetch: (async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); }) as (url: string) => Promise<Response>,
   /** Told about every new window, before it loads anything. */
   created: (_w: BrowserWindow): void => {},
@@ -66,7 +69,12 @@ export class BrowserWindow extends EventEmitter {
   load() {
     soon(() => {
       if (this.dead) return;
-      if (this.kind === 'splash') { this.webContents.emit('did-navigate', {}); this.emit('ready-to-show'); return; }
+      if (this.kind === 'splash') {
+        if (setup.splash === 'never' || setup.splash === 'unseen') return;
+        this.webContents.emit('did-navigate', {});
+        this.emit('ready-to-show');
+        return;
+      }
       if (setup.page === 'never') return;
       if (setup.page === 'fails') this.webContents.emit('did-fail-load', {}, -2, 'ERR_FAILED', 'http://kzds.localhost/', true);
       if (this.dead) return;
@@ -94,6 +102,7 @@ export class BrowserWindow extends EventEmitter {
     this.dead = true;
     this.visible = false;
     windows.splice(windows.indexOf(this), 1);
+    events.push(`${this.kind} closed`);
     this.emit('closed');
     if (windows.length) return;
     if (app.quitting) app.shutDown(); else app.emit('window-all-closed');
