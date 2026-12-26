@@ -185,11 +185,11 @@ function jobOf(items: Item[]): RenderJob {
 
 interface Studio { s: Stand; audio: InstanceType<typeof GameAudio>; source: (items: Item[]) => ReturnType<typeof createJobSource> }
 
-/** The program with that demo open and the real mixer. */
-async function studio(): Promise<Studio> {
+/** The program with that demo open (or one with other sounds) and the real mixer. */
+async function studio(sounds = demoSounds()): Promise<Studio> {
   const s = await openStand();
   s.tl.sounds.length = 0;
-  (s.tl.sounds as SoundEvent[]).push(...demoSounds());
+  (s.tl.sounds as SoundEvent[]).push(...sounds);
   s.tl.rounds.length = 0;
   const audio = new GameAudio(files, s.tl);
   await audio.preload();
@@ -346,6 +346,31 @@ test('turning round is heard: the left and the right ear follow the camera as in
     for (const e of [0, 1]) assert.ok(near(a[e], b[e], 0.08), `${e ? 'right' : 'left'} at ${t.toFixed(2)}: ${a[e].toFixed(2)} and ${b[e].toFixed(2)}`);
   }
   for (const e of [0, 1]) assert.ok(Math.max(...all.map((x) => x[e])) - Math.min(...all.map((x) => x[e])) > 0.3, 'it goes round');
+});
+
+test('a shot that the next one will cut off follows the camera until then', async () => {
+  // quick fire: every shot takes the channel of the one before. The recorder dies in the middle of it and
+  // watches a team mate next to the one who shoots.
+  const shot = (time: number): SoundEvent => ({ time, entity: 40, channel: 1, sample: 'weapons/ak47-1.wav', volume: 1, attenuation: 0.8, pitch: 100, origin: [0, 0, 0], stop: false, local: false });
+  const st = await studio([0, 1, 2, 3, 4, 5, 6, 7].map((i) => shot(110 + i * 0.12)));
+  const dies = 110.38;
+  st.s.tl.recorderViewAt = (t: number) => ({ origin: [t < dies ? 1100 : 60, 0, 0], angles: [0, 0, 0] }) as never;
+  const src = st.source([{ id: 'x', start: 108, end: 114, effects: [], transitionIn: 'cut' }]);
+  const want = await exported(st, src);
+  const { app } = st.s;
+  app.setFrameSource(src);
+  st.s.run(0.001);
+  const n = live.started.length, zero = clock.now / 1000 - app.frameTime;
+  st.s.run(5);
+  const { pairs, missing } = pair(want, played(n, zero), 0.02);
+  assert.deepEqual([pairs.length, missing.length], [8, 0]);
+  // the one that rings when the view changes was started 20 ms before, and the next one is known by then
+  const [there, here] = pairs.find(([w]) => near(w.at, 2.36, 0.01))!;
+  const [before, after] = [2.361, 2.47].map((t) => there.src.loud(t)), now = here.src.loud(zero + 2.47);
+  assert.ok(after > 5 * before, `in the video it goes from ${before.toFixed(3)} to ${after.toFixed(3)}`);
+  assert.ok(near(now, after, 0.15 * after), `${after.toFixed(3)} in the video, here ${now.toFixed(3)}`);
+  // cut, it fades out within 5 ms and is not turned up again by the step that comes in between
+  for (const [, { src: x }] of pairs.slice(0, 7)) assert.ok(x.loud(x.end - 0.0002) < 0.05 * x.loud(x.end - 0.0055), `${x.loud(x.end - 0.0055).toFixed(3)} and ${x.loud(x.end - 0.0002).toFixed(3)}`);
 });
 
 test('a sound joined in the middle comes up softly, one that starts has its full attack', async () => {

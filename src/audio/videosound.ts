@@ -67,8 +67,9 @@ interface Voice {
   right: GainNode;
   /** Context time it starts; until then it keeps the speed and levels of that moment. */
   from: number;
-  /** Another sound has taken its channel. */
-  taken: boolean;
+  /** Context time another sound takes its channel, known a little ahead (Infinity: none does). Until
+   *  then it follows the camera and the speed like any other. */
+  cutAt: number;
   ended: boolean;
 }
 
@@ -241,7 +242,7 @@ export class VideoSound {
       d.cursor++;
       const when = this.when(u, rate, now);
       if (ev.stop || (ev.channel !== CHAN_AUTO && ev.channel !== CHAN_STATIC)) {
-        for (const v of d.voices) if (!v.ended && !v.taken && silences(ev, v.ev)) this.takeOver(v, when);
+        for (const v of d.voices) if (!v.ended && v.cutAt === Infinity && silences(ev, v.ev)) this.takeOver(v, when);
       }
       if (!ev.stop && this.heardAt(run, ev, u)) this.play(ctx, d, ev, u, when, 0, rate, u);
     }
@@ -278,7 +279,7 @@ export class VideoSound {
     src.connect(right);
     left.connect(d.left);
     right.connect(d.right);
-    const v: Voice = { ev, src, left, right, from: when, taken: false, ended: false };
+    const v: Voice = { ev, src, left, right, from: when, cutAt: Infinity, ended: false };
     src.onended = () => {
       v.ended = true;
       left.disconnect();
@@ -295,7 +296,7 @@ export class VideoSound {
   private follow(d: Deck, t: number, rate: number, now: number): void {
     const u = Math.max(t, d.run.start), demo = d.run.demoAt(u), listener = d.run.listenerAt(u), speed = d.run.speedAt(u) * rate;
     for (const v of d.voices) {
-      if (v.ended || v.taken || now < v.from + SOFT_START) continue;
+      if (v.ended || now >= v.cutAt || now < v.from + SOFT_START) continue;
       const [l, r] = this.bank.gains(v.ev, listener, demo);
       v.left.gain.setTargetAtTime(l * v.ev.volume, now, FOLLOW);
       v.right.gain.setTargetAtTime(r * v.ev.volume, now, FOLLOW);
@@ -311,12 +312,12 @@ export class VideoSound {
   private close(d: Deck, at: number): void {
     d.ends = at;
     for (const g of [d.left, d.right]) g.gain.setTargetAtTime(0, at, CUT_FADE / 4);
-    for (const v of d.voices) if (!v.taken) this.stopVoice(v, at + CUT_FADE);
+    for (const v of d.voices) if (v.cutAt === Infinity) this.stopVoice(v, at + CUT_FADE);
   }
 
   /** Another sound takes the voice's channel at context time `at`. */
   private takeOver(v: Voice, at: number): void {
-    v.taken = true;
+    v.cutAt = at;
     // at the moment it starts itself (several sounds of one moment on one channel): it is never heard
     if (at <= v.from + 1e-6) {
       for (const g of [v.left, v.right]) { g.gain.cancelScheduledValues(0); g.gain.value = 0; }
