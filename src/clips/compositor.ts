@@ -20,10 +20,11 @@
 // frame without either effect; the paused preview shows that one picture at once and then adds
 // the samples a few per call, so the frame under the playhead turns into the picture an export
 // makes while the window stays quick. A seek or an edit starts it again (an edit makes a new
-// source). The clock is only read to decide how many samples one call adds, never for what a
-// picture shows. A frame with depth of field takes the sample count of the job; one with motion
-// blur alone takes as many as the camera moves in it (sampleCount), which is a few for most
-// frames.
+// source), and so does a model or another game file that arrives only now (ViewerApi.contents).
+// JobSource.settled says when all of them are in and there is no need to draw the frame again. The
+// clock is only read to decide how many samples one call adds, never for what a picture shows. A
+// frame with depth of field takes the sample count of the job; one with motion blur alone takes as
+// many as the camera moves in it (sampleCount), which is a few for most frames.
 //
 // A vertical picture (taller than wide) can show a wider angle than the game's (the View of the
 // export, RenderJob.output.view): the viewer opens every camera by that factor
@@ -34,12 +35,14 @@
 // fly camera): then the clip under the playhead is drawn from that camera without HUD or
 // transition, and options.lookFrom's `over` draws on top (the camera paths). The exporter never
 // passes it, so none of that can end up in a video.
-import type { AppContext, CameraResult, CameraSpec, FrameSource, HudOptions, RenderOptions, ViewerBlend } from '../contract/modules.ts';
+import type { AppContext, AudioRenderPlan, CameraResult, CameraSpec, FrameSource, HudOptions, RenderOptions, ViewerBlend } from '../contract/modules.ts';
 import type { RenderJob, ShowBoxes, StitchTransition } from '../highlights/types.ts';
 import type { Snapshot, Vec3 } from '../contract/types.ts';
+import { paintAgain } from '../core/canvas.ts';
 import { angleVectors, deadRecorder, verticalFov } from '../core/goldsrc.ts';
 import { moveWorld } from '../render/camera.ts';
 import { zoomFovAt } from '../render/zoom.ts';
+import { buildAudioPlan } from './audioplan.ts';
 import { blurSamples, clampSamples, motionSamples, sampleTime } from './blur.ts';
 import { combineFov, FOV_NORMAL } from './campath.ts';
 import type { MoveWorld } from './moves.ts';
@@ -53,6 +56,10 @@ export interface JobSource extends FrameSource {
   readonly lastSpec: FrameSpec | null;
   /** The camera the viewer used for the last drawn frame (the incoming clip's in a transition). */
   readonly lastCamera: CameraResult | null;
+  /** The graphics card restarted and a canvas the frames are made on cannot be drawn on yet: a
+   *  frame drawn now would be black. (The 3D view has its own answer, ViewerApi.lost, and the two
+   *  do not come back at the same moment.) */
+  readonly lost: boolean;
   /** Free the work canvases. */
   dispose(): void;
 }
@@ -190,9 +197,16 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   let moment: { tl: AppContext['timeline']; time: number; step: number; snap: Snapshot } | null = null;
   const held = [makeCanvas(), makeCanvas()];
   const heldCtx = held.map(ctx2d);
+  const work = [...layerCtx, sceneCtx, tmpCtx, tmp2Ctx, ...heldCtx];
   const refine = [0, 1].map(() => ({ key: '', done: 0, count: 0, epoch: -1, begun: false }));
+  // the graphics card restarted and took the picture: from the start
+  held.forEach((c, i) => paintAgain(c, () => { refine[i].key = ''; }));
   let lastSpec: FrameSpec | null = null;
   let lastCamera: CameraResult | null = null;
+  /** The frame drawn last has a layer of the paused preview that still gets samples. */
+  let refining = false;
+  /** What an export of this job sounds like; made when it is first played. */
+  let sound: AudioRenderPlan | null = null;
   let warned = false;
   /** How much more than the game's angle the picture being drawn shows (set by draw). */
   let widen = 1;
@@ -323,7 +337,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   function refineBlurred(blend: ViewerBlend, slot: number, layer: LayerSpec, w: number, h: number) {
     const st = refine[slot];
     const g = heldCtx[slot];
-    const key = [layer.piece, layer.local, w, h, maxSamples, whiteout(), widen].join('|');
+    const key = [layer.piece, layer.local, w, h, maxSamples, whiteout(), widen, app.viewer.contents ?? 0].join('|');
     if (st.key !== key) {
       st.key = key;
       st.done = 0;
@@ -332,6 +346,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       renderView(layer, w, h);
       reset(g);
       g.drawImage(app.viewer.canvas, 0, 0, w, h);
+      refining = true;
       return;
     }
     if (st.begun && st.done >= st.count) return;
@@ -350,6 +365,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       reset(g);
       g.drawImage(app.viewer.canvas, 0, 0, w, h);
     }
+    if (st.done < st.count) refining = true;
   }
 
   /** The HUD goes straight onto the layer's picture: the game adds its HUD sprites to the frame, and
@@ -468,6 +484,10 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
         const speed = Math.sin(Math.PI * clamp01(p));
         const x = -e * w;
         const smear = speed * speed * w * 0.16;
+        // Under the copies the strip as it is. They have soft edges, and late in the pan the first of
+        // them end before the right edge: what this canvas held before would show through there.
+        g.drawImage(a, x, 0);
+        g.drawImage(b, x + w, 0);
         const n = smear > 1 ? 12 : 1;
         g.filter = smear > 1 ? `blur(${Math.min(6, smear / 30).toFixed(2)}px)` : 'none';
         for (let i = 0; i < n; i++) {
@@ -562,6 +582,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     const w = Math.max(2, Math.round(wIn)), h = Math.max(2, Math.round(hIn));
     const spec = plan.at(t);
     lastSpec = spec;
+    refining = false;
     widen = viewWiden({ width: w, height: h, view: job.output.view });
     reset(ctx);
     if (spec.layers.length === 0) {
@@ -601,6 +622,15 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     job,
     get lastSpec() { return lastSpec; },
     get lastCamera() { return lastCamera; },
+    get lost() { return work.some((g) => g.isContextLost?.() === true); },
+    get settled() { return !refining; },
+    get sound() { return (sound ??= app.timeline ? buildAudioPlan(job, plan, app.timeline) : null); },
+    demoAt: (t) => plan.demoAt(t)?.demo ?? null,
+    eyesAt(t) {
+      const { layers, transition: tr } = plan.at(t);
+      const camera = (tr ? (tr.progress < 0.5 ? tr.from : tr.to) : layers[0])?.camera;
+      return camera?.mode === 'pov' ? camera.slot : null;
+    },
     draw,
     dispose() {
       for (const c of [...layerCanvas, ...held, scene, tmp, tmp2]) { c.width = 1; c.height = 1; }

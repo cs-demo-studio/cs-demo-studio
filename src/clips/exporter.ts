@@ -110,7 +110,7 @@ function openStudio(job: RenderJob, app: AppContext, width: number, height: numb
   canvas.height = height;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('2D canvas is not available');
-  const card = new Card(app.viewer, canvas, { flat: () => ctx.isContextLost?.() === true || (source as { lost?: boolean }).lost === true, backMs });
+  const card = new Card(app.viewer, canvas, { flat: () => ctx.isContextLost?.() === true || source.lost, backMs });
   // the same app, but its viewer notices when the graphics card goes away in the middle of a picture
   const source = createJobSource(job, Object.create(app, { viewer: { value: card.viewer } }) as AppContext, { pixelRatio: 1, blend: () => 'full' });
   return { canvas, ctx, card, source, dispose() { source.dispose(); card.dispose(); } };

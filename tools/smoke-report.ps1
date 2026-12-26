@@ -9,7 +9,7 @@ function Get-ReportProblem($Report, [string]$Version, $Shows) {
   if ($Report.version -ne $Version) { $problems += "version is $($Report.version), expected $Version" }
   if ($Report.page.error) { $problems += "page error: $($Report.page.error)" }
   else {
-    if ($Report.page.title -ne 'Kill-Zone Demo Studio') { $problems += "page title is '$($Report.page.title)'" }
+    if ($Report.page.title -ne 'CS Demo Studio') { $problems += "page title is '$($Report.page.title)'" }
     if ($Report.page.bridge -ne $Version) { $problems += "desktop bridge answered '$($Report.page.bridge)'" }
     if (-not $Report.page.config.outputDir) { $problems += 'the local server did not return the settings' }
     if ($Report.page.text -match 'could not start') { $problems += 'the page says that it could not start' }

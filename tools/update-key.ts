@@ -9,6 +9,7 @@ import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyO
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { signatureIsGood } from '../electron/updatecheck.ts';
+import { startedItself } from './started.ts';
 
 export const KEY_FILES = { main: 'update-key-main.pem', spare: 'update-key-spare.pem' };
 
@@ -80,6 +81,6 @@ Then:
   if (/onedrive|dropbox|google ?drive|icloud/i.test(folder)) console.log(`\nCareful: ${folder} looks like a folder that is copied to the internet. Move the keys out of it.`);
 }
 
-if (import.meta.filename === path.resolve(process.argv[1] ?? '')) {
+if (startedItself(import.meta.filename)) {
   try { main(); } catch (err) { console.error((err as Error).message); process.exitCode = 1; }
 }

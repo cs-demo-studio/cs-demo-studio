@@ -1,6 +1,6 @@
 {
-  "name": "Kill-Zone Demo Studio",
-  "short_name": "Demo Studio",
+  "name": "CS Demo Studio",
+  "short_name": "CS Demo Studio",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#222324",

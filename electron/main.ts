@@ -1,4 +1,4 @@
-// Kill-Zone Demo Studio, the installed program (Electron main process).
+// CS Demo Studio, the installed program (Electron main process).
 // It runs the same local API as the development server on 127.0.0.1 at a free port, serves the
 // built app from dist/, opens one window, and keeps the program up to date from GitHub Releases:
 // the start-up splash (electron/splash/) checks for a new version and asks whether to install it.
@@ -15,8 +15,10 @@ import { promises as fsp, createReadStream, appendFile, mkdirSync, readdirSync, 
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AddressInfo } from 'node:net';
+import { dataFolder, removeOldUpdaterFolder } from '../server/names.ts';
 import type { UpdateStatus } from '../src/app/desktop.ts';
 import { releaseFile, releasePage } from '../src/core/links.ts';
+import { APP_NAME } from '../src/core/product.ts';
 import { BusyState, readBusy, type Busy } from './busy.ts';
 import { atMost, PageSave, prepareToLeave } from './closing.ts';
 import { failedInstall, removeInstallNote, settleTime, writeInstallNote } from './installnote.ts';
@@ -29,9 +31,12 @@ import { UPDATE_KEYS } from './updatekeys.ts';
 import { Updates, type UpdaterLibrary } from './updates.ts';
 
 const { autoUpdater } = electronUpdater;
-const APP_NAME = 'Kill-Zone Demo Studio';
 app.setName(APP_NAME);
+// the app id of package.json, never changed: by it Windows and the installer know the program again
 app.setAppUserModelId('io.github.dungeonmasterx69420.killzonedemostudio');
+// A driver update restarts the graphics card more than once. Chromium takes 3D away from a web page
+// after the second time within two minutes, until the page is loaded again; this page is the program.
+app.disableDomainBlockingFor3DAPIs();
 
 // KZDS_SMOKE=1: start without showing a window, load the app page (muted), print a short report and
 // quit. KZDS_SMOKE=hold: same, but keep running hidden for a test that drives the page over
@@ -45,6 +50,9 @@ const SMOKE_AUTO_DIR = SMOKE && !process.env.KZDS_SMOKE_DIR;
 if (SMOKE) {
   app.setPath('userData', process.env.KZDS_SMOKE_DIR || path.join(app.getPath('temp'), `kzds-smoke-${process.pid}`));
   process.env.KZDS_KZ_OFFLINE ??= '1';
+} else {
+  // before anything asks for it: settings and edits, the browser storage, the lock of a single start
+  app.setPath('userData', dataFolder(app.getPath('appData')));
 }
 
 // The log (electron/log.ts) takes everything from here on; it is written once this start of the
@@ -409,6 +417,9 @@ const updates = new Updates({
 
 function setupUpdates() {
   if (UPDATE_MODE === 'off') return;
+  // (not at once: the installer that started this version may still be running from there)
+  const local = process.env.LOCALAPPDATA;
+  if (UPDATE_MODE === 'installed' && local) setTimeout(() => void removeOldUpdaterFolder(local).catch(() => { /* the next start tries again */ }), 60_000);
   try { if (statSync(UPDATE_LOG).size > 256 * 1024) writeFileSync(UPDATE_LOG, ''); } catch { /* no log yet */ }
   autoUpdater.logger = { info: (m: unknown) => logUpdate('info', m), warn: (m: unknown) => logUpdate('warn', m), error: (m: unknown) => logUpdate('error', m) };
   // the splash makes the first check itself; without it the check comes a little after the start

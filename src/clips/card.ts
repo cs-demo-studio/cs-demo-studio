@@ -127,6 +127,7 @@ function watched(v: ViewerApi): ViewerApi {
     get canvas() { return v.canvas; },
     get blend() { return v.blend ? blend(v.blend) : v.blend; },
     get lost() { return v.lost; },
+    get contents() { return v.contents; },
     render: (snap, camera, opts) => draw(() => v.render(snap, camera, opts)),
     setSize: (width, height, pixelRatio) => v.setSize(width, height, pixelRatio),
     setMap: (map) => v.setMap(map),

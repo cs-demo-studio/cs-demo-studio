@@ -26,9 +26,11 @@ import {
   SOUND_NOMINAL_CLIP_DIST, type PlannedSound,
 } from './catalog.ts';
 import { commandSounds, radioSounds, viewModelNames, viewModelSounds, weaponMenuSounds, type AnimSequence } from './ownsounds.ts';
+import { CUT_FADE, MAX_LOOP, outAtDemo, PRE_ROLL, soundRuns, START_FRAME, tooFast, TOP_SPEED, type SoundRun } from './runs.ts';
 import { readCvars } from '../hud/formats.ts';
 import { parseMdl } from '../formats/mdl.ts';
 import { decodeWav } from './wav.ts';
+import { VideoSound } from './videosound.ts';
 import { worldSounds } from './worldsounds.ts';
 import { TextureTypes } from '../render/bullets.ts';
 
@@ -36,14 +38,6 @@ import { TextureTypes } from '../render/bullets.ts';
 const BASE_GAIN = 0.7;
 /** Live preview: sounds are scheduled this far ahead (seconds of output time). */
 const LOOKAHEAD = 0.15;
-/** Looping samples (cue chunk) are stopped after this long if nothing stops them. */
-const MAX_LOOP = 20;
-/** Export: sounds that began this long before a clip starts are joined in progress. */
-const PRE_ROLL = 0.6;
-/** Export: at a cut between clips, sounds still ringing fade out over this time. */
-const CUT_FADE = 0.2;
-/** Export: a sound's audibility at its start is taken from the listener this long before it (one frame of a demo). */
-const START_FRAME = 0.012;
 /** Automation step for moving sources / listener and slow motion in exports. */
 const AUTOMATION_STEP = 1 / 50;
 /**
@@ -170,6 +164,8 @@ export class GameAudio implements GameAudioApi {
   private loops: { ev: PlannedSound; until: number }[] = [];
   /** Numbers from the last renderOffline (for tests and the export log). */
   lastStats: OfflineStats | null = null;
+  /** The sound of the previews (a clip, the movie). */
+  private video: VideoSound;
 
   constructor(fs: GameFS, tl: DemoTimeline, map: MapModel | null = null) {
     this.fs = fs;
@@ -177,6 +173,16 @@ export class GameAudio implements GameAudioApi {
     this.map = map;
     this.events = this.buildEvents();
     this.times = Float64Array.from(this.events, (e) => e.time);
+    const mixer = this;
+    this.video = new VideoSound({
+      get events() { return mixer.events; },
+      get times() { return mixer.times; },
+      get loops() { return mixer.loops; },
+      buffer: (sample) => this.buffers.get(sample) ?? null,
+      loopStart: (sample) => this.loopStarts.get(sample),
+      gains: (ev, listener, demoTime) => this.gains(ev, listener, demoTime),
+      unheard: unheardAtStart,
+    });
   }
 
   // ------------------------------------------------------------------ event list
@@ -341,14 +347,20 @@ export class GameAudio implements GameAudioApi {
   private async loadSample(name: string): Promise<AudioBuffer | null> {
     if (this.buffers.has(name)) return this.buffers.get(name) ?? null;
     let buf: AudioBuffer | null = null;
-    if (name.startsWith('!')) buf = await this.loadSentence(name.slice(1));
-    else {
-      const pcm = await this.readPcm(name);
-      if (pcm) {
-        buf = new AudioBuffer({ length: Math.max(1, pcm.data.length), numberOfChannels: 1, sampleRate: pcm.sampleRate });
-        buf.copyToChannel(pcm.data, 0);
-        if (pcm.loopStart !== null) this.loopStarts.set(name, pcm.loopStart / pcm.sampleRate);
+    try {
+      if (name.startsWith('!')) buf = await this.loadSentence(name.slice(1));
+      else {
+        const pcm = await this.readPcm(name);
+        if (pcm) {
+          buf = new AudioBuffer({ length: Math.max(1, pcm.data.length), numberOfChannels: 1, sampleRate: pcm.sampleRate });
+          buf.copyToChannel(pcm.data, 0);
+          if (pcm.loopStart !== null) this.loopStarts.set(name, pcm.loopStart / pcm.sampleRate);
+        }
       }
+    } catch (err) {
+      // one file that cannot be used costs its own sound, never all the others
+      buf = null;
+      console.warn(`[audio] ${name} could not be read:`, (err as Error)?.message ?? err);
     }
     this.buffers.set(name, buf);
     return buf;
@@ -357,7 +369,8 @@ export class GameAudio implements GameAudioApi {
   private async readPcm(name: string) {
     const bytes = await this.fs.read(`sound/${name}`);
     if (!bytes) return null;
-    const pcm = decodeWav(bytes);
+    let pcm: ReturnType<typeof decodeWav> = null;
+    try { pcm = decodeWav(bytes); } catch { /* damaged: the browser may still make something of it */ }
     if (pcm && pcm.sampleRate >= 3000 && pcm.sampleRate <= 384000) return pcm;
     // not plain PCM (or an odd rate): let the browser decode it
     try {
@@ -519,6 +532,11 @@ export class GameAudio implements GameAudioApi {
     }
   }
 
+  updateVideo(ctx: AudioContext, plan: AudioRenderPlan, t: number, rate: number): void {
+    if (this.liveCtx !== ctx) { this.stopAll(); this.liveCtx = ctx; }
+    this.video.update(ctx, this.graph(ctx).merger, plan, t, rate);
+  }
+
   /** Start one sound of the live preview at context time `when`, `into` seconds into its file. */
   private startVoice(ctx: AudioContext, g: Graph, ev: PlannedSound, when: number, rate: number, listener: Listener, demoTime: number, into: number): void {
     const buf = this.buffers.get(ev.sample);
@@ -566,7 +584,10 @@ export class GameAudio implements GameAudioApi {
   }
 
   stopAll(): void {
-    if (this.liveCtx) this.stopVoices(this.liveCtx.currentTime);
+    if (this.liveCtx) {
+      this.stopVoices(this.liveCtx.currentTime);
+      this.video.stop(this.liveCtx);
+    }
     this.voices = [];
     this.lastTime = null;
   }
@@ -582,21 +603,10 @@ export class GameAudio implements GameAudioApi {
     const rate = plan.sampleRate;
     const length = Math.max(1, Math.ceil(plan.duration * rate));
 
-    const segs = [...plan.segments].filter((s) => s.outEnd > s.outStart).sort((a, b) => a.outStart - b.outStart);
-    // runs of segments that continue each other in output and demo time (one clip split for slow motion)
-    const runs: AudioSegment[][] = [];
-    for (const s of segs) {
-      const prev = runs.length ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : null;
-      const continues = prev && Math.abs(s.outStart - prev.outEnd) < 1e-3 &&
-        Math.abs(s.demoAt(s.outStart) - prev.demoAt(prev.outEnd)) < 0.05;
-      if (continues) runs[runs.length - 1].push(s);
-      else runs.push([s]);
-    }
-
     // 1. every sound's start, stop, cuts and automation, in plain numbers
     let mixed = 0, skipped = 0;
     const voices: OffVoice[] = [];
-    for (const run of runs) {
+    for (const run of soundRuns(plan)) {
       const res = this.planRun(run, plan.duration, voices);
       mixed += res.mixed;
       skipped += res.skipped;
@@ -724,26 +734,12 @@ export class GameAudio implements GameAudioApi {
   }
 
   /** Plan every sound of a run of continuous segments (output times, automation, channel cuts). */
-  private planRun(run: AudioSegment[], total: number, out: OffVoice[]): { mixed: number; skipped: number } {
-    const runStart = run[0].outStart, runEnd = run[run.length - 1].outEnd;
-    const segAt = (u: number) => {
-      for (const s of run) if (u < s.outEnd) return s;
-      return run[run.length - 1];
-    };
-    const demoAt = (u: number) => { const s = segAt(u); return s.demoAt(Math.min(Math.max(u, s.outStart), s.outEnd)); };
-    const speedAt = (u: number) => {
-      const h = 0.01;
-      const a = Math.max(runStart, u - h), b = Math.min(runEnd, u + h);
-      return b > a ? (demoAt(b) - demoAt(a)) / (b - a) : 1;
-    };
-    const listenerAt = (u: number) => { const s = segAt(u); return s.listenerAt(Math.min(Math.max(u, s.outStart), s.outEnd)); };
-    const gainAt = (u: number) => segAt(u).gain;
-
+  private planRun(run: SoundRun, total: number, out: OffVoice[]): { mixed: number; skipped: number } {
     const active: OffVoice[] = [];
     let mixed = 0, skipped = 0;
     const plan = (ev: PlannedSound, s: AudioSegment, d0: number): void => {
       const pre = ev.time < d0;
-      const u = pre ? s.outStart : this.invert(s, ev.time);
+      const u = pre ? s.outStart : outAtDemo(s, ev.time);
       if (u >= total) return;
       // channel rule
       if (ev.stop || (ev.channel !== CHAN_AUTO && ev.channel !== CHAN_STATIC)) {
@@ -759,8 +755,8 @@ export class GameAudio implements GameAudioApi {
       if (!pre) {
         // judged from where the listener was a frame earlier: the engine starts a sound before it
         // draws the frame the sound arrived in
-        const before = Math.max(runStart, u - START_FRAME);
-        const [l0, r0] = this.gains(ev, listenerAt(before), demoAt(before));
+        const before = Math.max(run.start, u - START_FRAME);
+        const [l0, r0] = this.gains(ev, run.listenerAt(before), run.demoAt(before));
         if (unheardAtStart(ev, l0, r0)) return;
       }
       let pos = into;
@@ -769,12 +765,12 @@ export class GameAudio implements GameAudioApi {
       const times: number[] = [], rates: number[] = [], left: number[] = [], right: number[] = [];
       let t = u;
       for (;;) {
-        const speed = speedAt(t);
-        const muted = speed > 2;
-        const r = Math.max(0.05, pitch * Math.min(speed, 2));
-        const demoT = demoAt(t);
-        const [l, rr] = muted ? [0, 0] : this.gains(ev, listenerAt(t), demoT);
-        const k = ev.volume * gainAt(t);
+        const speed = run.speedAt(t);
+        const muted = tooFast(speed);
+        const r = Math.max(0.05, pitch * Math.min(speed, TOP_SPEED));
+        const demoT = run.demoAt(t);
+        const [l, rr] = muted ? [0, 0] : this.gains(ev, run.listenerAt(t), demoT);
+        const k = ev.volume * run.gainAt(t);
         times.push(t); rates.push(r); left.push(l * k); right.push(rr * k);
         pos += r * AUTOMATION_STEP;
         t += AUTOMATION_STEP;
@@ -791,16 +787,16 @@ export class GameAudio implements GameAudioApi {
       out.push(v);
       mixed++;
     };
-    for (const s of run) {
+    for (const s of run.segments) {
       const d0 = s.demoAt(s.outStart), d1 = s.demoAt(s.outEnd);
-      const first = s === run[0];
+      const first = s === run.segments[0];
       // the map's looping sounds that began before the run are joined where they are by then
       if (first) for (const l of this.loops) if (l.ev.time < d0 - PRE_ROLL && l.until > d0) plan(l.ev, s, d0);
       let i = lowerBound(this.times, first ? d0 - PRE_ROLL : d0);
       for (; i < this.events.length && this.times[i] < d1; i++) plan(this.events[i], s, d0);
     }
     // a cut to another clip: what still rings fades out instead of running over the next clip
-    for (const v of active) if (v.end > runEnd) this.cutVoice(v, runEnd, CUT_FADE);
+    for (const v of active) if (v.end > run.end) this.cutVoice(v, run.end, CUT_FADE);
     return { mixed, skipped };
   }
 
@@ -814,17 +810,6 @@ export class GameAudio implements GameAudioApi {
     }
     v.cuts.push({ at, fade });
     v.end = at + fade;
-  }
-
-  /** Output time of a demo time inside a segment (demoAt is monotonic; bisection). */
-  private invert(s: AudioSegment, demoTime: number): number {
-    let lo = s.outStart, hi = s.outEnd;
-    if (s.demoAt(lo) >= demoTime) return lo;
-    for (let i = 0; i < 40; i++) {
-      const m = (lo + hi) / 2;
-      if (s.demoAt(m) < demoTime) lo = m; else hi = m;
-    }
-    return hi;
   }
 
 }

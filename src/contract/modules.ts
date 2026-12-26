@@ -172,11 +172,25 @@ export interface ViewerApi {
    *  frames then come out without motion blur and depth of field. */
   readonly blend?: ViewerBlend | null;
   /** The graphics card took the 3D view away (driver restart, sleep) and has not given it back yet.
-   *  Drawing does nothing meanwhile, without an error. */
+   *  Drawing does nothing meanwhile, without an error. Back means ready: the next picture has the
+   *  map, models and everything else in it again. */
   readonly lost: boolean;
   /** Waits until the view can be drawn again: true as soon as it can, false when it is still gone
    *  after `ms`. */
   restored(ms: number): Promise<boolean>;
+  /** Asks the graphics card itself whether it is there. `lost` hears of a restart a little late, up to
+   *  some tenths of a second, and a picture taken until then is black: whoever keeps a picture asks here
+   *  after taking it, and takes it again when the answer is false. Costs about half a millisecond.
+   *  Missing: it is always there. */
+  answers?(): boolean;
+  /** Moves with every picture drawn, and whenever the next one could be another picture for the same
+   *  arguments (a game file arrived, another map, another size, the view came back). A view that
+   *  rests looks here whether something happened or somebody else drew. Missing: nothing ever does. */
+  readonly changes?: number;
+  /** The same without what was drawn and the size: moves when a picture kept from before may not be
+   *  the right one any more (a game file arrived, another map or demo, the view came back). Missing:
+   *  it always is. */
+  readonly contents?: number;
   dispose(): void;
 }
 
@@ -232,8 +246,12 @@ export interface AudioRenderPlan {
 
 export interface GameAudioApi {
   preload(onProgress?: (f: number) => void): Promise<void>;
-  /** Live preview: call every animation frame. */
+  /** The demo played live: call every animation frame. */
   update(ctx: AudioContext, time: number, playing: boolean, rate: number, listener: Listener): void;
+  /** The preview of a video played live, from the plan its export is mixed from: call every
+   *  animation frame with the output time on screen and how fast the video runs (1 = as it will be,
+   *  0 or less = silent). Missing: previews are silent. */
+  updateVideo?(ctx: AudioContext, plan: AudioRenderPlan, t: number, rate: number): void;
   /** Stop everything (seek / pause / switch demo). */
   stopAll(): void;
   setVolume(v: number): void;
@@ -261,6 +279,17 @@ export interface FrameSource {
   duration: number;
   /** Draw output time `t` onto ctx (canvas of width x height). */
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, t: number): void;
+  /** False: the frame drawn last is still being worked on (a paused frame with motion blur), and
+   *  drawing the same time again gives a better one. Missing: every frame is done at once. */
+  readonly settled?: boolean;
+  /** The graphics card restarted and the frames cannot be made yet (missing: they always can). */
+  readonly lost?: boolean;
+  /** The sound that goes with the frames (missing or null: silent). */
+  readonly sound?: AudioRenderPlan | null;
+  /** The demo time output time `t` shows; null when it shows none. */
+  demoAt?(t: number): number | null;
+  /** The player through whose eyes output time `t` is seen; null for any other camera. */
+  eyesAt?(t: number): number | null;
 }
 
 export interface AppContext {

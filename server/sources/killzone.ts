@@ -43,6 +43,8 @@ export const KZ_SITES: KzSite[] = [
 import { readJsonFile, writeJsonFile } from '../files.ts';
 import { DATA_DIR, DEFAULT_DOWNLOAD_DIR } from '../paths.ts';
 
+/** How the program names itself to the site. */
+const USER_AGENT = 'CS-Demo-Studio';
 const INDEX_FILE = path.join(DATA_DIR, 'killzone-downloads.json');
 /** <pid>-<job id>.json per running download: { parts: [absolute .part paths] } */
 const PART_MARKS = path.join(DATA_DIR, 'kz-parts');
@@ -170,7 +172,7 @@ export async function listMatches(siteId: string, force = false, stop?: AbortSig
   let html: string;
   try {
     const timeout = AbortSignal.timeout(LIST_TIMEOUT_MS);
-    const r = await fetch(site.url, { headers: { 'User-Agent': 'Kill-Zone-Demo-Studio' }, signal: stop ? AbortSignal.any([timeout, stop]) : timeout });
+    const r = await fetch(site.url, { headers: { 'User-Agent': USER_AGENT }, signal: stop ? AbortSignal.any([timeout, stop]) : timeout });
     if (!r.ok) throw new KzError(`${new URL(site.url).host} answered with an error (HTTP ${r.status}). Try again later.`);
     html = await r.text();
   } catch (err) {
@@ -440,7 +442,7 @@ async function runDownload(job: KzJob, run: Run) {
   let demPart: string | null = null;
   try {
     arm(LIST_TIMEOUT_MS);
-    const r = await fetch(url, { headers: { 'User-Agent': 'Kill-Zone-Demo-Studio' }, signal: ctrl.signal });
+    const r = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, signal: ctrl.signal });
     if (r.status === 404) throw new KzError('kill-zone.net has no demo file for this match.');
     if (!r.ok || !r.body) throw new KzError(`kill-zone.net answered with an error (HTTP ${r.status}). Try again later.`);
     // with a Content-Encoding the length is that of the packed bytes, not of what arrives here

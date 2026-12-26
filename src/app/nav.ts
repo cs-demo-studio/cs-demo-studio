@@ -1,4 +1,7 @@
-// Jumps used by the transport bar and the keyboard: rounds, kills of the watched player, seconds.
+// Jumps used by the transport bar, the round lists and the keyboard: rounds, kills of the watched
+// player, seconds. Rounds and kills are places in the demo: while a clip plays they are counted from
+// the moment on the screen, and going to one leaves the clip (StudioApp.goTo). When there is none to go
+// to, nothing happens and the clip plays on. Seconds stay inside the clip.
 import type { StudioApp } from './app.ts';
 
 /** Seconds shown before a kill when jumping to it. */
@@ -29,7 +32,7 @@ function pickRound<R extends { warmup: boolean; liveNumber: number }>(list: R[])
 export function prevRound(app: StudioApp): void {
   const st = app.stats;
   if (!st || !st.rounds.length) return;
-  const t = app.state.time;
+  const t = app.shownTime();
   const i = st.roundIndexAt(t);
   if (i < 0) return;
   const cur = roundPlayStart(st.rounds[i]);
@@ -37,39 +40,39 @@ export function prevRound(app: StudioApp): void {
   const before = st.rounds.slice(0, i).reverse();
   const candidates = t > cur + 2 ? [st.rounds[i], ...before] : before;
   const r = pickRound(candidates);
-  app.seek(r ? roundPlayStart(r) : cur);
+  app.goTo(r ? roundPlayStart(r) : cur);
 }
 
 /** Next round. Warmup and restart rounds are skipped while there is a live round after them. */
 export function nextRound(app: StudioApp): void {
   const st = app.stats;
   if (!st || !st.rounds.length) return;
-  const t = app.state.time;
+  const t = app.shownTime();
   const i = st.roundIndexAt(t);
   // before the first round, or still in the freeze time of this one: this round counts too
   const from = i < 0 ? 0 : t < roundPlayStart(st.rounds[i]) - 0.05 ? i : i + 1;
   const r = pickRound(st.rounds.slice(from));
-  if (r) app.seek(roundPlayStart(r));
+  if (r) app.goTo(roundPlayStart(r));
 }
 
 export function jumpToRound(app: StudioApp, roundNumber: number): void {
   const r = app.stats?.rounds.find((x) => x.number === roundNumber);
-  if (r) app.seek(roundPlayStart(r));
+  if (r) app.goTo(roundPlayStart(r));
 }
 
 export function nextKill(app: StudioApp): void {
   const st = app.stats;
   if (!st || !app.state.watched) return;
-  const t = app.state.time;
+  const t = app.shownTime();
   const k = st.killsOf(app.state.watched).find((x) => x.time - KILL_LEAD > t + 0.05);
-  if (k) app.seek(k.time - KILL_LEAD);
+  if (k) app.goTo(k.time - KILL_LEAD);
 }
 
 export function prevKill(app: StudioApp): void {
   const st = app.stats;
   if (!st || !app.state.watched) return;
-  const t = app.state.time;
+  const t = app.shownTime();
   const ks = st.killsOf(app.state.watched).filter((x) => x.time - KILL_LEAD < t - 0.5);
   const k = ks[ks.length - 1];
-  if (k) app.seek(Math.max(k.time - KILL_LEAD, app.timeline!.info.startTime));
+  if (k) app.goTo(Math.max(k.time - KILL_LEAD, app.timeline!.info.startTime));
 }

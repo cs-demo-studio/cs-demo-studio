@@ -10,6 +10,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import vm from 'node:vm';
 import type { DesktopBridge } from '../../src/app/desktop.ts';
+import { APP_NAME, OLD_APP_NAME } from '../../src/core/product.ts';
 import { splashPage, type SplashPage } from './splash.ts';
 
 type Fake = typeof import('./electron.ts');
@@ -74,6 +75,8 @@ export interface StartOptions {
   setup?: Partial<Fake['setup']>;
   /** Files in the data folder before the start. */
   files?: Record<string, string>;
+  /** The data folder is one of version 3.1, when the program had another name. */
+  oldFolder?: boolean;
   /** The portable copy has no uninstaller next to it. */
   portable?: boolean;
   env?: Record<string, string>;
@@ -89,8 +92,9 @@ export interface StartOptions {
 export async function start(o: StartOptions = {}): Promise<Program> {
   const run = `?run=${++runs}`;
   const data = mkdtempSync(path.join(os.tmpdir(), 'kzds-program-test-'));
-  const userData = path.join(data, 'userData');
-  for (const d of ['userData', 'videos', 'downloads', 'temp', 'install', 'game/cstrike/maps']) mkdirSync(path.join(data, d), { recursive: true });
+  const userData = path.join(data, 'appData', o.oldFolder ? OLD_APP_NAME : APP_NAME);
+  mkdirSync(userData, { recursive: true });
+  for (const d of ['videos', 'downloads', 'temp', 'install', 'game/cstrike/maps']) mkdirSync(path.join(data, d), { recursive: true });
   for (const [name, text] of Object.entries(o.files ?? {})) writeFileSync(path.join(userData, name), text);
   if (!o.portable) writeFileSync(path.join(data, 'install', 'Uninstall Program.exe'), '');
   for (const k of ['KZDS_SMOKE', 'KZDS_SMOKE_DIR', 'KZDS_SPLASH_TEST', 'KZDS_DATA_DIR', 'KZDS_VIDEOS_DIR', 'KZDS_DOWNLOADS_DIR']) delete process.env[k];
@@ -168,7 +172,7 @@ export async function start(o: StartOptions = {}): Promise<Program> {
     uncaught: (err, how = 'uncaughtException') => {
       for (const l of process.listeners(how as 'exit')) if (!before.get(how)!.includes(l)) (l as (e: unknown) => void)(err);
     },
-    log: () => { try { return readFileSync(path.join(userData, 'logs', 'studio.log'), 'utf8'); } catch { return ''; } },
+    log: () => { try { return readFileSync(path.join(e.app.getPath('userData'), 'logs', 'studio.log'), 'utf8'); } catch { return ''; } },
     end: async () => {
       Object.assign(console, { debug, log, info, warn, error });
       Object.assign(globalThis, { setTimeout, setInterval });

@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <title>Kill-Zone Demo Studio UI test (updates in Settings)</title>
+    <title>CS Demo Studio UI test (updates in Settings)</title>
   </head>
   <body>
     <div id="app"></div>
@@ -65,7 +65,7 @@
         openExternal: said('browser'),
         onBeforeClose: said('something to save before closing'),
         setBusy: said('busy'),
-        getReport: async (page) => ['Kill-Zone Demo Studio 1.0.0 (test page)', 'Windows: made up', ...page, '', 'Last 1 lines of the log:', '2026-01-01 00:00:00 [start] made up'].join('\n'),
+        getReport: async (page) => ['CS Demo Studio 1.0.0 (test page)', 'Windows: made up', ...page, '', 'Last 1 lines of the log:', '2026-01-01 00:00:00 [start] made up'].join('\n'),
         openLogFolder: said('log folder'),
       };
 

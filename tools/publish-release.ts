@@ -18,6 +18,7 @@ import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { checkRelease, hashFile, installerOf, readLatest, signatureIsGood, type FoundUpdate } from '../electron/updatecheck.ts';
 import { publicLine } from './update-key.ts';
+import { startedItself } from './started.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const WORKFLOW = '.github/workflows/release.yml';
@@ -208,6 +209,6 @@ async function main(): Promise<void> {
   }
 }
 
-if (import.meta.filename === path.resolve(process.argv[1] ?? '')) {
+if (startedItself(import.meta.filename)) {
   main().catch((err) => { console.error(`\n${(err as Error).message}`); process.exitCode = 1; });
 }

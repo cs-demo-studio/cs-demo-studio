@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { UpdateStatus } from '../src/app/desktop.ts';
 import { releasePage } from '../src/core/links.ts';
@@ -71,7 +71,7 @@ test('the splash plays, then the window comes up, and the log begins with what t
   p.e.app.emit('gpu-info-update');
   await until(() => p.log().includes('Graphics card'));
   const lines = p.log().split('\n');
-  assert.match(lines[0], /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[start\] Kill-Zone Demo Studio 3\.2\.0 \(installed\)$/);
+  assert.match(lines[0], /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \[start\] CS Demo Studio 3\.2\.0 \(installed\)$/);
   assert.match(p.log(), /\[start\] Graphics card: Made-up card, driver 1\.2\.3\n/);
 }));
 
@@ -123,9 +123,9 @@ test('an error that cannot even be written down does not end the program', () =>
 test('the report can be read by a person and sends nothing', () => program({}, async (p) => {
   await open(p);
   const text = await p.page.kzds.getReport(['Open demo: de_inferno, 34:12', 'Counter-Strike 1.6: found']);
-  assert.match(text, /^Kill-Zone Demo Studio 3\.2\.0 \(installed\)\nWindows: /);
+  assert.match(text, /^CS Demo Studio 3\.2\.0 \(installed\)\nWindows: /);
   assert.match(text, /\nGraphics card: Made-up card, driver 1\.2\.3\nGraphics features: webgl enabled\nOpen demo: de_inferno, 34:12\nCounter-Strike 1\.6: found\n\nLast \d+ lines of the log:\n/);
-  assert.match(text, /\[start\] Kill-Zone Demo Studio 3\.2\.0/);
+  assert.match(text, /\[start\] CS Demo Studio 3\.2\.0/);
   p.page.kzds.openLogFolder();
   await until(() => seen(p, 'folder: '));
   assert.deepEqual(p.e.events.filter((x) => /GET|browser|folder/.test(x)), [`folder: ${path.join(p.userData, 'logs')}`]);
@@ -872,7 +872,7 @@ const { publicKey, privateKey } = generateKeyPairSync('ed25519');
 const KEY = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
 const INSTALLER = Buffer.alloc(3000, 9);
 const sha512 = createHash('sha512').update(INSTALLER).digest('base64');
-const NAME = 'Kill-Zone-Demo-Studio-Setup-3.3.0.exe';
+const NAME = 'CS-Demo-Studio-Setup-3.3.0.exe';
 const YML = `version: 3.3.0\nfiles:\n  - url: ${NAME}\n    sha512: ${sha512}\n    size: 3000\npath: ${NAME}\nsha512: ${sha512}\nreleaseDate: '2026-12-26T01:02:03.004Z'\n`;
 const SIG = sign(null, Buffer.from(YML), privateKey).toString('base64');
 const FOUND: [string, unknown] = ['update-available', { tag: 'v3.3.0', version: '3.3.0', files: [{ url: NAME, sha512, size: 3000 }], path: NAME, sha512 }];
@@ -998,4 +998,6 @@ test('a test run shows no window and no box, opens nothing outside, and writes i
   assert.deepEqual(p.e.boxes, []);
   assert.ok(!p.e.events.some((x) => /shown|browser|folder|box|check/.test(x)), p.e.events.join(' | '));
   assert.match(p.log(), /\(test run\)/);
+  assert.equal(p.e.app.getPath('userData'), path.join(p.data, 'temp', `kzds-smoke-${process.pid}`), 'and never the data of the person');
+  assert.deepEqual(readdirSync(p.userData), []);
 }));

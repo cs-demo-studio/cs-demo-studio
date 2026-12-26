@@ -51,6 +51,8 @@ export class PathView {
   private project: Project;
   private stage: HTMLElement;
   private markers: Marker[] = [];
+  /** The squares as they were drawn last; while a key is dragged the mouse keeps the one it took. */
+  private drawnMarkers: Marker[] = [];
   private drag: KeyDrag | null = null;
 
   constructor(app: StudioApp, project: Project, stage: HTMLElement) {
@@ -58,6 +60,8 @@ export class PathView {
     this.project = project;
     this.stage = stage;
     project.flyOverlay = (ctx, w, h, layer) => this.draw(ctx, w, h, layer);
+    // a key that is picked or changed looks different, and nothing else tells the view so
+    project.on(() => app.redraw());
     this.attach();
   }
 
@@ -154,7 +158,7 @@ export class PathView {
         if (key && item) markers.push({ item: item.id, effect: e.id, key: key.id, x: s.x / scale, y: s.y / scale, origin: [...k.origin] });
       });
     }
-    // while a key is dragged the mouse keeps the one it took
+    this.drawnMarkers = markers;
     if (!this.drag) this.markers = markers;
   }
 
@@ -222,6 +226,7 @@ export class PathView {
       const d = this.drag;
       if (!d || ev.pointerId !== d.pointer) return;
       this.drag = null;
+      this.markers = this.drawnMarkers;
       try { if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId); } catch { /* not captured */ }
       el.style.cursor = '';
       if (d.moved) this.project.commit();

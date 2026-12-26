@@ -15,8 +15,9 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 .counter { position: absolute; right: 22px; top: 18px; font-size: 16px; }
 .date { position: absolute; right: 22px; bottom: 44px; font-size: 13px; }
 
-.icon { position: absolute; left: 204px; top: 54px; width: 72px; height: 72px; image-rendering: pixelated; }
-#title { position: absolute; left: 0; right: 0; top: 142px; text-align: center; text-shadow: 3px 0 #ff0040a0, -3px 0 #00e5ffa0; }
+/* 192 px of picture on 96: every dot of the icon is three wide */
+.icon { position: absolute; left: 192px; top: 40px; width: 96px; height: 96px; image-rendering: pixelated; }
+#title { position: absolute; left: 0; right: 0; top: 146px; text-align: center; text-shadow: 3px 0 #ff0040a0, -3px 0 #00e5ffa0; }
 #title .name { font-size: 24px; letter-spacing: .14em; }
 #title .sub { margin-top: 6px; font-size: 14px; letter-spacing: .4em; }
 
@@ -27,8 +28,8 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #bar i.on { opacity: 1; }
 
 /* the update question: the icon and title move up and left, like the camcorder's own menu */
-body.asking .icon { left: 30px; top: 58px; width: 56px; height: 56px; }
-body.asking #title { left: 104px; right: auto; top: 64px; text-align: left; }
+body.asking .icon { left: 30px; top: 54px; width: 64px; height: 64px; }
+body.asking #title { left: 112px; right: auto; top: 64px; text-align: left; }
 body.asking #title .name { font-size: 18px; }
 body.asking #title .sub { font-size: 12px; letter-spacing: .3em; }
 body.asking .date, body.downloading .date { bottom: 16px; }

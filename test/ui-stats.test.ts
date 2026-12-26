@@ -26,7 +26,7 @@ function round(number: number, liveNumber: number, startTime: number, len = 60, 
   } as unknown as RoundInfo;
 }
 
-/** The parts of StudioApp that nav.ts uses. */
+/** The parts of StudioApp that nav.ts uses (no clip plays: test/rounds-while-clip.test.ts has those). */
 function fakeApp(tl: DemoTimeline, time: number): StudioApp & { state: { time: number } } {
   const app = {
     timeline: tl,
@@ -34,6 +34,8 @@ function fakeApp(tl: DemoTimeline, time: number): StudioApp & { state: { time: n
     frameSource: null,
     state: { time, watched: 0 },
     seek(t: number) { app.state.time = t; },
+    shownTime: () => app.state.time,
+    goTo(t: number) { app.state.time = t; },
   };
   return app as unknown as StudioApp & { state: { time: number } };
 }

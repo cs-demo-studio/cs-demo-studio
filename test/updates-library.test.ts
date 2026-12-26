@@ -25,7 +25,7 @@ after(() => { for (const s of servers) { s.closeAllConnections(); s.close(); } r
 
 const PKG = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8'));
 const { owner, repo } = PKG.build.publish[0];
-const NAME = 'Kill-Zone-Demo-Studio-Setup-3.3.0.exe';
+const NAME = 'CS-Demo-Studio-Setup-3.3.0.exe';
 const INSTALLER = Buffer.alloc(400_000, 'made-up installer ');
 const sha = (b: Uint8Array) => createHash('sha512').update(b).digest('base64');
 const { publicKey, privateKey } = generateKeyPairSync('ed25519');
@@ -162,10 +162,10 @@ test('what the library reads from the latest.yml of a real release is what the c
   // written by electron-builder 26 for version 3.1.0
   const text = `version: 3.1.0
 files:
-  - url: Kill-Zone-Demo-Studio-Setup-3.1.0.exe
+  - url: CS-Demo-Studio-Setup-3.1.0.exe
     sha512: L9INj3ZeKCb1UiOyyM/4i6cEPlzxNJ+Q0A5wWw1m9LFeZzltBVakqV9dmJ8gNFCyVhZdv3pT8ntkpKfUu58suw==
     size: 113575306
-path: Kill-Zone-Demo-Studio-Setup-3.1.0.exe
+path: CS-Demo-Studio-Setup-3.1.0.exe
 sha512: L9INj3ZeKCb1UiOyyM/4i6cEPlzxNJ+Q0A5wWw1m9LFeZzltBVakqV9dmJ8gNFCyVhZdv3pT8ntkpKfUu58suw==
 releaseDate: '2026-12-20T20:45:54.828Z'
 `;

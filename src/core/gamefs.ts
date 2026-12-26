@@ -15,6 +15,21 @@ export interface GameFS {
   forgetMissing?(): Promise<void>;
 }
 
+/**
+ * The same files. `arrived` is called for every file that comes in, once whatever waited for it has
+ * had its turn, so somebody who shows what is made of the files can look again.
+ */
+export function noticeFiles(fs: GameFS, arrived: () => void): GameFS {
+  const notice = <T>(file: Promise<T>): Promise<T> => {
+    file.then(() => { setTimeout(arrived, 0); }, () => {});
+    return file;
+  };
+  const out: GameFS = { read: (p) => notice(fs.read(p)), readText: (p) => notice(fs.readText(p)) };
+  if (fs.readTextIfExists) out.readTextIfExists = (p) => notice(fs.readTextIfExists!(p));
+  if (fs.forgetMissing) out.forgetMissing = () => fs.forgetMissing!();
+  return out;
+}
+
 export class HttpGameFS implements GameFS {
   private cache = new Map<string, Promise<Uint8Array | null>>();
   private base: string;

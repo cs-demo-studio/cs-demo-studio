@@ -199,8 +199,8 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
         app.viewer.setMap(map);
         await app.viewer.setTimeline(tl);
       } catch (err) {
-        app.problems.render = `Models could not be loaded: ${errorText(err)}`;
-        dlg.warn(app.problems.render);
+        app.problems.models = `Models could not be loaded: ${errorText(err)}`;
+        dlg.warn(app.problems.models);
       }
 
       // 6. sounds

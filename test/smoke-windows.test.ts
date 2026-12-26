@@ -91,7 +91,7 @@ const BROWSER = [
 const good = () => ({
   url: 'http://kzds.localhost/', server: 'http://127.0.0.1:1/', version: VERSION, userData: 'x',
   page: {
-    title: 'Kill-Zone Demo Studio', origin: 'http://kzds.localhost', bridge: VERSION as string | false, dialogs: ['Open Demo', 'Settings'],
+    title: 'CS Demo Studio', origin: 'http://kzds.localhost', bridge: VERSION as string | false, dialogs: ['Open Demo', 'Settings'],
     text: 'Open Demo...\nClips\nEdit\nExport\nNo demo open', config: { outputDir: 'C:\\x', gameFound: false } as object | string, kzSites: [],
   } as Record<string, unknown>,
   windows: ['Settings', 'Open Demo'],
@@ -117,7 +117,7 @@ const withGame = (): Report => {
 /** What is broken, the report of it, and the problems the check has to name. */
 const BROKEN: [string, (r: Report) => Report | void, (string | RegExp)[]][] = [
   ['the window stays empty', (r) => { r.page.text = ''; r.windows = []; r.demo = null; r.missing = 'the main window'; }, ['did not come: the main window']],
-  ['a page that says it could not start', (r) => { r.page.text = 'Kill-Zone Demo Studio could not start: x is not a function'; r.missing = 'the main window'; r.demo = null; }, ['the page says that it could not start', 'did not come: the main window']],
+  ['a page that says it could not start', (r) => { r.page.text = 'CS Demo Studio could not start: x is not a function'; r.missing = 'the main window'; r.demo = null; }, ['the page says that it could not start', 'did not come: the main window']],
   ['the hint for dropped files is taken for the Open Demo window', (r) => { r.windows = ['Settings']; r.demo = null; }, ['the Open Demo window did not come']],
   ['the demo does not open', (r) => { r.demo = null; r.missing = 'made-up.dem on screen (broken)'; r.log.push('error: [studio] opening the demo failed Error: broken'); }, ['did not come: made-up.dem on screen (broken)', "the page reported 'error: [studio] opening the demo failed Error: broken'"]],
   ['the demo was not even tried', (r) => { r.demo = null; }, ['the demo was not opened']],
@@ -160,7 +160,7 @@ describe('the launch check', { concurrency: true, skip: !windows && 'needs Windo
     const seen = path.join(dir, `seen by ${shell}.json`), js = path.join(dir, `look ${shell}.cjs`);
     writeFileSync(js, `
       const fs = require('fs'), path = require('path'), e = process.env;
-      const demo = path.join(e.KZDS_DOWNLOADS_DIR, 'Kill-Zone Demo Studio', e.KZDS_SMOKE_DEMO);
+      const demo = path.join(e.KZDS_DOWNLOADS_DIR, 'CS Demo Studio', e.KZDS_SMOKE_DEMO);
       fs.writeFileSync(path.join(e.KZDS_SMOKE_DIR, 'settings.json'), '{}');
       fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ smoke: e.KZDS_SMOKE, demo, size: fs.statSync(demo).size, magic: fs.readFileSync(demo).toString('latin1', 0, 6), folders: [e.KZDS_SMOKE_DIR, e.KZDS_DOWNLOADS_DIR, e.KZDS_VIDEOS_DIR] }));
       console.log('KZDS_SMOKE ' + ${JSON.stringify(JSON.stringify(good()))});`);

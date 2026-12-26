@@ -6,6 +6,104 @@ All notable changes to this project are listed here. The format is based on
 
 ## [Unreleased]
 
+### Changed
+
+- The program is now called CS Demo Studio, with a new icon. Installed copies update themselves as
+  before. Settings, edits and videos of older versions stay where they are and are used on.
+- Open Demo starts with your own demos and then remembers the tab you used last. kill-zone.net is only
+  contacted when its tab is shown.
+- Edits belong to the demo itself, not to its name or place. Move it, rename it, drop it in or open it from
+  the list: the edits are there. Two different demos with the same name no longer erase each other's edits,
+  and a demo that you opened while the game was still recording it keeps its edits.
+- Edits are files in the program's data folder now. Those of older versions are taken over when you open the
+  demo; the old data stays as it is, so an older version still finds its own. Older versions could have two
+  sets of edits for one demo (opened from the list, or dropped into the window). You see the one that belongs
+  to the way you open it, and the others are under "Earlier versions...".
+- Taking a clip off the movie no longer throws its edit away. Tick it again and it is back as it was.
+- The portable version looks for new versions as well and opens the download page.
+- The view is drawn only when there is something new to see, and at most 60 times a second unless you choose
+  more. Before, an open demo kept the graphics card busy all the time, also when it was paused or behind a
+  game. A minimised window draws nothing, and the demo and its sound go on.
+
+### Added
+
+- Clips, the movie on the Edit screen and the preview on the Export screen play with the game's sound, as the
+  finished video will have it, also in slow motion and in transitions. They were silent, so cuts and slow
+  motion could only be judged by ear after a whole export.
+- "Pictures per second" in Settings: 30, 60, 120 or as fast as the screen. It is for the view only; videos
+  have their own frame rate.
+- "Earlier versions..." on the Clips screen: the last 20 versions of your edits for each demo, with how much
+  is in each. Undo takes that step back too.
+- "Start over" on the Edit screen makes a clip raw again.
+- When edits cannot be saved, a line on every screen says so and why, and the program keeps trying until it
+  works. Before, nobody was told and the edits were lost.
+- "Open without them", while the files of a server are fetched, and "Try again" in the list of server files.
+- An update download on the start screen can be left with "OPEN THE PROGRAM, FINISH LATER".
+- Updates carry the maker's signature. A new version without it is not offered or installed.
+- "Report a problem..." in Settings shows the version, your Windows, the graphics card and the last lines of
+  the program's log, to read and copy into a report. Nothing is sent by itself, and your Windows user name is
+  taken out of the paths. The log is new: `logs\studio.log` in the data folder, two files of at most 1 MB.
+- The taskbar button shows how far an export is and flashes when it is done.
+
+### Fixed
+
+Your edits:
+
+- Trimming a clip on the Clips screen changes the movie again after the demo was closed and opened. Before,
+  the video kept the old length without a word.
+- A change made just before you close the program is saved. If saving fails, the program says why and asks
+  before it closes.
+- When edits cannot be read, the program says so and lets you try again. Before, the demo opened empty and
+  the next change replaced the saved edits.
+- Edited clips stay in your movie even when the program does not find them again by itself, for example when
+  the map is missing. One damaged effect no longer keeps the whole clip list away.
+- After "Slow the range" the range still covers what you picked. Before, the next effect reached only about
+  half of the slowed part.
+- Edits that come with a demo file are saved right away, their clip is no longer listed twice, and once you
+  remove it, it stays removed. If you already have edits for that demo, you can choose.
+- Edits made with a newer version of the program are shown and never written over.
+
+Opening demos:
+
+- A demo whose server is gone waited 20 seconds for every four missing files. Now it waits about five seconds,
+  once, and the next demo of that server does not wait at all.
+- A full disk or a file held by another program while server files are fetched no longer stops the program.
+- Damaged map and model files no longer freeze the program.
+- Settings can be saved while a demo folder is not there, for example on a drive that is not connected. If the
+  settings file is damaged, the program says so once instead of losing them silently.
+- Picking another demo pauses the one that is open. A download from kill-zone.net that ends after you closed
+  the window is offered in the top bar and no longer replaces the demo you are watching.
+
+Watching and editing:
+
+- With a clip picked, a click on a round, Page Up and Page Down, the Round and Kill buttons and Shift with the
+  arrows threw the clip to its last picture. They now leave the clip and go to that moment of the demo, and a
+  click on another player shows them from the moment on the screen.
+- After a driver update or another restart of the graphics card the view stayed black until the program was
+  started again. It now says what happened and comes back by itself.
+- In a clip set to exactly twice the speed the sound went on and off many times a second, in the exported
+  video as well.
+- One damaged sound file took away the sound of the whole demo and of every video made from it. Now only that
+  one sound is missing.
+- A line such as "The HUD failed to draw" goes away once the HUD works again. It stayed until the program was
+  started again.
+- A paused frame with motion blur or focus could miss a weapon or a player whose file arrived a moment late.
+
+Closing and updates:
+
+- Windows no longer goes to sleep while a video is exported or the queue runs. A long export could die on the
+  way.
+- Closing during an export always asks first, also while the sound is mixed or the queue opens the next demo.
+- When an update could not be installed, often because of a virus scanner, the program says so and offers the
+  download page. The start screen could hang on "EJECTING..." until you ended it in the Task Manager.
+- The program no longer runs without a window when its page or the start screen does not come up.
+
+### For contributors
+
+- The tests open a made-up demo on every PC, without the game, and run side by side. A build is started before
+  it can be published: it must open a demo, draw it, save an edit and find it again. The upgrade from 3.1.0 is
+  tested with the published 3.1.0.
+
 ## [3.1.0] - 2026-12-20
 
 ### Removed
@@ -485,5 +583,16 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
+[3.1.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v3.1.0
+[3.0.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v3.0.0
+[2.0.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v2.0.0
+[1.7.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.7.0
+[1.6.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.6.0
+[1.5.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.5.0
+[1.4.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.4.0
+[1.3.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.3.0
+[1.2.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.2.0
+[1.1.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.1.0
+[1.0.2]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.0.2
 [1.0.1]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.0.1
 [1.0.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.0.0
