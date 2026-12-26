@@ -370,4 +370,5 @@ test('other matches: map, players, rounds, team kills and falls', () => {
 
   assert.throws(() => makeDemo({ players: ['a', 'x'.repeat(32)] }), /31 bytes/);
   assert.throws(() => makeDemo({ kills: [{ time: 5, killer: 1, victim: 6 }, { time: 6, killer: 2, victim: 6 }] }), /dead already/);
+  assert.throws(() => makeDemo({ kills: [{ time: 31, killer: 1, victim: 6 }] }), /freeze time/);
 });

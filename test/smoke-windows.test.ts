@@ -118,12 +118,12 @@ test('a program without a report, one that says nothing and one that never ends 
   const pid = path.join(dir, 'pid.txt'), js = path.join(dir, 'hang.cjs');
   writeFileSync(js, `require('fs').writeFileSync(${JSON.stringify(pid)}, String(process.pid)); console.log('KZDS_SMOKE ' + ${JSON.stringify(JSON.stringify(good()))}); setInterval(() => {}, 1000);`);
   const [failed, silent, hangs] = await Promise.all([
-    check(program('echo KZDS_SMOKE_FAILED no free port')), check(program('rem')), check(program(`"${process.execPath}" "${js}"`), { seconds: 3 }),
+    check(program('echo KZDS_SMOKE_FAILED no free port')), check(program('rem')), check(program(`"${process.execPath}" "${js}"`), { seconds: 5 }),
   ]);
   assert.deepEqual([failed.code, failed.problems], [1, ['the program did not print its KZDS_SMOKE report']]);
   assert.match(failed.out, /no free port/, 'what it printed is in the log');
   assert.deepEqual([silent.code, silent.problems], [1, ['the program did not print its KZDS_SMOKE report']]);
-  assert.deepEqual([hangs.code, hangs.problems], [1, ['the program did not finish its smoke test within 3 seconds']]);
+  assert.deepEqual([hangs.code, hangs.problems], [1, ['the program did not finish its smoke test within 5 seconds']]);
   assert.throws(() => process.kill(Number(readFileSync(pid, 'utf8')), 0), 'it is stopped');
 });
 

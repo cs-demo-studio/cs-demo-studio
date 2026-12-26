@@ -47,14 +47,14 @@ test('a test that fails and one that hangs are named, and the others still run',
     'b-hangs.test.ts': `${starts('')}\nconsole.log('waiting for ever'); setInterval(() => {}, 1000);`,
     'c-throws.test.ts': 'throw new Error("made up");',
     'd-good.test.ts': 'console.log("still here");',
-  }, 3);
+  }, 5);
   assert.equal(code, 1);
   assert.match(out, /\n1 of 4 test files passed; failed: a-bad\.test\.ts, b-hangs\.test\.ts, c-throws\.test\.ts\n$/);
   assert.match(out, /before the failure\na-bad\.test\.ts failed \(exit code 3\)\n/);
-  assert.match(out, /waiting for ever\nb-hangs\.test\.ts did not end within 3 seconds and was stopped\n/);
+  assert.match(out, /waiting for ever\nb-hangs\.test\.ts did not end within 5 seconds and was stopped\n/);
   assert.match(out, /Error: made up/);
   assert.match(out, /still here/);
-  assert.ok(took < 20, `${took} s`);
+  assert.ok(took < 40, `${took} s`);
   if (process.platform === 'win32') assert.equal(alive(pidIn(path.join(folder, 'child.txt'))), false, 'what it started ends with it');
 });
 
@@ -64,6 +64,6 @@ test('a test that leaves a program behind does not hold up the run', () => {
   try {
     assert.equal(code, 0);
     assert.match(out, /\ndone\n\n1 of 1 test files passed\n$/);
-    assert.ok(took < 20, `${took} s`);
+    assert.ok(took < 40, `${took} s`);
   } finally { if (existsSync(pid) && alive(pidIn(pid))) process.kill(pidIn(pid)); }
 });

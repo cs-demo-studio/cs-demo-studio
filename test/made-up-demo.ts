@@ -166,7 +166,7 @@ function planMatch(o: MadeUpOptions) {
   /** Per round: when each player died. */
   const deaths: Map<number, number>[] = [];
   for (let n = 0; n < count; n++) {
-    const start = snap(n * each), next = n + 1 < count ? snap((n + 1) * each) : Infinity;
+    const start = snap(n * each), freezeEnd = snap(n * each + FREEZE_SECONDS), next = n + 1 < count ? snap((n + 1) * each) : Infinity;
     const plant = plants.find((p) => p.time >= start && p.time < next) ?? null;
     // the time runs out or the bomb goes off, unless a team is dead before
     let end = snap((n + 1) * each - PAUSE_SECONDS), winner: Side = 'CT', reason = '#Target_Saved';
@@ -177,6 +177,7 @@ function planMatch(o: MadeUpOptions) {
     const died = new Map<number, number>();
     for (const k of kills) {
       if (k.time < start || k.time >= next) continue;
+      if (k.time < freezeEnd) throw new Error(`nobody dies in the freeze time, as at ${k.time}`);
       if (died.has(k.victim)) throw new Error(`player ${k.victim} is dead already at ${k.time}`);
       died.set(k.victim, k.time);
       const side = teamOf(k.victim);
@@ -185,7 +186,7 @@ function planMatch(o: MadeUpOptions) {
       if (side === 'CT') { end = k.time; winner = 'T'; reason = '#Terrorists_Win'; }
       else if (!plant || k.time < plant.time) { end = k.time; winner = 'CT'; reason = '#CTs_Win'; }
     }
-    rounds.push({ start, freezeEnd: snap(n * each + FREEZE_SECONDS), end, winner, reason, plant });
+    rounds.push({ start, freezeEnd, end, winner, reason, plant });
     deaths.push(died);
   }
 
