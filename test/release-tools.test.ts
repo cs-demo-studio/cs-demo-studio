@@ -52,6 +52,12 @@ test('keys are not made in a Git folder, not even through a link', () => {
   assert.deepEqual(readdirSync(path.join(at, 'repo', 'sub')), []);
 });
 
+test('a drive that is not there, or an empty one, is said in words', () => {
+  const free = [...'ZYXWVUTSRQPONMLKJIHGFED'].map((c) => `${c}:\\`).find((d) => !existsSync(d));
+  assert.ok(free);
+  assert.throws(() => makeKeys(`${free}keys`), { message: `There is no drive ${free}, or nothing is in it. Name a folder on a drive this PC has, for example C:\\update-keys.` });
+});
+
 // ------------------------------------------------------------------ publishing
 
 const PKG = JSON.parse(readFileSync(path.join(ROOT, 'package.json'), 'utf8'));

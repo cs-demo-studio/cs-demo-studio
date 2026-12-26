@@ -16,7 +16,7 @@ among the program's own would be signed along.) The keys are made once, on the o
 outside of any repository:
 
 ```powershell
-node tools/update-key.ts D:\keys
+node tools/update-key.ts C:\update-keys
 ```
 
 It makes a main key and a spare one and prints two lines for `electron/updatekeys.ts`. Commit these
@@ -66,7 +66,7 @@ another place that is not this PC.
 9. Check the draft without publishing, in the folder the tag was made in:
 
    ```powershell
-   node tools/publish-release.ts 3.3.0 --key D:\keys\update-key-main.pem --dry-run
+   node tools/publish-release.ts 3.3.0 --key C:\update-keys\update-key-main.pem --dry-run
    ```
 
 10. The same without `--dry-run`. It asks for the version once more and then publishes.

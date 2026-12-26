@@ -18,10 +18,14 @@ export function publicLine(key: KeyObject): string {
   return createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64');
 }
 
-/** The Git folder `dir` is in, or null. The folder itself may not exist yet; links are followed. */
+/** The Git folder `dir` is in, or null. The folder itself may not exist yet, its drive has to; links are
+ *  followed. */
 export function gitFolderOf(dir: string): string | null {
   let at = path.resolve(dir);
-  while (!existsSync(at) && path.dirname(at) !== at) at = path.dirname(at);
+  while (!existsSync(at)) {
+    if (path.dirname(at) === at) throw new Error(`There is no drive ${at}, or nothing is in it. Name a folder on a drive this PC has, for example C:\\update-keys.`);
+    at = path.dirname(at);
+  }
   at = realpathSync.native(at);
   for (; ; at = path.dirname(at)) {
     if (existsSync(path.join(at, '.git'))) return at;
