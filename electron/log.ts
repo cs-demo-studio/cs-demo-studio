@@ -205,7 +205,8 @@ export class StudioLog {
     if (this.waiting.length) this.later();
   }
 
-  /** Writes what waits at once: the program is ending or has just gone wrong. */
+  /** Writes what waits at once: the program is ending or has just gone wrong. A text whose writing
+   *  has begun at that very moment is written here as well: better twice than not at all. */
   flushSync(): void {
     if (!this.folder) return;
     try {

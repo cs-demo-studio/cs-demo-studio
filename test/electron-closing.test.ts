@@ -67,7 +67,7 @@ test('a page that has nothing to save is not waited for', async () => {
   assert.deepEqual(await page.ask(), { kind: 'saved' });
 });
 
-test('the page is waited for until it answers', async () => {
+test('the page is waited for until it answers', { timeout: 20_000 }, async () => {
   const asked: number[] = [];
   const page = new PageSave((id) => asked.push(id), 60_000);
   page.want();
@@ -99,7 +99,7 @@ test('a reason nobody can read is left out', async () => {
   }
 });
 
-test('a page that hangs is given up after the limit, one that is gone at once', async () => {
+test('a page that hangs is given up after the limit, one that is gone at once', { timeout: 20_000 }, async () => {
   const page = new PageSave(() => {}, 60);
   page.want();
   let t = performance.now();
@@ -120,7 +120,7 @@ test('a page that hangs is given up after the limit, one that is gone at once', 
   assert.deepEqual(await dead.ask(), { kind: 'no answer' });
 });
 
-test('stopping the work never keeps the program from closing', async () => {
+test('stopping the work never keeps the program from closing', { timeout: 20_000 }, async () => {
   const t = performance.now();
   await atMost(50, new Promise(() => {}));
   await atMost(60_000, Promise.reject(new Error('made up')));
@@ -192,6 +192,7 @@ test('quitting stops fetching server files and leaves no half file', async () =>
   const map = Buffer.alloc(300_000);
   map.writeUInt32LE(30, 0);
   const srv = http.createServer((_q, r) => { r.writeHead(200, { 'Content-Length': 50_000_000 }); r.write(map); });
+  after(() => { srv.closeAllConnections(); srv.close(); });
   await new Promise<void>((r) => { srv.listen(0, '127.0.0.1', r); });
   const files = Array.from({ length: 6 }, (_, i) => ({ path: `maps/made_up${i}.bsp`, name: `maps/made_up${i}.bsp` }));
   const job = content.startContentJob(`http://127.0.0.1:${(srv.address() as AddressInfo).port}/cs`, files, async () => false, { allowLocal: true });
@@ -206,6 +207,4 @@ test('quitting stops fetching server files and leaves no half file', async () =>
   assert.equal(content.activeContentJobs(), 0);
   assert.equal(job.state, 'stopped');
   assert.equal(await content.stopAllContentJobs(), 0);
-  srv.closeAllConnections();
-  srv.close();
 });

@@ -284,6 +284,11 @@ test('a newer version without a signature takes the place of one that was offere
   await later(5);
   assert.deepEqual(p.updates.status, { state: 'unsigned', current: '3.2.0', version: '3.4.0' });
   assert.equal(p.updates.download(), false);
+  // a check without a connection does not bring the old offer back either
+  p.lib.answer = ['error', OFFLINE];
+  p.updates.check();
+  assert.equal(p.updates.status.state, 'error');
+  assert.equal(p.updates.download(), false);
 });
 
 test('without keys everything is as it was, and the log says so', async () => {

@@ -138,6 +138,25 @@ test('what waits is written at once when the program ends, once', async () => {
   assert.deepEqual(read(folder).split('\n').filter(Boolean).map((l) => l.split(' ').pop()), ['first', 'second', 'third']);
 });
 
+test('a text whose writing has just begun when the program ends is there all the same', async () => {
+  const folder = path.join(dir, 'midway');
+  const log = new StudioLog();
+  log.open(folder);
+  const inside = log as unknown as { flush(): Promise<void>; writing: object | null };
+  for (let i = 0; i < 40; i++) {
+    log.write('info', `text ${i}`);
+    const done = inside.flush();
+    while (!inside.writing) await new Promise((r) => { setImmediate(r); });
+    for (let turns = i % 4; turns > 0 && inside.writing; turns--) await new Promise((r) => { setImmediate(r); });
+    log.flushSync();
+    assert.match(read(folder), new RegExp(`text ${i}\\n`));
+    await done;
+  }
+  const texts = read(folder).split('\n').filter(Boolean).map((l) => Number(l.split(' ').pop()));
+  assert.deepEqual([...new Set(texts)], Array.from({ length: 40 }, (_, i) => i));
+  assert.ok(texts.length <= 80, 'at most twice');
+});
+
 test('a log folder that is emptied while the program runs is filled again', async () => {
   const folder = path.join(dir, 'emptied');
   const log = new StudioLog();

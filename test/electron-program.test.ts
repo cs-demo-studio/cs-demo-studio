@@ -186,20 +186,22 @@ test('Windows shutting down: the page saves at once and nothing is held', () => 
   assert.equal(p.main()!.close(), true);
 }));
 
-test('settings or edits that are being written when the program ends are written to their end', () => program({}, async (p) => {
-  await open(p);
-  // the second half of the request is still on its way when the window closes
-  const outputDir = path.join(p.data, 'videos');
-  const [a, b] = [`{"outputDir":${JSON.stringify(outputDir)},`, '"fetchServerFiles":false}'].map((t) => new TextEncoder().encode(t));
-  const body = new ReadableStream({ async start(c) { c.enqueue(a); await wait(400); c.enqueue(b); c.close(); } });
-  const answer = p.e.protocol.handler!(new Request('http://kzds.localhost/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit));
-  await wait(100);
-  p.main()!.close();
-  await wait(100);
-  assert.equal(p.e.app.ended, false);
-  await until(() => p.e.app.ended);
-  assert.deepEqual([(await answer).status, JSON.parse(readFileSync(path.join(p.userData, 'settings.json'), 'utf8')).fetchServerFiles], [200, false]);
-}));
+for (const how of ['its window is closed', 'its page crashed']) {
+  test(`settings or edits that are being written are written to their end when the program ends because ${how}`, () => program({ answers: ['Quit'] }, async (p) => {
+    await open(p);
+    // the second half of the request is still on its way at the end
+    const outputDir = path.join(p.data, 'videos');
+    const [a, b] = [`{"outputDir":${JSON.stringify(outputDir)},`, '"fetchServerFiles":false}'].map((t) => new TextEncoder().encode(t));
+    const body = new ReadableStream({ async start(c) { c.enqueue(a); await wait(400); c.enqueue(b); c.close(); } });
+    const answer = p.e.protocol.handler!(new Request('http://kzds.localhost/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit));
+    await wait(100);
+    if (how === 'its page crashed') p.main()!.webContents.crash(); else p.main()!.close();
+    await wait(100);
+    assert.equal(p.e.app.ended, false);
+    await until(() => p.e.app.ended);
+    assert.deepEqual([(await answer).status, JSON.parse(readFileSync(path.join(p.userData, 'settings.json'), 'utf8')).fetchServerFiles], [200, false]);
+  }));
+}
 
 // ------------------------------------------------------------------ busy
 
@@ -283,7 +285,7 @@ test('a splash that does not end by itself is taken away', () => timed({ setup: 
 
 test('the splash closed before the page is ready: the window comes up, a second start finds it', () => program({ setup: { page: 'never' } }, async (p) => {
   p.splash()!.close();
-  await until(() => p.main()!.visible);
+  await until(() => p.main()!.visible, 2000); // at once, not after the wait for the page
   assert.equal(p.e.windows.length, 1);
   p.e.app.emit('second-instance', {}, []);
   assert.equal(p.main()!.focused, true);
@@ -349,6 +351,19 @@ test('OPEN THE PROGRAM, FINISH LATER: the download goes on, nothing installs by 
   await wait(900);
   assert.ok(!seen(p, 'installer'));
   assert.equal(p.e.app.ended, false);
+}));
+
+test('a download that ends while the splash still plays its last lines does not install either', () => program({ finds: NEW }, async (p) => {
+  await until(() => p.told().some((m) => m.kind === 'check'));
+  p.choose('update');
+  p.choose('background');
+  p.updater.emit('update-downloaded', { version: '3.3.0' });
+  await wait(900);
+  assert.ok(!p.told().some((m) => m.kind === 'installing'));
+  assert.ok(!seen(p, 'installer'));
+  p.splashDone();
+  assert.equal(p.main()!.visible, true);
+  assert.equal((await status(p)).state, 'ready');
 }));
 
 test('closing the splash during the download means the same', () => program({ finds: NEW }, async (p) => {
