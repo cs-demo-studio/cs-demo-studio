@@ -6,6 +6,7 @@ import { SCREENS, type Screen, type StudioApp } from '../app/app.ts';
 import { CameraControl } from '../app/cameracontrol.ts';
 import { installKeys } from '../app/keys.ts';
 import type { DemoInfo } from '../contract/types.ts';
+import { APP_NAME } from '../core/product.ts';
 import { formatBytes, formatDuration, h, pickDemoFiles, setText, toggleClass } from './dom.ts';
 import { PlayersPanel } from './players.ts';
 import { RoundsList } from './roundslist.ts';
@@ -144,7 +145,7 @@ export class MainWindow {
       this.title.title = '';
       this.titleNote.hidden = true;
       this.filesNote.hidden = true;
-      document.title = 'Kill-Zone Demo Studio';
+      document.title = APP_NAME;
       return;
     }
     const i = tl.info;
@@ -164,7 +165,7 @@ export class MainWindow {
     setText(this.filesNote, files);
     this.filesNote.hidden = !files;
     toggleClass(this.filesNote, 'is-quiet', !this.app.serverFiles?.missing.length);
-    document.title = `${i.fileName} - Kill-Zone Demo Studio`;
+    document.title = `${i.fileName} - ${APP_NAME}`;
   }
 
   private installDrop(openFile: (f: File, sidecar?: File) => void): void {

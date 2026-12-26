@@ -1,6 +1,6 @@
-<p align="center"><img src="public/icon-192.png" width="128" height="128" alt="Kill-Zone Demo Studio icon"></p>
+<p align="center"><img src="public/icon-192.png" width="128" height="128" alt="CS Demo Studio icon"></p>
 
-# Kill-Zone Demo Studio
+# CS Demo Studio
 
 Open your Counter-Strike 1.6 demos, watch them in 3D without starting the game, and cut raw clips
 out of them. Editing tools are there when you want them, and never applied unless you ask.
@@ -10,7 +10,7 @@ without any connection, using the game files of your own Counter-Strike 1.6 inst
 kill-zone.net tab also lists the public pug matches of the kill-zone.net stats site and downloads
 their HLTV demos for you.
 
-<p align="center"><img src="docs/screenshots/splash.png" width="480" height="300" alt="Start-up splash: a camcorder screen with a blinking REC light, a tape counter, the Kill-Zone Studio title, a made-up loading line and a filling bar"></p>
+<p align="center"><img src="docs/screenshots/splash.png" width="480" height="300" alt="Start-up splash: a camcorder screen with a blinking REC light, a tape counter, the CS Demo Studio title, a made-up loading line and a filling bar"></p>
 
 ![Clips screen: an HLTV demo of de_inferno with a 4K clip picked, its start and end on the timeline under the view, and four clips kept for the movie](docs/screenshots/clips-screen.png)
 
@@ -61,12 +61,12 @@ their HLTV demos for you.
 Download the latest version from the
 [Releases page](https://github.com/dungeonmasterx69420/kill-zone-studio/releases/latest):
 
-- **Installer** (recommended): `Kill-Zone-Demo-Studio-Setup-<version>.exe`. Installs for your
+- **Installer** (recommended): `CS-Demo-Studio-Setup-<version>.exe`. Installs for your
   Windows user only (no admin prompt), adds Start menu and desktop shortcuts, and checks this
   repository's Releases for a new version while its start-up splash plays. If there is one, it asks
   whether to update now or later; Settings can update any time.
-- **Portable**: `Kill-Zone-Demo-Studio-<version>-portable.zip`. Unzip anywhere and run
-  `Kill-Zone Demo Studio.exe`. It does not update itself; download new versions from the Releases
+- **Portable**: `CS-Demo-Studio-<version>-portable.zip`. Unzip anywhere and run
+  `CS Demo Studio.exe`. It does not update itself; download new versions from the Releases
   page.
 
 **Windows SmartScreen:** the builds are not code-signed yet, so the first time you run them Windows
@@ -99,7 +99,7 @@ the privacy policy are in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
    bomb moments are marked on the timeline.
 4. **Export.** Pick the format, size and frame rate (and, for motion blur and focus, the blur
    quality) and click the export button. Videos go to
-   `Videos\Kill-Zone Demo Studio` (change it in Settings).
+   `Videos\CS Demo Studio` (change it in Settings).
    **Add to queue** lines the export up instead, and **Render all** renders everything in the
    queue. Sizes and frame rates your PC cannot encode are greyed out.
 
@@ -149,9 +149,9 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 
 ### Where files go
 
-- Settings: `%APPDATA%\Kill-Zone Demo Studio`
-- Exported videos and demo files: `Videos\Kill-Zone Demo Studio` (changeable in Settings)
-- Demos downloaded from kill-zone.net: `Downloads\Kill-Zone Demo Studio` (changeable in Settings)
+- Settings: `%APPDATA%\CS Demo Studio`
+- Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings)
+- Demos downloaded from kill-zone.net: `Downloads\CS Demo Studio` (changeable in Settings)
 - Rough cuts and the movie: saved inside the program, per demo. Edits made in a version before 1.2
   are converted the first time the demo is opened; the old data stays on the PC
 

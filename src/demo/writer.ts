@@ -1,5 +1,5 @@
 // Demo writer: cuts a time range out of a GoldSrc demo into a new demo that plays on its own in
-// CS 1.6 (playdemo) and in Demo Studio.
+// CS 1.6 (playdemo) and in this program.
 //
 // Why this is more than copying frames: entity updates (svc_deltapacketentities) and the recorder's
 // client data (svc_clientdata) are deltas against earlier frames, named by their sequence number.

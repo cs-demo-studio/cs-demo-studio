@@ -17,7 +17,7 @@ test('matches what electron-builder writes for this project', () => {
     'repo: kill-zone-studio',
     'provider: github',
     'releaseType: release',
-    'updaterCacheDirName: killzone-demo-studio-updater',
+    'updaterCacheDirName: cs-demo-studio-updater',
     '',
   ].join('\n'));
 });

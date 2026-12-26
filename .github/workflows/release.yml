@@ -54,13 +54,13 @@ jobs:
 
       - name: Launch the built program (portable build)
         shell: pwsh
-        run: ./tools/smoke-windows.ps1 -Exe "release/win-unpacked/Kill-Zone Demo Studio.exe" -Version $env:VERSION
+        run: ./tools/smoke-windows.ps1 -Exe "release/win-unpacked/CS Demo Studio.exe" -Version $env:VERSION
 
       - name: Install silently and launch the installed program
         shell: pwsh
         run: |
-          Start-Process -FilePath "release/Kill-Zone-Demo-Studio-Setup-$env:VERSION.exe" -ArgumentList '/S' -Wait
-          $exe = Join-Path $env:LOCALAPPDATA 'Programs\killzone-demo-studio\Kill-Zone Demo Studio.exe'
+          Start-Process -FilePath "release/CS-Demo-Studio-Setup-$env:VERSION.exe" -ArgumentList '/S' -Wait
+          $exe = Join-Path $env:LOCALAPPDATA 'Programs\cs-demo-studio\CS Demo Studio.exe'
           # without this file the installed program cannot check for updates
           $updateYml = Join-Path (Split-Path $exe) 'resources\app-update.yml'
           if (-not (Select-String -LiteralPath $updateYml -Pattern '^repo: kill-zone-studio$' -Quiet)) { throw "The installed program has no usable $updateYml" }
@@ -70,10 +70,10 @@ jobs:
         shell: pwsh
         run: |
           $files = @(
-            "Kill-Zone-Demo-Studio-Setup-$env:VERSION.exe",
-            "Kill-Zone-Demo-Studio-Setup-$env:VERSION.exe.blockmap",
+            "CS-Demo-Studio-Setup-$env:VERSION.exe",
+            "CS-Demo-Studio-Setup-$env:VERSION.exe.blockmap",
             "latest.yml",
-            "Kill-Zone-Demo-Studio-$env:VERSION-portable.zip"
+            "CS-Demo-Studio-$env:VERSION-portable.zip"
           )
           New-Item -ItemType Directory -Path handover/files | Out-Null
           foreach ($f in $files) {
@@ -122,4 +122,4 @@ jobs:
             exit 1
           fi
           gh release create "$GITHUB_REF_NAME" handover/files/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
-            --title "Kill-Zone Demo Studio ${GITHUB_REF_NAME#v}" --notes-file handover/notes.md
+            --title "CS Demo Studio ${GITHUB_REF_NAME#v}" --notes-file handover/notes.md

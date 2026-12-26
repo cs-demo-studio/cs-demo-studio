@@ -6,6 +6,7 @@
 import { desktop, type UpdateStatus } from '../app/desktop.ts';
 import { restartForUpdate, type RestartParts } from '../app/restart.ts';
 import { releasePage } from '../core/links.ts';
+import { APP_NAME } from '../core/product.ts';
 import { h, setText } from './dom.ts';
 import { openReport } from './report.ts';
 import { button, messageBox } from './widgets.ts';
@@ -51,7 +52,7 @@ export function updateSection(extra?: HTMLElement): HTMLElement {
     group.append(h('div.vg-label-dim', null, 'Version: development build'));
     return group;
   }
-  const line = h('div.vg-label', null, `Kill-Zone Demo Studio ${d.version}`);
+  const line = h('div.vg-label', null, `${APP_NAME} ${d.version}`);
   const state = h('div.vg-label-dim');
   const restart = button('Restart and update', async () => {
     restart.disabled = true;

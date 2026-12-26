@@ -1,4 +1,4 @@
-// Kill-Zone Demo Studio without the installer: serves the built app (dist/) and the local API on
+// CS Demo Studio without the installer: serves the built app (dist/) and the local API on
 // http://127.0.0.1:27080 and opens it in a Microsoft Edge app window.
 //   node server/main.ts [--no-open] [--port 27080] [--build] [--no-build] [--stay]
 // The port can also come from KZDS_PORT (.env); --port wins.
@@ -14,6 +14,7 @@ import path from 'node:path';
 import { handleApi, pageEvents } from './api.ts';
 import { activeExportCount, cancelAllExports, cleanStaleExports } from './export.ts';
 import { cleanStaleDownloads, stopAllDownloads } from './sources/killzone.ts';
+import { APP_NAME } from '../src/core/product.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const DIST = path.join(ROOT, 'dist');
@@ -126,7 +127,7 @@ function openWindow(): void {
   child.unref();
 }
 
-/** Is a Kill-Zone Demo Studio server already answering on the port? */
+/** Is a CS Demo Studio server already answering on the port? */
 async function ourServerRunning(): Promise<boolean> {
   try {
     const r = await fetch(`${URL_BASE}api/config`, { signal: AbortSignal.timeout(2000) });
@@ -153,7 +154,7 @@ async function main(): Promise<void> {
   server.on('error', async (err: NodeJS.ErrnoException) => {
     if (err.code === 'EADDRINUSE') {
       if (await ourServerRunning()) {
-        console.log(`Kill-Zone Demo Studio is already running at ${URL_BASE}`);
+        console.log(`${APP_NAME} is already running at ${URL_BASE}`);
         if (!flag('--no-open')) openWindow();
         process.exit(0);
       }
@@ -168,7 +169,7 @@ async function main(): Promise<void> {
     // partial videos and downloads that never finished (program closed by force or crashed)
     void cleanStaleExports();
     void cleanStaleDownloads();
-    console.log(`Kill-Zone Demo Studio is running at ${URL_BASE}`);
+    console.log(`${APP_NAME} is running at ${URL_BASE}`);
     console.log('Close the app window to quit (or press Ctrl+C here).');
     if (!flag('--no-open')) openWindow();
   });
@@ -182,7 +183,7 @@ async function main(): Promise<void> {
       if (open > 0) return;
       const check = () => {
         if (activeExportCount() > 0) { timer = setTimeout(check, 10_000); return; }
-        console.log('The app window was closed; Kill-Zone Demo Studio stops.');
+        console.log(`The app window was closed; ${APP_NAME} stops.`);
         void stopAllDownloads().finally(() => process.exit(0));
       };
       timer = setTimeout(check, 10_000);
@@ -193,7 +194,7 @@ async function main(): Promise<void> {
   // second Ctrl+C quits at once)
   for (const sig of ['SIGINT', 'SIGHUP'] as const) {
     process.once(sig, () => {
-      console.log('Kill-Zone Demo Studio stops.');
+      console.log(`${APP_NAME} stops.`);
       void Promise.all([cancelAllExports().catch(() => 0), stopAllDownloads().catch(() => 0)]).finally(() => process.exit(0));
     });
   }

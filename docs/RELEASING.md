@@ -29,8 +29,8 @@ themselves.
 
 The workflow checks that the tag matches the version in `package.json`, type-checks, runs the tests,
 builds, starts the built program once without a window to see that it launches, and then publishes
-the release with `Kill-Zone-Demo-Studio-Setup-<version>.exe`, its `.blockmap`, `latest.yml` (read by
-the updater) and `Kill-Zone-Demo-Studio-<version>-portable.zip`.
+the release with `CS-Demo-Studio-Setup-<version>.exe`, its `.blockmap`, `latest.yml` (read by
+the updater) and `CS-Demo-Studio-<version>-portable.zip`.
 
 ## Build without publishing
 
@@ -56,11 +56,11 @@ shows a window or message box.
 
 ## What the installer does
 
-- Installs per user (no admin prompt) into `%LOCALAPPDATA%\Programs\killzone-demo-studio` (the
+- Installs per user (no admin prompt) into `%LOCALAPPDATA%\Programs\cs-demo-studio` (the
   package name; electron-builder uses it for one-click per-user installs), with Start menu and
-  desktop shortcuts named Kill-Zone Demo Studio.
-- Settings, the kill-zone download list and `updates.log` live in `%APPDATA%\Kill-Zone Demo Studio`.
-- Downloaded demos go to `Downloads\Kill-Zone Demo Studio`, videos to `Videos\Kill-Zone Demo Studio`
+  desktop shortcuts named CS Demo Studio.
+- Settings, the kill-zone download list and `updates.log` live in `%APPDATA%\CS Demo Studio`.
+- Downloaded demos go to `Downloads\CS Demo Studio`, videos to `Videos\CS Demo Studio`
   (Windows' own Downloads and Videos folders, also when they were moved; both can be changed in
   Settings).
 - The game folder is found by itself (Steam registry entries and libraries, then common folders);
@@ -81,7 +81,7 @@ signs files that the Release workflow uploads.
    writes `resources\app-update.yml` into it (`tools/write-update-config.ts`). electron-builder
    only writes that file while it makes an installer in one go, and without it the installed
    program cannot check for updates.
-2. The workflow uploads `Kill-Zone Demo Studio.exe` and sends a signing request to SignPath.
+2. The workflow uploads `CS Demo Studio.exe` and sends a signing request to SignPath.
 3. The owner approves the request on signpath.io (each request waits up to an hour). The signed
    file is checked and copied back into `release\win-unpacked`.
 4. `npm run dist:packages` builds the installer and the portable zip around the signed program.
@@ -116,7 +116,7 @@ The artifact configuration on signpath.io (both uploads are a zip with one `.exe
     <parameter name="version" required="true" />
   </parameters>
   <zip-file>
-    <pe-file path="*.exe" product-name="Kill-Zone Demo Studio">
+    <pe-file path="*.exe" product-name="CS Demo Studio">
       <authenticode-sign />
     </pe-file>
   </zip-file>

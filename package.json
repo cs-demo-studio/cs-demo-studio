@@ -1,10 +1,10 @@
 {
-  "name": "killzone-demo-studio",
+  "name": "cs-demo-studio",
   "private": true,
   "version": "3.1.0",
   "description": "Watch Counter-Strike 1.6 demos in 3D and cut raw clips from them, with optional editing tools",
   "license": "MIT",
-  "author": "dungeonmasterx69420",
+  "author": "CS Demo Studio",
   "homepage": "https://github.com/dungeonmasterx69420/kill-zone-studio#readme",
   "repository": {
     "type": "git",
@@ -42,12 +42,12 @@
     "vite": "^8.4.1",
     "three": "^0.187.0"
   },
-  "productName": "Kill-Zone Demo Studio",
+  "productName": "CS Demo Studio",
   "main": "dist-electron/main.mjs",
   "build": {
     "appId": "io.github.dungeonmasterx69420.killzonedemostudio",
-    "productName": "Kill-Zone Demo Studio",
-    "copyright": "Copyright 2026 dungeonmasterx69420",
+    "productName": "CS Demo Studio",
+    "copyright": "Copyright 2026 CS Demo Studio",
     "directories": {
       "output": "release",
       "buildResources": "build"
@@ -90,15 +90,15 @@
         }
       ],
       "icon": "build/icon.ico",
-      "artifactName": "Kill-Zone-Demo-Studio-${version}-portable.${ext}"
+      "artifactName": "CS-Demo-Studio-${version}-portable.${ext}"
     },
     "nsis": {
       "oneClick": true,
       "perMachine": false,
       "deleteAppDataOnUninstall": false,
-      "shortcutName": "Kill-Zone Demo Studio",
-      "uninstallDisplayName": "Kill-Zone Demo Studio",
-      "artifactName": "Kill-Zone-Demo-Studio-Setup-${version}.${ext}"
+      "shortcutName": "CS Demo Studio",
+      "uninstallDisplayName": "CS Demo Studio",
+      "artifactName": "CS-Demo-Studio-Setup-${version}.${ext}"
     },
     "publish": [
       {

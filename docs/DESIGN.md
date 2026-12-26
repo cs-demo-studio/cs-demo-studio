@@ -1,4 +1,4 @@
-# Kill-Zone Demo Studio: design notes
+# CS Demo Studio: design notes
 
 A Windows program that opens Counter-Strike 1.6 demos (`.dem`, GoldSrc protocol 48), draws them
 itself in 3D from the user's installed game files (the game is never started), and cuts raw clips
@@ -100,14 +100,14 @@ Two kinds of demos:
   Releases through electron-updater (the installer only; the portable zip does not update
   itself); see `docs/RELEASING.md`.
 - Without the installer: `server/main.ts` serves the built app on http://127.0.0.1:27080 and opens
-  it in an Edge app window (`msedge --app=...`); `Demo Studio.cmd` starts it. During development
+  it in an Edge app window (`msedge --app=...`); `CS Demo Studio.cmd` starts it. During development
   `npm run dev` (Vite on http://127.0.0.1:5173) mounts the same API.
 - Where files go (`server/paths.ts`): development keeps settings, temp files and the download
   index in `data/` and downloads in `data/demos` (or the folders set in `.env`, see
-  `.env.example`). The installed program sets `KZDS_DATA_DIR` (%APPDATA%\Kill-Zone Demo Studio),
+  `.env.example`). The installed program sets `KZDS_DATA_DIR` (%APPDATA%\CS Demo Studio),
   `KZDS_VIDEOS_DIR` and `KZDS_DOWNLOADS_DIR` (Windows' real Videos and Downloads folders) before it
-  loads the server; videos go to `Videos\Kill-Zone Demo Studio`, downloads to
-  `Downloads\Kill-Zone Demo Studio`.
+  loads the server; videos go to `Videos\CS Demo Studio`, downloads to
+  `Downloads\CS Demo Studio`.
 
 ```
 src/contract/   shared types and module interfaces

@@ -4,7 +4,7 @@
 # clips, an edit is not saved, or the program itself says that a part of it does not work. Needs Node to
 # write that demo, but no game and no graphics card. Used by the GitHub Actions workflows. What counts as
 # a problem in the program's report is in smoke-report.ps1.
-#   pwsh tools/smoke-windows.ps1 -Exe "<path to Kill-Zone Demo Studio.exe>" -Version 1.0.0
+#   pwsh tools/smoke-windows.ps1 -Exe "<path to CS Demo Studio.exe>" -Version 1.0.0
 param(
   [Parameter(Mandatory = $true)][string]$Exe,
   [Parameter(Mandatory = $true)][string]$Version,
@@ -32,7 +32,7 @@ $settings = @{
 }
 $before = @{}
 try {
-  $demos = "$run\downloads\Kill-Zone Demo Studio"   # where the program keeps downloaded demos
+  $demos = "$run\downloads\CS Demo Studio"   # where the program keeps downloaded demos
   foreach ($folder in $demos, "$run\data") { New-Item -ItemType Directory -Force -Path $folder | Out-Null }
   $shows = node "$PSScriptRoot\..\test\made-up-demo.ts" "$demos\$demo" | ConvertFrom-Json
   if (-not $shows.players -or -not (Test-Path -LiteralPath "$demos\$demo")) { throw 'The made-up demo could not be written' }

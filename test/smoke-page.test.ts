@@ -67,7 +67,7 @@ function program(broken: Broken = {}): WebContents {
     const root = new El('body'), title = new El('span.studio-title', 'No demo open');
     const problems: Record<string, string | null> = { viewer: null, map: null, hud: 'HUD: no game', audio: null, render: null };
     const studio = { ...(broken.list ? {} : { problems }), lastCamera: null as object | null }, studioProject = { ready: false, flush: async () => {} };
-    const document = { title: 'Kill-Zone Demo Studio', body: { innerText: 'Open Demo...' }, querySelectorAll: (s: string) => root.querySelectorAll(s) };
+    const document = { title: 'CS Demo Studio', body: { innerText: 'Open Demo...' }, querySelectorAll: (s: string) => root.querySelectorAll(s) };
     const close = (w: El): void => { root.children = root.children.filter((c) => c !== w); };
     const dialog = (name: string, ...inside: El[]): El => {
       const w = new El('div.vg-modal-layer', '', [new El('div.vg-frame-title', name), ...inside]);
@@ -134,7 +134,7 @@ describe('the launch check inside the program', { concurrency: true }, () => {
     const r = await check();
     assert.deepEqual([r.missing, r.windows, r.saved, r.problems, r.log], ['', ['Settings', 'Open Demo'], true, NORMAL, []]);
     assert.deepEqual(r.demo, { name: 'made-up.dem', title: 'No demo open', players: 2, rounds: 1, clips: 2 });
-    assert.deepEqual([r.page.title, r.page.bridge, r.page.config], ['Kill-Zone Demo Studio', '1.2.3', { asked: '/api/config' }]);
+    assert.deepEqual([r.page.title, r.page.bridge, r.page.config], ['CS Demo Studio', '1.2.3', { asked: '/api/config' }]);
   });
 
   test('without a demo to open it ends at the Open Demo window', async () => {

@@ -1,6 +1,6 @@
 # Contributing
 
-Thanks for helping with Kill-Zone Demo Studio. Bug reports, ideas and pull requests are all welcome.
+Thanks for helping with CS Demo Studio. Bug reports, ideas and pull requests are all welcome.
 By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Reporting a bug

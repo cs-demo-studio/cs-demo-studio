@@ -14,6 +14,7 @@ import { plainFileError, readJsonFile, writeJsonFile } from './files.ts';
 import { downloadedDemoFiles, killzoneRoutes, setKzDownloadDir } from './sources/killzone.ts';
 import { contentFile, contentRoutes } from './content.ts';
 import { editsRoutes } from './edits.ts';
+import { APP_NAME } from '../src/core/product.ts';
 
 export interface StudioConfig {
   gameDir: string;          // Half-Life folder (contains hl.exe, cstrike, valve)
@@ -281,7 +282,7 @@ function allowed(req: IncomingMessage): boolean {
 export async function handleApi(req: IncomingMessage, res: ServerResponse): Promise<boolean> {
   const url = new URL(req.url ?? '/', 'http://localhost');
   if (!url.pathname.startsWith('/api/')) return false;
-  if (!allowed(req)) { sendJson(res, 403, { error: 'Kill-Zone Demo Studio only answers its own pages' }); return true; }
+  if (!allowed(req)) { sendJson(res, 403, { error: `${APP_NAME} only answers its own pages` }); return true; }
   try {
     for (const h of extraRoutes) if (await h(req, res, url)) return true;
     if (url.pathname.startsWith('/api/kz/')) { await loadConfig(); if (await killzoneRoutes(req, res, url)) return true; }

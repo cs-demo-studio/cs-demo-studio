@@ -1,8 +1,9 @@
-// Kill-Zone Demo Studio: boots the app shell and the other modules (see docs/DESIGN.md).
+// CS Demo Studio: boots the app shell and the other modules (see docs/DESIGN.md).
 // URL options: ?mute=1 never plays sound, ?demo=<file name> opens that demo at start.
 import './ui/vgui.css';
 import './ui/app.css';
 import { HttpGameFS } from './core/gamefs.ts';
+import { APP_NAME } from './core/product.ts';
 import type { StudioConfig, ViewerApi } from './contract/modules.ts';
 import { HttpServerApi } from './app/api.ts';
 import { StudioApp } from './app/app.ts';
@@ -158,5 +159,5 @@ async function gameFilesFound(cfg: StudioConfig | null, fs: HttpGameFS): Promise
 
 boot().catch((err) => {
   console.error('[studio] boot failed', err);
-  document.getElementById('app')!.replaceChildren(h('div.module-error', { style: 'padding:20px' }, `Kill-Zone Demo Studio could not start: ${errorText(err)}`));
+  document.getElementById('app')!.replaceChildren(h('div.module-error', { style: 'padding:20px' }, `${APP_NAME} could not start: ${errorText(err)}`));
 });

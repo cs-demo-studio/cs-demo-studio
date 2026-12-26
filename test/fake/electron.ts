@@ -124,10 +124,12 @@ class App extends EventEmitter {
   get isPackaged() { return setup.packaged; }
   setName() {}
   setAppUserModelId() {}
-  setPath() {}
+  /** Folders the program has put in another place. */
+  private moved: Record<string, string> = {};
+  setPath(name: string, folder: string) { this.moved[name] = folder; }
   getAppPath() { return setup.root; }
   getVersion() { return setup.version; }
-  getPath(name: string) { return path.join(setup.data, name); }
+  getPath(name: string) { return this.moved[name] ?? path.join(setup.data, name); }
   isReady() { return true; }
   whenReady() { return Promise.resolve(); }
   requestSingleInstanceLock() { return true; }
