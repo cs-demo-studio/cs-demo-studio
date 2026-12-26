@@ -18,11 +18,15 @@
 //   - version 2 (1.2): that, and zooms become field of view keys and still free cameras become
 //     one-key paths (upgradeItem).
 // A record of a later version is shown as far as it is understood and never written over (./store.ts).
+//
+// Whether two records hold the same work is told by workText: versions before 3.2 may go on working on a
+// demo that has its edits here by now, and they write a record anew also when nothing was done.
+import { crc32 } from '../clips/zip.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { coverageOf, multiKillLabel } from '../demo/analysis.ts';
 import { speedToLine, upgradeItem } from './convert.ts';
 import type { DemoPart } from './demoexport.ts';
-import { addClip, cloneEffect, isRawDraft, MIN_PIECE, newId, readEffect, removeClip, round3, sameTime, trimClip } from './edit.ts';
+import { addClip, cloneEffect, isRawDraft, MIN_PIECE, newId, readEffect, removeClip, round3, sameTime, trimClip, validEffect } from './edit.ts';
 import { checkSpeedLine, cloneSpeedLine } from './speedline.ts';
 import {
   TRANSITION_ORDER,
@@ -48,6 +52,20 @@ export interface SavedDemo {
 
 /** The .studio.json next to the demo that was read or put aside: its checksum. */
 export interface SidecarNote { checksum: string }
+
+/** What versions before 3.2 had of the demo when their storage was looked at last (./oldstorage.ts). They may
+ *  have gone on there since, so it is looked at whenever the demo is opened; this tells what is new. */
+export interface SeenBefore {
+  /** For each of their records of this demo, by its place: the checksums (workSum) of the work in it, as it
+   *  is and as 3.1 writes it by itself, and the one of the record. */
+  seen: Record<string, string[]>;
+  /** The checksum of the work in this record as it was taken over. While it is still the same, nothing was
+   *  changed here since. Missing: there was nothing to take over. */
+  taken?: string;
+  /** Their records of every demo that were looked at (a mark for each, ./oldstorage.ts), the one that was looked at
+   *  longest ago first. A new one may be a copy of this demo under another name. */
+  listed?: string;
+}
 
 export interface SavedProject {
   version: typeof RECORD_VERSION;
@@ -75,6 +93,7 @@ export interface SavedProject {
   /** Versions before 3.2 had more edits of this demo than the ones that were taken over. They are
    *  among the older versions; the panel says so until the user has looked there. */
   more?: true;
+  before?: SeenBefore;
   demo?: SavedDemo;
   /** When (ISO) and by which version of the program it was saved. */
   savedAt?: string;
@@ -110,6 +129,7 @@ export interface ProjectState {
   sidecar?: SidecarNote;
   unread?: true;
   more?: true;
+  before?: SeenBefore;
   rest: Rest;
   /** By item id, or clip id for a rough cut. */
   edges: Map<string, Edge>;
@@ -157,7 +177,7 @@ export function checkProject(raw: unknown): SavedProject | null {
   if (obj(v.drafts)) {
     for (const [id, list] of Object.entries(v.drafts)) if (Array.isArray(list)) drafts[id] = list.map(fresh);
   }
-  const note: unknown = v.sidecar;
+  const note: unknown = v.sidecar, before = readSeen(v.before);
   return {
     version: RECORD_VERSION,
     fileName: v.fileName,
@@ -175,10 +195,18 @@ export function checkProject(raw: unknown): SavedProject | null {
     ...(obj(note) && typeof note.checksum === 'string' ? { sidecar: { checksum: note.checksum } } : {}),
     ...(v.unread === true ? { unread: true as const } : {}),
     ...(v.more === true ? { more: true as const } : {}),
+    ...(before ? { before } : {}),
     ...(obj(v.demo) ? { demo: v.demo } : {}),
     ...(typeof v.savedAt === 'string' ? { savedAt: v.savedAt } : {}),
     ...(typeof v.savedBy === 'string' ? { savedBy: v.savedBy } : {}),
   };
+}
+
+function readSeen(raw: unknown): SeenBefore | null {
+  if (!obj(raw)) return null;
+  const seen: SeenBefore['seen'] = {};
+  for (const [place, sums] of Object.entries(obj(raw.seen) ? raw.seen : {})) if (Array.isArray(sums)) seen[place] = sums.map(String);
+  return { seen, ...(typeof raw.taken === 'string' ? { taken: raw.taken } : {}), ...(typeof raw.listed === 'string' ? { listed: raw.listed } : {}) };
 }
 
 /** What this version understands of a record of a later one (at least an empty project). */
@@ -280,6 +308,16 @@ function clipFromEdits(id: string, range: Range, tl: DemoTimeline): Highlight | 
 /** The clip came with a .studio.json (./demoexport.ts). */
 export function isImported(h: Highlight): boolean {
   return h.kind === 'manual' && h.id.startsWith('manual:import:');
+}
+
+/** The ids of the clips in a record that came with a .studio.json. */
+export function importedIn(p: Pick<SavedProject, 'manual'>): string[] {
+  return p.manual.flatMap((raw) => { const h = readClip(raw); return h && isImported({ ...h, kind: 'manual' }) ? [h.id] : []; });
+}
+
+/** The ids of the clips that a record has edits of, in the movie, waiting or as a trim. */
+export function editedIn(p: SavedProject): string[] {
+  return [...(p.movie.items as unknown[]).filter(obj).map((it) => String(it.clipId)), ...Object.keys(p.drafts), ...Object.keys(p.trims)];
 }
 
 /** A found clip that shows the same moment as an imported one: the same player and a kill in common.
@@ -492,6 +530,7 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
       ...(saved.sidecar ? { sidecar: { ...saved.sidecar } } : {}),
       ...(saved.unread ? { unread: true as const } : {}),
       ...(saved.more ? { more: true as const } : {}),
+      ...(saved.before ? { before: saved.before } : {}),
     },
     kept,
     hidden: hidden.size,
@@ -555,6 +594,88 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
     ...(p.sidecar ? { sidecar: { ...p.sidecar } } : {}),
     ...(p.unread ? { unread: true as const } : {}),
     ...(p.more ? { more: true as const } : {}),
+    ...(p.before ? { before: p.before } : {}),
+  };
+}
+
+// ---------------------------------------------------------------- the same work or not
+
+/** JSON without the ids of pieces, effects and keys, and with the fields of an object in one order. */
+function plainJson(value: unknown): string {
+  return JSON.stringify(value, (_, v: unknown) => (
+    obj(v) ? Object.fromEntries(Object.keys(v).filter((k) => k !== 'id').sort().map((k) => [k, v[k]])) : v));
+}
+
+/**
+ * The work in a record as a text: the same text is the same work. What says nothing about the work is left
+ * out: the ids of pieces, effects and keys (a record of 1.x has none, so everybody who converts it makes
+ * his own), digits behind the thousandth, trims to the range the clip was found with, waiting pieces that
+ * say no more than the raw clip, and what the record says about itself (when and by what it was saved,
+ * for which file). `detected` are the clips found in the demo now.
+ */
+export function workText(p: SavedProject, detected: readonly Highlight[]): string {
+  const clips = (list: readonly unknown[]): Highlight[] => list.flatMap((raw) => readClip(raw) ?? []);
+  const found = new Map<string, Range>([...clips(p.clips), ...detected].map((h) => [h.id, { start: h.autoStart, end: h.autoEnd }]));
+  const own = clips(p.manual);
+  const cuts = new Map<string, Range>([...found, ...own.map((h) => [h.id, h] as const), ...Object.entries(p.trims).filter(([, t]) => obj(t))]);
+  const piece = (x: Record<string, unknown>, markers: unknown[]): DraftItem => ({
+    start: round3(Number(x.start)), end: round3(Number(x.end)),
+    effects: (Array.isArray(x.effects) ? x.effects : []).flatMap((e) => readEffect(e) ?? []),
+    speed: checkSpeedLine(x.speed),
+    transitionIn: TRANSITION_ORDER.includes(x.transitionIn as StitchTransition) ? x.transitionIn as StitchTransition : 'cut',
+    markers: markers.flatMap((m) => (obj(m) && fin(m.time) ? [{ id: '', time: m.time }] : [])).sort((a, b) => a.time - b.time),
+  });
+  const markers = (p.movie.markers as unknown[]).filter(obj);
+  const items = (p.movie.items as unknown[]).filter(obj);
+  const movie = items.map((it) => ({ clip: it.clipId, ...piece(it, markers.filter((m) => m.itemId === it.id)) }));
+  const inMovie = new Set(movie.map((it) => it.clip));
+  const waiting = Object.entries(p.drafts).flatMap(([clip, list]) => {
+    const raw = (list as unknown[]).filter(obj), pieces = raw.map((x) => piece(x, Array.isArray(x.markers) ? x.markers : []));
+    const cut = cuts.get(clip);
+    if (!pieces.length || (cut && !inMovie.has(clip) && isRawDraft(pieces, cut))) return [];
+    return [[clip, pieces.map((x, i) => (raw[i].after === undefined ? x : { ...x, cutOut: true }))] as const];
+  });
+  const trims = Object.entries(p.trims).flatMap(([clip, t]) => {
+    const was = found.get(clip);
+    return !obj(t) || (was && sameTime(was.start, t.start) && sameTime(was.end, t.end)) ? [] : [[clip, round3(t.start), round3(t.end)] as const];
+  });
+  const byName = (a: readonly unknown[], b: readonly unknown[]): number => (String(a[0]) < String(b[0]) ? -1 : 1);
+  return plainJson([
+    movie, waiting.sort(byName), trims.sort(byName),
+    own.map((h) => [h.id, h.slot, h.autoStart, h.autoEnd, round3(h.start), round3(h.end)]).sort(byName),
+    [...new Set(p.discarded)].sort(),
+  ]);
+}
+
+/** A short checksum of a text, to tell whether it is still the same. */
+export function textSum(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  return `${bytes.length.toString(36)}-${crc32(bytes).toString(36)}`;
+}
+
+/** The checksum of the work in a record. */
+export const workSum = (p: SavedProject, detected: readonly Highlight[]): string => textSum(workText(p, detected));
+
+/**
+ * What 3.1 makes of a record when it opens it and writes it again, which it does by itself with the ones of
+ * 1.0 to 1.5 and else after any change: everything on clips that its search does not find is gone, and an
+ * effect with one bad key. `detected` are the clips it finds.
+ */
+export function rewrittenBy31(p: SavedProject, detected: readonly Pick<Highlight, 'id'>[], tl: DemoTimeline): SavedProject {
+  const { startTime: min, endTime: max } = tl.info;
+  const ids = new Set(detected.map((h) => h.id));
+  const manual = p.manual.filter((raw) => !!readClip(raw) && !ids.has(raw.id));
+  for (const h of manual) ids.add(h.id);
+  const left = <T extends DraftItem>(list: readonly T[]): T[] => (list as readonly unknown[])
+    .filter((x): x is T => obj(x) && fin(x.start) && fin(x.end) && Math.min(max, x.end) - Math.max(min, x.start) >= MIN_PIECE / 2)
+    .map((x) => ({ ...x, start: Math.max(min, x.start), end: Math.min(max, x.end), effects: (Array.isArray(x.effects) ? x.effects : []).filter(validEffect) }));
+  const items = left(p.movie.items).filter((it) => ids.has(it.clipId));
+  const inMovie = new Set(items.map((it) => it.clipId));
+  return {
+    ...p, manual, clips: [], discarded: p.discarded.filter((id) => ids.has(id)),
+    trims: Object.fromEntries(Object.entries(p.trims).filter(([id]) => detected.some((h) => h.id === id))),
+    movie: { items, markers: p.movie.markers.filter((m) => items.some((it) => it.id === m?.itemId)) },
+    drafts: Object.fromEntries(Object.entries(p.drafts).filter(([id]) => ids.has(id) && !inMovie.has(id)).map(([id, list]) => [id, left(list)])),
   };
 }
 

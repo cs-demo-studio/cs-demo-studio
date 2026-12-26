@@ -6,10 +6,15 @@
 //   - what this run of the program could not write yet;
 //   - the demo's file;
 //   - the file of the same recording from when the game was still making it;
-//   - the browser storage of 3.1 and older (./oldstorage.ts, only read). It is asked once for every
-//     demo, also when the recording had a file: what it has goes to the older versions then.
+//   - the browser storage of 3.1 and older (./oldstorage.ts, only read).
 // "Could not be read" is never taken for "there is nothing": it is tried again for two seconds, then
 // the answer is `failed`, and nothing is written until a read has worked.
+//
+// The browser storage is asked for a demo that has a file as well (weigh): somebody may have gone back to
+// 3.1, or have tried this version next to it, and have worked on there. What is new there since the last
+// time is shown when nothing was changed here after they were taken over; else it goes to the older versions.
+// The record in the file notes what was seen there (SeenBefore). A storage that cannot be read, or does not
+// answer soon, never keeps such a demo from opening. It is asked again the next time.
 //
 // Saving: one write per demo at a time, and the newest state wins. A state counts as saved when the
 // server said so. After a failure it is tried again after 1, 2, 5, 10 and then every 30 seconds, also
@@ -21,8 +26,11 @@
 import type { DemoId } from '../core/demoid.ts';
 import { isStartOf, recordingKey } from '../core/demoid.ts';
 import { httpEdits, isRefused, nowhere, type EditsApi, type EditsAnswer, type OlderVersion, type SaveRequest } from './editsapi.ts';
-import { findOldEdits, OldStorageError, type DemoToFind } from './oldstorage.ts';
-import { checkProject, newerRecord, RECORD_VERSION, recordVersion, workIn, type SavedProject } from './record.ts';
+import { closestFirst, findOldEdits, OldStorageError, type DemoToFind, type OldFinds, type OldRecord } from './oldstorage.ts';
+import {
+  checkProject, editedIn, importedIn, newerRecord, readProject, RECORD_VERSION, recordVersion, rewrittenBy31, workIn, workSum, workText, writeProject,
+  type SavedProject, type SeenBefore,
+} from './record.ts';
 
 export interface DemoToLoad extends DemoToFind {
   /** The demo's key, and its first bytes (null for a demo without a file). */
@@ -38,6 +46,10 @@ export type EditsSource = 'run' | 'file' | 'older' | 'recording' | 'before';
 export type Loaded =
   | {
     kind: 'found'; record: SavedProject; source: EditsSource;
+    /** `savedAt` of the version in the demo's file; missing when there is none. */
+    base?: string;
+    /** The record takes the place of that version, which has work in it: keep it. */
+    keep?: boolean;
     /** How many older versions there are. */
     older: number;
     /** Set when the file was damaged or gone: the older version's date (null: it does not say). */
@@ -46,12 +58,13 @@ export type Loaded =
     converted?: boolean;
     /** More edits of this demo, for the older versions. */
     others?: unknown[];
-    /** Some of `others` are from versions before 3.2, which had more than one place for the edits of a demo. */
+    /** Some of `others` were made with versions before 3.2. */
     more?: boolean;
-    /** The file was marked `unread`, and everything it had missed is in `others` now. */
+    /** The edits are the ones in the file, but not what the record says of other ones: it was marked `unread` and
+     *  everything it had missed is in `others` now, or versions before 3.2 have changed something since. */
     late?: boolean;
   }
-  | { kind: 'none'; damaged: boolean }
+  | { kind: 'none'; damaged: boolean; before?: SeenBefore }
   /** Made by a later version: shown as far as this one understands it, and never written over. */
   | { kind: 'newer'; record: SavedProject }
   /** There is something, but it cannot be used. */
@@ -80,7 +93,8 @@ interface Entry {
   /** Records to put among the older versions. */
   others: unknown[];
   /** The record in the file when it is marked `unread` because `others` were still to come: it is
-   *  written once more, without the mark, when they are there. */
+   *  written once more, without the mark, when they are there. Also one to be written for what it says of
+   *  other edits only (note). */
   marked: SavedProject | null;
   /** `savedAt` of the version in the file. */
   base: string;
@@ -101,14 +115,38 @@ export interface SaveOptions {
   others?: unknown[];
 }
 
+type Found = Extract<Loaded, { kind: 'found' }>;
+
 /** Pauses between the tries to read (ms), about two seconds together. A place that takes longer than
  *  READ_LONGEST to fail is not tried again by itself. */
 const READ_AGAIN = [200, 400, 600, 800];
 const READ_LONGEST = 6_000;
+/** How long a demo that has a file waits for the browser storage (ms), and how long after that took
+ *  longer once. */
+const OLD_WAIT = 2_000, OLD_WAIT_AGAIN = 300;
 /** Pauses after a write that failed (seconds); the last one from then on. */
 const WRITE_AGAIN = [1, 2, 5, 10, 30];
 
 const textOf = (err: unknown): string => String((err as Error | undefined)?.message ?? err);
+
+/** The demo with the clips that came with an edits file, also the ones that its own edits (`p`) hold. */
+const withClips = (demo: DemoToLoad, p: SavedProject): DemoToLoad => ({ ...demo, imported: [...demo.imported ?? [], ...importedIn(p)] });
+
+/** The answer when it comes within `ms`, else undefined. */
+function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(undefined), ms);
+    p.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
+}
+
+/** What a record says about the edits that versions before 3.2 have: `seen` until now, and `records` that are to be
+ *  noted. */
+function notesOf(seen: SeenBefore['seen'], records: readonly OldRecord[], taken: string | undefined, listed: string | undefined): SeenBefore | undefined {
+  const all = { ...seen, ...Object.fromEntries(records.map((r) => [r.place, [...new Set([r.sums.work, r.sums.by31, r.sums.record])]])) };
+  if (listed === undefined && taken === undefined && !Object.keys(all).length) return undefined;
+  return { seen: all, ...(taken === undefined ? {} : { taken }), ...(listed === undefined ? {} : { listed }) };
+}
 
 export class EditsStore {
   private api: EditsApi;
@@ -116,6 +154,8 @@ export class EditsStore {
   private listeners = new Set<() => void>();
   /** How many older versions each demo has, as far as it is known. */
   private older = new Map<string, number>();
+  /** The browser storage did not answer in time when it was asked last. */
+  private oldIsSlow = false;
   /** The last states are being collected (leave): nothing is started any more. */
   private leaving = false;
 
@@ -167,55 +207,120 @@ export class EditsStore {
     if (file.state === 'found') {
       this.older.set(demo.key, file.older);
       const got = this.understand(file, file.instead ? 'older' : 'file');
-      return got.kind === 'found' && got.record.unread ? await this.lateLook(got, demo) : got;
+      return got.kind === 'found' ? await this.lookBack(got, file.record, demo) : got;
     }
     seen.damaged ||= !!file.damaged;
     /** What is found elsewhere stands in for a file that was damaged. */
-    const instead = (r: SavedProject): Pick<Extract<Loaded, { kind: 'found' }>, 'instead'> => (
-      seen.damaged ? { instead: { why: 'damaged', date: r.savedAt ?? null } } : {});
+    const instead = (r: SavedProject): Pick<Found, 'instead'> => (seen.damaged ? { instead: { why: 'damaged', date: r.savedAt ?? null } } : {});
     const earlier = await this.whileRecording(demo);
     if (earlier) {
       const got = this.understand({ ...earlier.answer, older: 0 }, 'recording');
       if (got.kind !== 'found') return got;
+      const stand: Found = { ...instead(got.record), ...got };
       try {
-        return { ...instead(got.record), ...got, ...await this.everythingElse(demo, earlier.key) };
+        const older = await this.everyOlder(earlier.key);
+        return await this.weigh(stand, earlier.answer.record, await findOldEdits(withClips(demo, got.record)), demo, older);
       } catch (err) {
         console.warn('[edits] not all of the other edits of this demo could be read', err);
-        return { ...instead(got.record), ...got, record: { ...got.record, unread: true } };
+        return { ...stand, record: { ...got.record, unread: true } };
       }
     }
-    const old = await findOldEdits(demo);
-    if (old?.kind === 'found') {
+    const { records, listed } = await findOldEdits(demo);
+    const newer = records.find((r) => r.newer);
+    if (newer) return { kind: 'newer', record: newerRecord(newer.raw) };
+    const [best, ...rest] = closestFirst(records), before = notesOf({}, records, undefined, listed);
+    if (!best) return { kind: 'none', damaged: seen.damaged, ...(before ? { before } : {}) };
+    if (!best.project) return { kind: 'broken', raw: best.raw, older: 0 };
+    const works = new Set([best.sums.work]);
+    const others = rest.filter((r) => r.amount !== 0 && !works.has(r.sums.work) && !!works.add(r.sums.work));
+    return {
+      kind: 'found', record: { ...best.project, before }, source: 'before', older: 0, converted: best.converted, others: others.map((r) => r.raw), more: others.length > 0,
+      ...instead(best.project),
+    };
+  }
+
+  /** The demo has a file (`raw` is the record in it, `got` what it says): look whether there is more by now. When
+   *  the file is marked `unread`, not everything that was found before is among the older versions yet. (What
+   *  is there is not added twice.) */
+  private async lookBack(got: Found, raw: unknown, demo: DemoToLoad): Promise<Found> {
+    try {
+      const { before, demo: was, fileName } = got.record;
+      const places = [...Object.keys(before?.seen ?? {}), fileName, ...[was?.path, was?.file].filter((x) => typeof x === 'string' && !!x) as string[]];
+      const finds = await within(findOldEdits(withClips(demo, got.record), { places, listed: before?.listed }), this.oldIsSlow ? OLD_WAIT_AGAIN : OLD_WAIT);
+      this.oldIsSlow = !finds;
+      if (!finds) throw new Error('the browser storage did not answer in time');
+      const earlier = got.record.unread ? await this.whileRecording(demo) : null;
+      return await this.weigh(got, raw, finds, demo, earlier ? [earlier.answer.record, ...await this.everyOlder(earlier.key)] : []);
+    } catch (err) {
+      console.warn('[edits] it could not be told whether an older version has more edits of this demo; next time', err);
+      return got;
+    }
+  }
+
+  /**
+   * Put what versions before 3.2 have of the demo by now (`finds`) next to its edits from a file (`raw` is the
+   * record as it is there, `got` what it says). `others` are more edits for the older versions.
+   */
+  private async weigh(got: Found, raw: unknown, finds: OldFinds, demo: DemoToLoad, others: unknown[]): Promise<Found> {
+    const { unread, before, ...record } = got.record;
+    const seen = before?.seen ?? {}, sums = Object.values(seen).flat();
+    // (3.1 writes a record anew by itself: in the same place, and what it made of one of 1.x to a new one. What it would
+    // make of this one now does not count: what is on clips that are not found here today would be missing.)
+    const isNew = (r: OldRecord): boolean => ![r.sums.work, r.sums.record].some((x) => (seen[r.place] ?? sums).includes(x));
+    let news = finds.records.filter((r) => r.amount !== 0 && (unread || isNew(r)));
+    let best: OldRecord | undefined;
+    if (news.length) {
+      /** The work as it is on the clips of this demo, whichever version saved it; null when it cannot be put there. */
+      const shown = (p: SavedProject | null): string | null => {
+        try {
+          if (!p) return null;
+          const now = writeProject(readProject(p, demo.detected, demo.tl).state, demo.detected, '', 0);
+          // (a clip that is not found today has the range of its edits, so a trim of it is in that range)
+          const kept = now.clips.filter((c) => !demo.detected.some((h) => h.id === c.id)).map((c) => [c.id, c.autoStart, c.autoEnd].join());
+          return workText(now, demo.detected) + kept.sort().join(';');
+        } catch (err) {
+          console.error('[edits] a record could not be put on the clips', err);
+          return null;
+        }
+      };
+      const works = new Map(news.map((r) => [r, shown(r.project)])), texts = new Map(news.map((r) => [r, works.get(r) ?? JSON.stringify(r.raw)]));
+      const have = new Set([shown(got.record) ?? JSON.stringify(raw)]);
+      news = news.filter((r) => !have.has(texts.get(r)!));
+      // still what was taken over, or what this very record said the last time: both were at the same point then (the
+      // user took it from the older versions, or did the same on both sides), and only the other one went on
+      const mine = workSum(got.record, demo.detected), taken = before?.taken === undefined ? !workIn(got.record) : before.taken === mine;
+      const goesOn = (r: OldRecord): boolean => isNew(r) && (taken || !!seen[r.place]?.includes(mine));
+      if (!got.instead) best = closestFirst(news.filter(goesOn)).find((r) => works.get(r));
+      if (best) have.add(texts.get(best)!);
+      if (news.some((r) => r !== best)) for (const o of [...others, ...await this.everyOlder(demo.key)]) have.add(shown(checkProject(o)) ?? JSON.stringify(o));
+      news = news.filter((r) => !have.has(texts.get(r)!) && !!have.add(texts.get(r)!));
+    }
+    // (also one that says what another one says already: it may go on by itself)
+    const noted = finds.records.filter((r) => isNew(r) || !seen[r.place]);
+    const notes = notesOf(seen, noted, before?.taken, finds.listed ?? before?.listed), more = news.length > 0;
+    const add = [...others, ...news.map((r) => r.raw)];
+    if (best) {
+      const now = best.project!, imported = importedIn(now);
+      // the file next to the demo was read, unless what came out of it is not in these edits
+      const sidecar = importedIn(got.record).every((id) => imported.includes(id)) ? record.sidecar : undefined;
+      // 3.1 throws edits out by itself when it does not find their clip: they are only in the version that gives way. (It
+      // has found every clip that there are edits of in its own record, also one that is not found here today.)
+      const edits = (p: SavedProject): string => workText({ ...p, discarded: [] }, demo.detected);
+      const itFound = editedIn(now).filter((id) => id.startsWith('auto:')).map((id) => ({ id }));
+      const lost = edits(rewrittenBy31(got.record, [...demo.detected, ...itFound], demo.tl)) !== edits(got.record);
       return {
-        kind: 'found', record: old.best, source: 'before', older: 0, converted: old.converted, others: old.others, more: old.others.length > 0, ...instead(old.best),
+        kind: 'found', record: { ...now, before: notes, ...(sidecar ? { sidecar } : {}) }, source: 'before', older: got.older, converted: best.converted,
+        ...(workIn(got.record) ? { others: [raw, ...add], keep: true } : { others: add }), more: more || lost || !!record.more, ...(got.base === undefined ? {} : { base: got.base }),
       };
     }
-    if (old?.kind === 'newer') return { kind: 'newer', record: newerRecord(old.raw) };
-    if (old?.kind === 'broken') return { kind: 'broken', raw: old.raw, older: 0 };
-    return { kind: 'none', damaged: seen.damaged };
+    const late = !!unread || add.length > 0 || JSON.stringify(notes) !== JSON.stringify(before);
+    return { ...got, record: { ...record, ...(notes ? { before: notes } : {}) }, others: add, more, late: got.source === 'file' && late };
   }
 
-  /** The file is marked `unread`: the old storage could not be read when it was started, or not all of
-   *  what was found could be put among the older versions. Look again. (What is there is not added twice.) */
-  private async lateLook(got: Extract<Loaded, { kind: 'found' }>, demo: DemoToLoad): Promise<Loaded> {
-    try {
-      const earlier = await this.whileRecording(demo);
-      const { others, more } = await this.everythingElse(demo, earlier?.key ?? null);
-      const { unread: _, ...record } = got.record;
-      return { ...got, record, late: true, more, others: earlier ? [earlier.answer.record, ...others] : others };
-    } catch {
-      return got; // still not: next time
-    }
-  }
-
-  /** What there is of a demo's edits next to the ones that are shown: the older versions from while it was
-   *  recorded (`recording` is the key it had then), and what versions before 3.2 kept. */
-  private async everythingElse(demo: DemoToLoad, recording: string | null): Promise<{ others: unknown[]; more: boolean }> {
-    const others: unknown[] = [];
-    if (recording) for (const o of await this.api.listOlder(recording)) others.push(await this.api.oneOlder(recording, o.name));
-    const old = await findOldEdits(demo);
-    const before = !old ? [] : old.kind !== 'found' ? [old.raw] : [...workIn(old.best) ? [old.best] : [], ...old.others];
-    return { others: [...others, ...before], more: before.length > 0 };
+  private async everyOlder(key: string): Promise<unknown[]> {
+    const all: unknown[] = [];
+    for (const o of await this.api.listOlder(key)) all.push(await this.api.oneOlder(key, o.name));
+    return all;
   }
 
   /** The file of the same recording from when the game was still making it, and its key; the last one
@@ -243,7 +348,7 @@ export class EditsStore {
     let record: SavedProject | null = null;
     try { record = checkProject(a.record); } catch (err) { console.error('[edits] the saved edits could not be used', err); }
     if (!record) return { kind: 'broken', raw: a.record, older: a.older };
-    return { kind: 'found', record, source, older: a.older, ...(a.instead ? { instead: a.instead } : {}) };
+    return { kind: 'found', record, source, older: a.older, ...(source === 'file' ? { base: record.savedAt ?? '' } : {}), ...(a.instead ? { instead: a.instead } : {}) };
   }
 
   // ------------------------------------------------------------ older versions
@@ -303,6 +408,15 @@ export class EditsStore {
     }
     if (!this.leaving) this.start(e);
     return changed;
+  }
+
+  /** The demo's file holds these edits, only what the record says of other ones is out of date. It is written
+   *  once more, and nobody is told should that fail: the same is found out again the next time. */
+  note(key: string, file: string, content: SavedProject, facts: Pick<SavedProject, 'demo' | 'savedAt' | 'savedBy'>): void {
+    const e = this.entry(key, file);
+    e.latest = JSON.stringify(content);
+    e.marked = { ...content, ...facts };
+    this.start(e);
   }
 
   /** A newer state takes the place of `w`, which did not reach the disk. Was it to be kept when it is

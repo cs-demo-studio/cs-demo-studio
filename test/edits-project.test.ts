@@ -3,7 +3,6 @@
 //   node test/edits-project.test.ts
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import type { MapModel } from '../src/contract/modules.ts';
 import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
@@ -12,7 +11,7 @@ import type { Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
   A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, quit, start,
-  timeline, toDisk, wait, type Demo, type Program, type ProjectT,
+  timeline, toDisk, v6, wait, wall, WALLBANG, type Demo, type Program, type ProjectT,
 } from './edits-fixtures.ts';
 import { ended, recordingBytes } from './recording-bytes.ts';
 
@@ -31,7 +30,7 @@ const range = (x: { start: number; end: number }) => [x.start, x.end];
 const itemsOf = (p: ProjectT, id: string) => p.items().filter((it) => it.clipId === id);
 const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
 const FULL = 'The disk is full.';
-const MORE = 'There are more edits of this demo from before version 3.2. They are under "Earlier versions...".';
+const MORE = 'There are more edits of this demo, made with a version before 3.2. They are under "Earlier versions...".';
 /** What the list of earlier versions says: the clips in the movie of each, the newest first. */
 const versions = async (p: ProjectT) => (await p.olderVersions()).list.map((v) => v.items);
 /** Every write fails with this sentence (null: they work again). */
@@ -313,16 +312,8 @@ test('a demo without bytes (a test page) is known by its name and length', async
 
 // ---------------------------------------------------------------- clips that are not found again
 
-/** A wall between the players: the kill at 250.52 without a headshot counts only with the map. */
-const wall = { traceLine: (a: number[], b: number[]) => {
-  const f = (x: number) => (x - a[0]) / (b[0] - a[0]);
-  const hits = [f(501), f(506)].filter((x) => x > 0 && x < 1);
-  const at = hits.length ? Math.min(...hits) : 1;
-  return { fraction: at, endPos: [a[0] + (b[0] - a[0]) * at, a[1], a[2]], normal: null };
-} } as unknown as MapModel;
-
 test('a kept wallbang is still there when the map is missing, and nothing is lost by saving then', async () => {
-  const demo = await newDemo({ kills: KILLS.map((k) => (k.t === 250.52 ? { ...k, hs: false } : k)) });
+  const demo = await newDemo(WALLBANG);
   const x = start();
   const p = await x.open(demo, { map: wall });
   const w = p.all().find((h) => h.badges.includes('Wallbang'))!;
@@ -1113,14 +1104,6 @@ test('a bad value in a .studio.json costs one effect, never the clip list', asyn
 
 // ---------------------------------------------------------------- what 3.1 and older left
 
-/** A record as 3.1 saved it, with `n` kept clips. */
-function v6(demo: Demo, n: number, over: object = {}) {
-  const at = [[A, 217.0371, 226.1301], [B, 247.52, 252.52], [C, 418.77, 426.01], [D, 427.3, 432.3]] as const;
-  return {
-    version: 6, fileName: demo.tl.info.fileName, endTime: demo.tl.info.endTime, trims: {}, manual: [], discarded: [], drafts: {},
-    movie: { items: at.slice(0, n).map(([clipId, from, to], i) => ({ id: `it-${i + 1}`, clipId, start: from, end: to, effects: [xray(`x${i}`, from + 1, from + 2)], transitionIn: 'cut' })), markers: [] }, ...over,
-  };
-}
 const kept = (p: ProjectT) => p.items().length;
 
 test('the edits of 3.1 are found under the path, in other letter case, under the bare name, after a move and after a rename', async () => {
@@ -1183,11 +1166,13 @@ test('the record of another demo under the same name or path is not taken', asyn
 });
 
 test('a demo that 3.1 saw while it was being recorded gets its edits when the kills are the same', async () => {
-  const demo = await newDemo();
-  inBrowser('kzds-projects', PATH, v6(demo, 2, { endTime: 300 }));
-  assert.equal(kept(await start().open(demo, { path: PATH })), 2);
-  const again = await newDemo({ kills: KILLS.map((k) => ({ ...k, t: k.t + 7 })) });
-  assert.equal(kept(await start().open(again, { path: PATH })), 0, 'another recording under the same name');
+  // from the list, dropped into the window, and moved to another folder
+  for (const path of [PATH, undefined, 'D:\\elsewhere\\match.dem']) {
+    const demo = await newDemo(), again = await newDemo({ kills: KILLS.map((k) => ({ ...k, t: k.t + 7 })) });
+    inBrowser('kzds-projects', PATH, v6(demo, 2, { endTime: 300 }));
+    assert.equal(kept(await start().open(demo, { path })), 2, path);
+    assert.equal(kept(await start().open(again, { path })), 0, 'another recording under the same name');
+  }
 });
 
 test('several records of one demo: the one that 3.1 showed is used, the others are earlier versions, and the panel says so', async () => {
@@ -1256,7 +1241,7 @@ test('an earlier version that cannot be kept is said for what it is, and looked 
   await y.open(demo, { path: PATH });
   await y.p.flush();
   assert.deepEqual([kept(y.p), y.p.notes, y.p.notice()], [3, [MORE], null]);
-  assert.deepEqual((await versions(y.p)).sort(), [2, 3]);
+  assert.deepEqual(await versions(y.p), [2], 'and not the ones that are shown');
   assert.equal(onDisk(key(demo)).unread, undefined);
   // the disk has room again while the program still runs
   const other = await newDemo({ name: 'other.dem', end: 880 });

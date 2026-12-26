@@ -7,7 +7,7 @@ import { addClip, addMarker, followRoughCut, isTrimmed, makeEffect, splitItem, t
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { makeSidecar, partFromSidecar, readSidecar, type DemoPart } from '../src/highlights/demoexport.ts';
 import {
-  checkProject, cloneClip, emptyRecord, emptyState, importClip, newerRecord, projectIsEmpty, readProject, relistTwins, workIn, writeProject,
+  checkProject, cloneClip, emptyRecord, emptyState, importClip, newerRecord, projectIsEmpty, readProject, relistTwins, rewrittenBy31, workIn, workSum, workText, writeProject,
   type ProjectState, type SavedProject,
 } from '../src/highlights/record.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
@@ -66,10 +66,12 @@ test('a piece that was cut out of a clip is one also while the clip is off the t
 test('the marks of the file come back: something is still to be read, something is still to be looked at', () => {
   const p = project();
   p.unread = p.more = true;
+  p.before = { seen: { 'C:\\demos\\match.dem': ['a-1', 'b-2'], '1.x:match.dem': ['c-3'] }, taken: 'a-1', listed: '0123456789' };
   const rec = write(p);
-  assert.deepEqual([rec.unread, rec.more], [true, true]);
+  assert.deepEqual([rec.unread, rec.more, rec.before], [true, true, p.before]);
   assert.deepEqual(again(rec).state, p);
-  assert.deepEqual(['unread' in write(project()), 'more' in write(project())], [false, false]);
+  assert.deepEqual(['unread', 'more', 'before'].filter((k) => k in write(project())), []);
+  assert.deepEqual(checkProject({ ...rec, before: { seen: { x: 'y', z: [1] }, taken: 5, listed: null } })!.before, { seen: { z: ['1'] } });
 });
 
 test('the record carries a copy of every found clip that has an edit, as it was found', () => {
@@ -429,6 +431,101 @@ test('a found clip with an edit of its own is not hidden behind an imported one'
   const rec = write(p);
   rec.trims[A] = { start: 218, end: 225 };
   assert.deepEqual([clip(again(rec).state, A).start, clip(again(rec).state, A).end], [218, 225]);
+});
+
+// ---------------------------------------------------------------- the same work or not
+
+/** The record of project() in the way 3.1 writes it: other ids, times that are not rounded, no copies of the clips. */
+function as31(): SavedProject {
+  const rec = write(project());
+  let n = 0;
+  const names = new Map<string, string>();
+  const other = JSON.parse(JSON.stringify(rec), (k, v: unknown) => {
+    if (k !== 'id' && k !== 'itemId') return v;
+    const id = String(v);
+    if (/^(auto|manual):/.test(id)) return id;
+    if (!names.has(id)) names.set(id, `other-${++n}`);
+    return names.get(id);
+  }) as SavedProject & { version: number };
+  Object.assign(other, { version: 6, clips: undefined, demo: undefined, savedAt: undefined, before: undefined });
+  other.movie.items[0].start += 0.0004;
+  // it did not round the range a clip was found with, so one that was dragged back is a trim there, and a raw piece may wait
+  other.trims[A] = { start: 217.037, end: 226.1301 };
+  other.trims[E] = { start: 637.8999, end: 651.4 };
+  other.drafts[E] = [{ start: 637.9, end: 651.4, effects: [] }];
+  for (const l of Object.values(other.drafts)) for (const p of l) { delete p.id; delete p.markers; }
+  other.discarded.push(D);
+  return checkProject(other)!;
+}
+
+test('the same work is the same text, whichever version wrote it down', () => {
+  const rec = write(project()), text = workText(rec, found);
+  assert.equal(workText(as31(), found), text);
+  assert.equal(workSum(as31(), found), workSum(rec, found));
+  // what a record says about itself is no work, nor is the order of its fields
+  const back = { ...rec, savedAt: '2026-01-01T00:00:00.000Z', savedBy: '9', fileName: 'x.dem', endTime: 1, sidecar: { checksum: 'x' }, unread: true, more: true, convertedFrom: 1, before: { seen: { x: ['y'] } } };
+  assert.equal(workText(checkProject(Object.fromEntries(Object.entries(back).reverse()))!, found), text);
+  // a project that was opened and saved
+  assert.equal(workText(write(again(rec).state), found), text);
+});
+
+test('every edit makes another text', () => {
+  const rec = write(project()), texts = new Map([[workText(rec, found), 'nothing']]);
+  const changes: Record<string, (r: SavedProject) => void> = {
+    'a piece less': (r) => { r.movie.items.pop(); },
+    'other order': (r) => { r.movie.items.reverse(); },
+    'a start': (r) => { r.movie.items[0].start += 0.01; },
+    'an end': (r) => { r.movie.items[1].end -= 0.01; },
+    'a transition': (r) => { r.movie.items[1].transitionIn = 'zoom'; },
+    'an effect less': (r) => { r.movie.items[1].effects.pop(); },
+    'an effect moved': (r) => { r.movie.items[1].effects[1].end = 224.5; },
+    'a setting of an effect': (r) => { (r.movie.items[1].effects[1] as { strength: number }).strength = 0.5; },
+    'a key': (r) => { (r.movie.items[1].effects[0] as { keys: { fov: number }[] }).keys[0].fov = 33; },
+    'a speed': (r) => { r.movie.items[1].speed!.points[0].speed = 0.25; },
+    'the length kept or not': (r) => { r.movie.items[1].speed!.keepLength = false; },
+    'no speed': (r) => { delete r.movie.items[1].speed; },
+    'a marker less': (r) => { r.movie.markers = []; },
+    'a marker moved': (r) => { r.movie.markers[0].time += 0.1; },
+    'a trim': (r) => { r.trims[B].start -= 0.1; },
+    'a trim less': (r) => { delete r.trims[B]; },
+    'a trim more': (r) => { r.trims[E] = { start: 640, end: 645 }; },
+    'a clip of one\'s own less': (r) => { r.manual = []; },
+    'a clip of one\'s own trimmed': (r) => { r.manual[0].end -= 1; },
+    'a clip thrown away': (r) => { r.discarded.push(E); },
+    'a clip brought back': (r) => { r.discarded = []; },
+    'an edit that waits less': (r) => { delete r.drafts[C]; },
+    'an edit that waits changed': (r) => { r.drafts[C][0].effects = []; r.drafts[C][0].end -= 1; },
+    'a piece cut out for good': (r) => { r.drafts[C][0].after = ''; },
+  };
+  for (const [what, change] of Object.entries(changes)) {
+    const other = json(rec);
+    change(other);
+    const text = workText(checkProject(other)!, found);
+    assert.equal(texts.get(text), undefined, `${what} is the same as ${texts.get(text)}`);
+    texts.set(text, what);
+  }
+});
+
+test('a record that 3.1 opened and wrote again: what is on clips it does not find is gone', () => {
+  const rec = write(project()), few = found.filter((h) => h.id !== A && h.id !== C);
+  const { movie, trims, drafts, discarded, manual } = rewrittenBy31({ ...rec, trims: { ...rec.trims, [A]: { start: 1, end: 9 } } }, few, tl);
+  assert.deepEqual([movie.items.map((it) => it.clipId), movie.markers, Object.keys(trims), drafts, discarded, manual.length], [[B], [], [B], {}, [D], 1]);
+  assert.equal(workText(rewrittenBy31(rec, found, tl), found), workText(rec, found), 'all found: the same work');
+  // an edit does not wait there for a clip that is in the movie
+  assert.deepEqual(rewrittenBy31({ ...rec, drafts: { [A]: [{ start: 218, end: 219, effects: [] }] } }, found, tl).drafts, {});
+});
+
+test('damaged records can be compared', () => {
+  const junk = [null, undefined, 'x', -1, [], {}, [null], [{}], NaN];
+  const rec = write(project()) as unknown as Record<string, unknown>;
+  for (const field of ['trims', 'manual', 'discarded', 'movie', 'drafts', 'clips', 'before', 'sidecar']) {
+    for (const bad of junk) {
+      const p = checkProject({ ...rec, [field]: bad })!;
+      assert.ok(workText(p, found).length > 10 && workText(rewrittenBy31(p, found, tl), found).length > 10, `${field}: ${JSON.stringify(bad)}`);
+    }
+  }
+  const p = checkProject({ ...rec, movie: { items: [null, 5, { clipId: A }, { start: 'x', effects: [null, { type: 'fov' }] }], markers: [null, 4] }, drafts: { [A]: [null, 7, { after: 1 }] }, manual: [null, {}], trims: { [B]: null } })!;
+  assert.ok(workText(p, found) && workText(rewrittenBy31(p, found, tl), found));
 });
 
 test('more work counts for more', () => {

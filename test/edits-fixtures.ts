@@ -2,7 +2,7 @@
 // folder, an IndexedDB in memory (what 3.1 and older left behind), a made-up demo with bytes, and an
 // app that opens and closes demos the way src/app/app.ts does. No 3D view, no page.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -10,7 +10,10 @@ import path from 'node:path';
 import type { CameraSpec, FrameSource, MapModel } from '../src/contract/modules.ts';
 import type { DemoTimeline, KillEvent, PlayerState, RoundInfo, Team } from '../src/contract/types.ts';
 import { demoIdOf, ID_BYTES, type DemoId } from '../src/core/demoid.ts';
-import type { Highlight } from '../src/highlights/types.ts';
+import { convertOldRecord, type OldSavedHighlights } from '../src/highlights/convert.ts';
+import { detectHighlights } from '../src/highlights/detect.ts';
+import { checkProject, type SavedProject } from '../src/highlights/record.ts';
+import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 
 export const wait = (ms = 5) => new Promise<void>((r) => { setTimeout(r, ms); });
 
@@ -20,7 +23,12 @@ export const dataDir = mkdtempSync(path.join(os.tmpdir(), 'kzds-project-test-'))
 process.env.KZDS_DATA_DIR = dataDir;
 const { handleApi } = await import('../server/api.ts');
 export const { EDITS_DIR, editsSettled } = await import('../server/edits.ts');
-const server = http.createServer((req, res) => { void handleApi(req, res); });
+/** The part of the server that keeps the edits, by the key of a demo for which it was started again. */
+const restarted = new Map<string, typeof import('../server/edits.ts')>();
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url ?? '/', 'http://x'), own = restarted.get(url.searchParams.get('key') ?? '');
+  void (own && url.pathname.startsWith('/api/edits') ? own.editsRoutes(req, res, url) : handleApi(req, res));
+});
 await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
 const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
@@ -42,6 +50,14 @@ globalThis.fetch = async (input, init) => {
 };
 export const puts = () => net.log.filter((x) => x.startsWith('PUT')).length;
 
+let starts = 0;
+/** The whole program ends and is started again, not only its page: the server knows nothing any more of what
+ *  was done with this demo. */
+export async function restartServer(key: string): Promise<void> {
+  await (restarted.get(key)?.editsSettled ?? editsSettled)();
+  restarted.set(key, await import(`../server/edits.ts?start=${++starts}`) as typeof import('../server/edits.ts'));
+}
+
 /** Every program that was started. */
 const programs: ProjectT[] = [];
 
@@ -53,6 +69,7 @@ export async function close(): Promise<void> {
   server.closeAllConnections();
   await new Promise((r) => { server.close(r); });
   await editsSettled();
+  for (const s of restarted.values()) await s.editsSettled();
   rmSync(dataDir, { recursive: true, force: true });
 }
 
@@ -64,14 +81,21 @@ export function onDisk(key: string): any { // eslint-disable-line @typescript-es
 export function toDisk(key: string, record: unknown): void {
   writeFileSync(fileOf(key), typeof record === 'string' ? record : JSON.stringify(record));
 }
+/** The records of a demo's earlier versions, the oldest name first. */
+export function olderOnDisk(key: string): any[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const dir = path.join(EDITS_DIR, 'older', key);
+  try { return readdirSync(dir).sort().map((f) => JSON.parse(readFileSync(path.join(dir, f), 'utf8'))); } catch { return []; }
+}
 
 // ---------------------------------------------------------------- the browser storage of 3.1 and older
 
 /** database -> key -> record. */
 export const browser = new Map<string, Map<string, unknown>>();
-/** How many opens and reads fail from now on, whether opening never answers, and how often something
- *  was opened for writing. */
-export const browserFaults = { open: 0, read: 0, silent: false, writes: 0 };
+/** How many opens and reads fail from now on, whether opening never answers, how long every read takes (ms),
+ *  and how often something was opened for writing. */
+export const browserFaults = { open: 0, read: 0, silent: false, slow: 0, writes: 0 };
+/** The keys of the records that were read, in order. */
+export const browserReads: string[] = [];
 export function inBrowser(db: string, key: string, record: unknown): void {
   if (!browser.has(db)) browser.set(db, new Map());
   browser.get(db)!.set(key, structuredClone(record));
@@ -95,15 +119,28 @@ const failed = () => new DOMException('Internal error opening backing store for 
         return;
       }
       const rows = [...browser.get(name)!];
+      const after = (what: () => void): void => { if (browserFaults.slow) setTimeout(what, browserFaults.slow); else setImmediate(what); };
+      const answer = (what: () => unknown): Req => {
+        const r: Req = { result: null, error: null };
+        after(() => {
+          if (browserFaults.read > 0) { browserFaults.read--; r.error = failed(); r.onerror?.(); return; }
+          r.result = what();
+          r.onsuccess?.();
+        });
+        return r;
+      };
+      const read = (i: number) => { browserReads.push(rows[i][0]); return structuredClone(rows[i][1]); };
       const store = {
+        getAllKeys: () => answer(() => rows.map(([key]) => key)),
+        get: (key: string) => answer(() => { const i = rows.findIndex(([k]) => k === key); return i < 0 ? undefined : read(i); }),
         openCursor() {
           const cur: Req = { result: null, error: null };
           let i = 0;
-          const next = () => setTimeout(() => {
+          const next = () => after(() => {
             if (browserFaults.read > 0) { browserFaults.read--; cur.error = failed(); cur.onerror?.(); return; }
-            cur.result = i < rows.length ? { key: rows[i][0], value: structuredClone(rows[i][1]), continue: () => { i++; next(); } } : null;
+            cur.result = i < rows.length ? { key: rows[i][0], value: read(i), continue: () => { i++; next(); } } : null;
             cur.onsuccess?.();
-          }, 0);
+          });
           next();
           return cur;
         },
@@ -173,6 +210,15 @@ export function timeline(spec: DemoSpec = {}): DemoTimeline {
     fovAt: () => null,
   } as unknown as DemoTimeline;
 }
+
+/** A wall between the players of the made-up demo: a kill at 250.52 without a headshot counts only with the map. */
+export const WALLBANG: DemoSpec = { kills: KILLS.map((k) => (k.t === 250.52 ? { ...k, hs: false } : k)) };
+export const wall = { traceLine: (a: number[], b: number[]) => {
+  const f = (x: number) => (x - a[0]) / (b[0] - a[0]);
+  const hits = [f(501), f(506)].filter((x) => x > 0 && x < 1);
+  const at = hits.length ? Math.min(...hits) : 1;
+  return { fraction: at, endPos: [a[0] + (b[0] - a[0]) * at, a[1], a[2]], normal: null };
+} } as unknown as MapModel;
 
 /** The bytes of demo number `n` (a header and then noise). */
 export function bytesOf(n: number, length = ID_BYTES + 1000): Uint8Array {
@@ -266,7 +312,7 @@ export function start(): Program {
     app, p,
     open: async (demo, o) => {
       app.show(demo, o);
-      for (let i = 0; i < 400 && !p.ready; i++) await wait(5);
+      for (const t0 = Date.now(); !p.ready && Date.now() - t0 < 6000;) await wait(5);
       assert.ok(p.ready, `the demo is ready (${p.notice()?.text ?? 'no notice'})`);
       return p;
     },
@@ -306,6 +352,82 @@ export async function editScreen(x: Pick<Program, 'app'>): Promise<void> {
   x.app.pause();
   await wait();
 }
+
+// ---------------------------------------------------------------- 3.1 on the same PC
+
+const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
+
+/** A record as 3.1 saves it. */
+export type Record31 = Pick<SavedProject, 'fileName' | 'endTime' | 'trims' | 'manual' | 'discarded' | 'movie' | 'drafts' | 'convertedFrom'> & { version: 6 };
+
+/** One with the first `n` clips of the made-up demo in the movie, each with an effect. */
+export function v6(demo: Demo, n: number, over: object = {}): Record31 {
+  const at = [[A, 217.0371, 226.1301], [B, 247.52, 252.52], [C, 418.77, 426.01], [D, 427.3, 432.3]] as const;
+  return {
+    version: 6, fileName: demo.tl.info.fileName, endTime: demo.tl.info.endTime, trims: {}, manual: [], discarded: [], drafts: {},
+    movie: { items: at.slice(0, n).map(([clipId, from, to], i) => ({ id: `it-${i + 1}`, clipId, start: from, end: to, effects: [xray(`x${i}`, from + 1, from + 2)], transitionIn: 'cut' })), markers: [] }, ...over,
+  };
+}
+
+/**
+ * A day in 3.1. It takes the record that lies under the place the demo is opened from, or converts the one of 1.x,
+ * and puts it on the clips it finds: what is on others is dropped and ranges are rounded. `work` is what the person
+ * does. It is saved when something was changed, and by itself when an older version had made it; one with nothing in
+ * it is deleted. A record of another demo at that place is replaced. (Compared with the code of 3.1.0 on random edits.)
+ */
+export function dayIn31(demo: Demo, o: OpenOptions, work: (r: Record31, clips: Highlight[]) => void = () => {}): void {
+  const { fileName, startTime: min, endTime: max } = demo.tl.info, key = o.path ?? fileName;
+  const clips = detectHighlights(demo.tl, o.map), found = new Set(clips.map((h) => h.id));
+  const round = (x: number) => Math.round(x * 1000) / 1000;
+  const of = <T>(db: string): T | null => {
+    const r = browser.get(db)?.get(key) as { fileName: string; endTime: number } | undefined;
+    return r && r.fileName === fileName && Math.abs(r.endTime - max) <= 0.5 ? structuredClone(r) as T : null;
+  };
+  const read = (p: SavedProject): Record31 => {
+    const ids = new Set([...found, ...p.manual.map((h) => h.id)]);
+    const piece = <T extends { start: number; end: number }>(x: T): T => ({ ...x, start: round(Math.max(min, x.start)), end: round(Math.min(max, x.end)) });
+    const items = p.movie.items.filter((it) => ids.has(it.clipId)).map(piece), on = new Set(items.map((it) => it.clipId));
+    return {
+      version: 6, fileName, endTime: max, trims: Object.fromEntries(Object.entries(p.trims).filter(([id]) => found.has(id)).map(([id, t]) => [id, piece(t)])),
+      manual: p.manual.map(piece), discarded: p.discarded.filter((id) => ids.has(id)),
+      movie: { items, markers: p.movie.markers.filter((m) => items.some((it) => it.id === m.itemId)) },
+      drafts: Object.fromEntries(Object.entries(p.drafts).filter(([id]) => ids.has(id) && !on.has(id)).map(([id, list]) => [id, list.map(piece)])),
+      ...(p.convertedFrom ? { convertedFrom: 1 as const } : {}),
+    };
+  };
+  const saved = of<{ version: number }>('kzds-projects'), first = saved ? null : of<OldSavedHighlights>('kzds-highlights');
+  let r = read(checkProject(saved ?? v6(demo, 0))!);
+  if (first) {
+    const known = (id: string) => found.has(id) || first.manual.some((m) => m.id === id);
+    r = read(convertOldRecord({ ...first, edits: Object.fromEntries(Object.entries(first.edits).filter(([id]) => known(id))), checked: first.checked.filter(known) }, clips, min, max));
+    // (3.1 found the very range that 1.x had saved, to the last digit: that is no trim)
+    for (const h of clips) if (r.trims[h.id]?.start === h.autoStart && r.trims[h.id].end === h.autoEnd) delete r.trims[h.id];
+  }
+  const before = JSON.stringify(r);
+  work(r, clips);
+  if (JSON.stringify(r) === before && !first && !(saved && saved.version < 6)) return;
+  const nothing = !Object.keys(r.trims).length && !r.manual.length && !r.discarded.length && !r.movie.items.length && !Object.keys(r.drafts).length;
+  if (nothing && !r.convertedFrom) browser.get('kzds-projects')?.delete(key); else inBrowser('kzds-projects', key, r);
+}
+
+let made31 = 0;
+/** What a person does in 3.1: put a clip in the movie, take one off, add one of his own. */
+export const in31 = {
+  add: (id: string) => (r: Record31, clips: Highlight[]): void => {
+    const { kills } = clips.find((x) => x.id === id)!;
+    // (the range of a clip was not rounded there until the demo was opened again)
+    r.movie.items.push({ id: `it-31-${++made31}`, clipId: id, start: kills[0].time - 3, end: kills.at(-1)!.time + 2, effects: [], transitionIn: 'cut' });
+  },
+  takeOff: (id: string) => (r: Record31): void => {
+    r.movie.items = r.movie.items.filter((it) => it.clipId !== id);
+    r.movie.markers = r.movie.markers.filter((m) => r.movie.items.some((it) => it.id === m.itemId));
+  },
+  own: (from: number, to: number) => (r: Record31): void => {
+    const id = `manual:31-${++made31}`;
+    r.manual.push({ id, kind: 'manual', badges: ['Manual'], slot: 1, playerName: 'p1', round: 1, liveRound: 1, kills: [], autoStart: from, autoEnd: to, start: from, end: to, coverage: 1 });
+    r.movie.items.push({ id: `it-31-${made31}`, clipId: id, start: from, end: to, effects: [], transitionIn: 'cut' });
+  },
+};
 
 /** The clips the search finds in the made-up demo. */
 export const A = 'auto:1:1:multi:220.04', B = 'auto:2:1:special:250.52', C = 'auto:7:2:multi:421.77', D = 'auto:1:2:special:430.30', E = 'auto:3:3:multi:640.90';
