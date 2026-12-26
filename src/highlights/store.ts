@@ -293,7 +293,8 @@ export class EditsStore {
       // the file next to the demo was read, unless what came out of it is not in these edits
       const sidecar = importedIn(got.record).every((id) => imported.includes(id)) ? record.sidecar : undefined;
       // 3.1 throws edits out by itself when it does not find their clip: they are only in the version that gives way
-      const lost = workSum(rewrittenBy31(got.record, demo.detected, demo.tl), demo.detected) !== workSum(got.record, demo.detected);
+      const edits = (p: SavedProject): string => workText({ ...p, discarded: [] }, demo.detected);
+      const lost = edits(rewrittenBy31(got.record, demo.detected, demo.tl)) !== edits(got.record);
       return {
         kind: 'found', record: { ...now, before: notes, ...(sidecar ? { sidecar } : {}) }, source: 'before', older: got.older, converted: best.converted,
         ...(workIn(got.record) ? { others: [raw, ...add], keep: true } : { others: add }), more: more || lost || !!record.more, ...(got.base === undefined ? {} : { base: got.base }),

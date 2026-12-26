@@ -52,7 +52,8 @@ const addOwn = (from: number) => (r: Parameters<ReturnType<typeof in31.own>>[0])
 
 test('work done in 3.1 after the demo was opened here once is on the screen the next time', async () => {
   const demo = await newDemo();
-  inBrowser('kzds-projects', PATH, v6(demo, 3));
+  // (one clip that was thrown away is not found any more, which is nothing to tell of)
+  inBrowser('kzds-projects', PATH, v6(demo, 3, { discarded: ['auto:9:3:special:660.50'] }));
   assert.deepEqual(movie(await dayHere(demo)), [A, B, C]);
   dayIn31(demo, LIST, (r, clips) => { addOwn(10)(r); addOwn(40)(r); in31.add(E)(r, clips); in31.takeOff(B)(r); });
   const p = await dayHere(demo);
