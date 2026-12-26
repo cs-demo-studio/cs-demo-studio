@@ -1,6 +1,9 @@
-"""Builds every program icon from the two hand-editable SVGs in assets/icons:
-  kz-camcorder.svg     the kill-zone.net favicon character shooting with a VHS camcorder (32 grid)
-  kz-camcorder-16.svg  simplified variant for 16 px (16 grid)
+"""Builds every program icon from the three hand-editable SVGs in assets/icons, a man in a balaclava
+filming with a VHS camcorder. Each size is a whole multiple of the drawing it is made from, so no
+line of pixels is lost or doubled:
+  cs-camcorder.svg     32 grid, for 32, 64, 128, 256 and the big pictures
+  cs-camcorder-24.svg  24 grid, for 24 px (the taskbar) and 48 px (the desktop)
+  cs-camcorder-16.svg  16 grid, for 16 px (the title bar and lists)
 Writes public/favicon.svg, public/favicon.ico (16/32/48), public/apple-touch-icon.png (180),
 public/icon-192.png, public/icon-512.png, public/icon-maskable-512.png and build/icon.ico (program + installer).
 The SVGs are pixel art made only of <rect> elements, so this script draws them itself (no browser needed)
@@ -54,14 +57,15 @@ def write_ico(path, frames):
     path.write_bytes(head + entries + b''.join(blobs))
 
 
-big, small = draw(SRC / 'kz-camcorder.svg'), draw(SRC / 'kz-camcorder-16.svg')
+big, middle, small = (draw(SRC / f'cs-camcorder{n}.svg') for n in ('', '-24', '-16'))
 
 
 def at(size):
-    return small if size == 16 else big.resize((size, size), Image.NEAREST)
+    source = small if size == 16 else middle if size in (24, 48) else big
+    return source.resize((size, size), Image.NEAREST)
 
 
-shutil.copyfile(SRC / 'kz-camcorder.svg', PUBLIC / 'favicon.svg')
+shutil.copyfile(SRC / 'cs-camcorder.svg', PUBLIC / 'favicon.svg')
 write_ico(PUBLIC / 'favicon.ico', [at(s) for s in (16, 32, 48)])
 at(180).save(PUBLIC / 'apple-touch-icon.png', optimize=True)
 at(192).save(PUBLIC / 'icon-192.png', optimize=True)
