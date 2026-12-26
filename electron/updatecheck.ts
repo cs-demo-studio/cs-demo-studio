@@ -32,7 +32,8 @@ const SMALL_FILE = 100_000;
 /** GET with `fetch` (in the program Electron's net.fetch, which knows the proxy of the PC). */
 export function smallFiles(fetchFile: (url: string, init: RequestInit) => Promise<Response>, limitMs = 20_000): Get {
   return async (url) => {
-    const r = await fetchFile(url, { cache: 'no-store', signal: AbortSignal.timeout(limitMs) });
+    // (no cookies: GitHub gives everybody who asks a number that is good for a year)
+    const r = await fetchFile(url, { cache: 'no-store', credentials: 'omit', signal: AbortSignal.timeout(limitMs) });
     if (r.status !== 200) {
       void r.body?.cancel().catch(() => {}); // GitHub's "not found" is a whole web page
       return { status: r.status, body: new Uint8Array() };

@@ -146,7 +146,10 @@ test('no connection, a server error or a missing latest.yml is a failed check an
 });
 
 test('fetching the two files: nothing large, nothing endless, and "not found" is what it is', async () => {
-  const at = (r: () => Response) => smallFiles(async () => r())('https://x/latest.yml');
+  const at = (r: () => Response) => smallFiles(async (_url, init) => {
+    assert.deepEqual([init.cache, init.credentials], ['no-store', 'omit'], 'nothing is kept, and nobody is told who asks');
+    return r();
+  })('https://x/latest.yml');
   assert.deepEqual(await at(() => new Response('version: 1')), { status: 200, body: Buffer.from('version: 1') });
   assert.deepEqual(await at(() => new Response(null)), { status: 200, body: Buffer.alloc(0) });
   // GitHub's page for a missing file has 225 KB
