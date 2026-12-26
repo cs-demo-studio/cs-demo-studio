@@ -9,21 +9,28 @@ All notable changes to this project are listed here. The format is based on
 ### Changed
 
 - The program is now called CS Demo Studio, with a new icon. Installed copies update themselves as
-  before. Settings, edits and videos of older versions stay where they are and are used on.
+  before. Settings, edits and videos of older versions stay where they are, and the program goes on using
+  them. Shortcuts of your own go on working. If the program was pinned to your taskbar, pin it once more to
+  get the new name and picture there too.
 - Open Demo starts with your own demos and then remembers the tab you used last. kill-zone.net is only
   contacted when its tab is shown.
 - Edits belong to the demo itself, not to its name or place. Move it, rename it, drop it in or open it from
   the list: the edits are there. Two different demos with the same name no longer erase each other's edits,
-  and a demo that you opened while the game was still recording it keeps its edits.
+  and a demo that you opened while the game was still recording it keeps its edits. Copies of the same demo
+  share their edits.
 - Edits are files in the program's data folder now. Those of older versions are taken over when you open the
   demo; the old data stays as it is, so an older version still finds its own. Older versions could have two
-  sets of edits for one demo (opened from the list, or dropped into the window). You see the one that belongs
-  to the way you open it, and the others are under "Earlier versions...".
-- Taking a clip off the movie no longer throws its edit away. Tick it again and it is back as it was.
-- The portable version looks for new versions as well and opens the download page.
+  sets of edits for one demo (opened from the list, or dropped into the window). The first time you see the
+  one that belongs to the way you open it, and from then on always that one. The others are under "Earlier
+  versions...".
+- Taking a clip off the movie no longer throws its edit away. Tick it again and it is back with everything you
+  did to it, at the end of the movie.
+- The portable version looks for new versions as well. When there is one, its button reads "Settings (update)",
+  and Settings has a button that opens the download page.
 - The view is drawn only when there is something new to see, and at most 60 times a second unless you choose
-  more. Before, an open demo kept the graphics card busy all the time, also when it was paused or behind a
-  game. A minimised window draws nothing, and the demo and its sound go on.
+  more. Before, an open demo kept the graphics card busy all the time, also when it was paused. A minimised
+  window draws nothing, and the demo and its sound go on. (A demo that plays on behind another window, for
+  example a game, is still drawn: pause or minimise it.)
 
 ### Added
 
@@ -32,12 +39,13 @@ All notable changes to this project are listed here. The format is based on
   motion could only be judged by ear after a whole export.
 - "Pictures per second" in Settings: 30, 60, 120 or as fast as the screen. It is for the view only; videos
   have their own frame rate.
-- "Earlier versions..." on the Clips screen: the last 20 versions of your edits for each demo, with how much
-  is in each. Undo takes that step back too.
+- "Earlier versions..." on the Clips screen brings earlier edits of a demo back. While you work a version is
+  kept every ten minutes, and one from before you began; the last 20 stay. Undo takes that step back too.
 - "Start over" on the Edit screen makes a clip raw again.
 - When edits cannot be saved, a line on every screen says so and why, and the program keeps trying until it
   works. Before, nobody was told and the edits were lost.
-- "Open without them", while the files of a server are fetched, and "Try again" in the list of server files.
+- While a demo waits for the files of its server, "Open without them" opens it at once. "Try again" in the
+  list of missing files asks the server once more.
 - An update download on the start screen can be left with "OPEN THE PROGRAM, FINISH LATER".
 - Updates carry the maker's signature. A new version without it is not offered or installed.
 - "Report a problem..." in Settings shows the version, your Windows, the graphics card and the last lines of
@@ -51,22 +59,23 @@ Your edits:
 
 - Trimming a clip on the Clips screen changes the movie again after the demo was closed and opened. Before,
   the video kept the old length without a word.
-- A change made just before you close the program is saved. If saving fails, the program says why and asks
-  before it closes.
+- A change made just before you close the program is saved. If saving fails, or the program does not answer at
+  that moment, it asks before it closes.
 - When edits cannot be read, the program says so and lets you try again. Before, the demo opened empty and
   the next change replaced the saved edits.
 - Edited clips stay in your movie even when the program does not find them again by itself, for example when
   the map is missing. One damaged effect no longer keeps the whole clip list away.
 - After "Slow the range" the range still covers what you picked. Before, the next effect reached only about
   half of the slowed part.
-- Edits that come with a demo file are saved right away, their clip is no longer listed twice, and once you
-  remove it, it stays removed. If you already have edits for that demo, you can choose.
+- An exported demo file has its edits in a small `.studio.json` next to it. When you open the two, these edits
+  are saved right away now, their clip is no longer listed twice, and once you remove it, it stays removed. If
+  you already have edits for that demo, you can choose.
 - Edits made with a newer version of the program are shown and never written over.
 
 Opening demos:
 
 - A demo whose server is gone waited 20 seconds for every four missing files. Now it waits about five seconds,
-  once, and the next demo of that server does not wait at all.
+  once, and for the next half hour other demos of that server do not wait at all.
 - A full disk or a file held by another program while server files are fetched no longer stops the program.
 - Damaged map and model files no longer freeze the program.
 - Settings can be saved while a demo folder is not there, for example on a drive that is not connected. If the
@@ -80,7 +89,8 @@ Watching and editing:
   arrows threw the clip to its last picture. They now leave the clip and go to that moment of the demo, and a
   click on another player shows them from the moment on the screen.
 - After a driver update or another restart of the graphics card the view stayed black until the program was
-  started again. It now says what happened and comes back by itself.
+  started again. It now says what happened and usually comes back by itself; if it does not, it tells you to
+  start the program again.
 - In a clip set to exactly twice the speed the sound went on and off many times a second, in the exported
   video as well.
 - One damaged sound file took away the sound of the whole demo and of every video made from it. Now only that
@@ -97,6 +107,7 @@ Closing and updates:
 - When an update could not be installed, often because of a virus scanner, the program says so and offers the
   download page. The start screen could hang on "EJECTING..." until you ended it in the Task Manager.
 - The program no longer runs without a window when its page or the start screen does not come up.
+- The update check sent GitHub a number that stayed the same for your copy. It sends none now.
 
 ### For contributors
 

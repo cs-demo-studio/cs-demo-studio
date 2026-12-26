@@ -35,6 +35,9 @@ npm ci
 npm run dev        # http://127.0.0.1:5173
 ```
 
+If PowerShell says that running scripts is disabled, use the Command Prompt for the `npm` commands, or allow
+scripts once with `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
+
 Before you open a pull request:
 
 ```powershell
@@ -50,7 +53,8 @@ follows:
   decorators), imports with explicit `.ts` extensions. `src/demo/**`, `server/**` and `tools/**`
   must also run in plain Node (`node file.ts`).
 - Rendering is a pure function of its inputs: never read the clock or `Math.random()` in drawing
-  code, so an exported frame is the same every time.
+  code, so an exported frame is the same every time. (The graphics card itself can differ by a few
+  steps in single pixels, so a test that compares pictures leaves a little room.)
 - No new runtime dependencies without discussing them in an issue first.
 - No game content in the repository: maps, models, sounds, sprites and fonts always come from the
   user's own game folder.

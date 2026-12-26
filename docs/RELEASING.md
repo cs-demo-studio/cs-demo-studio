@@ -4,13 +4,16 @@ A version is built by GitHub Actions and published by the owner. Pushing a tag `
 `.github/workflows/release.yml`: it tests and builds the program on a machine of GitHub and puts the
 files on GitHub as a **draft**. Nobody sees a draft, and no copy of the program is offered it. The owner
 then signs the draft on their own PC and publishes it with `tools/publish-release.ts`. From that moment
-installed copies offer the update, at their next start or within four hours.
+installed copies offer the update, at their next start or within four hours. Portable copies from 3.2.0 on
+say that there is a new version.
 
 ## Once: the keys that sign updates
 
-Every copy of the program takes only updates that are signed with one of the keys in
-`electron/updatekeys.ts`. Somebody who gets into the GitHub account can put a file there, but cannot sign
-it. The keys are made once, on the owner's PC, in a folder outside of any repository:
+Every copy from version 3.2.0 on takes only updates that are signed with one of the keys in
+`electron/updatekeys.ts`; older copies do not check. Somebody who gets into the GitHub account can put a
+file there, but cannot sign it. (The signature says who released a version, not what is in it: a bad package
+among the program's own would be signed along.) The keys are made once, on the owner's PC, in a folder
+outside of any repository:
 
 ```powershell
 node tools/update-key.ts D:\keys
@@ -39,31 +42,50 @@ another place that is not this PC.
 
 3. Write the release notes into `docs/release-notes/v3.3.0.md`. They become the text of the GitHub
    Release.
-4. Commit, tag and push:
+4. Commit and push, without a tag yet:
 
    ```powershell
-   git commit -am "Release 3.3.0"
-   git tag v3.3.0
-   git push origin main v3.3.0
+   git add -A
+   git commit -m "Release 3.3.0"
+   git push origin main
    ```
 
-5. Wait for the Release workflow (see the Actions tab). It ends with a draft on the Releases page.
-6. Try it without publishing, in the folder the tag was made in:
+5. Wait until both checks of this commit are green on the Actions tab: "Build and test" and "Upgrade from
+   3.1.0". The second one installs a real 3.1.0 on a machine of GitHub, works with it, lets its updater
+   install the new version and looks whether everything is still there.
+6. Now the tag:
+
+   ```powershell
+   git tag v3.3.0
+   git push origin v3.3.0
+   ```
+
+7. Wait for the Release workflow. It ends with a draft on the Releases page.
+8. Download the portable zip of the draft and try the program yourself, because the checks do not see
+   everything: play a clip with sound, export a video and a demo file, and watch both.
+9. Check the draft without publishing, in the folder the tag was made in:
 
    ```powershell
    node tools/publish-release.ts 3.3.0 --key D:\keys\update-key-main.pem --dry-run
    ```
 
-7. The same without `--dry-run`. It asks for the version once more and then publishes.
+10. The same without `--dry-run`. It asks for the version once more and then publishes.
 
-What `tools/publish-release.ts` checks before it asks: the installer is the one that `latest.yml` names;
-GitHub's attestation says that all files were built by this repository's Release workflow from the
-commit the tag names in your folder; the key is one that this version, and the version people have now,
-know. It uploads the signature (`latest.yml.sig`), downloads everything once more and looks at it the
-way an installed copy will. It needs the GitHub command line tool (`gh`), signed in.
+What `tools/publish-release.ts` checks before it asks: the upgrade test of the tag's commit has passed; the
+installer is the one that `latest.yml` names; GitHub's attestation says that all files were built by this
+repository's Release workflow from the commit the tag names in your folder; the key is one that this version,
+and the version people have now, know. It uploads the signature (`latest.yml.sig`), downloads everything once
+more and looks at it the way an installed copy will. It needs the GitHub command line tool (`gh`), signed in.
 
-If something is wrong, delete the draft on the Releases page, fix it, and release again. Once a version
-is published, a mistake in it is fixed with a higher version, never by exchanging its files.
+If something is wrong with a draft, delete it on the Releases page and take the tag back, then fix it and go
+on from step 4:
+
+```powershell
+git push origin :refs/tags/v3.3.0
+git tag -d v3.3.0
+```
+
+Once a version is published, a mistake in it is fixed with a higher version, never by exchanging its files.
 
 ## What the workflow does
 
@@ -81,21 +103,25 @@ dist:packages`), and runs the launch check on the program folder and on the inst
 npm run dist
 ```
 
-The installer and the zip land in `release\`. Nothing is uploaded. To see whether the program works, without
-a window coming up:
+The installer and the zip land in `release\`. Nothing is uploaded. To see whether the program starts, opens a
+demo, draws it and saves an edit, without a window coming up:
 
 ```powershell
 .\tools\smoke-windows.ps1 -Exe "release\win-unpacked\CS Demo Studio.exe" -Version 3.3.0
 ```
 
-It opens a made-up demo in the program and takes about five seconds. How it works, and the upgrade test
-that starts a published 3.1.0 and this version on the same data, is in [DESIGN.md](DESIGN.md#testing).
+It takes about five seconds. It does not play, edit or export anything. How it works, and the upgrade test that
+starts a published 3.1.0 and this version on the same data, is in [DESIGN.md](DESIGN.md#testing). If PowerShell
+says that running scripts is disabled, allow them once with `Set-ExecutionPolicy -Scope CurrentUser
+RemoteSigned`.
 
 ## What the installer does
 
 - Installs per user (no admin prompt) into `%LOCALAPPDATA%\Programs\cs-demo-studio`, with Start menu
   and desktop shortcuts named CS Demo Studio. An upgrade from version 3.1 or older stays in the folder it
-  is in (`killzone-demo-studio`), replaces the old shortcuts and shows up under the new name.
+  is in (`killzone-demo-studio`) and gives the old shortcuts the new name. There the program file keeps its
+  old name as a second one (a hard link), so a person's own shortcuts and taskbar pins go on working. These
+  steps are in `build/installer.nsh`.
 - The app id in `package.json` still has the old name in it. It must never change: the installer and
   Windows know the program by it, and with another one an update would be installed next to the old copy.
 - Settings, saved edits, the log and fetched server files live in `%APPDATA%\CS Demo Studio`, videos in

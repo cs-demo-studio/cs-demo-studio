@@ -23,10 +23,10 @@ Things that are in scope:
 - parsing of demo files, edits files and game files (crashes are bugs; code execution or file access
   outside the folders the program uses is a vulnerability);
 - the files a demo makes the program fetch: the download address is written in the demo, which may come
-  from a stranger. Only maps, models, sounds, sprites and pictures are fetched, only from hosts on the
-  internet and never from your own network, and they only go into the program's own folder;
-- the update mechanism: updates come from this repository's Releases and must carry the owner's signature
-  (from version 3.2.0 on);
+  from a stranger. Only maps, textures, sky pictures, models, sounds and sprites are fetched, only from
+  hosts on the internet and never from your own network, and they only go into the program's own folder;
+- the update mechanism: updates come from this repository's Releases, and copies from version 3.2.0 on only
+  take one that carries the owner's signature. Older copies do not check;
 - the kill-zone.net match list and demo downloads (for example a crafted zip or page).
 
 ## Is the download the real one?
