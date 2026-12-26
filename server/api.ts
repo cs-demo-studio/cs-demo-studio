@@ -12,7 +12,7 @@ import { DATA_DIR, DEFAULT_OUTPUT_DIR, DEFAULT_DOWNLOAD_DIR } from './paths.ts';
 import { detectGameDir, findGameDirs, isGameDir } from './gamedir.ts';
 import { heldByAnother, plainFileError, putAside, readJsonFile, renameWithRetry, writeJsonFile } from './files.ts';
 import { downloadedDemoFiles, killzoneRoutes, setKzDownloadDir } from './sources/killzone.ts';
-import { contentFile, contentRoutes } from './content.ts';
+import { contentFile, contentRoutes, isFetched } from './content.ts';
 import { editsRoutes } from './edits.ts';
 
 export interface StudioConfig {
@@ -316,7 +316,7 @@ async function sendFile(res: ServerResponse, file: string, cache: boolean) {
   res.statusCode = 200;
   res.setHeader('Content-Type', FILE_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream');
   res.setHeader('Content-Length', String(st.size));
-  // the player's .cfg files change when they play; game data does not
+  // the player's .cfg files change when they play, fetched files can be fetched anew; game data does not change
   res.setHeader('Cache-Control', cache && !/\.cfg$/i.test(file) ? 'max-age=3600' : 'no-store');
   // pipeline closes the file also when the page stops reading (demo load cancelled, page closed)
   await pipeline(createReadStream(file), res);
@@ -378,7 +378,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (await handleExportRoutes(req, res, url, async () => (await loadConfig()).outputDir)) return true;
     if (await editsRoutes(req, res, url)) return true;
     if (await contentRoutes(req, res, url, {
-      has: async (rel) => !!(await resolveGameFile(rel)),
+      find: resolveGameFile,
       fetchAllowed: async () => (await loadConfig()).fetchServerFiles,
     })) return true;
     switch (url.pathname) {
@@ -394,7 +394,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
           return true;
         }
         if (!file) { sendJson(res, 404, { error: 'not found', path: rel }); return true; }
-        await sendFile(res, file, true);
+        await sendFile(res, file, !isFetched(file));
         return true;
       }
       case '/api/gamedirs':
