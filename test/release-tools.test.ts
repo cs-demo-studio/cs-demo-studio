@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { signatureIsGood } from '../electron/updatecheck.ts';
 import { gitFolderOf, KEY_FILES, makeKeys, publicLine } from '../tools/update-key.ts';
-import { keysIn, publishRelease, readArgs, releaseFiles, type Outside } from '../tools/publish-release.ts';
+import { keysIn, publishRelease, readArgs, releaseFiles, UPGRADE_CHECK, type Outside } from '../tools/publish-release.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-release-test-'));
@@ -68,6 +68,8 @@ interface World {
   /** "<commit>:<file>" */
   git: Record<string, string>;
   tags: Record<string, string>;
+  /** The checks GitHub ran on the tag's commit. */
+  checks: { name: string; status: string; conclusion: string | null }[];
   /** What the person types. */
   answer: string;
   /** Called before each gh command: something changes behind the tool's back. */
@@ -89,6 +91,7 @@ function world(change: (w: World, files: string) => void = () => {}) {
       [`${COMMIT}:electron/updatekeys.ts`]: source(KEYS.main, KEYS.spare),
       [`${OLD}:electron/updatekeys.ts`]: source(KEYS.main, KEYS.spare),
     },
+    checks: [{ name: 'Build and test (Windows)', status: 'completed', conclusion: 'success' }, { name: UPGRADE_CHECK, status: 'completed', conclusion: 'success' }],
     answer: '3.3.0',
   };
   change(w, files);
@@ -106,6 +109,7 @@ function world(change: (w: World, files: string) => void = () => {}) {
       w.before?.(a, files);
       calls.push(a.slice(0, 2).join(' '));
       const at = (flag: string) => a[a.indexOf(flag) + 1];
+      if (a[0] === 'api' && a[1].includes('/check-runs')) { assert.equal(a[1], `repos/${REPO}/commits/${COMMIT}/check-runs?per_page=100`); return JSON.stringify({ check_runs: w.checks }); }
       if (a[0] === 'api') { assert.equal(a[1], `repos/${REPO}/releases?per_page=100`); return JSON.stringify(w.releases); }
       if (a[0] === 'attestation') {
         assert.deepEqual(a.slice(3), ['--repo', REPO, '--signer-workflow', `${REPO}/.github/workflows/release.yml`, '--source-ref', 'refs/tags/v3.3.0', '--source-digest', COMMIT, '--deny-self-hosted-runners']);
@@ -128,7 +132,7 @@ const release = (o: object = {}) => ({ version: '3.3.0', keyFile: MAIN, dryRun: 
 test('a draft that is in order is signed, looked at again and published', async () => {
   const t = world();
   assert.equal(await publishRelease(release(), t.o), 'published');
-  assert.deepEqual(t.calls, ['api repos/' + REPO + '/releases?per_page=100', 'release download', ...Array(4).fill(`attestation verify`), 'release upload', 'release download', 'release edit', 'release view']);
+  assert.deepEqual(t.calls, ['api repos/' + REPO + '/releases?per_page=100', `api repos/${REPO}/commits/${COMMIT}/check-runs?per_page=100`, 'release download', ...Array(4).fill(`attestation verify`), 'release upload', 'release download', 'release edit', 'release view']);
   assert.ok(signatureIsGood(readFileSync(path.join(t.files, 'latest.yml')), readFileSync(path.join(t.files, 'latest.yml.sig'), 'utf8'), [KEYS.main]));
   assert.match(t.said.at(-1)!, /^Published: https/);
 });
@@ -173,6 +177,9 @@ const STOPS: [string, RegExp, (w: World, files: string) => void, object?, string
   ['a longer installer', /not the one in latest\.yml/, (_w, f) => { writeFileSync(path.join(f, EXE), Buffer.alloc(4001, 3)); }],
   ['latest.yml of another version', /latest\.yml is for version 3\.2\.0/, (_w, f) => { const y = path.join(f, 'latest.yml'); writeFileSync(y, readFileSync(y, 'utf8').replace('version: 3.3.0', 'version: 3.2.0')); }],
   ['latest.yml names another file', /does not name the installer/, (_w, f) => { const y = path.join(f, 'latest.yml'); writeFileSync(y, readFileSync(y, 'utf8').replace(`url: ${EXE}`, 'url: other.exe')); }],
+  ['an upgrade that nobody has tested', /has not tested the upgrade/, (w) => { w.checks.pop(); }],
+  ['an upgrade test that is still running', /is still running/, (w) => { w.checks[1] = { name: UPGRADE_CHECK, status: 'in_progress', conclusion: null }; }],
+  ['an upgrade test that failed', /has failed for this commit/, (w) => { w.checks[1].conclusion = 'failure'; }],
   ['no attestation', /attestation verify failed/, (w) => { w.before = (a) => { if (a[0] === 'attestation') throw new Error('gh attestation verify failed:\nno attestations found'); }; }],
   ['files that change after the signature', /has changed since a moment ago/, (w) => { w.before = (a, f) => { if (a[1] === 'upload') writeFileSync(path.join(f, `${EXE}.blockmap`), 'other'); }; }, {}, ['release upload']],
   ['a signature somebody else puts there', /An installed copy would not take this release/, (w) => { let up = false; w.before = (a, f) => { if (a[1] === 'download' && up) writeFileSync(path.join(f, 'latest.yml.sig'), `${'A'.repeat(86)}==\n`); if (a[1] === 'upload') up = true; }; }, {}, ['release upload']],
@@ -221,6 +228,13 @@ test('started through a linked folder, the tools say what is missing instead of 
 });
 
 // ------------------------------------------------------------------ the workflow
+
+test('the job that upgrades a real 3.1.0 has the name that publishing looks for', () => {
+  const ci = readFileSync(path.join(ROOT, '.github', 'workflows', 'ci.yml'), 'utf8').replace(/\r\n/g, '\n');
+  assert.ok(ci.includes(`  upgrade:\n    name: ${UPGRADE_CHECK}\n`));
+  assert.match(ci, /node tools\/upgrade-test\.ts --install --old .* --new /);
+  assert.match(ci, /push:\n    branches: \[main\]/);
+});
 
 test('the Release workflow makes a draft only, and what the build runs cannot write to GitHub', () => {
   const text = readFileSync(path.join(ROOT, '.github', 'workflows', 'release.yml'), 'utf8').replace(/\r\n/g, '\n').replace(/^ *#.*\n/gm, '');

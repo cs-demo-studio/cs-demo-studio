@@ -3,7 +3,8 @@
 // Run it in the folder the version was tagged in. It
 //  1. downloads the draft's files and compares the installer with latest.yml;
 //  2. checks GitHub's build attestation: built by this repository's Release workflow, from the
-//     commit that the tag names in this folder;
+//     commit that the tag names in this folder; and that the upgrade of a real 3.1.0 to this commit
+//     has worked (the job "upgrade" of ci.yml);
 //  3. signs latest.yml with the key (electron/updatecheck.ts says what for) and uploads the
 //     signature as latest.yml.sig;
 //  4. downloads everything once more and looks at it the way an installed copy will;
@@ -23,6 +24,8 @@ import { startedItself } from './started.ts';
 const ROOT = path.resolve(import.meta.dirname, '..');
 const WORKFLOW = '.github/workflows/release.yml';
 const SIGNATURE = 'latest.yml.sig';
+/** The name of the job in .github/workflows/ci.yml that upgrades an installed 3.1.0. */
+export const UPGRADE_CHECK = 'Upgrade from 3.1.0 (Windows)';
 
 /** What the steps need from outside; the tests bring their own. */
 export interface Outside {
@@ -125,6 +128,15 @@ export async function publishRelease(r: Release, o: Outside): Promise<'published
     const known = await keysOf(built);
     if (known.length && !known.includes(line)) throw new Error(`Copies of ${newest} do not know this key and would refuse the update. Sign it with a key they know.`);
   }
+
+  // the CI of main tests the upgrade beside the Release workflow, which does not wait for it
+  const { check_runs: checks } = JSON.parse(await o.gh('api', `repos/${repository}/commits/${commit}/check-runs?per_page=100`)) as { check_runs: { name: string; status: string; conclusion: string | null }[] };
+  const upgrade = checks.filter((c) => c.name === UPGRADE_CHECK);
+  if (!upgrade.length) throw new Error(`GitHub has not tested the upgrade from 3.1.0 to this commit. Push it to main and wait for the check "${UPGRADE_CHECK}".`);
+  if (!upgrade.some((c) => c.conclusion === 'success')) {
+    throw new Error(upgrade.some((c) => c.status !== 'completed') ? `The check "${UPGRADE_CHECK}" is still running. Wait until it has passed.` : `The check "${UPGRADE_CHECK}" has failed for this commit. Look at it on the Actions page, and do not publish this version.`);
+  }
+  o.say('The upgrade from 3.1.0 to this commit has worked on GitHub.');
 
   const first = path.join(o.folder, 'draft'), second = path.join(o.folder, 'signed');
   for (const d of [first, second]) mkdirSync(d);
