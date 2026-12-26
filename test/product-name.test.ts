@@ -160,6 +160,17 @@ test('an installed copy empties the updater folder of version 3.1 a minute after
   }
 });
 
+test('a run from source with a made-up update leaves the updater folder of the installed program alone', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const p = await start({ env: { KZDS_SPLASH_TEST: 'found' }, setup: { packaged: false }, localFiles: ['killzone-demo-studio-updater/pending/old.exe'], files: { 'splash.json': '{"enabled":false}' } });
+  try {
+    await until(() => p.main()?.visible);
+    mock.timers.tick(61_000);
+    await wait(200);
+    assert.ok(existsSync(path.join(p.data, 'localAppData', 'killzone-demo-studio-updater', 'pending', 'old.exe')));
+  } finally { await p.end(); mock.timers.reset(); }
+});
+
 test('the updater folder of version 3.1 is emptied, and nothing next to it', () => inFolder(async (dir) => {
   await removeOldUpdaterFolder(dir); // nothing there
   for (const f of ['killzone-demo-studio-updater/pending/old.exe', 'cs-demo-studio-updater/installer.exe', 'another-updater/a.exe']) {

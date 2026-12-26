@@ -429,7 +429,7 @@ function setupUpdates() {
   if (UPDATE_MODE === 'off') return;
   // (not at once: the installer that started this version may still be running from there)
   const local = process.env.LOCALAPPDATA;
-  if (UPDATE_MODE === 'installed' && local) setTimeout(() => void removeOldUpdaterFolder(local).catch(() => { /* the next start tries again */ }), 60_000);
+  if (UPDATE_MODE === 'installed' && !SPLASH_TEST && local) setTimeout(() => void removeOldUpdaterFolder(local).catch(() => { /* the next start tries again */ }), 60_000);
   try { if (statSync(UPDATE_LOG).size > 256 * 1024) writeFileSync(UPDATE_LOG, ''); } catch { /* no log yet */ }
   autoUpdater.logger = { info: (m: unknown) => logUpdate('info', m), warn: (m: unknown) => logUpdate('warn', m), error: (m: unknown) => logUpdate('error', m) };
   // the splash makes the first check itself; without it the check comes a little after the start
