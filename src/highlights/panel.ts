@@ -1,7 +1,7 @@
 // The right column of the Clips screen: the "Clips" label, the thumbnails of the picked player's
 // clips (everybody's when no player is picked), what there is to say about the saved edits, then the
-// picked clip (keep it for the movie, throw it away, reset its trim, send it straight to Export) and
-// the way on to the Edit screen.
+// picked clip (keep it for the movie, throw it away, reset its trim, send it straight to Export),
+// the way on to the Edit screen and the way back to earlier versions of the edits.
 import type { StudioApp } from '../app/app.ts';
 import { askChoice, clearEl, el, fmtLength, vgButton, vgCheck, vgGroup } from '../clips/dom.ts';
 import { nameOfSlot } from '../ui/players.ts';
@@ -9,6 +9,7 @@ import { clipLength, isTrimmed, roundText } from './edit.ts';
 import type { Project } from './project.ts';
 import type { Thumbs } from './thumbs.ts';
 import type { Highlight } from './types.ts';
+import { openVersions } from './versions.ts';
 
 export class ClipsPanel {
   readonly el: HTMLElement;
@@ -130,7 +131,7 @@ export class ClipsPanel {
     const p = this.project, h = p.selected();
     const kept = new Set(p.items().map((it) => it.clipId)).size;
     const key = JSON.stringify([
-      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes, !!p.sidecarOffer,
+      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes, !!p.sidecarOffer, p.hasOlder(),
       h ? [h.id, h.start, h.end, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id)] : null,
     ]);
     if (key === this.toolsKey) return;
@@ -202,6 +203,8 @@ export class ClipsPanel {
       el('div.vg-label-dim.hl-note', null, kept
         ? `${kept} clip${kept === 1 ? '' : 's'} kept, ${fmtLength(p.movieLength())} long.`
         : 'No clips kept yet. Tick a clip to keep it.'),
-      el('div.hl-row', { style: 'margin-top:6px' }, go));
+      el('div.hl-row', { style: 'margin-top:6px' }, go, p.hasOlder() ? vgButton('Earlier versions...', () => { void openVersions(p); }, {
+        small: true, disabled: p.exporting, title: 'Go back to the edits of this demo as they were earlier',
+      }) : null));
   }
 }

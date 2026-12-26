@@ -339,6 +339,10 @@
 .loading-step { padding-top: 6px; font-size: 12px; }
 .loading-warnings { font-size: 12px; color: var(--DimBaseText); line-height: 16px; padding-top: 4px; }
 
+.versions-body { display: flex; flex-direction: column; gap: 6px; padding-top: 4px; }
+.versions-body > .vg-list { max-height: 320px; overflow-y: auto; }
+.versions-status { white-space: normal; line-height: 16px; }
+
 .settings-body { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 2px; }
 .settings-field .vg-field { align-items: flex-start; }
 .settings-field .vg-field > label { padding-top: 3px; width: 100px; }
