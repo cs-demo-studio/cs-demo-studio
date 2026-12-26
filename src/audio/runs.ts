@@ -16,8 +16,13 @@ export const CUT_FADE = 0.2;
 export const START_FRAME = 0.012;
 /** Looping samples (cue chunk) are stopped after this long if nothing stops them. */
 export const MAX_LOOP = 20;
-/** Where the video plays faster than this, the game's sound is silent. */
+/** Where the video plays faster than this, the game's sound is silent (tooFast). */
 export const TOP_SPEED = 2;
+
+/** A speed the game's sound does not follow. SoundRun.speedAt works a speed out from two moments of the
+ *  demo, so what plays at exactly twice the speed comes out a hair above or below it: that still counts
+ *  as twice the speed. */
+export function tooFast(speed: number): boolean { return speed > TOP_SPEED + 1e-6; }
 
 export class SoundRun {
   readonly segments: readonly AudioSegment[];

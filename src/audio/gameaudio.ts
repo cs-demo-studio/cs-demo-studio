@@ -26,7 +26,7 @@ import {
   SOUND_NOMINAL_CLIP_DIST, type PlannedSound,
 } from './catalog.ts';
 import { commandSounds, radioSounds, viewModelNames, viewModelSounds, weaponMenuSounds, type AnimSequence } from './ownsounds.ts';
-import { CUT_FADE, MAX_LOOP, outAtDemo, PRE_ROLL, soundRuns, START_FRAME, TOP_SPEED, type SoundRun } from './runs.ts';
+import { CUT_FADE, MAX_LOOP, outAtDemo, PRE_ROLL, soundRuns, START_FRAME, tooFast, TOP_SPEED, type SoundRun } from './runs.ts';
 import { readCvars } from '../hud/formats.ts';
 import { parseMdl } from '../formats/mdl.ts';
 import { decodeWav } from './wav.ts';
@@ -766,7 +766,7 @@ export class GameAudio implements GameAudioApi {
       let t = u;
       for (;;) {
         const speed = run.speedAt(t);
-        const muted = speed > TOP_SPEED;
+        const muted = tooFast(speed);
         const r = Math.max(0.05, pitch * Math.min(speed, TOP_SPEED));
         const demoT = run.demoAt(t);
         const [l, rr] = muted ? [0, 0] : this.gains(ev, run.listenerAt(t), demoT);

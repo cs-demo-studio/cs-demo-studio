@@ -12,7 +12,7 @@
 // interrupted again and again, so dragging the playhead or a handle is silent and does not stutter.
 import type { AudioRenderPlan, Listener } from '../contract/modules.ts';
 import { CHAN_AUTO, CHAN_STATIC, loopPhase, silences, type PlannedSound } from './catalog.ts';
-import { CUT_FADE, MAX_LOOP, PRE_ROLL, SoundRun, soundRuns, START_FRAME, TOP_SPEED } from './runs.ts';
+import { CUT_FADE, MAX_LOOP, PRE_ROLL, SoundRun, soundRuns, START_FRAME, tooFast, TOP_SPEED } from './runs.ts';
 
 /** Sounds are started this far ahead (seconds of real time). */
 const LOOKAHEAD = 0.15;
@@ -200,7 +200,7 @@ export class VideoSound {
 
   /** The level of a run: its share in a transition, and silence where the video runs too fast. */
   private levelAt(run: SoundRun, u: number, rate: number): number {
-    return run.speedAt(u) * rate > TOP_SPEED ? 0 : run.gainAt(u);
+    return tooFast(run.speedAt(u) * rate) ? 0 : run.gainAt(u);
   }
 
   /** Start what the video has ringing at `from`: the sounds of the run up to demo time `until`, by the
@@ -352,7 +352,7 @@ function playedBetween(run: SoundRun, from: number): (since: number) => number {
   let fast = false;
   for (let u = run.start; u < from; u += COUNT_STEP) {
     const speed = run.speedAt(u + COUNT_STEP / 2);
-    if (speed > TOP_SPEED) fast = true;
+    if (tooFast(speed)) fast = true;
     sum.push(sum[sum.length - 1] + Math.min(speed, TOP_SPEED) * Math.min(COUNT_STEP, from - u));
   }
   if (!fast) return (since) => run.demoAt(from) - run.demoAt(since);

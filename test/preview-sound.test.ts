@@ -491,7 +491,7 @@ test('backwards is silent; twice as fast sounds twice as fast, four times is sil
   st.s.run(1);
   assert.ok(live.started.length > n, 'forwards again');
   app.shuttle(1);
-  assert.ok(heard(st, 1) > 20);
+  assert.equal(heard(st, 1), 60, 'at every step');
   assert.equal(app.frameRate, 2);
   const steps = live.started.slice(-3);
   for (const x of steps) assert.ok(x.playbackRate.at(x.when + 0.05) > 1.85, 'at double speed');
@@ -499,6 +499,35 @@ test('backwards is silent; twice as fast sounds twice as fast, four times is sil
   st.s.run(0.1);
   assert.equal(app.frameRate, 4);
   assert.equal(heard(st, 1), 0, 'too fast to follow');
+});
+
+test('at exactly twice the speed the sound never drops out: with L, in a clip set to 2x, and in its export', async () => {
+  const st = await studio();
+  const { app } = st.s;
+  const at = (speed: number): Item => ({ id: 'x', start: 100, end: 140, effects: [], transitionIn: 'cut', speed: { points: [point('p', 100, speed)], keepLength: false } });
+  // (the speed is worked out from two moments of the demo, which gives 1.9999999999999 or 2.0000000000004)
+  const ways: [string, Item, number][] = [['L twice', at(1), 2], ['a clip at 2x', at(2), 1], ['a clip at half speed, L three times', at(0.5), 3]];
+  for (const [what, item, presses] of ways) {
+    app.setFrameSource(st.source([item]), 0.5);
+    app.pause();
+    st.s.run(0.3);
+    const n = live.started.length;
+    for (let i = 0; i < presses; i++) app.shuttle(1);
+    for (let i = 0; i < 480; i++) {
+      st.s.run(1 / 60);
+      const now = clock.now / 1000;
+      for (const x of live.started.slice(n)) if (x.when <= now && x.end > now) assert.equal(x.path.left[1].at(now), 1, `${what}: the level of the clip after ${(i / 60).toFixed(2)} s`);
+    }
+    assert.ok(live.started.length - n > 30, what);
+  }
+  for (const w of await exported(st, st.source([at(2)]))) {
+    const levels = w.src.path.left[0].changes.filter((c) => c.kind === 'ramp').map((c) => c.v);
+    assert.ok(levels.every((v) => v > 0), `the export: ${w.name} at ${w.at.toFixed(2)} drops out ${levels.filter((v) => v === 0).length} times`);
+  }
+  // a little faster is too fast to follow, and silent as before
+  app.setFrameSource(st.source([at(2.01)]), 0.5);
+  st.s.run(0.2);
+  assert.equal(heard(st, 2), 0);
 });
 
 test('dragging the playhead is silent, however long, and it sounds again once the hand is still', async () => {
