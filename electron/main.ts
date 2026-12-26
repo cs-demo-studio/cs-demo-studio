@@ -778,7 +778,12 @@ function createWindow() {
     allowQuit = true;
     log.end();
   });
-  w.webContents.on('did-navigate', pageIsGone);
+  w.webContents.on('did-navigate', () => {
+    pageIsGone();
+    // backgroundThrottling (above) is not in force for a page that was loaded anew once the window had been
+    // minimised: it drew nothing any more and heard no click
+    w.webContents.setBackgroundThrottling(false);
+  });
   w.on('unresponsive', () => console.warn('[window] the page does not answer'));
   w.on('responsive', () => console.log('[window] the page answers again'));
   // the page cannot be loaded at all: say so instead of showing an empty window

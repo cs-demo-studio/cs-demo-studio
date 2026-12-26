@@ -28,6 +28,9 @@ const soon = (fn: () => void) => { setImmediate(fn); };
 
 class Contents extends EventEmitter {
   session = { setSpellCheckerEnabled() {} };
+  /** Whether it may rest while the window is minimised or covered. The real one forgets it with a new page. */
+  throttled: boolean | null = null;
+  setBackgroundThrottling(on: boolean) { this.throttled = on; }
   crashed = false;
   private w: BrowserWindow;
   constructor(w: BrowserWindow) { super(); this.w = w; }

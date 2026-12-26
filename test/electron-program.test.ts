@@ -409,6 +409,14 @@ test('a page that crashed or was loaded anew is not busy any more', () => progra
   assert.equal(p.e.awake.size, 0);
 }));
 
+test('a page that was loaded anew does not rest in the background either', () => program({}, async (p) => {
+  await open(p);
+  const page = p.main()!.webContents;
+  page.throttled = null;
+  page.emit('did-navigate', {});
+  assert.equal(page.throttled, false);
+}));
+
 // ------------------------------------------------------------------ windows
 
 test('a page that is never ready: after 15 seconds the window is shown without it', () => timed({ setup: { page: 'never' } }, async (p, tick) => {
