@@ -9,8 +9,10 @@
 //
 // They may go on working on a demo that has a file with edits by now, so they are asked for whenever a demo
 // is opened. For one with a file that must be quick, also next to hundreds of large records: the list of
-// them is read, then the records that lie where this demo has or had one, and of the others only the
-// ones that were not there the last time. (One of those may be a copy of the demo under another name.)
+// them is read, then every record that lies under a name this demo has or had, wherever that is. Of the
+// others the ones that were not there the last time come first (one may be a copy of the demo under another
+// name), and then a few of the rest in turns: the game records over the same file name again and again, so a
+// place that had another demo's edits may have this one's by now.
 import { crc32 } from '../clips/zip.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { convertOldRecord, type OldSavedHighlights } from './convert.ts';
@@ -32,9 +34,10 @@ function unreadable(cause: unknown): OldStorageError {
 /** Longest wait for an answer of the browser storage (ms). One that never answers must not keep the
  *  clips of the demo away for good. */
 const ANSWER_MS = 8_000;
-/** How long the records that were not there the last time may hold up a demo that has a file (ms). Hundreds of
- *  ordinary ones are read in that time; the ones that are left are looked at when it is opened again. */
-const OTHERS_MS = 200;
+/** How long the records of other names may hold up a demo that has a file (ms): the ones that were not there the last
+ *  time, and what is left of the shorter time for the rest. Hundreds of ordinary ones are read in that time. The
+ *  ones that are left are looked at when it is opened again. */
+const OTHERS_MS = 200, AGAIN_MS = 60;
 
 /** The open demo, as the old records can be compared with it. */
 export interface DemoToFind {
@@ -48,7 +51,7 @@ export interface DemoToFind {
 
 /** What is known already for a demo that has a file with edits. */
 export interface KnownOld {
-  /** Where it had a record, and where it was opened from. */
+  /** Where it had a record, where it was opened from, and what it was called. */
   places: readonly string[];
   /** The records that were looked at before (OldFinds). */
   listed?: string;
@@ -75,8 +78,8 @@ export interface OldRecord {
 
 export interface OldFinds {
   records: OldRecord[];
-  /** Which records there are, of every demo, as far as they were looked at: a mark (markOf) for each. Missing when
-   *  there is no such storage. */
+  /** Which records there are, of every demo, as far as they were looked at: a mark (markOf) for each, the one that was
+   *  looked at longest ago first. Missing when there is no such storage. */
   listed?: string;
 }
 
@@ -247,9 +250,15 @@ function recordOf(db: string, key: IDBValidKey, value: unknown, demo: DemoToFind
 
 const placeOf = (db: string, key: IDBValidKey): string => (db === HIGHLIGHTS_DB ? `1.x:${String(key)}` : String(key));
 
+/** The file name in a place or a key. */
+const nameIn = (place: string): string => place.replace(/^1\.x:/, '').replace(/^.*[\\/]/s, '').toLowerCase();
+
 /** A record in a list of the ones that were looked at: five hex digits. */
 const MARK = 5;
 const markOf = (place: string): string => crc32(new TextEncoder().encode(place)).toString(16).padStart(8, '0').slice(0, MARK);
+
+/** A record in the list of keys. */
+interface Listed { from: OldDb; key: IDBValidKey; mark: string }
 
 /** The edits that versions before 3.2 saved for this demo. `known`: it has a file with edits (see above). Rejects
  *  with an OldStorageError when that cannot be told. */
@@ -257,27 +266,31 @@ export async function findOldEdits(demo: DemoToFind, known?: KnownOld): Promise<
   if (typeof indexedDB === 'undefined') return { records: [] };
   return withDbs(async (dbs) => {
     if (!dbs.length) return { records: [] };
-    const list: { from: OldDb; key: IDBValidKey; place: string }[] = [];
-    for (const from of dbs) for (const key of await ask(from, (s) => s.getAllKeys())) list.push({ from, key, place: placeOf(from.name, key) });
+    const all: Listed[] = [];
+    for (const from of dbs) for (const key of await ask(from, (s) => s.getAllKeys())) all.push({ from, key, mark: markOf(placeOf(from.name, key)) });
 
     const records: OldRecord[] = [], keys = new Set<string>(), looked = new Set<string>();
     const take = (from: OldDb, key: IDBValidKey, value: unknown): void => {
-      looked.add(placeOf(from.name, key));
+      looked.add(markOf(placeOf(from.name, key)));
       // (1.2 and later converted a record when they opened its demo: then theirs is the one that counts)
       const r = from.name === HIGHLIGHTS_DB && keys.has(String(key)) ? null : recordOf(from.name, key, value, demo);
       if (r) { keys.add(String(key)); records.push(r); }
     };
+    const marks = known?.listed?.match(new RegExp(`.{${MARK}}`, 'g')) ?? [];
     if (known) {
-      const mine = [demo.path, demo.fileName, ...known.places], marks = known.listed?.match(new RegExp(`.{${MARK}}`, 'g')) ?? [];
-      const near = list.filter((x) => mine.some((m) => samePath(m, x.place) || samePath(m, String(x.key))));
-      for (const { from, key } of near) take(from, key, await ask(from, (s) => s.get(key)));
-      const before = new Set(marks), until = performance.now() + OTHERS_MS;
-      for (const { from, key, place } of list) {
-        if (looked.has(place)) continue;
-        if (before.has(markOf(place))) looked.add(place);
-        else if (performance.now() < until) take(from, key, await ask(from, (s) => s.get(key)));
-      }
+      const read = async (some: readonly Listed[], ms: number): Promise<void> => {
+        const until = performance.now() + ms;
+        for (const { from, key } of some) if (performance.now() < until) take(from, key, await ask(from, (s) => s.get(key)));
+      };
+      const names = new Set([demo.path, demo.fileName, ...known.places].map(nameIn)), turn = new Map(marks.map((m, i) => [m, i]));
+      const mine = all.filter((x) => names.has(nameIn(String(x.key)))), others = all.filter((x) => !mine.includes(x));
+      await read(mine, Infinity);
+      const since = performance.now();
+      await read(others.filter((x) => !turn.has(x.mark)), OTHERS_MS);
+      await read(others.filter((x) => turn.has(x.mark)).sort((a, b) => turn.get(a.mark)! - turn.get(b.mark)!), AGAIN_MS - (performance.now() - since));
     } else for (const from of dbs) await walk(from, (key, value) => take(from, key, value));
-    return { records, listed: list.filter((x) => looked.has(x.place)).map((x) => markOf(x.place)).sort().join('') };
+    const there = new Set(all.map((x) => x.mark)), before = marks.filter((m) => there.has(m)), rest = before.filter((m) => !looked.has(m));
+    // (when all of them were read the order says nothing, and the file does not have to be written for it)
+    return { records, listed: (rest.length ? [...rest, ...looked] : [...before, ...[...looked].filter((m) => !before.includes(m))]).join('') };
   });
 }

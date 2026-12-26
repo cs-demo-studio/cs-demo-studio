@@ -62,8 +62,8 @@ export interface SeenBefore {
   /** The checksum of the work in this record as it was taken over. While it is still the same, nothing was
    *  changed here since. Missing: there was nothing to take over. */
   taken?: string;
-  /** Their records of every demo that were looked at (a mark for each, ./oldstorage.ts). A new one may be a
-   *  copy of this demo under another name. */
+  /** Their records of every demo that were looked at (a mark for each, ./oldstorage.ts), the one that was looked at
+   *  longest ago first. A new one may be a copy of this demo under another name. */
   listed?: string;
 }
 

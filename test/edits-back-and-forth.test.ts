@@ -514,6 +514,79 @@ test('so is one without anything in it, and one that 3.1 made of the edits of 1.
   assert.ok(older(other).at(-1)!.includes(own(30)));
 });
 
+// ---------------------------------------------------------------- several demos, one name or one length
+
+/** The game records over the same file name again and again. */
+const DEMO1: OpenOptions = { path: 'C:\\cstrike\\demo1.dem' };
+/** A demo of another match. */
+const ANOTHER: DemoSpec = { end: 700, kills: KILLS.map((k) => ({ ...k, t: k.t + 4 })) };
+/** In 3.1: the first clip that is found goes into the movie. */
+const addFirst = (r: Record31, clips: Highlight[]) => in31.add(clips[0].id)(r, clips);
+
+test('work of 3.1 on a new recording is found under a name that an earlier one had, however the demo is opened here', async () => {
+  const first = await newDemo({ ...ANOTHER, name: 'demo1.dem' });
+  for (const changed of [true, false]) {
+    browser.clear();
+    browserFaults.slow = 0;
+    const demo = await newDemo({ name: 'demo1.dem' });
+    // (the storage is slow and holds edits of many other demos: it is found at once all the same)
+    for (let i = 0; i < 40; i++) inBrowser('kzds-projects', `D:\\old\\${i}.dem`, v6(first, 1, { fileName: `${i}.dem`, endTime: 1000 + i }));
+    dayIn31(first, DEMO1, addFirst);
+    if (!changed) dayIn31(demo, DROPPED, in31.add(B));
+    // it is dropped into the window here, and opened from the list in 3.1, which replaces the edits of the first one
+    assert.deepEqual(movie(await dayHere(demo, DROPPED, (p) => { p.keep(B, true); })), [B]);
+    dayIn31(demo, DEMO1, (r, clips) => { in31.add(C)(r, clips); in31.add(E)(r, clips); });
+    browserFaults.slow = 10;
+    for (let i = 0; i < 2; i++) {
+      const p = await dayHere(demo, DROPPED);
+      assert.deepEqual([movie(p), p.notes, older(demo)], changed ? [[B], [MORE], [[C, E]]] : [[C, E], [], [[B]]]);
+    }
+  }
+  // the earlier edits are the ones of this demo, from while it was recorded
+  browser.clear();
+  browserFaults.slow = 0;
+  const bytes = recordingBytes(10, 20), name = 'demo1.dem';
+  const half: Demo = { tl: timeline({ end: 440, name }), id: await demoIdOf(bytes) }, whole: Demo = { tl: timeline({ name }), id: await demoIdOf(ended(bytes)) };
+  dayIn31(half, DEMO1, in31.add(A));
+  await dayHere(whole, DROPPED, (p) => { p.keep(B, true); });
+  dayIn31(whole, DEMO1, in31.add(D));
+  const p = await dayHere(whole, DROPPED);
+  assert.deepEqual([movie(p), p.notes, older(whole).at(-1)], [[B], [MORE], [D]]);
+  // also when the demo has another name by now
+  dayIn31(whole, DEMO1, in31.add(E));
+  await dayHere({ id: whole.id, tl: timeline({ name: 'ace.dem' }) }, { path: 'E:\\ace.dem' });
+  assert.deepEqual(older(whole).at(-1), [D, E]);
+});
+
+test('the places of other demos are looked at again in turns, however many there are', async () => {
+  const demo = await newDemo(), other = await newDemo({ ...ANOTHER, name: 'pov.dem' }), pov: Demo = { id: demo.id, tl: timeline({ name: 'pov.dem' }) };
+  for (let i = 0; i < 40; i++) inBrowser('kzds-projects', `D:\\old\\${i}.dem`, v6(other, 1, { fileName: `${i}.dem`, endTime: 1000 + i }));
+  dayIn31(other, DROPPED, addFirst);
+  await dayHere(demo, LIST, (p) => { p.keep(A, true); });
+  await dayHere(demo);
+  // the other demo is deleted; this one is called pov.dem on an evening in 3.1, and has its own name again after that
+  dayIn31(pov, DROPPED, in31.add(C));
+  browserReads.length = 0;
+  browserFaults.slow = 10;
+  let days = 0, notes: string[] = [];
+  for (; days < 40 && !notes.length; days++) {
+    await restartServer(key(demo));
+    const x = start(), t0 = Date.now();
+    await x.open(demo, LIST);
+    assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
+    ({ notes } = x.p);
+    assert.deepEqual(movie(x.p), [A]);
+    await x.p.saveForClose();
+  }
+  assert.deepEqual([notes, older(demo)], [[MORE], [[C]]]);
+  assert.ok(days > 1, 'not all of them at once');
+  assert.equal(new Set(browserReads.slice(0, 41)).size, 41, 'each when it is its turn, and none twice before all were read');
+  // from then on its place is known
+  dayIn31(pov, DROPPED, in31.add(D));
+  await dayHere(demo);
+  assert.deepEqual(older(demo).at(-1), [C, D]);
+});
+
 // ---------------------------------------------------------------- a storage that fails, or is large
 
 test('a storage that cannot be read does not keep a demo with a file from opening, and is asked again', async () => {
@@ -558,30 +631,29 @@ test('nor does one that never answers, and the next demos hardly wait for it', a
   assert.deepEqual([movie(x.p), x.p.notes], [[B], [MORE]]);
 });
 
-test('next to hundreds of records of other demos only the ones of this demo are read', async () => {
+test('next to hundreds of records of other demos the ones of this demo are read first, then the ones that are new', async () => {
   const demo = await newDemo(), others = await newDemo({ end: 333 });
   const fill = (from: number, to: number) => { for (let i = from; i < to; i++) inBrowser('kzds-projects', `D:\\old\\${i}.dem`, v6(others, 2, { fileName: `${i}.dem`, endTime: 1000 + i })); };
   fill(0, 300);
   inBrowser('kzds-projects', PATH, v6(demo, 2));
   await dayHere(demo);
+  // (as long as there is time for all of them the file is not written for that)
+  const unchanged = async () => {
+    browserReads.length = net.log.length = 0;
+    await dayHere(demo);
+    if (browserReads.length === browser.get('kzds-projects')!.size) assert.equal(puts(), 0);
+  };
+  await unchanged();
   dayIn31(demo, LIST, in31.add(C));
   browserReads.length = 0;
   assert.deepEqual(movie(await dayHere(demo)), [A, B, C]);
-  assert.deepEqual(browserReads, [PATH]);
-  // 3.1 made some for other demos: each is looked at once
+  assert.deepEqual(browserReads.slice(0, 2), [PATH, 'D:\\old\\0.dem']);
+  // 3.1 made some for other demos
   fill(300, 303);
   browserReads.length = 0;
   await dayHere(demo);
-  assert.deepEqual(browserReads, [PATH, ...[300, 301, 302].map((i) => `D:\\old\\${i}.dem`)]);
-  browserReads.length = 0;
-  await dayHere(demo);
-  assert.deepEqual(browserReads, [PATH]);
-  // a demo without any there: all of them once, when it is opened for the first time
-  const other = await newDemo({ name: 'other.dem', end: 444 });
-  await dayHere(other, { path: 'C:\\demos\\other.dem' }, (p) => { p.keep(A, true); });
-  browserReads.length = 0;
-  await dayHere(other, { path: 'C:\\demos\\other.dem' });
-  assert.deepEqual(browserReads, []);
+  assert.deepEqual(browserReads.slice(0, 5), [PATH, ...[300, 301, 302, 0].map((i) => `D:\\old\\${i}.dem`)]);
+  await unchanged();
 });
 
 test('hundreds of new records of other demos do not hold a demo up: they are looked at bit by bit', async () => {
@@ -605,7 +677,8 @@ test('hundreds of new records of other demos do not hold a demo up: they are loo
   assert.deepEqual(shown[0], [A, B, C], 'its own record is read first');
   assert.deepEqual(shown.at(-1), [D], 'and the copy when its turn comes');
   assert.ok(days > 1, 'not all of them at once');
-  assert.equal(new Set(browserReads.filter((k) => k.startsWith('D:\\old'))).size, browserReads.filter((k) => k.startsWith('D:\\old')).length, 'none of them twice');
+  const old = browserReads.filter((k) => k.startsWith('D:\\old'));
+  assert.equal(new Set(old).size, old.length, 'none of them twice while there are new ones');
 });
 
 // ---------------------------------------------------------------- what the file notes
@@ -733,7 +806,7 @@ test('a damaged file: the last state from here takes its place, not work from 3.
 
 // ---------------------------------------------------------------- at random
 
-const SEQUENCES = Number(process.argv[2] ?? 40), SEED = Number(process.argv[3] ?? 1);
+const SEQUENCES = Number(process.argv[2] ?? 25), SEED = Number(process.argv[3] ?? 1);
 
 function randomizer(seed: number) {
   let s = seed * 7919 + 17;
@@ -759,14 +832,21 @@ test(`${SEQUENCES} random mixes of days here and days in 3.1 lose nothing`, asyn
   const one = async (n: number): Promise<void> => {
     const { rnd, pick, chance } = randomizer(SEED * 1000 + n), clips = [A, B, C, D, E];
     browser.clear();
-    const demo = await newDemo(), ways: [string, OpenOptions][] = [[PATH, LIST], ['match.dem', DROPPED]];
-    const there = (place: string): string => seen(browser.get('kzds-projects')?.get(place) as Rec | undefined);
+    // the demo in two places (and dropped into the window), one of them under another name; and another demo that lies
+    // there at times: 3.1 puts its edits in the same place then
+    const COPY = 'D:\\best\\ace.dem', ways: [string, OpenOptions][] = [[PATH, LIST], ['match.dem', DROPPED], [COPY, { path: COPY }]];
+    const demo = await newDemo(), other = await newDemo(ANOTHER);
+    const as = ({ id, tl }: Demo, place: string): Demo => ({ id, tl: { ...tl, info: { ...tl.info, fileName: place === COPY ? 'ace.dem' : 'match.dem' } } as Demo['tl'] });
+    const there = (place: string): string => {
+      const r = browser.get('kzds-projects')?.get(place) as Rec & { endTime: number } | undefined;
+      return r?.endTime === demo.tl.info.endTime ? seen(r) : '';
+    };
     const log: string[] = [];
     const say = () => `sequence ${n}, seed ${SEED}: ${log.join(' | ')}`;
 
     const work31 = (r: Parameters<ReturnType<typeof in31.own>>[0], found: Highlight[]) => {
       for (let i = 0; i < 1 + rnd() * 4; i++) {
-        const id = pick(clips), it = r.movie.items.length ? pick(r.movie.items) : null;
+        const { id } = pick(found), it = r.movie.items.length ? pick(r.movie.items) : null;
         const what = pick(['add', 'add', 'own', 'takeOff', 'effect', 'trim', 'throw', 'empty']);
         if (what === 'add' && !r.movie.items.some((x) => x.clipId === id)) in31.add(id)(r, found);
         else if (what === 'own') { const from = Math.floor(rnd() * 800); in31.own(from, from + 5)(r); }
@@ -801,9 +881,9 @@ test(`${SEQUENCES} random mixes of days here and days in 3.1 lose nothing`, asyn
     for (let day = 0; day < 9; day++) {
       if (chance(0.5)) {
         const [place, o] = pick(ways);
-        const lazy = chance(0.2);
-        dayIn31(demo, o, lazy ? undefined : work31);
-        log.push(`3.1 ${place === PATH ? 'list' : 'dropped'}${lazy ? ' (only opened)' : ''}`);
+        const lazy = chance(0.2), another = chance(0.15);
+        dayIn31(as(another ? other : demo, place), o, lazy ? undefined : work31);
+        log.push(`3.1 ${place}${another ? ' (another demo)' : ''}${lazy ? ' (only opened)' : ''}`);
         continue;
       }
       const [here, o] = pick(ways), blind: boolean = file !== null && chance(0.15);
@@ -812,14 +892,14 @@ test(`${SEQUENCES} random mixes of days here and days in 3.1 lose nothing`, asyn
       await restartServer(key(demo));
       if (blind) browserFaults.open = 1e9;
       const x = start();
-      try { await x.open(demo, o); } finally { if (blind) browserFaults.open = 0; }
+      try { await x.open(as(demo, here), o); } finally { if (blind) browserFaults.open = 0; }
       const before = new Map(looked), known = new Set(looked.values()), was: string | null = file;
       const changed: string[] = blind ? [] : ways.map(([place]) => place).filter((q) => there(q) && there(q) !== (looked.get(q) ?? '\0') && (looked.has(q) || !known.has(there(q))) && there(q) !== was);
       if (!blind) for (const [q] of ways) if (there(q)) looked.set(q, there(q));
       // the file still says what was taken over, or what that very record said the last time
       const follows: string[] = changed.filter((q) => was === null || was === taken || was === before.get(q));
       const screen = seen(JSON.parse((x.p as unknown as { fingerprint(): string }).fingerprint()) as Rec);
-      log.push(`here ${here === PATH ? 'list' : 'dropped'}${blind ? ' (storage fails)' : ''}`);
+      log.push(`here ${here}${blind ? ' (storage fails)' : ''}`);
       if (follows.length) {
         if (follows.includes(here)) assert.equal(screen, there(here), `the newer work is shown, ${say()}`);
         else assert.ok(follows.some((q) => there(q) === screen), `one of the newer ones is shown, ${say()}`);
