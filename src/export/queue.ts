@@ -2,8 +2,9 @@
 // back safely, and the words the Export screen shows for an entry.
 // No DOM and no storage here (see ./queuerun.ts and ./queuestore.ts): runs in Node for the tests.
 import { outputText, readOutput } from '../clips/output.ts';
+import { isStartOf, type DemoId } from '../core/demoid.ts';
 import type { DemoPart } from '../highlights/demoexport.ts';
-import type { RenderJob } from '../highlights/types.ts';
+import type { RenderJob, ShowBoxes } from '../highlights/types.ts';
 
 /** Where an entry stands. A queue that was rendering when the program closed comes back with
  *  that entry waiting. */
@@ -33,6 +34,9 @@ export interface QueueEntry {
   reopen: boolean;
   /** Bytes of the demo file when it is known (a dropped file), to tell two files of one name apart. */
   demoSize: number;
+  /** What the demo is known by (src/core/demoid.ts): another recording may have its path by now. '' in
+   *  entries of 3.1.0 and older. */
+  demoKey: string;
   /** A video: the frozen render job. */
   job: RenderJob | null;
   /** Demo files: the frozen parts, in order (several become one .zip). */
@@ -62,6 +66,7 @@ export interface QueueRequest {
   demoName: string;
   reopen: boolean;
   demoSize?: number;
+  demoKey?: string;
   job?: RenderJob | null;
   parts?: DemoPart[] | null;
 }
@@ -85,6 +90,7 @@ export function makeEntry(req: QueueRequest, id = newQueueId()): QueueEntry | nu
     demoName: req.demoName,
     reopen: req.reopen,
     demoSize: req.demoSize ?? 0,
+    demoKey: req.demoKey ?? '',
     job: video ? copy(req.job!) : null,
     parts: video ? null : copy(req.parts!),
     state: 'waiting',
@@ -148,6 +154,17 @@ export function demoIsOpen(e: QueueEntry, open: OpenDemo): boolean {
   return open.fromFile && (!e.demoSize || !open.size || e.demoSize === open.size);
 }
 
+/** The open demo is the one the entry was made from. It is one that has grown or ended since, too: the
+ *  game may have been recording it. An entry that does not know its demo takes what is there. */
+export async function isItsDemo(e: QueueEntry, id: DemoId | null): Promise<boolean> {
+  return !e.demoKey || !id || e.demoKey === id.key || await isStartOf(e.demoKey, id);
+}
+
+/** Why an entry fails whose demo's place another demo has taken. */
+export function otherDemoText(e: QueueEntry): string {
+  return `The demo at ${e.demoPath} is not the one ${e.format === 'mp4' ? 'this video was made from' : 'these clips are from'}.`;
+}
+
 /** Why an entry cannot be rendered now, in words for its line; '' when it can (its demo is open,
  *  or the queue can open it). */
 export function blockedReason(e: QueueEntry, open: OpenDemo): string {
@@ -172,9 +189,27 @@ const str = (v: unknown): v is string => typeof v === 'string';
 const obj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const STATES: QueueState[] = ['waiting', 'rendering', 'done', 'failed', 'cancelled'];
 
-/** The queue as it is written to storage. */
-export function saveQueue(list: QueueEntry[]): SavedQueue {
-  return { version: QUEUE_VERSION, entries: list.map((e) => ({ ...e, progress: e.state === 'done' ? 1 : 0 })) };
+/** The queue as it is written to storage. `rest`: what was in the storage and could not be read
+ *  (unreadEntries); it stays there. */
+export function saveQueue(list: QueueEntry[], rest: readonly unknown[] = []): SavedQueue {
+  return { version: QUEUE_VERSION, entries: [...list.map((e) => ({ ...e, progress: e.state === 'done' ? 1 : 0 })), ...rest as QueueEntry[]] };
+}
+
+/** A queue that a later version of the program has saved. */
+export function isNewerQueue(raw: unknown): boolean {
+  return obj(raw) && typeof raw.version === 'number' && raw.version > QUEUE_VERSION;
+}
+
+/** The saved entries that restoreQueue passes over. */
+export function unreadEntries(raw: unknown, read: readonly QueueEntry[]): unknown[] {
+  const all = obj(raw) && Array.isArray(raw.entries) ? raw.entries as unknown[] : [];
+  return all.filter((v) => obj(v) && !read.some((e) => e.id === v.id));
+}
+
+function readShow(v: unknown): ShowBoxes | undefined {
+  if (!obj(v)) return undefined;
+  const { showRadar, showScoreboard, showWhiteout } = v;
+  return [showRadar, showScoreboard, showWhiteout].every((x) => typeof x === 'boolean') ? { showRadar, showScoreboard, showWhiteout } as ShowBoxes : undefined;
 }
 
 /**
@@ -196,7 +231,8 @@ export function restoreQueue(raw: unknown): QueueEntry[] {
     if (format === 'mp4') {
       const j = v.job;
       if (!obj(j) || !Array.isArray(j.clips) || !j.clips.length) continue;
-      job = { ...(j as unknown as RenderJob), name: str(j.name) ? j.name : 'highlights', demoPath: str(j.demoPath) ? j.demoPath : v.demoPath, output: readOutput(j.output) };
+      const { show: saved, ...rest } = j as unknown as RenderJob, show = readShow(saved);
+      job = { ...rest, name: str(j.name) ? j.name : 'highlights', demoPath: str(j.demoPath) ? j.demoPath : v.demoPath, output: readOutput(j.output), ...(show ? { show } : {}) };
     } else {
       if (!Array.isArray(v.parts) || !v.parts.length) continue;
       if (!v.parts.every((p) => obj(p) && obj(p.clip) && Array.isArray(p.items) && p.items.length)) continue;
@@ -216,6 +252,7 @@ export function restoreQueue(raw: unknown): QueueEntry[] {
       demoName: str(v.demoName) && v.demoName ? v.demoName : fileNameOf(v.demoPath),
       reopen: v.reopen !== false,
       demoSize: typeof v.demoSize === 'number' && v.demoSize > 0 ? v.demoSize : 0,
+      demoKey: str(v.demoKey) ? v.demoKey : '',
       job,
       parts,
       state,

@@ -300,6 +300,12 @@ export interface RenderJob {
    *  `hud`: the HUD of the whole export (missing: as edited). `view`: the angle of a vertical
    *  picture (missing: the game's; nothing for a picture that is not taller than wide). */
   output: { width: number; height: number; fps: number; crf: number; samples?: number; hud?: HudMode; view?: VerticalView };
+  /** The Radar, Scoreboard and Whiteout boxes of the window as they were when the job was put in the
+   *  render queue. Missing: as they are when it is drawn. */
+  show?: ShowBoxes;
 }
+
+/** The boxes of the window that say what the HUD of a demo shows (StudioState in src/app/app.ts). */
+export interface ShowBoxes { showRadar: boolean; showScoreboard: boolean; showWhiteout: boolean }
 
 export const DEFAULT_OUTPUT: RenderJob['output'] = { width: 1920, height: 1080, fps: 60, crf: 18 };

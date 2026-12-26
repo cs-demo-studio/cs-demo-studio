@@ -35,7 +35,7 @@
 // transition, and options.lookFrom's `over` draws on top (the camera paths). The exporter never
 // passes it, so none of that can end up in a video.
 import type { AppContext, CameraResult, CameraSpec, FrameSource, HudOptions, RenderOptions, ViewerBlend } from '../contract/modules.ts';
-import type { RenderJob, StitchTransition } from '../highlights/types.ts';
+import type { RenderJob, ShowBoxes, StitchTransition } from '../highlights/types.ts';
 import type { Snapshot, Vec3 } from '../contract/types.ts';
 import { angleVectors, deadRecorder, verticalFov } from '../core/goldsrc.ts';
 import { moveWorld } from '../render/camera.ts';
@@ -218,8 +218,9 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     }
   }
 
-  /** The Whiteout box of the window. */
-  const whiteout = (): boolean => (app.state as { showWhiteout?: boolean }).showWhiteout !== false;
+  /** The Radar, Scoreboard and Whiteout boxes: the job's own, else the window's. */
+  const boxes = (): Partial<ShowBoxes> => job.show ?? (app.state as Partial<ShowBoxes>);
+  const whiteout = (): boolean => boxes().showWhiteout !== false;
 
   /** What the viewer is asked to draw for a layer. `from` looks at it from another camera. */
   function viewOptions(layer: LayerSpec, from?: CameraSpec): RenderOptions {
@@ -358,7 +359,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     const tl = app.timeline;
     const parts = layer.hud;
     if (!tl || !app.hud || !(parts.status || parts.killFeed || parts.crosshair)) return;
-    const state = app.state as { showRadar?: boolean; showScoreboard?: boolean };
+    const show = boxes();
     const opts: HudOptions = {
       status: parts.status,
       killFeed: parts.killFeed,
@@ -367,10 +368,10 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       crosshair: parts.crosshair,
       scoreboard: false,
       // the Scoreboard box of the window: the scoreboard where the player had it open
-      recordedScoreboard: parts.status && layer.firstPerson && state.showScoreboard === true,
+      recordedScoreboard: parts.status && layer.firstPerson && show.showScoreboard === true,
       spectatorBars: parts.status && deadRecorder(tl, layer.demoTime, layer.hudSlot),
       // the game draws the radar with the rest of the HUD; the Radar box of the window switches it
-      radar: parts.status && layer.firstPerson && state.showRadar !== false,
+      radar: parts.status && layer.firstPerson && show.showRadar !== false,
       scale: 1,
       ...(widen !== 1 ? { widen } : {}),
     };

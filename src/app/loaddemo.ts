@@ -39,6 +39,9 @@ let lastError: LoadingDialog | null = null;
 /** Resolves when the load that is switching the viewer over (steps 5-6) has finished. */
 let switching: Promise<void> = Promise.resolve();
 
+/** A demo is being opened right now. */
+export function demoIsLoading(): boolean { return current !== null; }
+
 /** Wait until no other load is in steps 5-6; call the returned function when done. */
 async function viewerTurn(): Promise<() => void> {
   const prev = switching;
