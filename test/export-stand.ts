@@ -145,6 +145,7 @@ export class Canvas extends Emitter {
     if (kind === 'webgl2') return this === viewCanvas ? gl : null;
     return (this.flatCtx ??= this.context2d());
   }
+  toBlob(cb: (b: Blob) => void): void { const shows = this.shows; setTimeout(() => cb(new Blob([shows], { type: 'image/jpeg' })), 2); }
   private context2d(): unknown {
     const at = this; // eslint-disable-line @typescript-eslint/no-this-alias
     const own = {
@@ -382,18 +383,34 @@ export interface Server {
   open: number;
   /** The same, as the page's own client counts it: the live view rests meanwhile. */
   activeExports: number;
+  /** The old way: the server has an ffmpeg, the pictures it got, and how many bytes of sound. */
+  ffmpeg: boolean;
+  jpegs: string[];
+  wav: number;
 }
 
 export function server(): Server & Record<string, unknown> {
   const files = new Map<string, Uint8Array>();
-  const running = new Map<string, { name: string; bytes: Uint8Array; size: number }>();
+  const running = new Map<string, { name: string; bytes: Uint8Array; size: number }>(), old = new Set<string>();
   let count = 0;
   const s = {
     log: [] as string[], files, room: Infinity, msPerMb: 0, free: null as number | null, refuse: (_: string): Error | null => null, largest: 0, naming: null as (() => Promise<void>) | null,
-    get open() { return running.size; },
-    get activeExports() { return running.size; },
+    get open() { return running.size + old.size; },
+    get activeExports() { return running.size + old.size; },
+    ffmpeg: false, jpegs: [] as string[], wav: 0,
     async exportRoom() { note('room'); return { folder: 'D:\\Videos', disk: 'D:', free: s.free }; },
-    async ffmpegAvailable() { return false; },
+    async ffmpegAvailable() { return s.ffmpeg; },
+    async exportBegin(r: { name: string }) {
+      note('old begin');
+      if (!s.ffmpeg) throw new Error('ffmpeg could not start: spawn ffmpeg ENOENT');
+      const id = `o${++count}`;
+      old.add(id);
+      return { id, name: r.name };
+    },
+    async exportFrame(_id: string, n: number, image: Blob) { note('old frame'); s.jpegs[n] = await image.text(); },
+    async exportAudio(_id: string, wav: Blob) { note('old audio'); s.wav = wav.size; },
+    async exportEnd(id: string) { note('old end'); old.delete(id); return { file: 'D:\\Videos\\old way.mp4' }; },
+    async exportCancel(id: string) { note('old cancel'); old.delete(id); },
     async exportFileBegin(r: { name: string }) {
       note('begin');
       phase.files++;

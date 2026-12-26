@@ -213,7 +213,7 @@ async function exportInStudio(
   const forced = forcedMethod();
   let noH264 = false;
   if (api && forced !== 'ffmpeg') {
-    const pick: PickEncoder = async (say) => {
+    const pick: PickEncoder = async (say, hardware) => {
       for (let round = 1; ; round++) {
         if (round > PICK_ROUNDS) throw new Error(CARD_GONE_MESSAGE);
         if (card.gone) {
@@ -221,13 +221,13 @@ async function exportInStudio(
           await card.back(signal);
         }
         say('Starting the encoder');
-        const choice = await untilAborted(pickH264(width, height, job.output.fps, job.output.crf, forced !== 'software'), signal);
+        const choice = await untilAborted(pickH264(width, height, job.output.fps, job.output.crf, hardware && forced !== 'software'), signal);
         // (what an encoder did in its try while the graphics card went away says nothing)
         if (!card.gone && (choice || !(await card.goes(NEWS_MS)))) return choice;
         forgetEncoders();
       }
     };
-    const choice = await pick((label) => onProgress(0, label));
+    const choice = await pick((label) => onProgress(0, label), true);
     const aacOk = !app.audio || (forced !== 'noaac' && await untilAborted(aacSupported(AUDIO_RATE, 2), signal));
     if (choice && aacOk) return exportInPage(studio, job, app, api, choice, pick, onProgress, signal, extras, true);
     const ffmpeg = await untilAborted(serverFfmpeg(app.api), signal);
@@ -413,8 +413,9 @@ async function openFile(api: FileApi, name: string, info: string, signal: AbortS
   };
 }
 
-/** Finds out which encoder to use, with a graphics card that is there; `say` shows what it is at. */
-type PickEncoder = (say: (label: string) => void) => Promise<H264Choice | null>;
+/** Finds out which encoder to use, with a graphics card that is there; `say` shows what it is at. `hardware`
+ *  false: the processor's. */
+type PickEncoder = (say: (label: string) => void, hardware: boolean) => Promise<H264Choice | null>;
 
 /** One try at a video. */
 interface Attempt {
@@ -533,10 +534,14 @@ async function exportInPage(
   const another = async (err: unknown): Promise<Attempt | null> => {
     const over = err instanceof StartOver;
     if (!over && !(err instanceof EncoderError && attempt.choice.hardware)) return null;
-    if (!over) leaveHardware();
+    // (one that takes the graphics card down is not used again, whatever else there is)
+    if (!over && card.restarted) leaveHardware();
     const say = (f: number, label: string): void => onProgress(f, `${label}\n${over ? AGAIN_LINE : PROCESSOR_LINE}`);
-    const choice = await pick((label) => say(p0, label));
-    if (choice && !over) notes.push(PROCESSOR_NOTE);
+    const choice = await pick((label) => say(p0, label), over);
+    if (choice && !over) {
+      leaveHardware();
+      notes.push(PROCESSOR_NOTE);
+    }
     return choice && { ...attempt, choice, say };
   };
 

@@ -422,6 +422,17 @@ test('no other encoder: the first error, with what may help', async () => {
   encoding.hardware = { dies: 50 };
   failed(await run(), 'The video encoder failed: Encoding error. Try again; if it happens again, a driver update may help.');
   assert.equal(encoding.made.length, 1);
+  // trying again makes sense: it is the only one there is
+  encoding.hardware = {};
+  complete(await run());
+  // but not when it takes the graphics card down
+  reset();
+  forgetEncoders();
+  encoding.supports = (c) => c.hardwareAcceleration === 'prefer-hardware';
+  encoding.hardware = { crashes: 50 };
+  failed(await run(), 'The video encoder failed: the graphics card restarted under it twice. Try again; if it happens again, a driver update may help.');
+  failed(await run(), /^This PC has no video encoder the program can use, so the video cannot be made\. Start the program again/);
+  assert.equal(card.restarts, 2);
 });
 
 test('the processor fails as well, or from the start: that is the end', async () => {
@@ -681,6 +692,60 @@ test('the page has its turns between two pictures: a click is not kept waiting',
   const timer = setInterval(() => { longest = Math.max(longest, clock.now - last); last = clock.now; ticks++; }, 5);
   try { await run({ seconds: 0.5 }); } finally { clearInterval(timer); }
   assert.ok(ticks > 25 && longest <= 410, `${longest} ms without a turn`);
+});
+
+// ------------------------------------------------------------------ the old way, through ffmpeg
+
+const moments = (count: number): string[] => Array.from({ length: count }, (_, i) => at(i));
+
+test('no video encoder in the page, or no sound encoder: ffmpeg makes the video when the server has one', async () => {
+  for (const missing of ['video', 'sound']) {
+    reset();
+    forgetEncoders();
+    if (missing === 'video') encoding.supports = () => false; else sounding.supported = false;
+    const api = server();
+    api.ffmpeg = true;
+    const r = await run({ api, seconds: 1 });
+    assert.deepEqual([r.result?.encoder, r.result?.sound, r.result?.note], ['ffmpeg', true, undefined], r.error?.message);
+    assert.deepEqual(api.jpegs, moments(60));
+    assert.ok(api.wav > 48_000);
+    assert.ok(!api.log.includes('begin'), missing);
+  }
+  // none there either
+  reset();
+  forgetEncoders();
+  encoding.supports = () => false;
+  failed(await run(), /^This PC has no video encoder the program can use/);
+  sessionStorage.setItem('kzds.exportMethod', 'ffmpeg');
+  failed(await run(), 'ffmpeg could not be started, so the video cannot be made.');
+});
+
+test('through ffmpeg: the graphics card goes away in the middle, Cancel, a video without sound', async () => {
+  const old = (): Server => { sessionStorage.setItem('kzds.exportMethod', 'ffmpeg'); return Object.assign(server(), { ffmpeg: true }); };
+  before(30, () => { card.take({ all: true }); setTimeout(() => card.give(), 900); });
+  let r = await run({ api: old(), seconds: 1 });
+  assert.deepEqual(r.api.jpegs, moments(60), r.error?.message);
+  assert.ok(r.said.includes('Waiting for the graphics card...'));
+  reset();
+  before(30, () => card.take({ all: true }));
+  failed(await run({ api: old(), seconds: 1 }), CARD);
+  reset();
+  const ctrl = new AbortController();
+  before(30, () => ctrl.abort());
+  r = await run({ api: old(), seconds: 1, signal: ctrl.signal });
+  assert.deepEqual([r.error?.name, r.api.log.includes('old cancel')], ['AbortError', true]);
+  reset();
+  sounding.none = true;
+  r = await run({ api: old(), seconds: 1 });
+  assert.deepEqual([r.result!.sound, r.result!.note, r.api.wav], [false, NO_SOUND_NOTE, 0]);
+});
+
+test('the processor\'s encoder on demand, as the checks of the program ask for it', async () => {
+  sessionStorage.setItem('kzds.exportMethod', 'software');
+  const r = await run({ seconds: 1 });
+  complete(r, 60);
+  noEncoderOf('hardware');
+  assert.equal(r.result!.note, undefined);
 });
 
 test('nothing to export, and no demo', async () => {
