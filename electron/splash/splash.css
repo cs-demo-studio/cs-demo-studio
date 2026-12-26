@@ -60,3 +60,8 @@ body.downloading #line, body.downloading #percent { bottom: auto; top: 150px; }
 body.downloading #bar { bottom: auto; top: 180px; left: 30px; }
 
 body.downloading #line { left: 30px; }
+
+/* the way out of a download: the same mark as the picked line of the menu */
+#leave { position: absolute; left: 30px; top: 212px; font-size: 16px; cursor: pointer; text-shadow: 2px 0 #ff00404d, -2px 0 #00e5ff4d; }
+#leave::before { content: "\25b6\00a0"; }
+#leave[hidden] { display: none; }

@@ -6,9 +6,12 @@
 //   { kind: 'check', result: 'found', version }
 //   { kind: 'ready' }                        the main window can be shown
 //   { kind: 'progress', percent }            downloading the update
-//   { kind: 'failed' }                       the download failed
 //   { kind: 'installing' }                   the program closes to install
-// Answers: splash.choose('update' | 'later' | 'retry'), splash.done() once the tear has played.
+//   { kind: 'failed', why }                  the download failed, or the file was gone when it was to
+//                                            be installed; why: a sentence for the person
+// Answers: splash.asks() when a question comes up, splash.choose('update' | 'later' | 'retry' |
+// 'background') and splash.done() once the tear has played. 'background': the download goes on while
+// the program opens.
 'use strict';
 
 const LINES = [
@@ -20,6 +23,7 @@ const LINE_MS = 500;      // each made-up line
 const FIRST_LINES = 3;    // shown before anything else may happen
 const WIN_MS = 650;       // the round-end line before the tear
 const TEAR_MS = 260;      // matches the tear animation in splash.css
+const SECOND_CLICK_MS = 600;
 const BLOCKS = 20;
 
 const $ = (id) => document.getElementById(id);
@@ -32,7 +36,8 @@ const s = {
   pageReady: false,
   linesShown: 0,
   firstDone: false,     // the first lines have all been on screen for their time
-  mode: 'lines',        // lines | menu | download | failed | win | leaving
+  mode: 'lines',        // lines | menu | download | failed | installing | win | leaving
+  downloadFrom: 0,      // when the download began
   sel: 0,
 };
 
@@ -83,9 +88,10 @@ function ask() {
   menu(`NEW TAPE: v${s.version}`, `YOU HAVE v${s.current}`, ['UPDATE NOW', 'LATER'], false);
 }
 
-function failed() {
+function failed(why) {
   s.mode = 'failed';
-  menu('TRACKING ERROR', 'THE UPDATE DID NOT DOWNLOAD', ['RETRY', 'LATER'], true);
+  $('leave').hidden = true;
+  menu('TRACKING ERROR', (why || 'The update did not download.').toUpperCase(), ['RETRY', 'LATER'], true);
 }
 
 function menu(head, note, items, error) {
@@ -99,6 +105,7 @@ function menu(head, note, items, error) {
   $('menu-note').textContent = note;
   document.querySelectorAll('#menu .item').forEach((el, i) => { el.textContent = items[i]; });
   select(0);
+  bridge.asks();
 }
 
 function select(i) {
@@ -110,20 +117,25 @@ function pick(i) {
   if (s.mode !== 'menu' && s.mode !== 'failed') return;
   if (i === 1) { later(); return; }
   bridge.choose(s.mode === 'menu' ? 'update' : 'retry');
+  s.downloadFrom = performance.now();
   downloading(0);
 }
 
-function later() {
-  bridge.choose('later');
+function later(answer = 'later') {
+  bridge.choose(answer);
   s.answered = true;
   $('menu').hidden = true;
+  $('leave').hidden = true;
   $('bar').hidden = false;
+  $('percent').textContent = '';
   setBody('');
   s.mode = 'lines';
   nextLine();
 }
 
 document.addEventListener('keydown', (ev) => {
+  if (ev.repeat) return; // the key that picked UPDATE NOW is still down
+  if (s.mode === 'download' && (ev.key === 'Enter' || ev.key === ' ' || ev.key === 'Escape')) { ev.preventDefault(); finishLater(); return; }
   if (s.mode !== 'menu' && s.mode !== 'failed') return;
   if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'Tab') { ev.preventDefault(); select(1 - s.sel); }
   else if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(s.sel); }
@@ -140,11 +152,19 @@ function downloading(percent) {
   s.mode = 'download';
   setBody('asking downloading');
   $('menu').hidden = true;
+  $('leave').hidden = false;
   $('bar').hidden = false;
   $('line').textContent = `REWINDING NEW TAPE v${s.version}...`;
   $('percent').textContent = `${Math.floor(percent)}%`;
   bar(percent / 100);
 }
+
+/** The program opens now; Settings shows the download and has the button to install it. The second
+ *  click of a double click on UPDATE NOW does not count. */
+function finishLater() {
+  if (s.mode === 'download' && performance.now() - s.downloadFrom > SECOND_CLICK_MS) later('background');
+}
+$('leave').addEventListener('click', finishLater);
 
 // ---------------------------------------------------------------- leaving
 
@@ -167,9 +187,11 @@ bridge.onState((m) => {
     case 'check': if (s.check === null) { s.check = m.result; s.version = m.version || ''; decide(); } break;
     case 'ready': s.pageReady = true; decide(); break;
     case 'progress': if (s.mode === 'download') downloading(m.percent); break;
-    case 'failed': if (s.mode === 'download') failed(); break;
+    case 'failed': if (s.mode === 'download' || s.mode === 'installing') failed(m.why); break;
     case 'installing':
+      if (s.mode !== 'download') break; // the program opens: it was left a moment before
       s.mode = 'installing';
+      $('leave').hidden = true;
       $('line').textContent = 'EJECTING...';
       $('percent').textContent = '100%';
       bar(1);

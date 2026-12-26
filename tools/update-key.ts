@@ -1,0 +1,85 @@
+// Makes the two keys that sign updates (Ed25519): the main one, used for every release, and a spare
+// one for the day the main one is lost.
+//   node tools/update-key.ts <folder>
+// The private halves are written into that folder, which must not be in a Git folder, and never over
+// a key that is already there. The public halves are printed as the two lines for
+// electron/updatekeys.ts. What the keys are for is in electron/updatecheck.ts; a release is signed
+// with tools/publish-release.ts.
+import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { signatureIsGood } from '../electron/updatecheck.ts';
+
+export const KEY_FILES = { main: 'update-key-main.pem', spare: 'update-key-spare.pem' };
+
+/** The public half of a key, as electron/updatekeys.ts has it. */
+export function publicLine(key: KeyObject): string {
+  return createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64');
+}
+
+/** The Git folder `dir` is in, or null. The folder itself may not exist yet; links are followed. */
+export function gitFolderOf(dir: string): string | null {
+  let at = path.resolve(dir);
+  while (!existsSync(at) && path.dirname(at) !== at) at = path.dirname(at);
+  at = realpathSync.native(at);
+  for (; ; at = path.dirname(at)) {
+    if (existsSync(path.join(at, '.git'))) return at;
+    if (path.dirname(at) === at) return null;
+  }
+}
+
+/** Makes both keys in `dir` and gives back their public halves. */
+export function makeKeys(dir: string): { main: string; spare: string } {
+  const folder = path.resolve(dir);
+  const git = gitFolderOf(folder);
+  if (git) throw new Error(`${folder} is in the Git folder ${git}. A private key must never get into a repository: choose a folder outside of it.`);
+  const files = [path.join(folder, KEY_FILES.main), path.join(folder, KEY_FILES.spare)];
+  const there = files.find((f) => existsSync(f));
+  if (there) throw new Error(`There is a key already: ${there}. It is not written over. Without it no update can be signed any more that people's copies take.`);
+  mkdirSync(folder, { recursive: true });
+  const lines: string[] = [];
+  const made: string[] = [];
+  try {
+    for (const file of files) {
+      const { privateKey } = generateKeyPairSync('ed25519');
+      writeFileSync(file, privateKey.export({ type: 'pkcs8', format: 'pem' }), { flag: 'wx', mode: 0o600 });
+      made.push(file);
+      // what is on the disk has to work, not what is in memory
+      const read = createPrivateKey(readFileSync(file));
+      const line = publicLine(read);
+      if (!signatureIsGood(Buffer.from('test'), sign(null, Buffer.from('test'), read).toString('base64'), [line])) throw new Error(`the key in ${file} does not work`);
+      lines.push(line);
+    }
+  } catch (err) {
+    for (const f of made) rmSync(f, { force: true });
+    throw err;
+  }
+  return { main: lines[0], spare: lines[1] };
+}
+
+function main(): void {
+  const dir = process.argv[2];
+  if (!dir || dir.startsWith('-') || process.argv.length > 3) throw new Error('usage: node tools/update-key.ts <folder outside the repository>');
+  const keys = makeKeys(dir);
+  const folder = path.resolve(dir);
+  const today = new Date().toISOString().slice(0, 10);
+  console.log(`Two keys are in ${folder}:
+  ${KEY_FILES.main}   signs every release (tools/publish-release.ts)
+  ${KEY_FILES.spare}  only for the day the main one is lost
+
+Put these two lines between the brackets in electron/updatekeys.ts:
+
+  '${keys.main}', // main, ${today}
+  '${keys.spare}', // spare, ${today}
+
+Then:
+1. Move ${KEY_FILES.spare} to a USB stick or another place that is not this PC.
+2. Keep a copy of ${KEY_FILES.main} there too.
+3. Never put either of them into the repository, a chat, a mail or a cloud folder. Whoever has one
+   can make an update that every copy of the program takes.`);
+  if (/onedrive|dropbox|google ?drive|icloud/i.test(folder)) console.log(`\nCareful: ${folder} looks like a folder that is copied to the internet. Move the keys out of it.`);
+}
+
+if (import.meta.filename === path.resolve(process.argv[1] ?? '')) {
+  try { main(); } catch (err) { console.error((err as Error).message); process.exitCode = 1; }
+}

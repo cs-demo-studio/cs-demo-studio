@@ -16,6 +16,7 @@ import { ViewArea, type Aspect } from './viewarea.ts';
 import { button } from './widgets.ts';
 import { reportNote } from '../app/serverfiles.ts';
 import { openServerFiles } from './serverfiles.ts';
+import { markNewVersion } from './updates.ts';
 
 export interface MainWindowActions {
   openBrowser: () => void;
@@ -81,6 +82,8 @@ export class MainWindow {
     this.download = h('span.studio-title-note.is-quiet.studio-download', { hidden: true });
     this.dropHint = h('div.drop-hint', { hidden: true }, h('div.vg-frame', null, h('div.vg-frame-title', null, 'Open Demo'), h('div.vg-frame-body', null, 'Drop the .dem file to open it.')));
 
+    const settings = button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' });
+    markNewVersion(settings);
     this.el = h('div.studio',
       null,
       h('div.studio-top', null,
@@ -93,7 +96,7 @@ export class MainWindow {
         this.download,
         h('span.transport-spacer'),
         transport.extras,
-        button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' }),
+        settings,
       ),
       this.hosts.editsNotice,
       h('div.studio-left', null,

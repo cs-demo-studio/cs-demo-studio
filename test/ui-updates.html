@@ -7,14 +7,13 @@
   <body>
     <div id="app"></div>
     <!-- The real app with a made-up desktop bridge (window.kzds) and the made-up demo of
-         test/ui-mock.ts. The start-up splash asks about new versions, so inside the program nothing
-         pops up: version 9.9.9 "finishes downloading" and no question appears. Settings shows
-         "Download update" for a version that is out, "Restart and update" once it is downloaded
-         (refused while a held export runs, its exportBegin waits until the test lets it fail; the
-         restart comes after the reels are written) and the splash switch.
-         Nothing is installed (installUpdate only counts), nothing is saved (PUT /api/config is
-         refused) and the kill-zone routes answer empty lists. Open with ?mute=1; ?selftest=1 writes
-         the results as JSON into <pre id="result">. -->
+         test/ui-mock.ts, to look at what the installed program shows about updates: the Settings
+         button with a new version, the lines and buttons in Settings, and "Report a problem...".
+         ?state= picks what Settings begins with (see STATES below; default "available"). "Download
+         update" plays a download. Nothing is downloaded, installed or sent, nothing is saved (PUT
+         /api/config is refused) and the kill-zone routes answer empty lists. Open with ?mute=1.
+         The sentences and "Restart and update" are tested in test/update-dialog.test.ts, the
+         program's side in test/updates.test.ts and test/electron-program.test.ts. -->
     <script type="module">
       const real = window.fetch.bind(window);
       window.fetch = async (input, init) => {
@@ -27,113 +26,57 @@
         return real(input, init);
       };
 
-      const log = [];
-      const now = () => Math.round(performance.now());
+      const NEW = { current: '1.0.0', version: '9.9.9' };
+      const STATES = {
+        none: { state: 'none', current: '1.0.0' },
+        checking: { state: 'checking', current: '1.0.0' },
+        available: { state: 'available', ...NEW },
+        failed: { state: 'available', ...NEW, error: 'The last download failed: the disk is full.' },
+        portable: { state: 'available', ...NEW, portable: true },
+        downloading: { state: 'downloading', ...NEW, percent: 40 },
+        stalled: { state: 'downloading', ...NEW, percent: 40, stalled: true },
+        ready: { state: 'ready', ...NEW },
+        unsigned: { state: 'unsigned', ...NEW },
+        error: { state: 'error', current: '1.0.0', error: 'no internet connection.' },
+      };
       const listeners = new Set();
-      let status = { state: 'idle', current: '1.0.0' };
-      const bridge = { log, installs: 0, downloads: 0, splash: true };
-      window.__bridge = bridge;
+      let status = STATES[new URLSearchParams(location.search).get('state')] ?? STATES.available;
+      const show = (s) => { status = s; for (const cb of [...listeners]) cb({ ...s }); };
+      const said = (what) => (...a) => { console.log(`[bridge] ${what}`, ...a); };
       window.kzds = {
         version: '1.0.0',
         pickFolder: async () => null,
         pickFile: async () => null,
-        checkForUpdates: async () => {},
-        downloadUpdate: () => { bridge.downloads++; },
-        installUpdate: () => { bridge.installs++; log.push(['install', now()]); },
-        getSplash: async () => bridge.splash,
-        setSplash: (on) => { bridge.splash = on; },
+        checkForUpdates: async () => { show(STATES.checking); setTimeout(() => show(STATES.available), 1000); },
+        downloadUpdate: () => {
+          let percent = 0;
+          const t = setInterval(() => {
+            percent += 5;
+            if (percent < 100) { show({ ...STATES.downloading, percent }); return; }
+            clearInterval(t);
+            show(STATES.ready);
+          }, 150);
+        },
+        installUpdate: said('install'),
+        getSplash: async () => true,
+        setSplash: said('splash'),
         getUpdateStatus: async () => ({ ...status }),
         onUpdate: (cb) => { listeners.add(cb); return () => listeners.delete(cb); },
-        openExternal: () => {},
+        openExternal: said('browser'),
+        onBeforeClose: said('something to save before closing'),
+        setBusy: said('busy'),
+        getReport: async (page) => ['Kill-Zone Demo Studio 1.0.0 (test page)', 'Windows: made up', ...page, '', 'Last 1 lines of the log:', '2026-01-01 00:00:00 [start] made up'].join('\n'),
+        openLogFolder: said('log folder'),
       };
-      const emit = (s) => { status = s; for (const cb of [...listeners]) cb({ ...s }); };
 
       await import('/src/main.ts');
       const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-      const until = async (fn, ms = 5000) => {
-        const t0 = performance.now();
-        while (!fn()) { if (performance.now() - t0 > ms) return false; await sleep(50); }
-        return true;
-      };
       while (!window.studio) await sleep(50);
       await sleep(600);
       document.querySelector('.vg-modal-layer .vg-frame-close')?.click();
       const { mockTimeline } = await import('/test/ui-mock.ts');
       studio.setDemo(mockTimeline(), null, null, 'mock.dem');
-
-      if (new URLSearchParams(location.search).get('selftest') === '1') {
-        const res = {};
-        try {
-          const reels = await import('/src/clips/reels.ts');
-          const exporter = await import('/src/clips/exporter.ts');
-          const store = await import('/src/clips/store.ts');
-          res.panelMounted = await until(() => !!document.querySelector('.clips-panel'));
-          const tl = studio.timeline;
-          const style = { ...reels.DEFAULT_STYLE };
-          const at = tl.rounds[9].freezeEndTime + 20;
-          /** An export that runs until end() is called (then it fails at exportBegin). */
-          const holdExport = () => {
-            let fail;
-            const hold = new Promise((_, reject) => { fail = () => reject(new Error('test: export ended')); });
-            const project = reels.emptyReel(tl, 'test', style, { intro: false, outro: false });
-            project.clips.push(reels.manualClip(tl, 1, at, style));
-            // no file routes in this api: the ffmpeg path, which waits for exportBegin
-            const app = Object.create(studio, { api: { value: { exportBegin: () => hold } } });
-            const done = exporter.exportReel(project, app, () => {}).then(() => 'finished', (e) => e.message);
-            return { end: () => { fail(); return done; } };
-          };
-          const boxes = (title) => [...document.querySelectorAll('.vg-modal-layer')]
-            .filter((l) => l.querySelector('.vg-frame-title')?.firstChild?.textContent === title);
-          const press = (layer, label) => [...(layer?.querySelectorAll('.vg-frame-buttons button') ?? [])].find((x) => x.textContent === label)?.click();
-          // the restart must wait for the reels: the flush starts a write (a delete of a key that does not exist)
-          store.onFlushReelSaves(() => {
-            log.push(['flush', now()]);
-            void store.saveReels('kzds-ui-updates-test', { version: 1, fileName: '', endTime: 0, reel: -1, reels: [], pristine: [] })
-              .then(() => log.push(['saved', now()]));
-          });
-
-          // 1. a downloaded update asks nothing inside the program
-          emit({ state: 'ready', current: '1.0.0', version: '9.9.9', notes: 'Test notes.' });
-          await sleep(2500);
-          res.noQuestion = boxes('Update ready').length === 0;
-          emit({ state: 'available', current: '1.0.0', version: '9.9.9' });
-
-          // 2. Settings: "Download update" for a version that is out, and the splash switch
-          [...document.querySelectorAll('.studio-top button')].find((x) => x.textContent === 'Settings...')?.click();
-          res.settingsOpen = await until(() => boxes('Settings').length === 1);
-          const btn = (label) => [...(boxes('Settings')[0]?.querySelectorAll('button') ?? [])].find((x) => x.textContent === label);
-          res.downloadButtonShown = await until(() => !!btn('Download update') && !btn('Download update').hidden);
-          btn('Download update')?.click();
-          res.downloadAsked = bridge.downloads === 1;
-          const splashBox = [...(boxes('Settings')[0]?.querySelectorAll('label.vg-check') ?? [])].find((x) => x.textContent === 'Show the splash at start')?.querySelector('input');
-          res.splashSwitchOn = await until(() => splashBox?.checked === true);
-          splashBox?.click();
-          res.splashTurnedOff = bridge.splash === false;
-          emit({ state: 'ready', current: '1.0.0', version: '9.9.9' });
-
-          // 3. Settings, "Restart and update"
-          const restartBtn = () => [...(boxes('Settings')[0]?.querySelectorAll('button') ?? [])].find((x) => x.textContent === 'Restart and update');
-          res.restartButtonShown = await until(() => !!restartBtn() && !restartBtn().hidden);
-          const ex3 = holdExport();
-          restartBtn()?.click();
-          res.refusedBox = await until(() => boxes('Restart and update').length === 1);
-          res.refusedText = boxes('Restart and update')[0]?.querySelector('.vg-frame-body .vg-label')?.textContent ?? null;
-          res.installsDuringExport3 = bridge.installs;
-          press(boxes('Restart and update')[0], 'OK');
-          res.ex3 = await ex3.end();
-          await until(() => !restartBtn()?.disabled);
-          restartBtn()?.click();
-          res.installedFromSettings = await until(() => bridge.installs === 1, 20000);
-          const i = (k) => log.findIndex((e) => e[0] === k);
-          res.flushThenSavedThenInstall = i('flush') >= 0 && i('flush') < i('saved') && i('saved') < i('install');
-          press(boxes('Settings')[0], 'Cancel');
-          res.exportRunningAtEnd = exporter.exportRunning();
-        } catch (err) {
-          res.error = String(err?.stack ?? err);
-        }
-        res.log = log;
-        const pre = document.createElement('pre'); pre.id = 'result'; pre.textContent = JSON.stringify(res, null, 1); document.body.append(pre);
-      }
+      [...document.querySelectorAll('.studio-top button')].find((b) => b.textContent.startsWith('Settings'))?.click();
     </script>
   </body>
 </html>

@@ -13,6 +13,7 @@ import { DemoBrowser } from './ui/demobrowser.ts';
 import { errorText, h } from './ui/dom.ts';
 import { loadMarlett, menuBackground } from './ui/gameres.ts';
 import { MainWindow } from './ui/mainwindow.ts';
+import { openDemoFacts, setReportFacts } from './ui/report.ts';
 import { openSettings } from './ui/settings.ts';
 import { messageBox } from './ui/widgets.ts';
 
@@ -55,6 +56,10 @@ async function boot(): Promise<void> {
     onShown: () => { wasPlaying = app.state.playing; app.pause(); },
     onClosed: (chosen) => { if (wasPlaying && !chosen) app.play(); wasPlaying = false; },
     onDownload: (line, open) => win.showDownload(line, open),
+  });
+  setReportFacts(async () => {
+    const found = (await api.config()).gameFound !== false;
+    return [...openDemoFacts(app), `Counter-Strike 1.6: ${found ? 'found' : 'not found'}`];
   });
   const settings = () => void openSettings(api, {
     onSaved: (_cfg, gameChanged) => {
