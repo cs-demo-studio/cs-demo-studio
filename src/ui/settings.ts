@@ -6,6 +6,7 @@ import { errorText, formatBytes, h, setText } from './dom.ts';
 import { button, checkBox, Dialog, messageBox } from './widgets.ts';
 import { clearContent, contentUsage } from '../app/serverfiles.ts';
 import { desktop } from '../app/desktop.ts';
+import { pictureRateRow } from './picturerate.ts';
 import { updateSection } from './updates.ts';
 
 export interface SettingsOptions {
@@ -78,6 +79,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   };
   removeFetched.disabled = true;
   void showFetched();
+  const pictures = pictureRateRow();
   // "Browse..." opens the system folder picker in the installed program (not in a plain browser).
   const browse = (input: HTMLInputElement | HTMLTextAreaElement, append = false) => {
     const d = desktop();
@@ -99,6 +101,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     field('Download folder', dl),
     field('Video folder', out),
     h('div.settings-files', null, fetchFiles.el, fetched, removeFetched),
+    pictures.el,
     updateSection(splash?.el),
     status,
   ), dlg.buttons);
@@ -121,6 +124,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     ok.disabled = true;
     try {
       const saved = await api.saveConfig(patch);
+      pictures.save();
       close();
       opts.onSaved?.(saved, !samePath(saved.gameDir, cfg.gameDir));
       // a folder that was just added and is not there may also be a typing mistake

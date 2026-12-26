@@ -8,6 +8,16 @@ import { button } from './widgets.ts';
 
 export type Aspect = '16:9' | '4:3';
 
+/** After this many seconds a 3D view that is gone is not expected back by itself any more. */
+const LOST_LONG = 20;
+
+/** What the view says while the graphics card has taken it away, `seconds` after it went. */
+export function lostText(seconds: number): string {
+  return seconds < LOST_LONG
+    ? 'The graphics card restarted. The picture comes back in a moment.'
+    : 'The graphics card restarted. Close and open the program if the picture does not come back.';
+}
+
 export class ViewArea implements ViewSurface {
   readonly el: HTMLElement;
   readonly stage: HTMLElement;
@@ -25,6 +35,8 @@ export class ViewArea implements ViewSurface {
   private lastNoteKey = '';
   /** The shape the stage was last laid out to (StudioApp.viewShape). */
   private shape: number | null = null;
+  /** When the 3D view was first seen to be gone (0 = it is there). */
+  private lostAt = 0;
 
   constructor(app: StudioApp, aspect: Aspect) {
     this.app = app;
@@ -99,7 +111,9 @@ export class ViewArea implements ViewSurface {
     const lines: string[] = [];
     if (p.viewer) lines.push(p.viewer);
     if (hasDemo && p.map) lines.push(p.map);
+    if (hasDemo && p.models) lines.push(p.models);
     if (p.hud) lines.push(p.hud);
+    if (hasDemo && p.hudDraw) lines.push(p.hudDraw);
     if (hasDemo && p.render) lines.push(p.render);
     const key = lines.join('\n');
     if (key !== this.lastNoteKey) {
@@ -122,8 +136,10 @@ export class ViewArea implements ViewSurface {
     this.presence.hidden = !presence;
 
     let center = '';
+    if (!app.viewer.lost) this.lostAt = 0;
+    else this.lostAt ||= performance.now();
     if (exporting(app)) center = 'Exporting a video...';
-    else if (!hasDemo) center = '';
+    else if (hasDemo && this.lostAt) center = lostText((performance.now() - this.lostAt) / 1000);
     setText(this.center, center);
     this.center.hidden = !center;
   }

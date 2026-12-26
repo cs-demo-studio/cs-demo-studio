@@ -36,11 +36,19 @@
 //
 // Colours: the engine's gamma-space maths are kept, so the renderer writes shader output as is
 // (outputColorSpace = LinearSRGBColorSpace, every texture NoColorSpace).
+//
+// When the graphics card restarts, everything it held is gone: textures, meshes, shaders, sums. All
+// of it is still in memory here (nothing is let go after it was sent), and three.js sends each thing
+// again when it is next drawn. What this viewer has to do itself is in cameBack().
+//
+// `changes` tells whoever draws only when it has to that the picture could be another one now: it
+// moves with every picture and every setting here, and with every game file that arrives. `contents`
+// tells whoever keeps a picture that it may lack something now: a file that has arrived since.
 import * as THREE from 'three';
 import type { CameraResult, CameraSpec, MapModel, RenderOptions, ViewerApi, ViewerBlend } from '../contract/modules.ts';
 import type { DemoTimeline, Snapshot, Vec3 } from '../contract/types.ts';
 import { focusDepth, lensRadius, lensRoom, lensShift, LENS_WALL_GAP } from '../clips/focus.ts';
-import type { GameFS } from '../core/gamefs.ts';
+import { noticeFiles, type GameFS } from '../core/gamefs.ts';
 import { angleVectors, orientCamera } from '../core/goldsrc.ts';
 import { StudioCache } from './studio/cache.ts';
 import { StudioInstance } from './studio/gpu.ts';
@@ -67,8 +75,11 @@ const FULL_VERTEX = 'varying vec2 vUv; void main() { vUv = position.xy * 0.5 + 0
 export class Viewer implements ViewerApi {
   readonly canvas: HTMLCanvasElement;
   readonly renderer: THREE.WebGLRenderer;
-  private fs: GameFS;
   private lostView: LostView;
+  /** Moves whenever a picture drawn now could be another one than the last (see the top of this file). */
+  changes = 0;
+  /** Moves whenever a picture kept from before may not be the right one any more. */
+  contents = 0;
   private map: MapModel | null = null;
   private tl: DemoTimeline | null = null;
 
@@ -118,9 +129,8 @@ export class Viewer implements ViewerApi {
 
   constructor(canvas: HTMLCanvasElement, fs: GameFS) {
     this.canvas = canvas;
-    this.fs = fs;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, stencil: true });
-    this.lostView = new LostView(canvas, this.renderer.getContext());
+    this.lostView = new LostView(canvas, this.renderer.getContext(), () => this.cameBack());
     this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.setClearColor(0x000000, 1);
@@ -130,12 +140,15 @@ export class Viewer implements ViewerApi {
     this.cssHeight = canvas.clientHeight || canvas.height || 1;
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
 
-    this.studio = new StudioCache(fs);
-    this.sprites = new SpriteCache(fs);
+    // a model, a sprite or a list of materials that comes late changes the picture; noticed here, no
+    // part of the viewer has to think of saying so
+    const files = noticeFiles(fs, () => this.renewed());
+    this.studio = new StudioCache(files);
+    this.sprites = new SpriteCache(files);
     this.scene.add(this.worldRoot);
     this.players = new PlayerRenderer(this.studio, this.scene, this.xrayScene);
     this.entities = new EntityRenderer(this.studio, this.scene);
-    this.effects = new EffectsRenderer(this.sprites, this.scene, this.vmScene, fs, this.studio);
+    this.effects = new EffectsRenderer(this.sprites, this.scene, this.vmScene, files, this.studio);
     this.xrayScene.add(this.effects.xrayOccluders);
     this.viewModel = new ViewModelRenderer(this.studio, this.vmScene);
     for (const s of [this.skyScene, this.scene, this.xrayScene, this.vmScene]) {
@@ -202,8 +215,15 @@ export class Viewer implements ViewerApi {
     void this.effects.preload();
   }
 
+  /** What the pictures are made of has changed. */
+  private renewed(): void {
+    this.contents++;
+    this.changes++;
+  }
+
   setMap(map: MapModel | null): void {
     if (map === this.map) return;
+    this.renewed();
     if (this.map) {
       this.worldRoot.remove(this.map.world);
       if (this.map.sky) this.skyScene.remove(this.map.sky);
@@ -228,6 +248,7 @@ export class Viewer implements ViewerApi {
   }
 
   async setTimeline(tl: DemoTimeline | null): Promise<void> {
+    this.renewed();
     this.tl = tl;
     this.filled = null;
     this.xrayWarm?.dispose();
@@ -279,11 +300,34 @@ export class Viewer implements ViewerApi {
   }
 
   setSize(width: number, height: number, pixelRatio = 1): void {
+    this.changes++;
     this.cssWidth = Math.max(1, Math.round(width));
     this.cssHeight = Math.max(1, Math.round(height));
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
     this.fitBlend();
+  }
+
+  // ------------------------------------------------------------ the graphics card restarted
+
+  get lost(): boolean { return this.lostView.lost; }
+
+  restored(ms: number): Promise<boolean> { return this.lostView.restored(ms); }
+
+  answers(): boolean {
+    this.renderer.setRenderTarget(null); // (the canvas is asked, not a sum)
+    return this.lostView.answers();
+  }
+
+  /** The browser gave the view back: make anew what only the graphics card held. */
+  private cameBack(): void {
+    // After the graphics process itself was started again the browser goes on handing out its copy of
+    // this canvas from before, which is empty: the HUD's picture and every video would be black
+    // although the view draws. Setting the size, also to what it is, makes it take a new one.
+    this.renderer.setSize(this.cssWidth, this.cssHeight, false);
+    this.dropBlend();
+    this.filled = null;
+    this.renewed();
   }
 
   // ------------------------------------------------------------ averages
@@ -359,6 +403,7 @@ export class Viewer implements ViewerApi {
   }
 
   private showBlend(slot: number): void {
+    this.changes++;
     const sum = this.blendSums[slot];
     const n = this.blendCounts[slot];
     if (!sum || !(n > 0)) return;
@@ -404,6 +449,7 @@ export class Viewer implements ViewerApi {
   }
 
   render(snap: Snapshot, spec: CameraSpec, opts: RenderOptions): CameraResult {
+    this.changes++;
     const time = opts.time;
     this.syncColor();
     const plan = this.cameras.compute(snap, spec, opts, this.tl, this.map);
@@ -543,10 +589,6 @@ export class Viewer implements ViewerApi {
     if (v.w <= 0) return null;
     return { x: ((v.x / v.w + 1) / 2) * this.cssWidth, y: ((1 - v.y / v.w) / 2) * this.cssHeight };
   }
-
-  get lost(): boolean { return this.lostView.lost; }
-
-  restored(ms: number): Promise<boolean> { return this.lostView.restored(ms); }
 
   dispose(): void {
     this.xrayWarm?.dispose();

@@ -124,6 +124,7 @@ class App extends EventEmitter {
   get isPackaged() { return setup.packaged; }
   setName() {}
   setAppUserModelId() {}
+  disableDomainBlockingFor3DAPIs() {}
   /** Folders the program has put in another place. */
   private moved: Record<string, string> = {};
   setPath(name: string, folder: string) { this.moved[name] = folder; }

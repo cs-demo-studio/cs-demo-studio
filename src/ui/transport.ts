@@ -115,7 +115,8 @@ export class TransportBar {
     // keep the loaded/not-loaded icon visibility from iconImg (display none until the TGA is read)
     setText(this.playText, s.playing ? 'Pause' : 'Play');
     this.playBtn.disabled = !hasDemo && !clip;
-    for (const b of this.demoButtons) b.disabled = !hasDemo || clip;
+    // rounds and kills leave a clip; the movie on the Export screen has none
+    for (const b of this.demoButtons) b.disabled = !hasDemo || (clip && s.screen !== 'clips');
     this.speed.set(s.speed);
     this.speed.setEnabled(hasDemo && !clip);
     this.cam.set(s.camera.mode);

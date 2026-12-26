@@ -77,8 +77,9 @@ export class RoundStrip {
 
   private follow(): void {
     const st = this.app.stats;
-    if (!st || !this.cells.length) return;
-    const r = st.roundAt(this.app.state.time);
+    // (the other screens do not show it)
+    if (!st || !this.cells.length || this.app.state.screen !== 'clips') return;
+    const r = st.roundAt(this.app.shownTime());
     const n = r ? r.number : -1;
     if (n === this.cur) return;
     this.cur = n;

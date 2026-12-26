@@ -5,6 +5,7 @@ import { CsHudImpl, type HudConfig, type HudImages, type ScopeArcs } from './hud
 import { HudSprites, type RGB } from './sprites.ts';
 import { readCvars, readLocalization } from './formats.ts';
 import { decodeTga } from '../formats/tga.ts';
+import { keptCanvas } from '../core/canvas.ts';
 
 export type { HudConfig } from './hud.ts';
 export { CsHudImpl } from './hud.ts';
@@ -48,15 +49,8 @@ async function loadScopeArcs(fs: GameFS): Promise<ScopeArcs | null> {
     const bytes = await fs.read(`sprites/${file}.tga`);
     if (!bytes) { console.warn(`[hud] sprites/${file}.tga missing, scope drawn without it`); return null; }
     try {
-      const img = decodeTga(bytes);
-      const c = document.createElement('canvas');
-      c.width = img.width;
-      c.height = img.height;
-      const g = c.getContext('2d');
-      if (!g) return null;
-      const data = g.createImageData(img.width, img.height);
-      data.data.set(img.rgba);
-      g.putImageData(data, 0, 0);
+      const c = tgaCanvas(bytes);
+      if (!c) return null;
       out[k] = c;
     } catch (e) {
       console.warn(`[hud] sprites/${file}.tga unreadable: ${(e as Error).message}`);
@@ -68,15 +62,11 @@ async function loadScopeArcs(fs: GameFS): Promise<ScopeArcs | null> {
 
 function tgaCanvas(bytes: Uint8Array): HTMLCanvasElement | null {
   const img = decodeTga(bytes);
-  const c = document.createElement('canvas');
-  c.width = img.width;
-  c.height = img.height;
-  const g = c.getContext('2d');
-  if (!g) return null;
-  const data = g.createImageData(img.width, img.height);
-  data.data.set(img.rgba);
-  g.putImageData(data, 0, 0);
-  return c;
+  return keptCanvas(img.width, img.height, (g) => {
+    const data = g.createImageData(img.width, img.height);
+    data.data.set(img.rgba);
+    g.putImageData(data, 0, 0);
+  });
 }
 
 /** The stopwatch of the spectator panel (gfx/vgui/timer.tga); the panel is drawn without it when the file is missing. */

@@ -34,6 +34,9 @@ const { autoUpdater } = electronUpdater;
 app.setName(APP_NAME);
 // the app id of package.json, never changed: by it Windows and the installer know the program again
 app.setAppUserModelId('io.github.dungeonmasterx69420.killzonedemostudio');
+// A driver update restarts the graphics card more than once. Chromium takes 3D away from a web page
+// after the second time within two minutes, until the page is loaded again; this page is the program.
+app.disableDomainBlockingFor3DAPIs();
 
 // KZDS_SMOKE=1: start without showing a window, load the app page (muted), print a short report and
 // quit. KZDS_SMOKE=hold: same, but keep running hidden for a test that drives the page over

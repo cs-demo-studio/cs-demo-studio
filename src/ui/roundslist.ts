@@ -93,8 +93,8 @@ export class RoundsList {
 
   private follow(): void {
     const st = this.app.stats;
-    if (!st) return;
-    const r = st.roundAt(this.app.state.time);
+    if (!st || this.app.state.screen !== 'clips') return;
+    const r = st.roundAt(this.app.shownTime());
     const n = r ? r.number : -1;
     if (n === this.cur) return;
     this.cur = n;

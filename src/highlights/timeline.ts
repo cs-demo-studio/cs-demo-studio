@@ -10,6 +10,7 @@
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
 import { el, vgButton } from '../clips/dom.ts';
+import { paintAgain } from '../core/canvas.ts';
 import { clipLength, isTrimmed, MIN_PIECE, round3 } from './edit.ts';
 import type { Project } from './project.ts';
 import type { Highlight } from './types.ts';
@@ -58,6 +59,7 @@ export class ClipTimeline {
     this.canvas = el('canvas.tl-canvas');
     this.el = el('div.tl', null, this.bar, el('div.tl-canvas-host', null, this.canvas));
     new ResizeObserver(() => { this.drawn = ''; this.draw(); }).observe(this.el);
+    paintAgain(this.canvas, () => { this.drawn = ''; this.draw(); });
     project.on(() => { this.version++; this.renderBar(); this.draw(); });
     app.on('state', () => { this.renderBar(); this.draw(); });
     app.on('timeline', () => { this.fittedTo = ''; this.version++; });
