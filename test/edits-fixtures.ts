@@ -211,6 +211,15 @@ export function timeline(spec: DemoSpec = {}): DemoTimeline {
   } as unknown as DemoTimeline;
 }
 
+/** A wall between the players of the made-up demo: a kill at 250.52 without a headshot counts only with the map. */
+export const WALLBANG: DemoSpec = { kills: KILLS.map((k) => (k.t === 250.52 ? { ...k, hs: false } : k)) };
+export const wall = { traceLine: (a: number[], b: number[]) => {
+  const f = (x: number) => (x - a[0]) / (b[0] - a[0]);
+  const hits = [f(501), f(506)].filter((x) => x > 0 && x < 1);
+  const at = hits.length ? Math.min(...hits) : 1;
+  return { fraction: at, endPos: [a[0] + (b[0] - a[0]) * at, a[1], a[2]], normal: null };
+} } as unknown as MapModel;
+
 /** The bytes of demo number `n` (a header and then noise). */
 export function bytesOf(n: number, length = ID_BYTES + 1000): Uint8Array {
   const b = new Uint8Array(length);
@@ -364,11 +373,11 @@ export function v6(demo: Demo, n: number, over: object = {}): Record31 {
  * A day in 3.1. It takes the record that lies under the place the demo is opened from, or converts the one of 1.x,
  * and puts it on the clips it finds: what is on others is dropped and ranges are rounded. `work` is what the person
  * does. It is saved when something was changed, and by itself when an older version had made it; one with nothing in
- * it is deleted. (Compared with the code of 3.1.0 on random edits.)
+ * it is deleted. A record of another demo at that place is replaced. (Compared with the code of 3.1.0 on random edits.)
  */
 export function dayIn31(demo: Demo, o: OpenOptions, work: (r: Record31, clips: Highlight[]) => void = () => {}): void {
   const { fileName, startTime: min, endTime: max } = demo.tl.info, key = o.path ?? fileName;
-  const clips = detectHighlights(demo.tl, null), found = new Set(clips.map((h) => h.id));
+  const clips = detectHighlights(demo.tl, o.map), found = new Set(clips.map((h) => h.id));
   const round = (x: number) => Math.round(x * 1000) / 1000;
   const of = <T>(db: string): T | null => {
     const r = browser.get(db)?.get(key) as { fileName: string; endTime: number } | undefined;

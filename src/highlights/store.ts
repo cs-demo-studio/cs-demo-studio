@@ -28,8 +28,8 @@ import { isStartOf, recordingKey } from '../core/demoid.ts';
 import { httpEdits, isRefused, nowhere, type EditsApi, type EditsAnswer, type OlderVersion, type SaveRequest } from './editsapi.ts';
 import { closestFirst, findOldEdits, OldStorageError, type DemoToFind, type OldFinds, type OldRecord } from './oldstorage.ts';
 import {
-  checkProject, importedIn, newerRecord, readProject, RECORD_VERSION, recordVersion, rewrittenBy31, workIn, workSum, workText, writeProject, type SavedProject,
-  type SeenBefore,
+  checkProject, editedIn, importedIn, newerRecord, readProject, RECORD_VERSION, recordVersion, rewrittenBy31, workIn, workSum, workText, writeProject,
+  type SavedProject, type SeenBefore,
 } from './record.ts';
 
 export interface DemoToLoad extends DemoToFind {
@@ -137,9 +137,10 @@ function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
   });
 }
 
-/** What a record says about the edits that versions before 3.2 have: `seen` until now, and what is new there. */
-function notesOf(seen: SeenBefore['seen'], news: readonly OldRecord[], taken: string | undefined, listed: string | undefined): SeenBefore | undefined {
-  const all = { ...seen, ...Object.fromEntries(news.filter((r) => r.amount !== 0).map((r) => [r.place, r.work])) };
+/** What a record says about the edits that versions before 3.2 have: `seen` until now, and `records` that are to be
+ *  noted. */
+function notesOf(seen: SeenBefore['seen'], records: readonly OldRecord[], taken: string | undefined, listed: string | undefined): SeenBefore | undefined {
+  const all = { ...seen, ...Object.fromEntries(records.map((r) => [r.place, [...new Set([r.sums.work, r.sums.by31, r.sums.record])]])) };
   if (listed === undefined && taken === undefined && !Object.keys(all).length) return undefined;
   return { seen: all, ...(taken === undefined ? {} : { taken }), ...(listed === undefined ? {} : { listed }) };
 }
@@ -227,8 +228,8 @@ export class EditsStore {
     const [best, ...rest] = closestFirst(records), before = notesOf({}, records, undefined, listed);
     if (!best) return { kind: 'none', damaged: seen.damaged, ...(before ? { before } : {}) };
     if (!best.project) return { kind: 'broken', raw: best.raw, older: 0 };
-    const works = new Set([best.work[0]]);
-    const others = rest.filter((r) => r.amount !== 0 && !works.has(r.work[0]) && !!works.add(r.work[0]));
+    const works = new Set([best.sums.work]);
+    const others = rest.filter((r) => r.amount !== 0 && !works.has(r.sums.work) && !!works.add(r.sums.work));
     return {
       kind: 'found', record: { ...best.project, before }, source: 'before', older: 0, converted: best.converted, others: others.map((r) => r.raw), more: others.length > 0,
       ...instead(best.project),
@@ -260,15 +261,20 @@ export class EditsStore {
   private async weigh(got: Found, raw: unknown, finds: OldFinds, demo: DemoToLoad, others: unknown[]): Promise<Found> {
     const { unread, before, ...record } = got.record;
     const seen = before?.seen ?? {}, sums = Object.values(seen).flat();
-    // (3.1 writes a record anew by itself: in the same place, and what it made of one of 1.x to a new one)
-    const isNew = (r: OldRecord): boolean => !r.work.some((w) => (seen[r.place] ?? sums).includes(w));
+    // (3.1 writes a record anew by itself: in the same place, and what it made of one of 1.x to a new one. What it would
+    // make of this one now does not count: what is on clips that are not found here today would be missing.)
+    const isNew = (r: OldRecord): boolean => ![r.sums.work, r.sums.record].some((x) => (seen[r.place] ?? sums).includes(x));
     let news = finds.records.filter((r) => r.amount !== 0 && (unread || isNew(r)));
     let best: OldRecord | undefined;
     if (news.length) {
       /** The work as it is on the clips of this demo, whichever version saved it; null when it cannot be put there. */
       const shown = (p: SavedProject | null): string | null => {
         try {
-          return p && workText(writeProject(readProject(p, demo.detected, demo.tl).state, demo.detected, '', 0), demo.detected);
+          if (!p) return null;
+          const now = writeProject(readProject(p, demo.detected, demo.tl).state, demo.detected, '', 0);
+          // (a clip that is not found today has the range of its edits, so a trim of it is in that range)
+          const kept = now.clips.filter((c) => !demo.detected.some((h) => h.id === c.id)).map((c) => [c.id, c.autoStart, c.autoEnd].join());
+          return workText(now, demo.detected) + kept.sort().join(';');
         } catch (err) {
           console.error('[edits] a record could not be put on the clips', err);
           return null;
@@ -286,15 +292,19 @@ export class EditsStore {
       if (news.some((r) => r !== best)) for (const o of [...others, ...await this.everyOlder(demo.key)]) have.add(shown(checkProject(o)) ?? JSON.stringify(o));
       news = news.filter((r) => !have.has(texts.get(r)!) && !!have.add(texts.get(r)!));
     }
-    const notes = notesOf(seen, finds.records.filter(isNew), before?.taken, finds.listed ?? before?.listed), more = news.length > 0;
+    // (also one that says what another one says already: it may go on by itself)
+    const noted = finds.records.filter((r) => isNew(r) || !seen[r.place]);
+    const notes = notesOf(seen, noted, before?.taken, finds.listed ?? before?.listed), more = news.length > 0;
     const add = [...others, ...news.map((r) => r.raw)];
     if (best) {
       const now = best.project!, imported = importedIn(now);
       // the file next to the demo was read, unless what came out of it is not in these edits
       const sidecar = importedIn(got.record).every((id) => imported.includes(id)) ? record.sidecar : undefined;
-      // 3.1 throws edits out by itself when it does not find their clip: they are only in the version that gives way
+      // 3.1 throws edits out by itself when it does not find their clip: they are only in the version that gives way. (It
+      // has found every clip that there are edits of in its own record, also one that is not found here today.)
       const edits = (p: SavedProject): string => workText({ ...p, discarded: [] }, demo.detected);
-      const lost = edits(rewrittenBy31(got.record, demo.detected, demo.tl)) !== edits(got.record);
+      const itFound = editedIn(now).filter((id) => id.startsWith('auto:')).map((id) => ({ id }));
+      const lost = edits(rewrittenBy31(got.record, [...demo.detected, ...itFound], demo.tl)) !== edits(got.record);
       return {
         kind: 'found', record: { ...now, before: notes, ...(sidecar ? { sidecar } : {}) }, source: 'before', older: got.older, converted: best.converted,
         ...(workIn(got.record) ? { others: [raw, ...add], keep: true } : { others: add }), more: more || lost || !!record.more, ...(got.base === undefined ? {} : { base: got.base }),

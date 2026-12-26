@@ -315,6 +315,11 @@ export function importedIn(p: SavedProject): string[] {
   return p.manual.flatMap((raw) => { const h = readClip(raw); return h && isImported({ ...h, kind: 'manual' }) ? [h.id] : []; });
 }
 
+/** The ids of the clips that a record has edits of, in the movie, waiting or as a trim. */
+export function editedIn(p: SavedProject): string[] {
+  return [...(p.movie.items as unknown[]).filter(obj).map((it) => String(it.clipId)), ...Object.keys(p.drafts), ...Object.keys(p.trims)];
+}
+
 /** A found clip that shows the same moment as an imported one: the same player and a kill in common.
  *  A clutch can be won without one: then it is a clip of the same kind in the same part of the demo. */
 function isTwin(h: Highlight, imported: Highlight): boolean {
@@ -654,9 +659,9 @@ export const workSum = (p: SavedProject, detected: readonly Highlight[]): string
 /**
  * What 3.1 makes of a record when it opens it and writes it again, which it does by itself with the ones of
  * 1.0 to 1.5 and else after any change: everything on clips that its search does not find is gone, and an
- * effect with one bad key.
+ * effect with one bad key. `detected` are the clips it finds.
  */
-export function rewrittenBy31(p: SavedProject, detected: readonly Highlight[], tl: DemoTimeline): SavedProject {
+export function rewrittenBy31(p: SavedProject, detected: readonly Pick<Highlight, 'id'>[], tl: DemoTimeline): SavedProject {
   const { startTime: min, endTime: max } = tl.info;
   const ids = new Set(detected.map((h) => h.id));
   const manual = p.manual.filter((raw) => !!readClip(raw) && !ids.has(raw.id));

@@ -8,8 +8,8 @@ import { demoIdOf } from '../src/core/demoid.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
-  A, B, browser, browserFaults, browserReads, C, close, D, dayIn31, E, in31, inBrowser, net, newDemo, olderOnDisk, onDisk, puts, restartServer, start, timeline,
-  toDisk, v6, type Demo, type OpenOptions, type ProjectT,
+  A, B, browser, browserFaults, browserReads, C, close, D, dayIn31, E, in31, inBrowser, KILLS, net, newDemo, olderOnDisk, onDisk, puts, restartServer, start,
+  timeline, toDisk, v6, wall, WALLBANG, type Demo, type DemoSpec, type OpenOptions, type ProjectT, type Record31,
 } from './edits-fixtures.ts';
 import { ended, recordingBytes } from './recording-bytes.ts';
 
@@ -110,6 +110,15 @@ test('the state that gives way is kept, however short ago another one was', asyn
   assert.equal(older(demo).length, 2, 'and once');
   const { savedAt } = olderOnDisk(key(demo)).at(-1);
   assert.ok(savedAt < onDisk(key(demo)).savedAt);
+});
+
+test('a piece that was cut shorter in 3.1 is a change, also when the new time has as many digits', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 1));
+  await dayHere(demo);
+  dayIn31(demo, LIST, (r) => { r.movie.items[0].end = 225.02; });
+  const [it] = (await dayHere(demo)).items();
+  assert.deepEqual([it.start, it.end, older(demo)], [217.037, 225.02, [[A]]]);
 });
 
 test('a change that was taken back here, or a clip ticked once more, is no change', async () => {
@@ -301,6 +310,34 @@ test('edits that only came with a demo file give way to the work done in 3.1, as
   assert.deepEqual([movie(q3), q3.sidecarOffer], [[A, B, own(10)], null]);
 });
 
+// ---------------------------------------------------------------- clips that are not found here
+
+test('work in 3.1 on a clip that is not found here that day is found all the same', async () => {
+  // (the map cannot be loaded here: without it a wallbang is an ordinary kill)
+  const there: OpenOptions = { ...LIST, map: wall };
+  const what = async (first: Parameters<typeof dayIn31>[2], work: Parameters<typeof dayIn31>[2], here: (p: ProjectT) => void = () => {}) => {
+    browser.clear();
+    const demo = await newDemo(WALLBANG);
+    dayIn31(demo, there, first);
+    await dayHere(demo, LIST, here);
+    dayIn31(demo, there, work);
+    const p = await dayHere(demo), had = older(demo), again = await dayHere(demo);
+    assert.deepEqual([movie(again), again.notes, older(demo)], [movie(p), p.notes, had], 'the same the day after');
+    return { p, notes: p.notes.filter((n) => n === MORE), older: had };
+  };
+  const ticked = await what(in31.add(A), in31.add(B));
+  assert.deepEqual([movie(ticked.p), ticked.notes, ticked.older], [[A, B], [], [[A]]]);
+  // the same when something was changed here
+  const changed = await what(in31.add(A), in31.add(B), (p) => { p.keep(E, true); });
+  assert.deepEqual([movie(changed.p), changed.notes, changed.older], [[A, E], [MORE], [[A], [A, B]]]);
+  // a trim only: the clip has the range of its edits here
+  const cut = await what(in31.add(B), (r) => { r.trims[B] = { start: 240, end: 256 }; });
+  const { start: from, end: to } = cut.p.byId(B)!;
+  assert.deepEqual([from, to, cut.notes, cut.older], [240, 256, [], [[B]]], '3.1 has found the clip, so nothing was thrown out there');
+  const alone = await what(in31.add(A), (r) => { r.trims[B] = { start: 240, end: 256 }; }, (p) => { p.keep(E, true); });
+  assert.deepEqual([movie(alone.p), alone.notes, alone.older], [[A, E], [MORE], [[A], [A]]]);
+});
+
 // ---------------------------------------------------------------- 3.1 writes, and nobody did anything
 
 test('a demo that was only opened in 3.1 has nothing new, whatever 3.1 writes then', async () => {
@@ -425,6 +462,56 @@ test('a record under another name is found when it comes: a copy of the demo, ed
   dayIn31(copy, there, in31.add(D));
   const p = await dayHere(demo);
   assert.deepEqual([movie(p), p.notes, older(demo).at(-1)], [[A, B, C, E], [MORE], [A, B, C, D]]);
+});
+
+test('two old records that say the same are offered once', async () => {
+  // (the pieces have other ids in each, and 3.1 found the demo in two places)
+  const demo = await newDemo();
+  dayIn31(demo, LIST, in31.add(A));
+  for (const o of [DROPPED, { path: 'D:\\copy\\match.dem' }]) dayIn31(demo, o, (r, clips) => { in31.add(B)(r, clips); in31.add(C)(r, clips); });
+  const p = await dayHere(demo);
+  assert.deepEqual([movie(p), p.notes, older(demo)], [[A], [MORE], [[B, C]]]);
+});
+
+test('a record that says what another one says is noted: what is done in it later is found', async () => {
+  const demo = await newDemo(), copy: Demo = { id: demo.id, tl: timeline({ name: 'ace on dust.dem' }) }, there: OpenOptions = { path: 'D:\\best\\ace on dust.dem' };
+  const evening = async (work: Parameters<typeof dayIn31>[2], here: (p: ProjectT) => void = () => {}) => {
+    dayIn31(copy, there, work);
+    const p = await dayHere(demo, LIST, here);
+    return [movie(p), p.notes];
+  };
+  dayIn31(demo, LIST, in31.add(A));
+  await dayHere(demo);
+  // the same clip is ticked on the copy, and the demo is opened here in between
+  assert.deepEqual(await evening(in31.add(A)), [[A], []]);
+  assert.ok(there.path! in onDisk(key(demo)).before.seen, 'its place is noted');
+  assert.deepEqual(await evening(in31.add(B)), [[A, B], []]);
+  // emptied, and worked on again after something was done here
+  assert.deepEqual(await evening((r) => { r.movie.items = []; r.convertedFrom = 1; }, (p) => { p.keep(E, true); }), [[A, B, E], []]);
+  assert.deepEqual(await evening(in31.add(D)), [[A, B, E], [MORE]]);
+  assert.deepEqual(older(demo).at(-1), [D]);
+});
+
+test('so is one without anything in it, and one that 3.1 made of the edits of 1.x', async () => {
+  const demo = await newDemo(), copy: Demo = { id: demo.id, tl: timeline({ name: 'ace on dust.dem' }) }, there: OpenOptions = { path: 'D:\\best\\ace on dust.dem' };
+  await dayHere(demo, LIST, (p) => { p.keep(A, true); });
+  inBrowser('kzds-projects', there.path!, v6(copy, 0, { convertedFrom: 1 }));
+  assert.deepEqual((await dayHere(demo)).notes, []);
+  assert.ok(there.path! in onDisk(key(demo)).before.seen);
+  dayIn31(copy, there, in31.add(C));
+  const p = await dayHere(demo);
+  assert.deepEqual([movie(p), p.notes, older(demo)], [[A], [MORE], [[C]]]);
+  // taken over from 1.x and edited here, always dropped in; 3.1 opens it from its list, and works on later
+  const other = await newDemo();
+  browser.clear();
+  inBrowser('kzds-highlights', PATH, v1(other));
+  await dayHere(other, DROPPED, (x) => { x.keep(E, true); });
+  dayIn31(other, LIST);
+  assert.deepEqual((await dayHere(other, DROPPED)).notes.filter((n) => n === MORE), []);
+  assert.ok(PATH in onDisk(key(other)).before.seen);
+  dayIn31(other, LIST, addOwn(30));
+  assert.deepEqual((await dayHere(other, DROPPED)).notes.filter((n) => n === MORE), [MORE]);
+  assert.ok(older(other).at(-1)!.includes(own(30)));
 });
 
 // ---------------------------------------------------------------- a storage that fails, or is large
@@ -599,6 +686,7 @@ test('a recording that has ended: what 3.1 did with it since is found, and nothi
   assert.deepEqual([movie(p), p.notes], [[A], []]);
   dayIn31(done, LIST, (r, clips) => { in31.add(A)(r, clips); in31.add(E)(r, clips); });
   assert.deepEqual(movie(await dayHere(done)), [A, E]);
+  assert.deepEqual(older(done), [[A]]);
   // the evening in 3.1 was between the two
   browser.clear();
   const again = recordingBytes(9, 20);
@@ -609,6 +697,15 @@ test('a recording that has ended: what 3.1 did with it since is found, and nothi
   const q = await dayHere(whole);
   assert.deepEqual([movie(q), q.notes], [[A, C], [MORE]]);
   assert.deepEqual(older(whole), [[A], [A, E]], 'with the earlier version from while it was recorded');
+  // the same without a change here: the edits from while it was recorded give way, and can be gone back to
+  browser.clear();
+  const third = recordingBytes(11, 20);
+  const part: Demo = { tl: timeline({ end: 440 }), id: await demoIdOf(third) }, all: Demo = { tl: timeline(), id: await demoIdOf(ended(third)) };
+  inBrowser('kzds-projects', PATH, v6(part, 2));
+  await dayHere(part);
+  dayIn31(all, LIST, in31.add(E));
+  const r = await dayHere(all);
+  assert.deepEqual([movie(r), r.notes, older(all)], [[E], [], [[A, B]]]);
 });
 
 test('a damaged file: the last state from here takes its place, not work from 3.1 that was put aside later', async () => {

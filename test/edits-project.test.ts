@@ -3,7 +3,6 @@
 //   node test/edits-project.test.ts
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
-import type { MapModel } from '../src/contract/modules.ts';
 import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
@@ -12,7 +11,7 @@ import type { Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
   A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, quit, start,
-  timeline, toDisk, v6, wait, type Demo, type Program, type ProjectT,
+  timeline, toDisk, v6, wait, wall, WALLBANG, type Demo, type Program, type ProjectT,
 } from './edits-fixtures.ts';
 import { ended, recordingBytes } from './recording-bytes.ts';
 
@@ -313,16 +312,8 @@ test('a demo without bytes (a test page) is known by its name and length', async
 
 // ---------------------------------------------------------------- clips that are not found again
 
-/** A wall between the players: the kill at 250.52 without a headshot counts only with the map. */
-const wall = { traceLine: (a: number[], b: number[]) => {
-  const f = (x: number) => (x - a[0]) / (b[0] - a[0]);
-  const hits = [f(501), f(506)].filter((x) => x > 0 && x < 1);
-  const at = hits.length ? Math.min(...hits) : 1;
-  return { fraction: at, endPos: [a[0] + (b[0] - a[0]) * at, a[1], a[2]], normal: null };
-} } as unknown as MapModel;
-
 test('a kept wallbang is still there when the map is missing, and nothing is lost by saving then', async () => {
-  const demo = await newDemo({ kills: KILLS.map((k) => (k.t === 250.52 ? { ...k, hs: false } : k)) });
+  const demo = await newDemo(WALLBANG);
   const x = start();
   const p = await x.open(demo, { map: wall });
   const w = p.all().find((h) => h.badges.includes('Wallbang'))!;

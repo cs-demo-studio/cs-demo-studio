@@ -69,8 +69,8 @@ export interface OldRecord {
   converted: boolean;
   /** How much work is in it, -1 when that cannot be told. */
   amount: number;
-  /** The checksums of its work: as it is, and as 3.1 writes it by itself. The last one is of the record itself. */
-  work: string[];
+  /** Checksums: of its work, of its work after 3.1 wrote it by itself, and of the record as it is. */
+  sums: { work: string; by31: string; record: string };
 }
 
 export interface OldFinds {
@@ -218,8 +218,8 @@ function recordOf(db: string, key: IDBValidKey, value: unknown, demo: DemoToFind
   const { detected, tl } = demo, converted = db === HIGHLIGHTS_DB;
   const convert = (v: OldSavedHighlights): SavedProject => convertOldRecord(v, detected, tl.info.startTime, tl.info.endTime);
   let project: SavedProject | null = null, amount = -1;
-  // (the same record is the same work, also on a day on which the search finds other clips)
-  let work = [textSum(JSON.stringify(value))];
+  const record = textSum(JSON.stringify(value));
+  let sums = { work: record, by31: record, record };
   // what cannot be read counts as broken, not as missing
   try {
     let made: SavedProject | null, by31: SavedProject | null;
@@ -233,13 +233,13 @@ function recordOf(db: string, key: IDBValidKey, value: unknown, demo: DemoToFind
     } else if (recordVersion(value) === null) return null;
     else made = by31 = checkProject(value);
     if (made && by31) {
-      work = [...new Set([workSum(made, detected), workSum(rewrittenBy31(by31, detected, tl), detected), ...work])];
+      sums = { work: workSum(made, detected), by31: workSum(rewrittenBy31(by31, detected, tl), detected), record };
       amount = workIn(made);
       project = made;
     }
   } catch (err) { console.error('[edits] an old record could not be read', err); }
   return {
-    place: placeOf(db, key), close, raw: project && converted ? project : value, project, converted, newer: (recordVersion(value) ?? 0) > RECORD_VERSION, amount, work,
+    place: placeOf(db, key), close, raw: project && converted ? project : value, project, converted, newer: (recordVersion(value) ?? 0) > RECORD_VERSION, amount, sums,
   };
 }
 
