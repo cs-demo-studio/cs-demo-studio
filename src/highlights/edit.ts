@@ -296,12 +296,34 @@ export function validEffect(e: HighlightEffect): boolean {
   if (e.type === 'focus') return Array.isArray(e.keys) && e.keys.length > 0 && e.keys.every(validFocusKey);
   if (e.type === 'blur') return num(e.shutter);
   if (e.type === 'camera') {
-    if (e.mode === 'path') return Array.isArray(e.keys) && e.keys.length > 0 && e.keys.every(validCameraKey);
+    // (a camera that was a path once still has its keys: they are copied and saved like the ones in use)
+    if (e.keys !== undefined && !(Array.isArray(e.keys) && e.keys.every(validCameraKey))) return false;
+    if (e.mode === 'path') return !!e.keys?.length;
     // an orbit or a follow camera: its settings are read through moveSettings, which mends them
     if (isMoveMode(e.mode)) return num(e.slot) && (e.move === undefined || (!!e.move && typeof e.move === 'object' && !Array.isArray(e.move)));
     return e.mode === 'pov' || e.mode === 'victim';
   }
   return true;
+}
+
+/**
+ * An effect from a file (saved edits, the edits next to a demo) as a copy that can be used, or null
+ * when it cannot be. A bad key costs that key, not the effect, as long as one is left; the keys come
+ * out in order. What is wrong with one effect never touches the others.
+ */
+export function readEffect(raw: unknown): HighlightEffect | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const e = { ...raw } as HighlightEffect;
+  if (e.type === 'fov') e.keys = Array.isArray(e.keys) ? e.keys.filter(validFovKey) : [];
+  else if (e.type === 'focus') e.keys = Array.isArray(e.keys) ? e.keys.filter(validFocusKey) : [];
+  else if (e.type === 'camera') {
+    const keys = Array.isArray(e.keys) ? e.keys.filter(validCameraKey) : [];
+    if (keys.length) e.keys = keys; else delete e.keys;
+  }
+  if (!validEffect(e)) return null;
+  const copy = cloneEffect(e);
+  if (isKeyed(copy)) fitKeys(copy);
+  return copy;
 }
 
 /** A copy of an effect that shares nothing with it (the keys are copied too). */

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {
   addClip, addMarker, cameraKey, cloneEffect, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
   itemsOfClip, jobForClip, jobForItems, keyAt, makeEffect, MIN_KEY_GAP, moveEffect, moveItem, moveKey, newFov, newItem, newPath,
-  putCameraKey, putFovKey, removeClip, removeEffect, removeItem, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect, splitItem,
+  putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeItem, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect, splitItem,
   trimClip, trimItem, validEffect, victimsOf,
 } from '../src/highlights/edit.ts';
 import { evalPath } from '../src/clips/campath.ts';
@@ -412,6 +412,27 @@ test('a copy of an effect shares nothing; keys are put in order when an effect i
   assert.equal(validEffect({ id: 'z', type: 'zoom', start: 1, end: 2, amount: 2, x: 0.5, y: 0.5, ease: 0 } as unknown as HighlightEffect), false);
   assert.equal(validEffect({ id: 'f', type: 'camera', mode: 'free', start: 1, end: 2, slot: 0 } as unknown as HighlightEffect), false);
   assert.equal(validEffect({ id: 'p', type: 'camera', mode: 'path', start: 1, end: 2, slot: 0, keys: [{ id: 'k', time: 1, origin: [0, 0], angles: [0, 0, 0], fov: 90 }] } as unknown as HighlightEffect), false);
+});
+
+test('a bad key costs the key, not the effect, in every camera mode', () => {
+  const good = cameraKey(1.5, pose(0));
+  const camera = (mode: string, keys: unknown) => ({ id: 'c', type: 'camera', mode, slot: 3, start: 1, end: 2, keys });
+  for (const mode of ['pov', 'victim', 'orbit', 'follow']) {
+    // (keys are left behind when a path becomes another camera)
+    for (const keys of ['x', 5, {}, [null], [{}], [{ ...good, origin: undefined }], [[]]]) {
+      assert.equal(validEffect(camera(mode, keys) as never), false);
+      const e = readEffect(camera(mode, keys));
+      assert.ok(e && !('keys' in e), `${mode} with ${JSON.stringify(keys)}`);
+    }
+    assert.deepEqual((readEffect(camera(mode, [null, good])) as { keys: unknown[] }).keys, [good]);
+  }
+  assert.equal(readEffect(camera('path', [null])), null, 'a path without a key is none');
+  const path = readEffect(camera('path', [{}, good]));
+  assert.ok(path && isPath(path) && path.keys.length === 1);
+  const fov = readEffect({ id: 'f', type: 'fov', start: 1, end: 4, keys: [fovKey(3, 40), { id: 'k', time: 'x', fov: 1 }, fovKey(1, 90)] });
+  assert.ok(fov?.type === 'fov');
+  assert.deepEqual(fov.keys.map((k) => k.time), [1, 3], 'what is left is in order');
+  for (const x of [null, 5, 'x', [], { type: 'xray' }, { id: 'x', type: 'xray', start: 2, end: 1 }]) assert.equal(readEffect(x), null);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

@@ -18,10 +18,10 @@ import { convertOldRecord } from './convert.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart, type DemoSidecar } from './demoexport.ts';
 import {
-  addClip, addMarker, cameraBehind, cameraKey, cloneEffect, fitKeys, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
+  addClip, addMarker, cameraBehind, cameraKey, cloneEffect, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
   isEditedItem, isFocus, isKeyed, isPath, itemsOfClip, jobForClip, jobForItems, keyAt, keysOf, makeEffect, makeMove, manualHighlight, MIN_PIECE,
-  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeItem, removeKey,
-  removeMarker, resetClip, round3, sameTime, splitItem, trimClip, trimItem, validEffect, type CameraMoveKind, type CameraPose, type FocusAimValues,
+  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, putCameraKey, putFocusKey, putFovKey, readEffect, removeClip, removeEffect, removeItem,
+  removeKey, removeMarker, resetClip, round3, sameTime, splitItem, trimClip, trimItem, type CameraMoveKind, type CameraPose, type FocusAimValues,
 } from './edit.ts';
 import {
   addPoint, checkSpeedLine, cloneSpeedLine, emptyLine, keepLength, pointAt, removePoint, scalePoints, slowStretch, SLOW_FACTOR,
@@ -305,11 +305,8 @@ export class Project {
     d.discarded = saved.discarded.filter((id) => ids.has(id));
 
     const okRange = (p: { start: number; end: number }): boolean => fin(p?.start) && fin(p?.end) && Math.min(max, p.end) - Math.max(min, p.start) >= MIN_PIECE / 2;
-    const effectsOf = (p: { effects?: HighlightEffect[] }): HighlightEffect[] => (Array.isArray(p.effects) ? p.effects : []).filter(validEffect).map((e) => {
-      const copy = cloneEffect(e);
-      if (isKeyed(copy)) fitKeys(copy);
-      return copy;
-    });
+    const effectsOf = (p: { effects?: HighlightEffect[] }): HighlightEffect[] => (
+      (Array.isArray(p.effects) ? p.effects : []).map(readEffect).filter((e): e is HighlightEffect => !!e));
     const speedOf = (p: { speed?: SpeedLine }): { speed?: SpeedLine } => {
       const speed = checkSpeedLine(p.speed);
       return speed ? { speed } : {};

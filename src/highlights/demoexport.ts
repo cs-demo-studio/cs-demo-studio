@@ -2,9 +2,9 @@
 // exported demo, and turning a sidecar back into a clip when that demo is opened.
 // Plain functions (no DOM): used by the export dialog, the editor and the tests.
 import { draftOf, speedToLine, upgradeItem, type OldEdit } from './convert.ts';
-import { cloneEffect, shiftEffect, validEffect } from './edit.ts';
+import { cloneEffect, readEffect, shiftEffect } from './edit.ts';
 import { checkSpeedLine, cloneSpeedLine, hasSpeed, shiftSpeedLine } from './speedline.ts';
-import type { DraftItem, Highlight, MovieItem } from './types.ts';
+import type { DraftItem, Highlight, HighlightEffect, MovieItem } from './types.ts';
 
 /** One clip of a demo export: the highlight and the items it has (its rough cut raw, or its edit). */
 export interface DemoPart {
@@ -166,7 +166,8 @@ export function partFromSidecar(s: DemoSidecar, min: number, max: number): DemoP
     const a = clamp(p.start), b = clamp(p.end);
     if (!(b - a >= 0.05)) continue;
     const speed = checkSpeedLine(p.speed);
-    items.push({ start: a, end: b, effects: (Array.isArray(p.effects) ? p.effects : []).filter(validEffect).map(cloneEffect), ...(speed ? { speed } : {}) });
+    const effects = (Array.isArray(p.effects) ? p.effects : []).map(readEffect).filter((e): e is HighlightEffect => !!e);
+    items.push({ start: a, end: b, effects, ...(speed ? { speed } : {}) });
   }
   return { clip, items: items.length ? items : [{ start, end, effects: [] }] };
 }

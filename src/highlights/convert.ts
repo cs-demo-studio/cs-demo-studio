@@ -28,7 +28,7 @@
 // Pure functions (no DOM, no storage): the tests run them in Node.
 import { FOV_NORMAL, zoomToFov } from '../clips/campath.ts';
 import { outputLength } from '../clips/speed.ts';
-import { cloneEffect, MIN_KEY_GAP, MIN_PIECE, round3, validEffect } from './edit.ts';
+import { MIN_KEY_GAP, MIN_PIECE, readEffect, round3, validEffect } from './edit.ts';
 import { checkSpeedLine } from './speedline.ts';
 import {
   TRANSITION_ORDER,
@@ -420,7 +420,10 @@ export function upgradeEffects(effects: unknown, item: { start: number; end: num
         id: e.id, start: e.start, end: e.end, type: 'camera', mode: 'path', slot: e.slot,
         keys: [{ id: `${e.id}-k1`, time: e.start, origin: [...e.origin], angles: [...e.angles], fov: FOV_NORMAL }],
       });
-    } else if (!isOldSpeed(e) && validEffect(e)) out.push(cloneEffect(e));
+    } else if (!isOldSpeed(e)) {
+      const made = readEffect(e);
+      if (made) out.push(made);
+    }
   }
   return out.filter(validEffect);
 }
