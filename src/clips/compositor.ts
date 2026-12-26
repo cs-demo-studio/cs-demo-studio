@@ -20,11 +20,11 @@
 // frame without either effect; the paused preview shows that one picture at once and then adds
 // the samples a few per call, so the frame under the playhead turns into the picture an export
 // makes while the window stays quick. A seek or an edit starts it again (an edit makes a new
-// source). JobSource.settled says when all of them are in and there is no need to draw the frame
-// again. The clock is only read to decide how many samples one call adds, never for what a
-// picture shows. A frame with depth of field takes the sample count of the job; one with motion
-// blur alone takes as many as the camera moves in it (sampleCount), which is a few for most
-// frames.
+// source), and so does a model or another game file that arrives only now (ViewerApi.contents).
+// JobSource.settled says when all of them are in and there is no need to draw the frame again. The
+// clock is only read to decide how many samples one call adds, never for what a picture shows. A
+// frame with depth of field takes the sample count of the job; one with motion blur alone takes as
+// many as the camera moves in it (sampleCount), which is a few for most frames.
 //
 // A vertical picture (taller than wide) can show a wider angle than the game's (the View of the
 // export, RenderJob.output.view): the viewer opens every camera by that factor
@@ -336,7 +336,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   function refineBlurred(blend: ViewerBlend, slot: number, layer: LayerSpec, w: number, h: number) {
     const st = refine[slot];
     const g = heldCtx[slot];
-    const key = [layer.piece, layer.local, w, h, maxSamples, whiteout(), widen].join('|');
+    const key = [layer.piece, layer.local, w, h, maxSamples, whiteout(), widen, app.viewer.contents ?? 0].join('|');
     if (st.key !== key) {
       st.key = key;
       st.done = 0;

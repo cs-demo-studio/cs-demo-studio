@@ -187,6 +187,10 @@ export interface ViewerApi {
    *  arguments (a game file arrived, another map, another size, the view came back). A view that
    *  rests looks here whether something happened or somebody else drew. Missing: nothing ever does. */
   readonly changes?: number;
+  /** The same without what was drawn and the size: moves when a picture kept from before may not be
+   *  the right one any more (a game file arrived, another map or demo, the view came back). Missing:
+   *  it always is. */
+  readonly contents?: number;
   dispose(): void;
 }
 

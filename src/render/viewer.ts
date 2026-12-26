@@ -42,7 +42,8 @@
 // again when it is next drawn. What this viewer has to do itself is in cameBack().
 //
 // `changes` tells whoever draws only when it has to that the picture could be another one now: it
-// moves with every picture and every setting here, and with every game file that arrives.
+// moves with every picture and every setting here, and with every game file that arrives. `contents`
+// tells whoever keeps a picture that it may lack something now: a file that has arrived since.
 import * as THREE from 'three';
 import type { CameraResult, CameraSpec, MapModel, RenderOptions, ViewerApi, ViewerBlend } from '../contract/modules.ts';
 import type { DemoTimeline, Snapshot, Vec3 } from '../contract/types.ts';
@@ -77,6 +78,8 @@ export class Viewer implements ViewerApi {
   private lostView: LostView;
   /** Moves whenever a picture drawn now could be another one than the last (see the top of this file). */
   changes = 0;
+  /** Moves whenever a picture kept from before may not be the right one any more. */
+  contents = 0;
   private map: MapModel | null = null;
   private tl: DemoTimeline | null = null;
 
@@ -139,7 +142,7 @@ export class Viewer implements ViewerApi {
 
     // a model, a sprite or a list of materials that comes late changes the picture; noticed here, no
     // part of the viewer has to think of saying so
-    const files = noticeFiles(fs, () => { this.changes++; });
+    const files = noticeFiles(fs, () => this.renewed());
     this.studio = new StudioCache(files);
     this.sprites = new SpriteCache(files);
     this.scene.add(this.worldRoot);
@@ -212,9 +215,15 @@ export class Viewer implements ViewerApi {
     void this.effects.preload();
   }
 
+  /** What the pictures are made of has changed. */
+  private renewed(): void {
+    this.contents++;
+    this.changes++;
+  }
+
   setMap(map: MapModel | null): void {
     if (map === this.map) return;
-    this.changes++;
+    this.renewed();
     if (this.map) {
       this.worldRoot.remove(this.map.world);
       if (this.map.sky) this.skyScene.remove(this.map.sky);
@@ -239,7 +248,7 @@ export class Viewer implements ViewerApi {
   }
 
   async setTimeline(tl: DemoTimeline | null): Promise<void> {
-    this.changes++;
+    this.renewed();
     this.tl = tl;
     this.filled = null;
     this.xrayWarm?.dispose();
@@ -318,7 +327,7 @@ export class Viewer implements ViewerApi {
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
     this.dropBlend();
     this.filled = null;
-    this.changes++;
+    this.renewed();
   }
 
   // ------------------------------------------------------------ averages
