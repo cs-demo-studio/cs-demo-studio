@@ -9,6 +9,9 @@ export class LoadingDialog {
   private step: HTMLElement;
   private bar: ProgressBar;
   private cancelBtn: HTMLButtonElement;
+  /** Next to Cancel, only while there is something to go on without. */
+  private skipBtn: HTMLButtonElement;
+  private onSkip: (() => void) | null = null;
   private warnings: HTMLElement;
   private onCancel: () => void;
   private done = false;
@@ -20,15 +23,25 @@ export class LoadingDialog {
     this.info = h('div.vg-label-dim.loading-info', null, 'Starting...');
     this.bar = new ProgressBar();
     this.cancelBtn = button('Cancel', () => this.cancel(), { cls: 'dlg-btn' });
+    this.skipBtn = button('Open without them', () => { this.skipBtn.disabled = true; this.onSkip?.(); }, { cls: 'dlg-btn loading-skip' });
+    this.skipBtn.hidden = true;
     this.step = h('div.vg-label-dim.loading-step');
     this.warnings = h('div.loading-warnings');
     this.dlg.buttons.remove();
     this.dlg.body.append(
       this.info,
       h('div.loading-row', null, this.bar.el, this.cancelBtn),
-      this.step,
+      h('div.loading-row', null, this.step, h('span', { style: 'flex:1' }), this.skipBtn),
       this.warnings,
     );
+  }
+
+  /** Offers to go on without what is being waited for ("Open without them"), or takes it back. */
+  offerSkip(title: string | null, onSkip: () => void = () => {}): void {
+    this.onSkip = title === null ? null : onSkip;
+    this.skipBtn.hidden = title === null;
+    this.skipBtn.disabled = false;
+    this.skipBtn.title = title ?? '';
   }
 
   open(): void { this.dlg.open(); }

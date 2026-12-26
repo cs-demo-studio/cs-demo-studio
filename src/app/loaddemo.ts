@@ -29,7 +29,12 @@ async function readSidecar(src: DemoSource): Promise<unknown> {
   }
 }
 
+/** How opening a demo ended. `cancelled`: the person pressed Cancel, or another demo took its place. */
+export type OpenResult = 'open' | 'cancelled' | 'failed';
+
 let current: { cancel: () => void } | null = null;
+/** The window of the last demo that could not be opened, while it is still there. */
+let lastError: LoadingDialog | null = null;
 /** Resolves when the load that is switching the viewer over (steps 5-6) has finished. */
 let switching: Promise<void> = Promise.resolve();
 
@@ -54,12 +59,18 @@ async function exportBusy(app: StudioApp): Promise<boolean> {
   }
 }
 
-export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean> {
+/** Opens a demo in place of the open one. `signal` cancels it like the window's Cancel button. */
+export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSignal): Promise<OpenResult> {
   if (await exportBusy(app)) {
     void messageBox('Open Demo', 'Wait for the export to finish.');
-    return false;
+    return 'failed';
   }
+  if (signal?.aborted) return 'cancelled';
   current?.cancel();
+  lastError?.close();
+  lastError = null;
+  // the open demo would go on playing behind the window
+  app.pause();
   const name = src.kind === 'server' ? src.entry.name : src.file.name;
   const abort = new AbortController();
   let cancelled = false;
@@ -75,6 +86,7 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
     },
   };
   current = job;
+  signal?.addEventListener('abort', job.cancel, { once: true });
   dlg.open();
   const STEPS = 6;
   const t0 = performance.now();
@@ -90,7 +102,7 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
       dlg.set(`Reading ${name}...`, null, 1, STEPS);
       bytes = new Uint8Array(await src.file.arrayBuffer());
     }
-    if (cancelled) return false;
+    if (cancelled) return 'cancelled';
     // only the magic here: a file that starts right but is too short is a cut-off demo (the parser says so)
     if (String.fromCharCode(...bytes.subarray(0, 6)) !== 'HLDEMO') {
       throw new Error(`${name} is not a Half-Life demo (the file does not start with HLDEMO).`);
@@ -109,7 +121,7 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
       onProgress: (f) => { if (!cancelled) dlg.set('Parsing the demo...', f, 2, STEPS); },
       signal: abort.signal,
     });
-    if (cancelled) return false;
+    if (cancelled) return 'cancelled';
     console.info(`[studio] parsed ${name} in ${((performance.now() - t0) / 1000).toFixed(1)} s: map ${tl.info.mapName}, ` +
       `${tl.players.length} players, ${tl.rounds.length} rounds, ${tl.kills.length} kills, ${(tl.info.endTime - tl.info.startTime).toFixed(0)} s` +
       `${tl.info.cutOff ? ', cut off' : ''}${tl.info.skippedBytes ? `, ${tl.info.skippedBytes} damaged bytes skipped` : ''}`);
@@ -118,8 +130,12 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
     tl.setInterp?.(await readInterp(app.fs));
 
     // 3. the server's own files: found in the game folders, or fetched from the address in the demo
-    let serverFiles: ServerFilesReport = await prepareServerFiles(tl, (text, f) => { if (!cancelled) dlg.set(text, f, 3, STEPS); }, abort.signal);
-    if (cancelled) return false;
+    const skip = new AbortController();
+    let serverFiles: ServerFilesReport = await prepareServerFiles(tl, (text, f) => { if (!cancelled) dlg.set(text, f, 3, STEPS); }, abort.signal, {
+      skip: skip.signal,
+      fetching: (on) => dlg.offerSkip(on ? "Open the demo now. The game's own files stand in for the ones that are missing." : null, () => skip.abort()),
+    });
+    if (cancelled) return 'cancelled';
     // files that were not there for an earlier demo are asked for again
     await app.fs.forgetMissing?.();
 
@@ -136,16 +152,16 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
       mapProblem = `Map ${tl.info.mapName} not shown: ${errorText(err)}`;
       dlg.warn(mapProblem);
     }
-    if (cancelled) { map?.dispose(); return false; }
+    if (cancelled) { map?.dispose(); return 'cancelled'; }
     const mapStats = (map as (MapModel & { stats?: { missingTextures?: string[] } }) | null)?.stats;
     serverFiles = settleReport(serverFiles, { loaded: !!map, missingTextures: mapStats?.missingTextures?.length ?? 0 });
     const sidecar = await readSidecar(src);
-    if (cancelled) { map?.dispose(); return false; }
+    if (cancelled) { map?.dispose(); return 'cancelled'; }
 
     // 5. switch the viewer over and preload the models (no Cancel from here on)
     const release = await viewerTurn();
     try {
-      if (cancelled) { map?.dispose(); return false; }
+      if (cancelled) { map?.dispose(); return 'cancelled'; }
       committed = true;
       dlg.lockCancel();
       app.closeDemo();
@@ -181,15 +197,17 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
     }
     dlg.close();
     console.info(`[studio] ${name} ready in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
-    return true;
+    return 'open';
   } catch (err) {
-    if (!committed && (cancelled || (err as Error)?.name === 'AbortError')) return false;
+    if (!committed && (cancelled || (err as Error)?.name === 'AbortError')) return 'cancelled';
     console.error('[studio] opening the demo failed', err);
     dlg.fail(errorText(err));
+    lastError = dlg;
     if (committed) { try { app.viewer.setMap(null); } catch { /* already failing */ } }
     map?.dispose();
-    return false;
+    return 'failed';
   } finally {
+    signal?.removeEventListener('abort', job.cancel);
     if (current === job) current = null;
   }
 }

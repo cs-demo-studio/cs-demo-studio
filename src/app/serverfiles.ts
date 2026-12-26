@@ -33,6 +33,15 @@ interface Job {
   failed: { path: string; reason: string }[];
 }
 
+/** Waits, or not any longer once `cut` fires. */
+function sleep(ms: number, cut?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(done, cut?.aborted ? 20 : ms);
+    function done() { clearTimeout(t); cut?.removeEventListener('abort', done); resolve(); }
+    if (!cut?.aborted) cut?.addEventListener('abort', done);
+  });
+}
+
 async function postJson(url: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
 }
@@ -53,10 +62,21 @@ export function whyText(reason: string): string {
   switch (reason) {
     case 'no connection': return 'The address does not answer';
     case 'no answer': return 'The address stopped answering';
+    case 'silent before': return 'The address did not answer a moment ago, so it was not asked again';
+    case 'skipped': return 'You opened the demo without waiting for it';
     case 'address refused': return 'The address is not on the internet';
     case 'empty file': return 'The address sent an empty file';
     default: return `Not fetched: ${reason}`;
   }
+}
+
+export interface PrepareOptions {
+  /** Fires when the person would rather open the demo without the files still on their way. */
+  skip?: AbortSignal;
+  /** Files are being fetched from the address in the demo (true), or not any more. */
+  fetching?: (on: boolean) => void;
+  /** Ask the address also when it did not answer a moment ago. */
+  again?: boolean;
 }
 
 /**
@@ -64,7 +84,7 @@ export function whyText(reason: string): string {
  * demo opens without the file); throws AbortError when `signal` fires.
  */
 export async function prepareServerFiles(
-  tl: DemoTimeline, onProgress: (text: string, fraction: number | null) => void, signal: AbortSignal,
+  tl: Pick<DemoTimeline, 'resources'>, onProgress: (text: string, fraction: number | null) => void, signal: AbortSignal, opts: PrepareOptions = {},
 ): Promise<ServerFilesReport> {
   const address = cleanAddress(tl.resources.downloadUrl);
   const report: ServerFilesReport = { address, missing: [], fetched: [] };
@@ -93,17 +113,19 @@ export async function prepareServerFiles(
   else if (!fetchAllowed) all('Getting missing files is switched off in Settings');
   else {
     try {
-      const r = await postJson('/api/content/fetch', { address, files: missing.map((f) => ({ path: f.path, name: f.name })) }, signal);
+      const r = await postJson('/api/content/fetch', { address, files: missing.map((f) => ({ path: f.path, name: f.name })), again: !!opts.again }, signal);
       if (!r.ok) {
         all(await errorOf(r));
       } else {
         let job = await r.json() as Job;
         const cancel = () => { void fetch(`/api/content/cancel?id=${encodeURIComponent(job.id)}`, { method: 'POST' }).catch(() => {}); };
         signal.addEventListener('abort', cancel, { once: true });
+        opts.skip?.addEventListener('abort', cancel, { once: true });
+        opts.fetching?.(true);
         try {
           while (job.state === 'running') {
             onProgress(`Getting the server's files (${job.done} of ${job.total})...`, job.total ? job.done / job.total : null);
-            await new Promise((res) => setTimeout(res, 250));
+            await sleep(250, opts.skip);
             if (signal.aborted) throw new DOMException('Stopped', 'AbortError');
             const jr = await fetch(`/api/content/job?id=${encodeURIComponent(job.id)}`, { signal });
             if (!jr.ok) break;
@@ -111,8 +133,11 @@ export async function prepareServerFiles(
           }
         } finally {
           signal.removeEventListener('abort', cancel);
+          opts.skip?.removeEventListener('abort', cancel);
+          opts.fetching?.(false);
         }
         report.fetched = job.fetched;
+        if (opts.skip?.aborted) all(whyText('skipped'));
         const got = new Set(job.fetched.map((f) => f.path));
         for (const f of job.failed) why.set(f.path, whyText(f.reason));
         for (const f of missing) if (!got.has(f.path) && !why.has(f.path)) why.set(f.path, 'Not fetched');

@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import http from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import fs, { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {
@@ -157,10 +159,11 @@ test('addresses of this PC and of the local network are refused', () => {
   }
   for (const ip of ['8.8.8.8', '74.91.113.117', '172.32.0.1', '2606:4700::1111', '::ffff:8.8.8.8']) assert.equal(content.isPublicAddress(ip), true, ip);
   for (const a of ['http://127.0.0.1:8080/cstrike', 'http://localhost/cstrike', 'http://x.localhost/', 'http://192.168.0.5/fastdl', 'http://[::1]/x',
-    'ftp://example.net/', 'file:///c:/windows', 'http://user:pw@example.net/', 'not an address']) {
+    'ftp://example.net/', 'file:///c:/windows', 'http://user:pw@example.net/', 'not an address', 'http://example.net:25/', 'https://example.net:22/x']) {
     assert.equal(typeof content.checkAddress(a), 'string', a);
   }
   assert.ok(content.checkAddress('http://nyc.example.net:6942/cstrike') instanceof URL);
+  assert.ok(content.checkAddress('https://example.net:443/cstrike') instanceof URL);
 });
 
 test('a fetched file can only be saved under its own game path inside the folder', () => {
@@ -277,4 +280,165 @@ test('the fetched files can be deleted', async () => {
   assert.equal(await content.clearContent(), true);
   assert.deepEqual(await content.contentUsage(), { files: 0, bytes: 0 });
   assert.equal(await content.contentFile('models/player/kz/kz.mdl'), null);
+});
+
+// ------------------------------------------------------------------ servers that are gone
+
+/** Fetches `n` models from an address and says how long it took. */
+async function fetchModels(address: string, n: number, opts: Record<string, unknown> = {}, from = 0) {
+  const t0 = performance.now();
+  const job = content.startContentJob(address, Array.from({ length: n }, (_, i) => ({ path: `models/m${from + i}.mdl`, name: `models/m${from + i}.mdl` })), has, { allowLocal: true, firstAnswerMs: 300, ...opts });
+  if (typeof job === 'string') throw new Error(job);
+  await content.contentJobFinished(job.id);
+  return { job, ms: performance.now() - t0, reasons: [...new Set(job.failed.map((f) => f.reason))] };
+}
+
+/** A web server for one test. */
+async function serve(answer: http.RequestListener): Promise<{ url: string; asked: () => number; close: () => void }> {
+  let n = 0;
+  const s = http.createServer((req, res) => { n++; answer(req, res); });
+  await new Promise<void>((r) => s.listen(0, '127.0.0.1', () => r()));
+  return { url: `http://127.0.0.1:${(s.address() as net.AddressInfo).port}/cs/`, asked: () => n, close: () => { s.closeAllConnections(); s.close(); } };
+}
+
+test('an address that never answers is given up after its first two files, and not asked again', async () => {
+  const s = await serve(() => { /* says nothing */ });
+  const first = await fetchModels(s.url, 40);
+  assert.equal(first.job.done, 40);
+  assert.equal(first.job.failed.length, 40);
+  assert.deepEqual(first.reasons, ['no answer']);
+  assert.ok(first.ms < 1_500, `took ${first.ms} ms`);
+  assert.ok(s.asked() <= 4, `${s.asked()} requests`);
+  const before = s.asked();
+  const second = await fetchModels(s.url, 40);
+  assert.ok(second.ms < 200, `took ${second.ms} ms`);
+  assert.equal(s.asked(), before);
+  assert.deepEqual(second.reasons.map(whyText), ['The address did not answer a moment ago, so it was not asked again']);
+  // unless the person asks for it
+  await fetchModels(s.url, 5, { again: true });
+  assert.ok(s.asked() > before);
+  s.close();
+});
+
+test('an address where nobody listens, or whose name does not exist, costs no time', async () => {
+  const s = await serve(() => {});
+  s.close();
+  const refused = await fetchModels(s.url, 30, { firstAnswerMs: 5_000 });
+  assert.deepEqual(refused.reasons, ['no connection']);
+  assert.ok(refused.ms < 4_500, `took ${refused.ms} ms`);
+  const name = await fetchModels('http://no-such-host.invalid/cs/', 30, { firstAnswerMs: 2_000 });
+  assert.equal(name.job.failed.length, 30);
+  assert.ok(name.ms < 4_000, `took ${name.ms} ms`);
+});
+
+test('a slow server that goes on sending is not cut off', async () => {
+  const s = await serve((_req, res) => {
+    res.writeHead(200);
+    res.write(MODEL.subarray(0, 20));
+    let i = 0;
+    const t = setInterval(() => { if (++i > 6) { clearInterval(t); res.end(MODEL.subarray(20)); } else res.write(Buffer.alloc(1)); }, 100);
+  });
+  const r = await fetchModels(s.url, 6, { idleMs: 400 }, 100);
+  assert.equal(r.job.fetched.length, 6);
+  assert.deepEqual(r.job.failed, []);
+  s.close();
+});
+
+test('a server that answers every request with "not found" is asked for every file', async () => {
+  const s = await serve((_req, res) => { res.writeHead(404); res.end(); });
+  const r = await fetchModels(s.url, 25);
+  assert.deepEqual(r.reasons, ['HTTP 404']);
+  assert.equal(s.asked(), 25);
+  s.close();
+});
+
+test('a server that goes away in the middle ends the job, and what came is kept', async () => {
+  let n = 0;
+  const s = await serve((_req, res) => { if (++n <= 5) { res.writeHead(200); res.end(MODEL); } });
+  const r = await fetchModels(s.url, 60, { idleMs: 250 }, 200);
+  assert.equal(r.job.fetched.length, 5);
+  assert.equal(r.job.failed.length, 55);
+  assert.ok(r.ms < 2_000, `took ${r.ms} ms`);
+  s.close();
+});
+
+test('redirects lead to a few other hosts at most, and never hang', async () => {
+  let k = 0;
+  const hosts = new Set<string>();
+  const s = await serve((_req, res) => { const h = `127.0.0.${2 + (k++ % 9)}`; hosts.add(h); res.writeHead(302, { Location: `http://${h}:9/cs/x.mdl` }); res.end(); });
+  const r = await fetchModels(s.url, 30, { firstAnswerMs: 200, idleMs: 200 }, 300);
+  assert.equal(r.job.fetched.length, 0);
+  assert.equal(r.job.failed.length, 30);
+  assert.ok(r.ms < 2_000, `took ${r.ms} ms`);
+  s.close();
+});
+
+// ------------------------------------------------------------------ files that cannot be saved
+
+test('a full disk ends the job with its reason, and the files can be deleted afterwards', async () => {
+  const s = await serve((_req, res) => { res.writeHead(200); res.end(Buffer.concat([MODEL, Buffer.alloc(300_000)])); });
+  const real = fs.createWriteStream;
+  let opened = 0;
+  fs.createWriteStream = ((file: string) => {
+    opened++;
+    const w = real(file);
+    w._write = (_c: unknown, _e: unknown, cb: (err: Error) => void) => cb(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' }));
+    w._writev = (_c: unknown, cb: (err: Error) => void) => cb(Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' }));
+    return w;
+  }) as typeof fs.createWriteStream;
+  syncBuiltinESMExports();
+  try {
+    const r = await fetchModels(s.url, 40, {}, 400);
+    assert.equal(r.job.state, 'done');
+    assert.equal(r.job.failed.length, 40);
+    assert.deepEqual(r.reasons, ['the disk is full']);
+    assert.ok(opened <= 5, `${opened} files begun`);
+    assert.ok(s.asked() <= 6);
+  } finally {
+    fs.createWriteStream = real;
+    syncBuiltinESMExports();
+    s.close();
+  }
+  assert.equal(await content.clearContent(), true);
+});
+
+test('a place taken by a folder costs that one file only', async () => {
+  const s = await serve((_req, res) => { res.writeHead(200); res.end(MODEL); });
+  mkdirSync(path.join(content.CONTENT_DIR, 'models', 'm500.mdl.part'), { recursive: true });
+  const r = await fetchModels(s.url, 4, {}, 500);
+  assert.equal(r.job.fetched.length, 3);
+  assert.deepEqual(r.reasons, ['it could not be saved']);
+  s.close();
+});
+
+test('the folder of all demos stays below its limit: what was used longest ago goes first', async () => {
+  await content.clearContent();
+  const s = await serve((_req, res) => { res.writeHead(200); res.end(MODEL); });
+  await fetchModels(s.url, 10, {}, 600);
+  // two of them were used long ago
+  const file = path.join(dataDir, 'server-files.json');
+  const idx = JSON.parse(readFileSync(file, 'utf8'));
+  for (const [i, day] of [[603, '2020-01-02'], [607, '2020-01-01']] as const) idx[`models/m${i}.mdl`].used = day;
+  writeFileSync(file, JSON.stringify(idx));
+  await fetchModels(s.url, 2, { folderBytes: 11 * MODEL.length }, 700);
+  const left = await content.contentUsage();
+  assert.ok(left.bytes <= 11 * MODEL.length, `${left.bytes} bytes`);
+  assert.equal(await content.contentFile('models/m607.mdl'), null);
+  assert.equal(await content.contentFile('models/m603.mdl'), null);
+  assert.ok(await content.contentFile('models/m700.mdl'));
+  assert.equal(JSON.parse(readFileSync(file, 'utf8'))['models/m607.mdl'], undefined);
+  s.close();
+});
+
+test('stopping waits until the half files are gone', async () => {
+  const s = await serve((_req, res) => { res.writeHead(200); res.write(Buffer.concat([MODEL, Buffer.alloc(5_000)])); /* never ends */ });
+  const job = content.startContentJob(s.url, Array.from({ length: 8 }, (_, i) => ({ path: `models/s${i}.mdl`, name: `models/s${i}.mdl` })), has, { allowLocal: true });
+  if (typeof job === 'string') throw new Error(job);
+  while (!existsSync(path.join(content.CONTENT_DIR, 'models', 's0.mdl.part'))) await new Promise((r) => setTimeout(r, 10));
+  assert.equal(content.activeContentJobs(), 1);
+  await content.stopAllContentJobs();
+  assert.equal(job.state, 'stopped');
+  assert.equal(content.activeContentJobs(), 0);
+  for (let i = 0; i < 8; i++) assert.equal(existsSync(path.join(content.CONTENT_DIR, 'models', `s${i}.mdl.part`)), false);
+  s.close();
 });

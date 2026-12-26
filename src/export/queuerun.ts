@@ -226,7 +226,7 @@ export class ExportQueue {
           say(`Opening ${next.demoName}...`);
           const entry = await this.findDemo(next.demoPath);
           if (!entry) { fail(`${next.demoName} is not in the demo folders any more.`); continue; }
-          const ok = await openDemo(app, { kind: 'server', entry });
+          const ok = await openDemo(app, { kind: 'server', entry }) === 'open';
           if (ctrl.signal.aborted) break;
           if (!ok || !demoIsOpen(next, this.nowOpen())) { fail(`${next.demoName} could not be opened.`); continue; }
           app.pause();
@@ -273,7 +273,7 @@ export class ExportQueue {
       if (before && !sameDemo(before.open, this.nowOpen())) {
         status.textContent = 'Opening the demo you had open...';
         cancel.disabled = true;
-        const ok = await openDemo(app, before.source);
+        const ok = await openDemo(app, before.source) === 'open';
         if (ok) app.set({ screen: 'export' });
       }
     } finally {
