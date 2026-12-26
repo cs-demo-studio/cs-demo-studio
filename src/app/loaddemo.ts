@@ -6,6 +6,7 @@
 // opened while a video export runs: the export draws every frame from the open demo.
 import type { DemoEntry, GameAudioApi, MapModel } from '../contract/modules.ts';
 import type { DemoTimeline } from '../contract/types.ts';
+import { demoIdOf } from '../core/demoid.ts';
 import { LoadingDialog } from '../ui/loading.ts';
 import { errorText, formatBytes } from '../ui/dom.ts';
 import { messageBox } from '../ui/widgets.ts';
@@ -95,6 +96,8 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
     if (String.fromCharCode(...bytes.subarray(0, 6)) !== 'HLDEMO') {
       throw new Error(`${name} is not a Half-Life demo (the file does not start with HLDEMO).`);
     }
+    // what its saved edits are kept under: taken now, the bytes go to the worker next
+    const demoId = await demoIdOf(bytes).catch((err: unknown) => { console.warn('[studio] the demo has no key; its edits are kept under its name', err); return null; });
 
     // 2. parse
     dlg.set('Parsing the demo...', 0, 2, STEPS);
@@ -175,7 +178,7 @@ export async function openDemo(app: StudioApp, src: DemoSource): Promise<boolean
       app.demoFile = src.kind === 'file' ? src.file : null;
       app.demoSidecar = sidecar;
       app.serverFiles = serverFiles;
-      app.setDemo(tl, map, audio, demoPath);
+      app.setDemo(tl, map, audio, demoPath, demoId);
     } finally {
       release();
     }
