@@ -9,8 +9,9 @@
 //   not earlier states of these. The page can ask for a version to be kept at any time (keep=1, or keepnext=1
 //   for the one it sends), and it also happens when the file on disk is not the one the page last saw
 //   (two windows on one demo);
-// - before much of the work is taken away, the fullest state since the last version that was kept is kept
-//   too, whenever that was, and also when the work goes piece by piece (see "much less than before");
+// - before much of the work is taken away, the fullest state and the last one before it began to go are
+//   kept as well, whenever that is and also when it goes piece by piece (see "much less than before").
+//   Their names end with "-full", and they have a few places of their own;
 // - a file that is damaged is put aside, and the newest older version that can be read is answered in
 //   its place;
 // - a file made by a newer version of the program is never replaced.
@@ -28,16 +29,23 @@ export const EDITS_DIR = path.join(DATA_DIR, 'edits');
 /** How many older versions of a demo's edits stay, and how often one is kept while a demo is edited. */
 export const OLDER_KEPT = 20;
 export const KEEP_EVERY_MS = 10 * 60_000;
+/** Of the ones that were kept before much was taken away the newest three stay, and of the others the seven with the
+ *  most in them (not one with only a clip or two). Somebody who tries things out makes and empties many movies,
+ *  and must push out neither the ordinary versions nor the movie that all began with. */
+export const FULL_NEWEST = 3, FULL_LARGEST = 7;
+const FEW = 3;
 /** The largest record that is taken (a long movie with many camera keys is about 1 MB). */
 const MAX_BYTES = 32 * 1024 * 1024;
 const BODY_WAIT_MS = 15_000;
 
 const KEY = /^[0-9a-f]{32}(-\d{1,7})?$/;
 const SHORT_KEY_FILE = /^([0-9a-f]{32}-\d{1,7})\.json$/;
-const OLDER_NAME = /^\d{4}-\d{2}-\d{2}-\d{6}-\d{3}(-\d{1,4})?$/;
+const OLDER_NAME = /^\d{4}-\d{2}-\d{2}-\d{6}-\d{3}(-\d{1,4})?(-full)?$/;
+/** The end of the name of a version that was kept before much was taken away. */
+const FULL = '-full';
 
 /** A saved project as far as this module looks at it. */
-interface SavedRecord { version: number; savedAt?: unknown; movie?: unknown; manual?: unknown; trims?: unknown; drafts?: unknown; discarded?: unknown }
+interface SavedRecord { version: number; savedAt?: unknown; movie?: unknown; manual?: unknown; trims?: unknown; drafts?: unknown; discarded?: unknown; clips?: unknown }
 
 /** An older version as the list shows it. */
 export interface OlderVersion {
@@ -228,79 +236,102 @@ function olderName(savedAt: string | null): string {
   return `${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(':', '')}-${iso.slice(20, 23)}`;
 }
 
-/** Whether an older version says when it was saved, by its file, as far as that was looked up. */
-const isDated = new Map<string, boolean>();
-
-/** An older version that may go when there are newer ones: it says when it was saved, so it is not of a version
- *  before 3.2. (One that cannot be read at the moment stays.) */
-async function mayGo(file: string): Promise<boolean> {
-  let dated = isDated.get(file);
-  if (dated === undefined) {
-    try { dated = dateOf(JSON.parse(await fsp.readFile(file, 'utf8')) as SavedRecord) !== null; } catch { return false; }
-    isDated.set(file, dated);
-  }
-  return dated;
-}
-
-/** Keeps a version among the older ones and lets the ones over OLDER_KEPT go. Returns its file, or
- *  null when the same version is there already. */
-async function keepOlder(key: string, record: SavedRecord): Promise<string | null> {
-  const text = JSON.stringify(record);
-  const base = olderName(dateOf(record));
-  const names = await olderNames(key);
+/** Keeps a version among the older ones; `full`: because much of it is about to go. `made` is false when the same
+ *  version is there already. */
+async function keepOlder(key: string, record: SavedRecord, full = false): Promise<{ name: string; made: boolean }> {
+  const text = JSON.stringify(record), base = olderName(dateOf(record)), names = await olderNames(key);
   let name = base;
-  for (let n = 2; names.includes(name); n++) {
-    if (await fsp.readFile(olderFile(key, name), 'utf8').catch(() => '') === text) return null;
+  for (let n = 2; ; n++) {
+    const there = names.filter((x) => x === name || x === name + FULL);
+    if (!there.length) break;
+    for (const x of there) if (await fsp.readFile(olderFile(key, x), 'utf8').catch(() => '') === text) return { name: x, made: false };
     name = `${base}-${n}`;
   }
-  const file = olderFile(key, name);
-  await writeFileSafely(file, text);
-  if (names.length < OLDER_KEPT) return file;
-  let n = 0;
-  for (const old of [...names, name].sort().reverse()) {
-    // (the one that was kept just now stays, also when its state is the oldest)
-    if (!await mayGo(olderFile(key, old)) || ++n <= OLDER_KEPT || old === name) continue;
-    await fsp.rm(olderFile(key, old), { force: true }).catch(() => {});
+  if (full) name += FULL;
+  await writeFileSafely(olderFile(key, name), text);
+  return { name, made: true };
+}
+
+/** What was looked up of the older versions, by their files: whether one says when it was saved, and how much is in it. */
+const looks = new Map<string, { dated: boolean; size: number }>();
+
+/** One that cannot be read at the moment gives null. */
+async function lookAt(file: string): Promise<{ dated: boolean; size: number } | null> {
+  let look = looks.get(file);
+  if (!look) {
+    try {
+      const record = JSON.parse(await fsp.readFile(file, 'utf8')) as SavedRecord;
+      look = { dated: dateOf(record) !== null, size: sizeOf(amountOf(record)) };
+    } catch { return null; }
+    looks.set(file, look);
   }
-  return file;
+  return look;
+}
+
+/** Lets the older versions over the limits go, but none of `mine`: they were kept just now, and one may be the state of
+ *  hours ago. One without a date is of a version before 3.2 and stays, and so does one that cannot be read at the moment. */
+async function clearOlder(key: string, mine: readonly string[]): Promise<void> {
+  const names = await olderNames(key), go: string[] = [];
+  const over = async (some: string[], limit: number): Promise<{ name: string; size: number }[]> => {
+    const all: { name: string; size: number }[] = [];
+    if (some.length > limit) {
+      for (const name of some) {
+        const look = await lookAt(olderFile(key, name));
+        if (look?.dated) all.push({ name, size: look.size });
+      }
+    }
+    return all.slice(limit);
+  };
+  for (const { name } of await over(names.filter((n) => !n.endsWith(FULL)), OLDER_KEPT)) go.push(name);
+  const others = await over(names.filter((n) => n.endsWith(FULL)), FULL_NEWEST);
+  const largest = others.filter((x) => x.size >= FEW).sort((a, b) => b.size - a.size).slice(0, FULL_LARGEST);
+  for (const x of others) if (!largest.includes(x)) go.push(x.name);
+  for (const name of go.filter((n) => !mine.includes(n))) {
+    await fsp.rm(olderFile(key, name), { force: true }).catch(() => {});
+    looks.delete(olderFile(key, name));
+    watched.get(key)?.kept.delete(name);
+  }
 }
 
 // ------------------------------------------------------------------ much less than before
 //
 // Somebody keeps clips for some minutes, takes everything off by mistake and closes the program: undo is gone
-// then, and ten minutes were not over. So the fullest state since the last version that was kept is
-// remembered (in memory, nothing more is written), and it is kept before a state with much less in it takes
-// its place. Going down piece by piece is one emptying: once the fullest state is kept, a later one only counts
-// when it has something that is not in the kept one.
+// then, and ten minutes were not over. So two kinds of states are remembered (in memory, nothing more is
+// written) and kept before one with much less in it takes their place:
+// - the one with the most in it, of all that no version covers and of the ones since the last version was kept;
+// - the last one before the work began to go: after it things were only taken away. A movie that had one clip
+//   more at first, and was then put in order and cut, is worth more than what it was before.
+// What is only left of a version that was kept is not kept again. One such state is, when it stood for a minute:
+// taking clips and pieces off is how a movie is cut, too. So an emptying makes one version or two, however many
+// steps it takes and however long.
 
-/** How much is in a record: pieces in the movie; clips that were added, trimmed or edited; and what was done
- *  inside them (effects and their keys, speed points, transitions, markers). */
-interface Amount { movie: number; clips: number; inside: number }
-const KINDS = ['movie', 'clips', 'inside'] as const;
+/** How much is in a record: pieces in the movie; clips that were added, trimmed or edited; what was done inside
+ *  them (effects and their keys, speed points, transitions, markers); clips that were thrown away. */
+interface Amount { movie: number; clips: number; inside: number; off: number }
+const KINDS = ['movie', 'clips', 'inside', 'off'] as const;
 /** This much at least has to go, so that a clip or an effect more or less is no more than editing. */
-const LEAST: Amount = { movie: 2, clips: 2, inside: 8 };
-/** Somebody who tries things out makes a movie and empties it many times, and must not fill all places with that: in
- *  the time of one ordinary version, no more than this many are kept that have at least as much in them, and
- *  fewer of small ones (less than SMALL in them) and of a clip that was made raw again. */
-const MOST = 6, MOST_SMALL = 3, SMALL = 5;
-
-interface State { record: SavedRecord; amount: Amount }
-const sizeOf = ({ amount: a }: State): number => a.movie + a.clips + a.inside;
-
-interface Fullest {
-  /** For each kind, the state with the most of it that no kept version covers. */
-  top: { [K in keyof Amount]?: State };
-  /** What is in the versions that were kept last (thingsIn); null when none was in this run. */
-  kept: Set<string> | null;
-  /** The versions that were kept because much was going: when (ms), and how much is in them. */
-  lately: { at: number; size: number }[];
-}
-const fullest = new Map<string, Fullest>();
+const LEAST: Amount = { movie: 2, clips: 2, inside: 8, off: 5 };
+/** One number for all of it: a clip that was worked on counts for more than one that was only ticked. */
+const sizeOf = (a: Amount): number => a.movie + 3 * a.clips + a.inside + a.off / 4;
 
 const waitingIn = (drafts: unknown): [string, unknown][] => keys(drafts).flatMap((id) => list(of(drafts, id)).map((x): [string, unknown] => [id, x]));
 
-function stateOf(record: SavedRecord): State {
-  const { movie, manual, trims, drafts } = record;
+/** Tells for a piece of a clip its range as a text, '' when it is all of the clip (its rough cut), and null when that is
+ *  not known. */
+function cutsIn({ manual, trims, clips }: SavedRecord): (clip: unknown, piece: unknown) => string | null {
+  const whole = new Map<unknown, [start: unknown, end: unknown]>();
+  for (const h of list(clips)) whole.set(of(h, 'id'), [of(h, 'autoStart'), of(h, 'autoEnd')]);
+  for (const h of list(manual)) whole.set(of(h, 'id'), [of(h, 'start'), of(h, 'end')]);
+  for (const id of keys(trims)) whole.set(id, [of(of(trims, id), 'start'), of(of(trims, id), 'end')]);
+  const same = (a: unknown, b: unknown): boolean => Math.abs(Number(a) - Number(b)) < 0.0015;
+  return (clip, piece) => {
+    const all = whole.get(clip), start = of(piece, 'start'), end = of(piece, 'end');
+    return !all ? null : same(all[0], start) && same(all[1], end) ? '' : `${start}-${end}`;
+  };
+}
+
+function amountOf(record: SavedRecord): Amount {
+  const { movie, manual, trims, drafts, discarded } = record, cutOf = cutsIn(record);
   const items = list(of(movie, 'items')), waiting = waitingIn(drafts).map(([, x]) => x);
   const done = (x: unknown): number => (
     list(of(x, 'effects')).reduce<number>((n, e) => n + 1 + list(of(e, 'keys')).length, 0) + list(of(of(x, 'speed'), 'points')).length
@@ -308,55 +339,143 @@ function stateOf(record: SavedRecord): State {
   const once = new Set<unknown>(), clips = new Set<unknown>([...list(manual).map((h) => of(h, 'id')), ...keys(trims), ...keys(drafts)]);
   for (const it of items) {
     const id = of(it, 'clipId');
-    if (done(it) || once.has(id)) clips.add(id);
+    if (done(it) || cutOf(id, it) || once.has(id)) clips.add(id);
     once.add(id);
   }
-  return { record, amount: { movie: items.length, clips: clips.size, inside: [...items, ...waiting].reduce<number>((n, x) => n + done(x), 0) + list(of(movie, 'markers')).length } };
+  return {
+    movie: items.length, clips: clips.size, off: new Set(list(discarded)).size,
+    inside: [...items, ...waiting].reduce<number>((n, x) => n + done(x), 0) + list(of(movie, 'markers')).length,
+  };
 }
 
-/** Everything that is in a record, each thing as a text: the pieces of the clips (in the movie or waiting), their
- *  effects and speeds, clips that were added, trims. */
-function thingsIn({ movie, manual, trims, drafts }: SavedRecord): Set<string> {
-  const text = (...v: unknown[]): string => JSON.stringify(v, (k, x: unknown) => (k === 'id' ? undefined : x));
-  const piece = ([clip, x]: [unknown, unknown]): string[] => [
-    text('piece', clip, of(x, 'start'), of(x, 'end'), of(x, 'transitionIn') ?? 'cut'), ...of(x, 'speed') ? [text('speed', clip, of(x, 'speed'))] : [],
-    ...list(of(x, 'effects')).map((e) => text('effect', clip, e)),
-  ];
-  return new Set([
-    ...[...list(of(movie, 'items')).map((it): [unknown, unknown] => [of(it, 'clipId'), it]), ...waitingIn(drafts)].flatMap(piece),
-    ...list(manual).map((h) => text('own', of(h, 'id'), of(h, 'start'), of(h, 'end'))), ...keys(trims).map((id) => text('trim', id, of(trims, id))),
-  ]);
+/** What is in a record, piece by piece, so that two can be compared. */
+interface Content {
+  /** The pieces in the movie, in their order. (A piece that is all of its clip is what is left of any other one.) */
+  movie: { clip: unknown; cut: string }[];
+  /** Each thing that was done, as a text: the pieces of the clips (in the movie or waiting), their effects, keys,
+   *  speeds, transitions and markers, clips that were added, trims. */
+  things: Set<string>;
+  /** The clips there is something of in `things`, and the ones that were thrown away. */
+  clips: Set<unknown>;
+  off: Set<unknown>;
 }
 
-/** Much of one kind goes when `now` takes the place of `then`: more than half of it. */
-const goes = (kind: keyof Amount, then: State | undefined, now: Amount): then is State => (
-  !!then && now[kind] < then.amount[kind] / 2 && then.amount[kind] - now[kind] >= LEAST[kind]);
+interface State extends Content {
+  record: SavedRecord;
+  amount: Amount;
+  /** When it came (ms). */
+  at: number;
+  /** It stood for RESTED_MS. */
+  rested?: boolean;
+  /** It is from before the last version that was kept. */
+  old?: boolean;
+}
+const RESTED_MS = 60_000;
 
-/** The states to keep before one with `now` in it takes the place of the last. */
-function muchFuller({ top, lately }: Fullest, now: Amount): State[] {
-  // (nothing is left: also of a single clip)
-  const all = now.movie + now.clips ? undefined : top.movie ?? top.clips;
-  const clips = new Set([all, ...(['movie', 'clips'] as const).map((kind) => (goes(kind, top[kind], now) ? top[kind] : undefined))]);
-  const recent = lately.filter((k) => Math.abs(Date.now() - k.at) < KEEP_EVERY_MS);
-  return [...new Set([...clips, goes('inside', top.inside, now) ? top.inside : undefined])].filter((s) => s !== undefined)
-    .filter((s) => recent.filter((k) => k.size >= sizeOf(s)).length < (clips.has(s) && sizeOf(s) >= SMALL ? MOST : MOST_SMALL));
+function stateOf(record: SavedRecord): State {
+  const { movie, manual, trims, drafts, discarded } = record, cutOf = cutsIn(record);
+  const things = new Set<string>(), clips = new Set<unknown>();
+  const put = (...thing: [what: string, clip: unknown, ...more: unknown[]]): void => {
+    clips.add(thing[1]);
+    things.add(JSON.stringify(thing));
+  };
+  // (ids say nothing: a clip that is ticked again may have others)
+  const bare = (x: unknown, over: object = {}): unknown => (x && typeof x === 'object' ? { ...x, id: undefined, ...over } : x);
+  const piece = (clip: unknown, x: unknown): Content['movie'][number] => {
+    for (const e of list(of(x, 'effects'))) {
+      const own = list(of(e, 'keys'));
+      // (the range of one with keys follows them)
+      put('effect', clip, bare(e, own.length ? { start: 0, end: 0, keys: 0 } : {}));
+      for (const k of own) put('key', clip, of(e, 'type'), bare(k));
+    }
+    for (const p of list(of(of(x, 'speed'), 'points'))) put('speed', clip, bare(p));
+    if (of(of(x, 'speed'), 'keepLength')) put('length', clip);
+    if (of(x, 'transitionIn') && of(x, 'transitionIn') !== 'cut') put('into', clip, of(x, 'transitionIn'));
+    for (const m of list(of(x, 'markers'))) put('marker', clip, of(m, 'time'));
+    const cut = cutOf(clip, x) ?? `${of(x, 'start')}-${of(x, 'end')}`;
+    put('piece', clip);
+    if (cut) put('cut', clip, cut);
+    return { clip, cut };
+  };
+  const items = list(of(movie, 'items')), clipOf = new Map(items.map((it) => [of(it, 'id'), of(it, 'clipId')]));
+  const order = items.map((it) => piece(of(it, 'clipId'), it));
+  for (const m of list(of(movie, 'markers'))) put('marker', clipOf.get(of(m, 'itemId')), of(m, 'time'));
+  for (const [clip, x] of waitingIn(drafts)) piece(clip, x);
+  for (const h of list(manual)) put('own', of(h, 'id'), of(h, 'start'), of(h, 'end'));
+  for (const id of keys(trims)) put('trim', id, of(trims, id));
+  return { record, amount: amountOf(record), at: Date.now(), movie: order, things, clips, off: new Set(list(discarded)) };
 }
 
-/** These states are among the older versions now: what is no fuller does not have to be. */
-function covered(f: Fullest, states: readonly State[]): void {
-  f.kept = new Set(states.flatMap((s) => [...thingsIn(s.record)]));
-  for (const kind of KINDS) if (states.some((s) => s.amount[kind] >= (f.top[kind]?.amount[kind] ?? 0))) delete f.top[kind];
-}
-
-/** `state` is in the file now (or was, and its copy had to go again: `anew`). */
-function remember(f: Fullest, state: State, anew = false): void {
-  if (anew) f.kept = null;
-  let isNew: boolean | undefined;
-  for (const kind of KINDS) {
-    const t = f.top[kind], n = state.amount[kind];
-    if (t ? n < t.amount[kind] : !n) continue;
-    if (t || (isNew ??= !f.kept || [...thingsIn(state.record)].some((x) => !f.kept!.has(x)))) f.top[kind] = state;
+/** `a` is what is left of `b` after things were taken away (a clip of the movie may have been thrown away), or the same. */
+function isLeftOf(a: Content, b: Content): boolean {
+  let at = -1;
+  for (const p of a.movie) {
+    at = b.movie.findIndex((q, i) => i > at && q.clip === p.clip && (!p.cut || q.cut === p.cut));
+    if (at < 0) return false;
   }
+  for (const x of a.things) if (!b.things.has(x)) return false;
+  for (const id of a.off) if (!b.off.has(id) && !b.clips.has(id)) return false;
+  return true;
+}
+
+interface Watched {
+  /** The state in the file, as far as it came in this run. */
+  now?: State;
+  /** The states that may have to be kept, the oldest first. After the last one things were only taken away. */
+  states: State[];
+  /** What is in the last versions that were kept in this run (KNOWN at most), by their names. `less`: it was only what
+   *  was left of another one. */
+  kept: Map<string, Content & { less?: boolean }>;
+}
+const watched = new Map<string, Watched>();
+const KNOWN = 5;
+
+/** The state with the most of a kind, the last one when there are several. */
+const most = (states: readonly State[], kind: keyof Amount): State | undefined => (
+  states.reduce<State | undefined>((a, b) => (b.amount[kind] > 0 && b.amount[kind] >= (a?.amount[kind] ?? 0) ? b : a), undefined));
+
+/** More than half of one kind goes when `now` takes the place of `then`. */
+const halfGoes = (kind: keyof Amount, then: State, now: Amount): boolean => (
+  now[kind] < then.amount[kind] / 2 && then.amount[kind] - now[kind] >= LEAST[kind]);
+
+/** Much goes: more than half of one kind, or all there was. */
+const muchGoes = (then: State, now: Amount): boolean => (
+  KINDS.some((kind) => halfGoes(kind, then, now)) || (KINDS.every((kind) => !now[kind]) && KINDS.some((kind) => then.amount[kind] > 0)));
+
+/** The states to keep before one with `now` in it takes the place of the last, the one with the most in it first. */
+function muchFuller({ states }: Watched, now: Amount): State[] {
+  const since = states.filter((s) => !s.old), last = states.at(-1);
+  const keep = KINDS.flatMap((kind) => [most(states, kind), most(since, kind)].filter((s) => s && halfGoes(kind, s, now)));
+  if (last && muchGoes(last, now)) keep.push(last);
+  return states.filter((s) => keep.includes(s)).sort((a, b) => sizeOf(b.amount) - sizeOf(a.amount));
+}
+
+/** A state does not have to be kept when `kept` is. */
+const isIn = (state: State, kept: Content & { less?: boolean }): boolean => (
+  isLeftOf(state, kept) && (!state.rested || !!kept.less || isLeftOf(kept, state)));
+
+/** `state` is among the older versions now. */
+function covered(w: Watched, name: string, state: State): void {
+  const { movie, things, clips, off } = state;
+  const less = [...w.kept.values(), ...w.states].some((s) => isLeftOf(state, s) && !isLeftOf(s, state)), kept = { movie, things, clips, off, less };
+  w.kept.set(name, kept);
+  for (const first of w.kept.keys()) if (w.kept.size > KNOWN) w.kept.delete(first);
+  w.states = w.states.filter((s) => !isIn(s, kept));
+  for (const s of w.states) s.old = true;
+}
+
+/** `state` may have to be kept later. */
+function watch(w: Watched, state: State): void {
+  const states = [...w.states.filter((s) => s !== state), state], since = states.filter((s) => !s.old);
+  const needed = new Set([state, ...KINDS.flatMap((kind) => [most(states, kind), most(since, kind)])]);
+  w.states = states.filter((s) => needed.has(s));
+}
+
+/** `state` is in the file now. */
+function remember(w: Watched, state: State): void {
+  const last = w.states.at(-1);
+  w.now = state;
+  if (!last || !isLeftOf(state, last)) watch(w, state);
 }
 
 export interface SaveOptions {
@@ -373,13 +492,17 @@ async function replaceEdits(key: string, record: unknown, opts: SaveOptions): Pr
   if (!isRecord(record)) throw new EditsError(400, NOT_EDITS);
   const file = fileOf(key);
   const now = await readRecord(file), next = stateOf(record);
-  const full = fullest.get(key) ?? { top: {}, kept: null, lately: [] };
-  fullest.set(key, full);
+  const w: Watched = watched.get(key) ?? { states: [], kept: new Map() };
+  watched.set(key, w);
   // the same save sent twice (its answer got lost, or the page was closing) replaces nothing
   const saved = now.kind === 'found' ? dateOf(now.record) : null, again = saved !== null && saved === dateOf(record);
-  const kept: State[] = [];
+  if (!again && w.now && Date.now() - w.now.at >= RESTED_MS) {
+    w.now.rested = true;
+    watch(w, w.now);
+  }
+  const kept: string[] = [];
   /** The copy of the version that is replaced, when the edits need its room on the disk more. */
-  let spare: { file: string; state: State } | null = null;
+  let spare: { name: string; state: State } | null = null;
   if (now.kind === 'found') {
     if (now.record.version > record.version) throw new EditsError(409, NEWER);
     const last = keptAt.get(key);
@@ -391,42 +514,45 @@ async function replaceEdits(key: string, record: unknown, opts: SaveOptions): Pr
       try {
         // (one with nothing in it is not worth a place)
         if (opts.keep || items || others) {
-          const made = await keepOlder(key, now.record);
-          kept.push(state);
-          covered(full, kept);
-          if (made && !muchFuller({ top: { movie: state, clips: state, inside: state }, kept: null, lately: [] }, next.amount).length) spare = { file: made, state };
+          const { name, made } = await keepOlder(key, now.record);
+          kept.push(name);
+          covered(w, name, state);
+          if (made && !muchGoes(state, next.amount)) spare = { name, state };
         }
         keptAt.set(key, Date.now());
       } catch (err) {
         // the newest state is worth more than an older copy: go on
         console.warn('[edits] the version before this one could not be kept', err);
-        remember(full, state);
+        remember(w, state);
       }
     }
   }
   if (!again) {
-    for (const state of muchFuller(full, next.amount)) {
+    for (const state of muchFuller(w, next.amount)) {
+      if ([...w.kept.values()].some((k) => isIn(state, k))) continue;
       // (not without it: what is in the file is worth more than the little that is left)
-      let made: string | null;
-      try { made = await keepOlder(key, state.record); } catch (err) { throw err instanceof EditsError ? err : new EditsError(500, await writeProblem(err, file)); }
-      kept.push(state);
-      covered(full, kept);
-      if (made) full.lately.push({ at: Date.now(), size: sizeOf(state) });
+      try {
+        const { name } = await keepOlder(key, state.record, true);
+        kept.push(name);
+        covered(w, name, state);
+      } catch (err) { throw err instanceof EditsError ? err : new EditsError(500, await writeProblem(err, file)); }
     }
   }
+  if (kept.length) await clearOlder(key, kept).catch((err: unknown) => { console.warn('[edits] no older version could be let go', err); });
   const text = JSON.stringify(record);
   try {
     await writeFileSafely(file, text).catch(async (err: unknown) => {
       if (codeOf(err) !== 'ENOSPC' || !spare) throw err;
-      await fsp.rm(spare.file, { force: true });
+      await fsp.rm(olderFile(key, spare.name), { force: true });
       keptAt.delete(key);
-      remember(full, spare.state, true);
+      w.kept.delete(spare.name);
+      remember(w, spare.state);
       await writeFileSafely(file, text);
     });
   } catch (err) {
     throw new EditsError(500, await writeProblem(err, file));
   }
-  if (!again) remember(full, next);
+  if (!again) remember(w, next);
   // what was made just now is not worth an older version at the next change, unless the page says so
   if (opts.keepNext) keptAt.delete(key);
   else if (now.kind !== 'found') keptAt.set(key, Date.now());
@@ -439,7 +565,7 @@ async function addToOlder(key: string, record: unknown): Promise<{ older: number
   const text = JSON.stringify(record);
   let there = false;
   for (const name of await olderNames(key)) there ||= await fsp.readFile(olderFile(key, name), 'utf8').catch(() => '') === text;
-  if (!there) await keepOlder(key, record);
+  if (!there) await clearOlder(key, [(await keepOlder(key, record)).name]);
   return { older: await countOlder(key) };
 }
 
