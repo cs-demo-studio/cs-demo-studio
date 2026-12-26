@@ -5,8 +5,8 @@
 // - a file is replaced in one step (writeFileSafely), so a crash or a full disk leaves the old one;
 // - before the first change in a run of the program, and then at most every ten minutes, the version
 //   that is about to be replaced is kept as edits/older/<key>/<date and time>.json. The newest 20
-//   stay, and the ones from before 3.2, which have no date: they are other edits of the demo, not
-//   earlier states of these. The page can ask for a version to be kept at any time (keep=1, or keepnext=1
+//   stay, and the ones that versions before 3.2 made, which have no date: they are other edits of the demo,
+//   not earlier states of these. The page can ask for a version to be kept at any time (keep=1, or keepnext=1
 //   for the one it sends), and it also happens when the file on disk is not the one the page last saw
 //   (two windows on one demo);
 // - a file that is damaged is put aside, and the newest older version that can be read is answered in
@@ -40,7 +40,7 @@ interface SavedRecord { version: number; savedAt?: unknown; movie?: unknown; man
 /** An older version as the list shows it. */
 export interface OlderVersion {
   name: string;
-  /** When it was saved (ISO), null for edits from before 3.2, which did not say. */
+  /** When it was saved (ISO), null for edits made with a version before 3.2, which did not say. */
   date: string | null;
   /** Clips on the movie timeline, and how many different clips they were cut from. */
   items: number;
@@ -48,6 +48,8 @@ export interface OlderVersion {
   /** Clips that are not in the movie and not as the program found them either: added by hand, trimmed,
    *  with an edit that waits, thrown away. */
   others: number;
+  /** For one without a date: when it was found (ISO). It was made before that. */
+  found?: string;
 }
 
 /** What is saved for a demo. `instead` is set when the file itself was damaged or gone: the record is
@@ -143,12 +145,19 @@ export function loadEdits(key: string): Promise<LoadedEdits> {
     const now = await readRecord(fileOf(key));
     if (now.kind === 'found') return { state: 'found', record: now.record, older: await countOlder(key) };
     const names = await olderNames(key);
+    let best: SavedRecord | null = null;
     for (const name of names) {
       try {
         const o = await readRecord(olderFile(key, name));
-        if (o.kind === 'found') return { state: 'found', record: o.record, older: names.length, instead: { why: now.kind === 'damaged' ? 'damaged' : 'gone', date: dateOf(o.record) } };
+        if (o.kind !== 'found') continue;
+        best ??= o.record;
+        // (one without a date holds other edits: only when there is nothing else)
+        if (dateOf(o.record) === null) continue;
+        best = o.record;
+        break;
       } catch (err) { console.warn('[edits] an older version could not be read', err); }
     }
+    if (best) return { state: 'found', record: best, older: names.length, instead: { why: now.kind === 'damaged' ? 'damaged' : 'gone', date: dateOf(best) } };
     return now.kind === 'damaged' ? { state: 'none', damaged: true } : { state: 'none' };
   });
 }
@@ -180,7 +189,9 @@ export async function listOlder(key: string): Promise<OlderVersion[]> {
   for (const name of await olderNames(key)) {
     try {
       const r = await readRecord(olderFile(key, name));
-      if (r.kind === 'found') out.push({ name, date: dateOf(r.record), ...countClips(r.record) });
+      if (r.kind !== 'found') continue;
+      const date = dateOf(r.record), found = name.replace(/^(.{10})-(..)(..)(..)-(...).*$/, '$1T$2:$3:$4.$5Z');
+      out.push({ name, date, ...countClips(r.record), ...(date === null ? { found } : {}) });
     } catch (err) { console.warn('[edits] an older version could not be read', err); }
   }
   return out;
@@ -214,9 +225,18 @@ function olderName(savedAt: string | null): string {
   return `${iso.slice(0, 10)}-${iso.slice(11, 19).replaceAll(':', '')}-${iso.slice(20, 23)}`;
 }
 
-/** The file holds edits from before 3.2 (they do not say when they were saved). */
-async function isUndated(file: string): Promise<boolean> {
-  try { return dateOf(JSON.parse(await fsp.readFile(file, 'utf8')) as SavedRecord) === null; } catch { return false; }
+/** Whether an older version says when it was saved, by its file, as far as that was looked up. */
+const isDated = new Map<string, boolean>();
+
+/** An older version that may go when there are newer ones: it says when it was saved, so it is not of a version
+ *  before 3.2. (One that cannot be read at the moment stays.) */
+async function mayGo(file: string): Promise<boolean> {
+  let dated = isDated.get(file);
+  if (dated === undefined) {
+    try { dated = dateOf(JSON.parse(await fsp.readFile(file, 'utf8')) as SavedRecord) !== null; } catch { return false; }
+    isDated.set(file, dated);
+  }
+  return dated;
 }
 
 /** Keeps a version among the older ones and lets the ones over OLDER_KEPT go. Returns its file, or
@@ -232,8 +252,12 @@ async function keepOlder(key: string, record: SavedRecord): Promise<string | nul
   }
   const file = olderFile(key, name);
   await writeFileSafely(file, text);
-  for (const old of [...names, name].sort().reverse().slice(OLDER_KEPT)) {
-    if (!await isUndated(olderFile(key, old))) await fsp.rm(olderFile(key, old), { force: true }).catch(() => {});
+  if (names.length < OLDER_KEPT) return file;
+  let n = 0;
+  for (const old of [...names, name].sort().reverse()) {
+    // (the one that was kept just now stays, also when its state is the oldest)
+    if (!await mayGo(olderFile(key, old)) || ++n <= OLDER_KEPT || old === name) continue;
+    await fsp.rm(olderFile(key, old), { force: true }).catch(() => {});
   }
   return file;
 }

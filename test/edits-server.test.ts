@@ -196,6 +196,21 @@ test('edits from before 3.2 are not pushed out by newer versions', async () => {
   assert.deepEqual([list[0].items, list.at(-3)!.items], [OLDER_KEPT + 4, 5], 'and the newest 20 of the others');
 });
 
+test('nor do they push newer versions out', async () => {
+  // (found every few days, after the demo was edited in 3.1 again)
+  const day = (i: number) => ({ ...rec(i), savedAt: new Date(Date.now() - (60 - i) * 60_000).toISOString() });
+  await put(day(1));
+  for (let i = 2; i <= OLDER_KEPT + 1; i++) {
+    await put(day(i), '&keep=1');
+    if (i % 2) await send('POST', { version: 6, fileName: `${i}.dem`, movie: { items: [] } }, '', '/older');
+  }
+  const list = (await get('', '/older')).body as { date: string | null; items: number }[];
+  assert.deepEqual([list.filter((v) => v.date).length, list.filter((v) => !v.date).length], [OLDER_KEPT, OLDER_KEPT / 2]);
+  await put(day(OLDER_KEPT + 2), '&keep=1');
+  const dates = ((await get('', '/older')).body as { date: string | null; items: number }[]).filter((v) => v.date);
+  assert.deepEqual([dates.length, dates.at(-1)!.items], [OLDER_KEPT, 2], 'the oldest one goes');
+});
+
 test('a damaged file is put aside and the newest older version that can be read is used', async () => {
   for (let i = 1; i <= 4; i++) await put(rec(i), '&keep=1');
   writeFileSync(path.join(EDITS_DIR, 'older', key, '2026-12-26-100300-000.json'), '{"version":7,');
@@ -221,6 +236,18 @@ test('a file that is gone while older versions are there: the newest one is used
   await put(rec(2), '&keep=1');
   rmSync(file());
   assert.deepEqual((await get()).body, { state: 'found', record: rec(1), older: 1, instead: { why: 'gone', date: rec(1).savedAt } });
+});
+
+test('of a damaged file the newest state from here is used, not edits of versions before 3.2 that were found later', async () => {
+  await put(rec(1));
+  await put(rec(2), '&keep=1');
+  await send('POST', { version: 6, fileName: 'match.dem', movie: { items: [{ clipId: 'a' }] } }, '', '/older');
+  writeFileSync(file(), '{');
+  assert.deepEqual((await get()).body, { state: 'found', record: rec(1), older: 2, instead: { why: 'damaged', date: rec(1).savedAt } });
+  // nothing else is there
+  rmSync(path.join(EDITS_DIR, 'older', key, older()[0]));
+  const { body } = await get();
+  assert.deepEqual([body.record.version, body.instead], [6, { why: 'gone', date: null }]);
 });
 
 test('a file of a newer version of the program is never replaced', async () => {
@@ -330,6 +357,7 @@ test('versions found elsewhere are added to the older ones, each once', async ()
   assert.equal((await send('POST', { ...old, fileName: 'other.dem' }, '', '/older')).body.older, 2);
   const list = (await get('', '/older')).body as { date: string | null; items: number; clips: number }[];
   assert.deepEqual(list.map((o) => [o.date, o.items, o.clips]), [[null, 3, 2], [null, 3, 2]]);
+  for (const { found } of list as unknown as { found: string }[]) assert.ok(Math.abs(Date.now() - Date.parse(found)) < 60_000, `it says when it was found: ${found}`);
   assert.deepEqual(onDisk(), rec(9), 'the edits themselves stay');
 });
 
