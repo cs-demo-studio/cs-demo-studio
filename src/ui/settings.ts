@@ -5,7 +5,8 @@ import type { ServerApiClient, StudioConfig } from '../contract/modules.ts';
 import { errorText, formatBytes, h, setText } from './dom.ts';
 import { button, checkBox, Dialog, messageBox } from './widgets.ts';
 import { clearContent, contentUsage } from '../app/serverfiles.ts';
-import { desktop, updateSection } from './updates.ts';
+import { desktop } from '../app/desktop.ts';
+import { updateSection } from './updates.ts';
 
 export interface SettingsOptions {
   /** One line at the top of the dialog, e.g. that the game was not found. */

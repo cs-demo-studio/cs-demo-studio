@@ -7,7 +7,7 @@ import type { DemoEntry, ServerApiClient } from '../contract/modules.ts';
 import { KillZoneApi, type KzJob, type KzMatch, type KzSite } from '../app/kzapi.ts';
 import { errorText, formatBytes, formatDate, h, pickDemoFiles, setText } from './dom.ts';
 import { button, Dialog, ListView, messageBox, ProgressBar, Tabs } from './widgets.ts';
-import { desktop } from './updates.ts';
+import { desktop } from '../app/desktop.ts';
 
 export interface DemoBrowserOptions {
   api: ServerApiClient;

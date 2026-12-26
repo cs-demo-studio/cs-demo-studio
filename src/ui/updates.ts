@@ -1,37 +1,11 @@
 // Program version and updates. These exist only in the installed program, where
-// electron/preload.cjs puts a small bridge on window.kzds; in a plain browser (npm run dev) this
+// electron/preload.cjs puts a small bridge on window.kzds (src/app/desktop.ts); in a plain browser (npm run dev) this
 // shows a note instead and nothing else changes. The start-up splash asks about a new version
 // (electron/splash/); after that nothing pops up, and Settings has the version, the update state
 // and the buttons to download and install it.
+import { desktop, type DesktopBridge, type UpdateStatus } from '../app/desktop.ts';
 import { h, setText } from './dom.ts';
 import { button, messageBox } from './widgets.ts';
-
-export interface UpdateStatus {
-  state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error' | 'dev' | 'portable';
-  current: string;          // installed version
-  version?: string;         // the new version, when there is one
-  percent?: number;         // download progress 0..100
-  notes?: string;           // release notes (plain text)
-  error?: string;
-}
-
-export interface DesktopBridge {
-  version: string;
-  pickFolder(start?: string): Promise<string | null>;
-  pickFile(filters?: { name: string; extensions: string[] }[]): Promise<string | null>;
-  checkForUpdates(): Promise<void>;
-  downloadUpdate(): void;
-  installUpdate(): void;
-  getSplash(): Promise<boolean>;
-  setSplash(on: boolean): void;
-  getUpdateStatus(): Promise<UpdateStatus>;
-  onUpdate(cb: (s: UpdateStatus) => void): () => void;
-  openExternal(url: string): void;
-}
-
-export function desktop(): DesktopBridge | null {
-  return (window as unknown as { kzds?: DesktopBridge }).kzds ?? null;
-}
 
 function statusText(s: UpdateStatus): string {
   switch (s.state) {
