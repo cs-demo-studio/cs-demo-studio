@@ -6,15 +6,16 @@
 // opened while a video export runs: the export draws every frame from the open demo.
 import type { DemoEntry, GameAudioApi, MapModel } from '../contract/modules.ts';
 import type { DemoTimeline } from '../contract/types.ts';
+import { takeDamaged } from '../core/damaged.ts';
 import { demoIdOf } from '../core/demoid.ts';
 import { LoadingDialog } from '../ui/loading.ts';
 import { errorText, formatBytes } from '../ui/dom.ts';
 import { messageBox } from '../ui/widgets.ts';
 import type { StudioApp } from './app.ts';
-import { downloadDemo, fetchDemoSidecar } from './api.ts';
+import { DEMO_GONE, downloadDemo, fetchDemoSidecar } from './api.ts';
 import { loadModule } from './modules.ts';
 import { readInterp } from './netcvars.ts';
-import { prepareServerFiles, settleReport, type ServerFilesReport } from './serverfiles.ts';
+import { dropDamaged, prepareServerFiles, reportNote, settleReport, type ServerFilesReport } from './serverfiles.ts';
 
 /** sidecar: a "<name>.studio.json" dropped together with the demo file. */
 export type DemoSource = { kind: 'server'; entry: DemoEntry } | { kind: 'file'; file: File; sidecar?: File };
@@ -30,14 +31,46 @@ async function readSidecar(src: DemoSource): Promise<unknown> {
   }
 }
 
+/** A demo that was dropped or picked. */
+async function readDropped(file: File): Promise<Uint8Array> {
+  try {
+    return new Uint8Array(await file.arrayBuffer());
+  } catch (err) {
+    console.warn('[studio] the demo file cannot be read', err);
+    // (the page keeps the place of the file, not the file: it can have been moved, or written to by the game)
+    throw new Error((err as Error)?.name === 'NotFoundError' ? DEMO_GONE : 'The demo file has changed or cannot be read. Open it again with "Open Demo...".');
+  }
+}
+
 /** How opening a demo ended. `cancelled`: the person pressed Cancel, or another demo took its place. */
 export type OpenResult = 'open' | 'cancelled' | 'failed';
 
 let current: { cancel: () => void } | null = null;
 /** The window of the last demo that could not be opened, while it is still there. */
 let lastError: LoadingDialog | null = null;
+/** "Wait for the export to finish.", while it is there. */
+let waitBox: Promise<unknown> | null = null;
+/** Windows about the open demo that close when another one begins to open. */
+const aboutOpenDemo = new Set<() => void>();
 /** Resolves when the load that is switching the viewer over (steps 5-6) has finished. */
 let switching: Promise<void> = Promise.resolve();
+
+/** `close` is called when a demo begins to open, also when it is the same one again. Answers what takes
+ *  that back. */
+export function whenDemoOpens(close: () => void): () => void {
+  aboutOpenDemo.add(close);
+  return () => { aboutOpenDemo.delete(close); };
+}
+
+/** The open demo waits while another one is being picked (the Open Demo window is there), and goes on when
+ *  none was. */
+export function waitWhilePicking(app: Pick<StudioApp, 'state' | 'play' | 'pause'>): { onShown: () => void; onClosed: (chosen: boolean) => void } {
+  let wasPlaying = false;
+  return {
+    onShown: () => { wasPlaying = app.state.playing; app.pause(); },
+    onClosed: (chosen) => { if (wasPlaying && !chosen) app.play(); wasPlaying = false; },
+  };
+}
 
 /** Wait until no other load is in steps 5-6; call the returned function when done. */
 async function viewerTurn(): Promise<() => void> {
@@ -78,17 +111,18 @@ export async function reopenDemo(app: StudioApp): Promise<OpenResult> {
   } catch (err) {
     console.warn('[studio] the demo could not be found again', err);
   }
-  void messageBox('Open Demo', 'The demo is not in its folder any more. Open it again with "Open Demo...".');
+  void messageBox('Open Demo', DEMO_GONE);
   return 'failed';
 }
 
 /** Opens a demo in place of the open one. `signal` cancels it like the window's Cancel button. */
 export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSignal): Promise<OpenResult> {
   if (await exportBusy(app)) {
-    void messageBox('Open Demo', 'Wait for the export to finish.');
+    waitBox ??= messageBox('Open Demo', 'Wait for the export to finish.').finally(() => { waitBox = null; });
     return 'failed';
   }
   if (signal?.aborted) return 'cancelled';
+  for (const close of [...aboutOpenDemo]) close();
   current?.cancel();
   lastError?.close();
   lastError = null;
@@ -123,7 +157,7 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
       bytes = await downloadDemo(src.entry.path, (n, total) => dlg.set(`Reading the demo file (${formatBytes(total)})...`, n / total, 1, STEPS), abort.signal);
     } else {
       dlg.set(`Reading ${name}...`, null, 1, STEPS);
-      bytes = new Uint8Array(await src.file.arrayBuffer());
+      bytes = await readDropped(src.file);
     }
     if (cancelled) return 'cancelled';
     // only the magic here: a file that starts right but is too short is a cut-off demo (the parser says so)
@@ -166,6 +200,25 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
 
     // 4. map
     let mapProblem: string | null = null;
+    /** Files that turned out to be damaged. The fetched ones (`gone`) are deleted and are missing again. */
+    const damaged: string[] = [], gone: string[] = [];
+    const checkDamaged = async (): Promise<void> => {
+      const found = takeDamaged(), r = await dropDamaged(tl, serverFiles, found);
+      damaged.push(...found);
+      gone.push(...r.gone);
+      serverFiles = r.report;
+      if (r.gone.length) await app.fs.forgetMissing?.(r.gone);
+    };
+    /** Why the map is not shown, and what to do about it. */
+    const mapText = (): string | null => {
+      const file = damaged.find((f) => /^maps\/.*\.bsp$/.test(f));
+      if (!file) return mapProblem;
+      const why = !gone.includes(file) ? `its file in the game folder is damaged. Put a good copy of ${file} there.`
+        : serverFiles.address && serverFiles.missing.some((f) => f.path === file) ? `its file was damaged. Click "${reportNote(serverFiles)}" at the top and press "Try again" to get it once more.`
+          : 'its file was damaged, and the demo names no address to get another one from.';
+      return `Map ${tl.info.mapName} not shown: ${why}`;
+    };
+    takeDamaged(); // (noted for the demo before)
     dlg.set(`Loading the map ${tl.info.mapName}...`, 0, 4, STEPS);
     try {
       const mapMod = await loadModule('map');
@@ -175,11 +228,12 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
       map = await mapMod.loadMap(app.fs, tl.info.mapName, (f) => { if (!cancelled) dlg.set(`Loading the map ${tl.info.mapName}...`, f, 4, STEPS); }, { lightStyles });
     } catch (err) {
       mapProblem = `Map ${tl.info.mapName} not shown: ${errorText(err)}`;
-      dlg.warn(mapProblem);
     }
     if (cancelled) { map?.dispose(); return 'cancelled'; }
+    await checkDamaged();
     const mapStats = (map as (MapModel & { stats?: { missingTextures?: string[] } }) | null)?.stats;
     serverFiles = settleReport(serverFiles, { loaded: !!map, missingTextures: mapStats?.missingTextures?.length ?? 0 });
+    if (mapProblem) dlg.warn(mapText()!);
     const sidecar = await readSidecar(src);
     if (cancelled) { map?.dispose(); return 'cancelled'; }
 
@@ -190,7 +244,7 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
       committed = true;
       dlg.lockCancel();
       app.closeDemo();
-      app.problems.map = mapProblem;
+      app.problems.map = mapText();
       dlg.set('Loading player and weapon models...', null, 5, STEPS);
       try {
         app.viewer.setMap(map);
@@ -212,6 +266,8 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
         app.problems.audio = `No game sound: ${errorText(err)}`;
       }
 
+      await checkDamaged();
+      app.problems.map = mapText();
       const demoPath = src.kind === 'server' ? src.entry.path : src.file.name;
       app.demoFile = src.kind === 'file' ? src.file : null;
       app.demoSidecar = sidecar;

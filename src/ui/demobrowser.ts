@@ -2,27 +2,46 @@
 //  - On this PC: the demos from /api/demos (game folder, demo folders, downloads), sortable,
 //    double-click to open. A .dem file dropped anywhere on the window is opened too (mainwindow.ts).
 //  - kill-zone.net: the match list of the kill-zone pug stats site; "Download and open" fetches the
-//    match's HLTV demo into the download folder and opens it. The site is asked for its list when
-//    this tab is on show, never before.
-// The dialog opens on the tab used last, the first time on "On this PC".
+//    match's HLTV demo into the download folder and opens it. The site is only contacted when the person
+//    does something: opens this tab or presses "Refresh", or opens the dialog while this is its tab.
+// The dialog opens on the tab used last, the first time on "On this PC". When the program shows it by
+// itself at the start, that is no reason to contact the site.
 import type { DemoEntry, ServerApiClient } from '../contract/modules.ts';
+import type { OpenResult } from '../app/loaddemo.ts';
 import { KillZoneApi, type KzJob, type KzMatch, type KzSite } from '../app/kzapi.ts';
 import { errorText, formatBytes, formatDate, h, pickDemoFiles, setText } from './dom.ts';
-import { button, Dialog, ListView, messageBox, ProgressBar, Tabs } from './widgets.ts';
+import { DownloadLines, type DownloadLine } from './downloads.ts';
+import { button, Dialog, ListView, messageBox, Tabs } from './widgets.ts';
 import { desktop } from '../app/desktop.ts';
 
 export interface DemoBrowserOptions {
   api: ServerApiClient;
-  onOpen: (d: DemoEntry) => void;
+  /** Opens a demo, and answers how that ended. */
+  onOpen: (d: DemoEntry) => Promise<OpenResult>;
   onSettings: () => void;
   /** Called with a File chosen with the "Browse..." button. */
   onFile: (f: File, sidecar?: File) => void;
   /** The window has opened, and has closed again (`chosen`: a demo is being opened). */
   onShown?: () => void;
   onClosed?: (chosen: boolean) => void;
-  /** A download that goes on, or has ended, while the window is closed: a line for the main window
-   *  (null: nothing more to say) and, once the demo is there, a function that opens it. */
-  onDownload?: (line: string | null, open?: () => void) => void;
+  /** The downloads, for the main window. None while this window shows them itself. */
+  onDownloads?: (lines: DownloadLine[]) => void;
+}
+
+/** A download that runs, or has ended and was not looked at yet. */
+interface Download {
+  match: KzMatch;
+  /** How far it is; null once it has ended. */
+  job: KzJob | null;
+  stop: AbortController;
+  /** The window was closed since it began: the demo is offered and does not open by itself. */
+  leftAlone: boolean;
+  /** The demo, once it is there. */
+  demo?: DemoEntry;
+  /** Why it did not work. */
+  failed?: string;
+  /** The demo is being opened. */
+  opening?: boolean;
 }
 
 /** The tab used last, 'pc' or 'kz'. (Versions before 3.2 kept a number under "kzds.openDemoTab"
@@ -59,16 +78,11 @@ export class DemoBrowser {
   private kzList: ListView<KzMatch>;
   private kzStatus: HTMLElement;
   private kzFilter: HTMLInputElement;
-  private kzProgress: ProgressBar;
-  /** Progress bar and Stop button, shown while a download runs. */
-  private kzDownloadRow: HTMLElement;
-  private kzStop: HTMLButtonElement;
   private kzAll: KzMatch[] = [];
   private kzLoaded = false;
-  private downloading = new Map<string, KzJob>(); // "site/id" -> job
-  private stops = new Map<string, AbortController>(); // "site/id" -> its Stop
-  /** Downloads during which the window was closed. */
-  private leftAlone = new Set<string>();
+  private kzReading = false;
+  private downloads = new Map<string, Download>(); // by "site/id"
+  private downloadLines = new DownloadLines();
 
   constructor(opts: DemoBrowserOptions) {
     this.opts = opts;
@@ -92,11 +106,10 @@ export class DemoBrowser {
     });
     this.kzList.el.classList.add('demobrowser-list');
     this.kzStatus = h('div.vg-label-dim.demobrowser-status');
-    this.kzProgress = new ProgressBar('demobrowser-progress');
-    this.kzStop = button('Stop', () => this.stopDownloads(), { cls: 'dlg-btn', title: 'Stop the download' });
-    this.kzDownloadRow = h('div.demobrowser-download', { hidden: true }, this.kzProgress.el, this.kzStop);
     this.kzFilter = h('input.vg-input.demobrowser-filter', { type: 'text', placeholder: 'Map or match #' });
-    this.kzFilter.addEventListener('input', () => this.applyKzFilter());
+    this.kzFilter.addEventListener('input', () => {
+      if (this.kzLoaded) this.applyKzFilter(); else if (!this.kzReading) void this.refreshKz();
+    });
     this.siteSelect = h('select.vg-select.demobrowser-site');
     this.siteSelect.addEventListener('change', () => { this.site = this.siteSelect.value; void this.refreshKz(); });
     const kzPanel = h('div.demobrowser-main', null,
@@ -104,7 +117,6 @@ export class DemoBrowser {
         h('div.vg-field', null, h('label.vg-label', { style: 'width:auto' }, 'Site:'), this.siteSelect),
         h('div.vg-field', null, h('label.vg-label', { style: 'width:auto' }, 'Find:'), this.kzFilter)),
       this.kzList.el,
-      this.kzDownloadRow,
       this.kzStatus,
     );
 
@@ -116,7 +128,7 @@ export class DemoBrowser {
       { key: 'size', title: 'Size', width: 74, align: 'right', value: (d) => formatBytes(d.size), sort: (d) => d.size },
     ], {
       onSelect: () => this.updateButtons(),
-      onActivate: (d) => this.open(d),
+      onActivate: (d) => void this.open(d),
       emptyText: 'No demos found on this PC.',
       sortKey: 'date',
       sortAsc: false,
@@ -149,6 +161,7 @@ export class DemoBrowser {
     this.browseBtn = button('Browse...', () => fileInput.click(), { cls: 'dlg-btn', title: 'Open a .dem file from anywhere' });
     this.dlg.body.classList.add('demobrowser-body');
     this.dlg.body.insertBefore(this.tabs.el, this.dlg.buttons);
+    this.dlg.body.insertBefore(this.downloadLines.el, this.dlg.buttons);
     this.dlg.buttons.append(
       button('Settings...', () => opts.onSettings(), { cls: 'dlg-btn', title: 'Game folder, demo folders, download and video folders' }),
       this.browseBtn,
@@ -164,16 +177,17 @@ export class DemoBrowser {
 
   get isOpen(): boolean { return this.dlg.isOpen; }
 
-  async show(): Promise<void> {
+  /** `atStart`: the program shows the window by itself, nobody has asked for anything yet. */
+  async show(atStart = false): Promise<void> {
     if (!this.dlg.isOpen) {
       this.dlg.open();
       this.opts.onShown?.();
-      // a download under way is shown in the window again, not in the main window's line
-      if (this.downloading.size) this.opts.onDownload?.(null);
+      this.showDownloads();
     }
     if (this.tabs.active === TAB_KZ) {
       this.kzList.el.focus();
-      await Promise.all([this.refreshKz(), this.refresh()]);
+      if (atStart) setText(this.kzStatus, 'Press "Refresh" to read the match list of kill-zone.net.');
+      await Promise.all([atStart ? null : this.refreshKz(), this.refresh()]);
     } else {
       this.list.el.focus();
       await this.refresh();
@@ -189,7 +203,8 @@ export class DemoBrowser {
 
   private closed(chosen: boolean): void {
     // downloads go on, but none of them opens its demo by itself any more
-    for (const key of this.downloading.keys()) this.leftAlone.add(key);
+    for (const d of this.downloads.values()) if (d.job) d.leftAlone = true;
+    this.showDownloads();
     this.opts.onClosed?.(chosen);
   }
 
@@ -219,7 +234,7 @@ export class DemoBrowser {
     this.pageBtn.hidden = !kzTab;
     if (kzTab) {
       const m = this.kzList.selected;
-      const busy = !!m && this.downloading.has(`${m.site}/${m.id}`);
+      const busy = !!m && !!this.running(m);
       setText(this.openBtn, m && !m.localFile ? 'Download and open' : 'Open');
       this.openBtn.disabled = !m || busy;
       this.pageBtn.disabled = !m;
@@ -233,13 +248,19 @@ export class DemoBrowser {
     if (this.tabs.active === TAB_KZ) {
       if (this.kzList.selected) void this.openMatch(this.kzList.selected);
     } else if (this.list.selected) {
-      this.open(this.list.selected);
+      void this.open(this.list.selected);
     }
   }
 
-  private open(d: DemoEntry): void {
+  /** Opens a demo. The offer of a download is used up once its demo is open, however that came. */
+  private async open(d: DemoEntry): Promise<void> {
+    const offers = [...this.downloads.values()].filter((x) => x.demo?.path === d.path);
+    for (const x of offers) x.opening = true;
     this.close(true);
-    this.opts.onOpen(d);
+    this.showDownloads();
+    const opened = await this.opts.onOpen(d) === 'open';
+    for (const x of offers) { x.opening = false; if (opened) this.forget(x); }
+    this.showDownloads();
   }
 
   private applyFilter(): void {
@@ -255,8 +276,12 @@ export class DemoBrowser {
 
   // ---------------------------------------------------------------- kill-zone.net
 
+  private running(m: KzMatch): KzJob | null {
+    return this.downloads.get(`${m.site}/${m.id}`)?.job ?? null;
+  }
+
   private kzState(m: KzMatch): string {
-    const job = this.downloading.get(`${m.site}/${m.id}`);
+    const job = this.running(m);
     if (job) {
       if (job.state === 'unpacking') return 'Unpacking...';
       return job.total > 0 ? `${Math.floor((job.received / job.total) * 100)}%` : formatBytes(job.received);
@@ -265,7 +290,7 @@ export class DemoBrowser {
   }
 
   private kzStateTitle(m: KzMatch): string {
-    const job = this.downloading.get(`${m.site}/${m.id}`);
+    const job = this.running(m);
     return job && job.state === 'downloading' ? downloadSize(job) : '';
   }
 
@@ -282,6 +307,7 @@ export class DemoBrowser {
   private async refreshKz(force = false): Promise<void> {
     setText(this.kzStatus, 'Reading the match list...');
     this.kzStatus.title = '';
+    this.kzReading = true;
     try {
       if (!this.sites.length) {
         this.sites = await this.kz.sites();
@@ -299,6 +325,8 @@ export class DemoBrowser {
       if (!this.kzAll.length) this.kzList.setRows([]);
       setText(this.kzStatus, `Could not read the match list from ${this.siteHost()}. Check your internet connection and press Refresh.`);
       this.kzStatus.title = errorText(err);
+    } finally {
+      this.kzReading = false;
     }
   }
 
@@ -307,7 +335,6 @@ export class DemoBrowser {
     const rows = q ? this.kzAll.filter((m) => m.map.toLowerCase().includes(q) || String(m.id) === q) : this.kzAll;
     this.kzList.setRows(rows, (a, b) => a.site === b.site && a.id === b.id);
     this.updateButtons();
-    if (this.downloading.size) return; // the download line stays
     const have = this.kzAll.filter((m) => m.localFile).length;
     this.kzStatus.title = '';
     setText(this.kzStatus, q
@@ -325,77 +352,76 @@ export class DemoBrowser {
 
   /** Double-click or Enter on a match that is not on this PC: ask before downloading it. */
   private async askDownload(m: KzMatch): Promise<void> {
-    if (this.downloading.has(`${m.site}/${m.id}`)) return;
+    if (this.running(m)) return;
     const choice = await messageBox('Open Demo', `Download the demo of match #${m.id} (${m.map}) and open it?`, ['Download and open', 'Cancel']);
     if (choice === 0 && this.dlg.isOpen) await this.openMatch(m);
   }
 
   private async openMatch(m: KzMatch): Promise<void> {
-    const key = `${m.site}/${m.id}`;
-    if (this.downloading.has(key)) return;
+    if (this.running(m)) return;
     if (m.localFile) {
-      const entry = await this.entryFor(m.localFile, m);
-      this.open(entry);
+      void this.open(await this.entryFor(m.localFile, m));
       return;
     }
-    this.leftAlone.delete(key);
-    const startJob: KzJob = { id: '', site: m.site, match: m.id, state: 'downloading', received: 0, total: 0, file: null, error: null };
-    const stop = new AbortController();
-    this.downloading.set(key, startJob);
-    this.stops.set(key, stop);
-    this.kzDownloadRow.hidden = false;
-    this.kzStop.disabled = false;
-    this.kzProgress.set(0);
-    this.updateButtons();
-    /** The window was closed since the download began: say it in the main window, open nothing. */
-    const quiet = () => this.leftAlone.has(key) && !this.dlg.isOpen;
-    const say = (line: string | null, open?: () => void) => this.opts.onDownload?.(line, open);
-    const ended = () => {
-      this.downloading.delete(key);
-      this.stops.delete(key);
-      this.kzDownloadRow.hidden = this.downloading.size === 0;
-      this.applyKzFilter();
+    const d: Download = {
+      match: m, stop: new AbortController(), leftAlone: false,
+      job: { id: '', site: m.site, match: m.id, state: 'downloading', received: 0, total: 0, file: null, error: null },
     };
+    // (what was left of an earlier try is over)
+    this.downloads.set(`${m.site}/${m.id}`, d);
+    this.showDownloads();
+    this.updateButtons();
+    let stopped = false;
     try {
       const file = await this.kz.fetchDemo(m.site, m.id, (job) => {
-        if (stop.signal.aborted) return; // "Stopping..." stays until it has stopped
-        this.downloading.set(key, job);
-        this.kzProgress.set(job.state === 'unpacking' ? 1 : job.total > 0 ? job.received / job.total : 0);
-        setText(this.kzStatus, job.state === 'unpacking'
-          ? `Unpacking the demo of match #${m.id}...`
-          : `Downloading match #${m.id} (${m.map}): ${downloadSize(job)}`);
-        this.kzStatus.title = '';
-        if (quiet()) say(job.state === 'unpacking' ? `Unpacking match #${m.id}...` : `Downloading match #${m.id} (${m.map}): ${downloadSize(job)}`);
+        if (d.stop.signal.aborted) return; // it says that it is being stopped until it is
+        d.job = job;
+        this.showDownloads();
         // the list may have been read again since the download started: update the row shown now
         const row = this.currentRow(m);
         if (row) this.kzList.refreshRow(row);
-      }, stop.signal);
+      }, d.stop.signal);
       m.localFile = file;
       const row = this.currentRow(m);
       if (row) row.localFile = file;
-      ended();
       void this.refresh();
-      const entry = await this.entryFor(file, m);
-      if (!this.leftAlone.has(key) && this.dlg.isOpen) this.open(entry);
-      // the person went on with something else: the demo is offered, not opened
-      else if (this.dlg.isOpen) setText(this.kzStatus, `Match #${m.id} (${m.map}) is on this PC now.`);
-      else say(`Match #${m.id} (${m.map}) is downloaded.`, () => { say(null); this.opts.onOpen(entry); });
+      d.demo = await this.entryFor(file, m);
     } catch (err) {
-      ended();
-      if (quiet()) say(`Match #${m.id} could not be downloaded: ${errorText(err)}`);
       // Stop here (AbortError), or the server stopped the job ("Stopped.")
-      const stopped = (err as Error)?.name === 'AbortError' || /^stopped\.?$/i.test(errorText(err).trim());
-      setText(this.kzStatus, stopped ? `Match #${m.id}: download stopped.` : `Match #${m.id}: ${errorText(err)}`);
+      stopped = (err as Error)?.name === 'AbortError' || /^stopped\.?$/i.test(errorText(err).trim());
+      if (stopped) this.forget(d); else d.failed = errorText(err);
     }
+    d.job = null;
+    this.applyKzFilter();
+    if (stopped) setText(this.kzStatus, `Match #${m.id}: download stopped.`);
+    // the person may have gone on with something else: then the demo is offered, not opened
+    if (d.demo && !d.leftAlone && this.dlg.isOpen) await this.open(d.demo);
+    else this.showDownloads();
   }
 
-  /** Stop button: stops the running downloads (the server deletes their part files). */
-  private stopDownloads(): void {
-    if (!this.stops.size) return;
-    for (const s of this.stops.values()) s.abort();
-    this.kzStop.disabled = true;
-    setText(this.kzStatus, 'Stopping the download...');
-    this.kzStatus.title = '';
+  private forget(d: Download): void {
+    const key = `${d.match.site}/${d.match.id}`;
+    if (this.downloads.get(key) === d) this.downloads.delete(key);
+  }
+
+  /** The lines about the downloads, in this window or in the main window. */
+  private showDownloads(): void {
+    const lines = [...this.downloads].filter(([, d]) => !d.opening).map(([key, d]): DownloadLine => {
+      const m = d.match, close = () => { this.forget(d); this.showDownloads(); };
+      if (d.job) {
+        const stopping = d.stop.signal.aborted, unpacking = d.job.state === 'unpacking';
+        return {
+          key,
+          text: stopping ? `Stopping the download of match #${m.id}...` : unpacking ? `Unpacking match #${m.id} (${m.map})...` : `Downloading match #${m.id} (${m.map}): ${downloadSize(d.job)}`,
+          progress: unpacking ? 1 : d.job.total > 0 ? d.job.received / d.job.total : 0,
+          stop: stopping ? undefined : () => { d.stop.abort(); this.showDownloads(); },
+        };
+      }
+      if (d.demo) return { key, text: `Match #${m.id} (${m.map}) is downloaded.`, open: () => void this.open(d.demo!), close };
+      return { key, text: `Match #${m.id} (${m.map}) could not be downloaded: ${d.failed}`, close };
+    });
+    this.downloadLines.show(this.dlg.isOpen ? lines : []);
+    this.opts.onDownloads?.(this.dlg.isOpen ? [] : lines);
   }
 
   /** The demo list entry for a downloaded file (falls back to what the match list knows). */

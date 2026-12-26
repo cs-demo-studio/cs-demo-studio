@@ -6,7 +6,7 @@ import { HttpGameFS } from './core/gamefs.ts';
 import type { StudioConfig, ViewerApi } from './contract/modules.ts';
 import { HttpServerApi } from './app/api.ts';
 import { StudioApp } from './app/app.ts';
-import { openDemo } from './app/loaddemo.ts';
+import { openDemo, waitWhilePicking } from './app/loaddemo.ts';
 import { loadModule } from './app/modules.ts';
 import { StubViewer } from './app/stubviewer.ts';
 import { DemoBrowser } from './ui/demobrowser.ts';
@@ -46,16 +46,13 @@ async function boot(): Promise<void> {
   app.problems.viewer = viewerProblem;
   (window as unknown as { studio: StudioApp }).studio = app;
 
-  // the open demo waits while another one is being chosen
-  let wasPlaying = false;
   const browser: DemoBrowser = new DemoBrowser({
     api,
-    onOpen: (d) => void openDemo(app, { kind: 'server', entry: d }),
+    onOpen: (d) => openDemo(app, { kind: 'server', entry: d }),
     onFile: (f, sidecar) => void openDemo(app, { kind: 'file', file: f, sidecar }),
     onSettings: () => settings(),
-    onShown: () => { wasPlaying = app.state.playing; app.pause(); },
-    onClosed: (chosen) => { if (wasPlaying && !chosen) app.play(); wasPlaying = false; },
-    onDownload: (line, open) => win.showDownload(line, open),
+    ...waitWhilePicking(app),
+    onDownloads: (lines) => win.downloads.show(lines),
   });
   setReportFacts(async () => {
     const found = (await api.config()).gameFound !== false;
@@ -135,7 +132,7 @@ async function boot(): Promise<void> {
       void messageBox('Open Demo', errorText(err));
     }
   }
-  void browser.show();
+  void browser.show(true);
 }
 
 const UNREAD = 'Another program is using the settings file, so your settings cannot be read right now. Nothing in them was changed.\n\nWait a moment and press "Try again". If you go on without them, the program uses its own folders for now and gets no server files.';
