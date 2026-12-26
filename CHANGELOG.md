@@ -132,6 +132,8 @@ Watching and editing:
 - In a narrow window the notes in the top bar could push the Settings button out of the window. Long names
   without spaces no longer run over the edge of a window.
 - A paused frame with motion blur or focus could miss a weapon or a player whose file arrived a moment late.
+- When a camera move or a focus was worked out in a demo, that demo and its map stayed in memory after you
+  opened the next one.
 
 Exports:
 
@@ -154,6 +156,8 @@ Exports:
   the program said that Windows does not allow it, which was not true.
 - A size or frame rate this PC cannot make is said as that, instead of "This PC has no H.264 video encoder". A
   check that went wrong is made again and no longer greys out a format until the next start.
+- A clip that you split on the Edit screen and export by itself has the transitions you put between its parts.
+  They were left out, and hard cuts came instead.
 - A video that came out without sound or without its map says so, in the window and in the queue.
 - When the program's window got smaller during an export, "Cancel" and "Close" could be outside of it, and
   nothing else could be pressed. The same happened when many exports of the queue had failed. Error texts of
