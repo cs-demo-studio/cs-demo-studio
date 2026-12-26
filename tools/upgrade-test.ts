@@ -83,9 +83,15 @@ class Page {
   leave(): void { this.socket.close(); }
 }
 
+/** The environment without what the shell of this test adds. PowerShell 7 hands its module folders on, and
+ *  with them the installer's own calls of Windows PowerShell fail, so it would go another way than at home. */
+function asOnAnyPC(): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toLowerCase() !== 'psmodulepath'));
+}
+
 /** Starts a program. `data`: hidden, with this data folder. Without it: as a person starts it. */
 function startProgram(exe: string, env: Record<string, string>, data?: string): ChildProcess {
-  const all: NodeJS.ProcessEnv = { ...process.env, ...env, ...(data ? { KZDS_SMOKE: 'hold', KZDS_SMOKE_DIR: data } : {}) };
+  const all: NodeJS.ProcessEnv = { ...asOnAnyPC(), ...env, ...(data ? { KZDS_SMOKE: 'hold', KZDS_SMOKE_DIR: data } : {}) };
   delete all.ELECTRON_RUN_AS_NODE;
   return spawn(exe, [`--remote-debugging-port=${PORT}`], { env: all, stdio: 'ignore', windowsHide: !!data });
 }
@@ -277,7 +283,7 @@ async function onOneFolder(old: string, now: string): Promise<void> {
 
 // ------------------------------------------------------------------ installed, with the real updater
 
-const powershell = (script: string): string => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8' }).trim();
+const powershell = (script: string): string => execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', env: asOnAnyPC() }).trim();
 
 interface Installed {
   programs: { DisplayName: string; DisplayVersion: string; Publisher: string }[];
@@ -309,6 +315,20 @@ async function releaseServer(folder: string, setup: string): Promise<{ url: stri
 
 const isRunning = (exe: string): boolean => powershell(`@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${exe.replaceAll("'", "''")}' }).Count`) !== '0';
 
+/** The window a person sees of a program: its title and width, or null while there is none. */
+function windowOf(exe: string): { title: string; width: number } | null {
+  const text = powershell(`Add-Type -Namespace Seen -Name Win -MemberDefinition '[DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r); public struct RECT { public int Left, Top, Right, Bottom; }';
+    $p = Get-Process | Where-Object { $_.Path -eq '${exe.replaceAll("'", "''")}' -and $_.MainWindowHandle -ne 0 } | Select-Object -First 1;
+    if ($p -and [Seen.Win]::IsWindowVisible($p.MainWindowHandle)) { $r = New-Object Seen.Win+RECT; [void][Seen.Win]::GetWindowRect($p.MainWindowHandle, [ref]$r); ConvertTo-Json @{ title = $p.MainWindowTitle; width = $r.Right - $r.Left } } else { 'null' }`);
+  return JSON.parse(text);
+}
+
+/** Waits until the window of the program is on the screen. (The start screen comes first, and is small.) */
+async function seen(exe: string): Promise<void> {
+  const w = await until('the window of the new version', 90, () => { const x = windowOf(exe); return x && x.width > 600 ? x : null; });
+  assert.ok(w.title.endsWith(APP_NAME), `the window is called "${w.title}"`);
+}
+
 /** Asks a program we did not start ourselves to close its window, until it is gone. */
 async function closeByName(exe: string): Promise<void> {
   for (let i = 0; i < 20 && isRunning(exe); i++) {
@@ -327,11 +347,16 @@ async function withInstallers(oldSetup: string, newSetup: string): Promise<void>
   const run = mkdtempSync(path.join(os.tmpdir(), 'kzds-upgrade-'));
   const env = prepare(run, path.join(os.homedir(), 'Downloads', OLD_APP_NAME));
 
-  execFileSync(oldSetup, ['/S']);
+  execFileSync(oldSetup, ['/S'], { env: asOnAnyPC() });
   const first = installed();
   assert.deepEqual(first.programs.map((p) => p.DisplayName), [OLD_APP_NAME]);
   assert.deepEqual(first.links.map((l) => [l.place, l.name, l.target]), [['Desktop', OLD_APP_NAME, oldExe], ['Programs', OLD_APP_NAME, oldExe]]);
   step(`installed ${OLD_APP_NAME} ${first.programs[0].DisplayVersion}`);
+  // a shortcut of one's own, and a pin on the taskbar (which is a shortcut in this folder)
+  const pins = path.join(process.env.APPDATA!, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar');
+  mkdirSync(pins, { recursive: true });
+  const own = [path.join(run, 'demos.lnk'), path.join(pins, `${OLD_APP_NAME}.lnk`)];
+  for (const f of own) powershell(`$l = (New-Object -ComObject WScript.Shell).CreateShortcut('${f}'); $l.TargetPath = '${oldExe}'; $l.Save()`);
 
   // some work, in the very folder an ordinary start uses
   let p = startProgram(oldExe, env, oldData);
@@ -355,27 +380,35 @@ async function withInstallers(oldSetup: string, newSetup: string): Promise<void>
   const log = path.join(oldData, 'logs', 'studio.log');
   await until('the new version', 240, () => existsSync(log) && readFileSync(log, 'utf8').includes(`${APP_NAME} ${version} (installed)`));
   server.close();
+  await seen(newExe);
   await closeByName(newExe);
+  const wrong = readFileSync(log, 'utf8').split('\n').filter((l) => /\bERROR\b/.test(l) && !/ResizeObserver loop|hud\.txt not found/.test(l));
+  assert.deepEqual(wrong, [], 'errors in the log of the first start');
   step(`the updater installed ${APP_NAME} ${version} and started it`);
 
   const after = installed();
   assert.deepEqual(after.programs, [{ DisplayName: APP_NAME, DisplayVersion: version, Publisher: APP_NAME }], 'one program in the list, with the new name');
   assert.deepEqual(after.links.map((l) => [l.place, l.name, l.target]), [['Desktop', APP_NAME, newExe], ['Programs', APP_NAME, newExe]], 'the shortcuts start the new program');
-  assert.deepEqual([existsSync(newExe), existsSync(oldExe), existsSync(path.join(folder, '..', 'cs-demo-studio'))], [true, false, false], 'it is in the folder of the old one');
+  assert.deepEqual([existsSync(newExe), existsSync(path.join(folder, '..', 'cs-demo-studio'))], [true, false], 'it is in the folder of the old one');
+  // (build/installer.nsh) the old file name is a second name of the program, so these still start it
+  assert.ok(existsSync(oldExe) && statSync(oldExe, { bigint: true }).ino === statSync(newExe, { bigint: true }).ino, 'the old file name leads to the new program');
+  for (const f of own) assert.ok(existsSync(f), `${f} is still there`);
   assert.equal(existsSync(path.join(process.env.APPDATA!, APP_NAME)), false, 'and it goes on in the old data folder');
 
   p = startProgram(newExe, env);
   page = await Page.find(PAGE, 90);
   sameWork(await look(page), before, 'new version');
+  await seen(newExe);
   await closeProgram(p, page);
   step('new version: everything is there');
 
-  execFileSync(path.join(folder, `Uninstall ${APP_NAME}.exe`), ['/S']);
+  execFileSync(path.join(folder, `Uninstall ${APP_NAME}.exe`), ['/S'], { env: asOnAnyPC() });
   // (the uninstaller goes on in a copy of itself)
   await until('the end of the uninstaller', 60, () => !existsSync(newExe) && installed().programs.length === 0);
   assert.deepEqual(installed().links, []);
   assert.ok(existsSync(path.join(oldData, 'edits')), 'settings and edits stay when the program is removed');
   step('removed, and the data is still there');
+  rmSync(own[1], { force: true });
   rmSync(run, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
