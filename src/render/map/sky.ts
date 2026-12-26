@@ -1,5 +1,6 @@
 // Sky box pictures gfx/env/<name>{rt,bk,lf,ft,up,dn}.tga -> one texture array (6 layers).
 import * as THREE from 'three';
+import { noteDamaged } from '../../core/damaged.ts';
 import type { GameFS } from '../../core/gamefs.ts';
 import { decodeTga } from '../../formats/tga.ts';
 import { SKY_LAYER_SUFFIXES } from './materials.ts';
@@ -28,6 +29,10 @@ function resize(src: Uint8ClampedArray, w: number, h: number, size: number): Uin
   return out;
 }
 
+/** Eight times the longest side of 408 sky pictures of the game and its mods (256). The six become squares
+ *  with the longest side of all, so one that is long and thin would take gigabytes. */
+const MAX_SIDE = 2048;
+
 /**
  * Load the six pictures. `colorMap` (the texture gamma table) is applied like the game does for
  * every texture it uploads. Returns null when none of the six files exist.
@@ -37,7 +42,15 @@ export async function loadSky(fs: GameFS, name: string, colorMap: Uint8Array | n
   const files = await Promise.all(SKY_LAYER_SUFFIXES.map((s) => fs.read(`gfx/env/${name}${s}.tga`)));
   const images: ({ width: number; height: number; rgba: Uint8ClampedArray } | null)[] = files.map((b, i) => {
     if (!b) return null;
-    try { return decodeTga(b); } catch (e) { console.warn(`[map] sky ${name}${SKY_LAYER_SUFFIXES[i]}.tga: ${(e as Error).message}`); return null; }
+    try {
+      const im = decodeTga(b);
+      if (Math.max(im.width, im.height) > MAX_SIDE) throw new Error(`a picture of ${im.width}x${im.height}`);
+      return im;
+    } catch (e) {
+      console.warn(`[map] sky ${name}${SKY_LAYER_SUFFIXES[i]}.tga: ${(e as Error).message}`);
+      noteDamaged(`gfx/env/${name}${SKY_LAYER_SUFFIXES[i]}.tga`);
+      return null;
+    }
   });
   if (images.every((im) => !im)) return null;
   const size = Math.max(...images.map((im) => (im ? Math.max(im.width, im.height) : 0)));

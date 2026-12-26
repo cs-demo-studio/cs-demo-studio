@@ -113,10 +113,11 @@ export class WorldTracer {
 
     // the other side of the node is solid: this is the impact point
     this.normal = side === 0 ? [nx, ny, nz] : [-nx, -ny, -nz];
-    // back off until the point is outside solid
+    // back off until the point is outside solid (asked this way round it also ends for places that are no
+    // numbers, which a damaged demo can have)
     while (isSolid(this.pointContents(mid, this.curHead))) {
       frac -= 0.1;
-      if (frac < 0) {
+      if (!(frac >= 0)) {
         this.fraction = midf;
         this.end = mid;
         return false;

@@ -3,6 +3,9 @@
 // 8/15/16/24/32 bits per pixel, bottom-up or top-down, left-to-right or right-to-left.
 // Output: RGBA, top row first.
 
+/** Far above the pictures of the game and its mods. */
+const MAX_PIXELS = 2048 * 2048;
+
 export function decodeTga(bytes: Uint8Array): { width: number; height: number; rgba: Uint8ClampedArray } {
   if (bytes.length < 18) throw new Error('TGA file is too short');
   const idLength = bytes[0];
@@ -19,6 +22,8 @@ export function decodeTga(bytes: Uint8Array): { width: number; height: number; r
   const rightToLeft = (desc & 0x10) !== 0;
   const topDown = (desc & 0x20) !== 0;
   if (!width || !height) throw new Error('TGA has zero size');
+  // (packed, a few KB can stand for a picture of 65535 x 65535)
+  if (width * height > MAX_PIXELS) throw new Error(`TGA picture of ${width}x${height}`);
 
   const rle = imageType >= 9 && imageType <= 11;
   const base = rle ? imageType - 8 : imageType;

@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import type { MapModel } from '../../contract/modules.ts';
 import type { Vec3 } from '../../contract/types.ts';
+import { noteDamaged } from '../../core/damaged.ts';
 import type { GameFS } from '../../core/gamefs.ts';
 import { parseBsp, type BspFile } from '../../formats/bsp.ts';
 import { buildGammaTables, DEFAULT_GAMMA, gammaFromCvars, type GammaSettings, type GammaTables } from './gamma.ts';
@@ -415,7 +416,12 @@ export async function loadMap(fs: GameFS, mapName: string, onProgress?: (fractio
   if (!bytes) throw new Error(`Map file maps/${name}.bsp was not found in cstrike, cstrike_downloads or valve`);
   const t1 = performance.now();
   onProgress?.(0.3);
-  const bsp = parseBsp(bytes);
+  let bsp: BspFile;
+  try { bsp = parseBsp(bytes); } catch (err) {
+    console.warn(`[map] maps/${name}.bsp cannot be used: ${(err as Error)?.message ?? err}`);
+    noteDamaged(`maps/${name}.bsp`);
+    throw new Error('The map file is damaged.', { cause: err });
+  }
   const t2 = performance.now();
   onProgress?.(0.35);
 
