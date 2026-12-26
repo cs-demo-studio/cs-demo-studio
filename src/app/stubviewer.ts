@@ -26,6 +26,8 @@ export class StubViewer implements ViewerApi {
     return stubCamera(snap, camera, opts);
   }
   project(_point: Vec3): { x: number; y: number } | null { return null; }
+  readonly lost = false;
+  async restored(_ms: number): Promise<boolean> { return true; }
   dispose(): void { /* nothing */ }
 }
 

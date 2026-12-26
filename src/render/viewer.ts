@@ -54,6 +54,7 @@ import { screenFadeAt } from './screenfade.ts';
 import { ViewModelRenderer } from './viewmodel.ts';
 import { ModelLighting } from './light.ts';
 import { setColorSettings } from './lighting.ts';
+import { LostView } from './lostview.ts';
 import { setDlights, setElights } from './dlights.ts';
 import type { ColorSettings } from './lighting.ts';
 
@@ -67,6 +68,7 @@ export class Viewer implements ViewerApi {
   readonly canvas: HTMLCanvasElement;
   readonly renderer: THREE.WebGLRenderer;
   private fs: GameFS;
+  private lostView: LostView;
   private map: MapModel | null = null;
   private tl: DemoTimeline | null = null;
 
@@ -118,6 +120,7 @@ export class Viewer implements ViewerApi {
     this.canvas = canvas;
     this.fs = fs;
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, stencil: true });
+    this.lostView = new LostView(canvas, this.renderer.getContext());
     this.renderer.autoClear = false;
     this.renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
     this.renderer.setClearColor(0x000000, 1);
@@ -540,6 +543,10 @@ export class Viewer implements ViewerApi {
     if (v.w <= 0) return null;
     return { x: ((v.x / v.w + 1) / 2) * this.cssWidth, y: ((1 - v.y / v.w) / 2) * this.cssHeight };
   }
+
+  get lost(): boolean { return this.lostView.lost; }
+
+  restored(ms: number): Promise<boolean> { return this.lostView.restored(ms); }
 
   dispose(): void {
     this.xrayWarm?.dispose();

@@ -69,6 +69,8 @@ class FakeViewer implements ViewerApi {
   readonly canvas = document.createElement('canvas');
   private g = this.canvas.getContext('2d')!;
   renders = 0;
+  readonly lost = false;
+  async restored(_ms: number) { return true; }
   setMap(_m: MapModel | null) {}
   async setTimeline(_tl: DemoTimeline | null) {}
   setSize(w: number, h: number, pr = 1) {

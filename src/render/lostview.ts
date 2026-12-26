@@ -1,0 +1,31 @@
+// The graphics card can take the 3D view away: a driver restart or update, sometimes waking up from
+// sleep. Drawing then does nothing and reports nothing, so whoever needs a real picture asks here.
+// The browser gives the view back by itself (three.js asks for that and sets its state up again).
+
+export class LostView {
+  private gl: { isContextLost(): boolean };
+  /** Between the two events. The browser's own answer changes a little earlier than the events
+   *  come, and three.js can draw again only after the second one. */
+  private gone = false;
+
+  /** Make it after the renderer: three.js then hears each event first. */
+  constructor(canvas: EventTarget, gl: { isContextLost(): boolean }) {
+    this.gl = gl;
+    canvas.addEventListener('webglcontextlost', () => { this.gone = true; });
+    canvas.addEventListener('webglcontextrestored', () => { this.gone = false; });
+  }
+
+  get lost(): boolean { return this.gone || this.gl.isContextLost(); }
+
+  /** Waits until the view can be drawn again: true as soon as it can, false when it is still gone
+   *  after `ms`. */
+  async restored(ms: number): Promise<boolean> {
+    const until = performance.now() + ms;
+    while (this.lost) {
+      const left = until - performance.now();
+      if (left <= 0) return false;
+      await new Promise<void>((r) => { setTimeout(r, Math.min(100, left)); });
+    }
+    return true;
+  }
+}

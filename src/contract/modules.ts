@@ -171,6 +171,12 @@ export interface ViewerApi {
   /** Averaging pictures; missing or null when the viewer (or the graphics card) cannot do it, and
    *  frames then come out without motion blur and depth of field. */
   readonly blend?: ViewerBlend | null;
+  /** The graphics card took the 3D view away (driver restart, sleep) and has not given it back yet.
+   *  Drawing does nothing meanwhile, without an error. */
+  readonly lost: boolean;
+  /** Waits until the view can be drawn again: true as soon as it can, false when it is still gone
+   *  after `ms`. */
+  restored(ms: number): Promise<boolean>;
   dispose(): void;
 }
 
