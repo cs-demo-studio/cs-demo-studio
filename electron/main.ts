@@ -4,15 +4,27 @@
 // the start-up splash (electron/splash/) checks for a new version and asks whether to install it.
 // The window shows the page at a fixed address (http://kzds.localhost/) whose requests are passed to
 // that server, so the page's saved choices (localStorage, kept per address) survive a restart.
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, session, shell } from 'electron';
+// What can be tested without Electron is in the files next to this one: closing.ts, busy.ts,
+// updates.ts and updatecheck.ts, log.ts and report.ts.
+import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerSaveBlocker, protocol, session, shell } from 'electron';
+import type { IpcMainEvent, IpcMainInvokeEvent, MessageBoxOptions } from 'electron';
 import electronUpdater from 'electron-updater';
 import http from 'node:http';
 import path from 'node:path';
-import { promises as fsp, createReadStream, appendFile, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { promises as fsp, createReadStream, appendFile, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AddressInfo } from 'node:net';
-import { updateProblem } from './updatetext.ts';
+import type { UpdateStatus } from '../src/app/desktop.ts';
+import { releaseFile, releasePage } from '../src/core/links.ts';
+import { BusyState, readBusy, type Busy } from './busy.ts';
+import { atMost, PageSave, prepareToLeave } from './closing.ts';
+import { failedInstall, removeInstallNote, settleTime, writeInstallNote } from './installnote.ts';
+import { logConsole, StudioLog } from './log.ts';
+import { MadeUpUpdate } from './madeupupdate.ts';
+import { graphicsLines, programLines, REPORT_LINES, reportText, userNameFilter } from './report.ts';
+import { UPDATE_KEYS } from './updatekeys.ts';
+import { Updates, type UpdaterLibrary } from './updates.ts';
 
 const { autoUpdater } = electronUpdater;
 const APP_NAME = 'Kill-Zone Demo Studio';
@@ -32,6 +44,33 @@ if (SMOKE) {
   app.setPath('userData', process.env.KZDS_SMOKE_DIR || path.join(app.getPath('temp'), `kzds-smoke-${process.pid}`));
   process.env.KZDS_KZ_OFFLINE ??= '1';
 }
+
+// The log (electron/log.ts) takes everything from here on; it is written once this start of the
+// program is known to be the only one (main).
+const log = new StudioLog({ clean: userNameFilter() });
+logConsole(log);
+// a console that was closed is no reason to stop
+for (const out of [process.stdout, process.stderr]) out?.on?.('error', () => {});
+process.on('exit', () => log.flushSync());
+process.on('warning', (w) => log.write('warn', w.stack ?? String(w)));
+process.on('unhandledRejection', (reason) => console.error('[crash] nothing handled this rejection:', reason));
+let wentWrong = false;
+/** An error that nothing caught: it is written down, said once per run, and the program goes on. */
+process.on('uncaughtException', (err) => {
+  console.error('[crash] nothing caught this error:', err);
+  log.flushSync();
+  if (SMOKE) {
+    process.stdout.write(`KZDS_SMOKE_FAILED ${String(err?.message ?? err)}\n`);
+    if (!SMOKE_HOLD) app.exit(1);
+    return;
+  }
+  if (wentWrong) return;
+  wentWrong = true;
+  const message = 'Something went wrong in the program.';
+  const detail = 'It goes on running. If something does not work any more, close it and start it again.\n\nTo tell us about it: Settings, "Report a problem...".';
+  if (app.isReady()) void ask({ type: 'warning', message, detail, buttons: ['OK'] });
+  else dialog.showErrorBox(APP_NAME, `${message}\n\n${detail}`);
+});
 
 // The server modules read these when they load, so they are set before they are imported.
 process.env.KZDS_DATA_DIR = app.getPath('userData');
@@ -74,15 +113,48 @@ let serverPort = 0;
 let exportsApi: { activeExportCount(): number; cancelAllExports(): Promise<number>; cleanStaleExports(): Promise<void> } | null = null;
 /** kill-zone downloads of the local server (loaded with it). */
 let downloadsApi: { activeDownloadCount(): number; stopAllDownloads(): Promise<number>; cleanStaleDownloads(): Promise<void> } | null = null;
-/** Set once closing may go ahead although exports run (the player said so, or a test run). */
+/** Fetches of server files by the local server (loaded with it). */
+let contentApi: { activeContentJobs(): number; stopAllContentJobs(): Promise<number> } | null = null;
+/** Settings and edits the local server is writing right now. */
+const writes = new Set<Promise<unknown>>();
+/** The way out is free: the window closes without being held. */
 let allowQuit = false;
+/** The program is ending for good; a new start has to wait for that. */
+let ending = false;
 
 function runningExports(): number { return exportsApi?.activeExportCount() ?? 0; }
 
-/** Stops running exports and kill-zone downloads and deletes their partial files (the program is
- *  closing or restarting for an update). */
-async function stopAllWork(): Promise<void> {
-  await Promise.all([exportsApi?.cancelAllExports().catch(() => 0), downloadsApi?.stopAllDownloads().catch(() => 0)]);
+/** What has to be stopped or finished before the program may end. */
+function unfinishedWork(): number {
+  return runningExports() + (downloadsApi?.activeDownloadCount() ?? 0) + (contentApi?.activeContentJobs() ?? 0) + writes.size;
+}
+
+/** Stops running exports, kill-zone downloads and fetches of server files, deletes their partial
+ *  files and lets a write that has begun come to its end (the program is closing or restarting for
+ *  an update). */
+function stopAllWork(): Promise<void> {
+  return atMost(10_000, Promise.all([
+    exportsApi?.cancelAllExports().catch(() => 0),
+    downloadsApi?.stopAllDownloads().catch(() => 0),
+    contentApi?.stopAllContentJobs().catch(() => 0),
+    ...writes,
+  ]));
+}
+
+/** A message box on the window, or by itself while the window is not on the screen (on a minimized
+ *  window it could not be seen). Answers with the number of the button. Test runs never get here. */
+async function ask(o: MessageBoxOptions): Promise<number> {
+  const box: MessageBoxOptions = { title: APP_NAME, noLink: true, ...o };
+  const shown = win && !win.isDestroyed() && win.isVisible() && !win.isMinimized();
+  const r = shown ? await dialog.showMessageBox(win!, box) : await dialog.showMessageBox(box);
+  return r.response;
+}
+
+/** Web pages open in the user's browser. Test runs only say so. */
+function openOutside(url: unknown): void {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return;
+  if (SMOKE) { process.stdout.write(`KZDS_SMOKE_OPEN ${url}\n`); return; }
+  void shell.openExternal(url).catch((err) => console.warn('[window] a page could not be opened in the browser:', err));
 }
 
 // ------------------------------------------------------------------ local server
@@ -123,11 +195,17 @@ async function startServer(): Promise<number> {
   const api = await import('../server/api.ts');
   exportsApi = await import('../server/export.ts');
   downloadsApi = await import('../server/sources/killzone.ts');
+  contentApi = await import('../server/content.ts');
   api.allowPageOrigin(PAGE_ORIGIN);
   const server = http.createServer((req, res) => {
-    api.handleApi(req, res)
+    const done = api.handleApi(req, res)
       .then((handled) => (handled ? undefined : serveStatic(req, res)))
-      .catch(() => { if (!res.headersSent) res.statusCode = 500; res.end(); });
+      .catch((err) => {
+        console.error(`[server] ${req.method} ${(req.url ?? '').split('?')[0]} failed:`, err);
+        if (!res.headersSent) res.statusCode = 500;
+        res.end();
+      });
+    if (req.method === 'PUT') { writes.add(done); void done.finally(() => writes.delete(done)); }
   });
   server.requestTimeout = 0; // exports and big demos can take a while
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -163,121 +241,226 @@ function forwardToServer(req: Request): Promise<Response> {
   });
 }
 
+// ------------------------------------------------------------------ closing
+
+/** The program is on its way out: closing, or restarting for an update. */
+let leaving = false;
+const pageSave = new PageSave((id) => win?.webContents.send('kzds:save', id));
+
+const STOP_TEXT: Record<Busy['what'], { message: string; quit: string; update: string; stay: string }> = {
+  export: {
+    message: 'A video is still being exported.',
+    quit: 'Quit now? The unfinished video is deleted.',
+    update: 'Restart and update now? The unfinished video is deleted.',
+    stay: 'Keep exporting',
+  },
+  queue: {
+    message: 'The queue is still being rendered.',
+    quit: 'Quit now? The unfinished video is deleted. The other exports stay in the queue.',
+    update: 'Restart and update now? The unfinished video is deleted. The other exports stay in the queue.',
+    stay: 'Keep rendering',
+  },
+};
+
+/** What has to happen before the program may end (electron/closing.ts). `stay`: it stays open. */
+async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at once'> {
+  if (leaving) return 'stay'; // it is being asked right now
+  leaving = true;
+  let r: 'stay' | 'go' | 'go at once' = 'go';
+  try {
+    r = await prepareToLeave({
+      working: () => busy.now?.what ?? (runningExports() ? 'export' : null),
+      confirmStop: async (what) => {
+        const t = STOP_TEXT[what];
+        return SMOKE || await ask({
+          type: 'question', message: t.message, detail: t[action],
+          buttons: [t.stay, action === 'update' ? 'Restart and update' : 'Quit'], defaultId: 0, cancelId: 0,
+        }) === 1;
+      },
+      save: async () => {
+        const saved = await pageSave.ask();
+        if (saved.kind !== 'saved') console.warn('[close] the edits were not saved:', saved.kind === 'failed' ? saved.reason : saved.kind);
+        return saved;
+      },
+      confirmUnsaved: async (reason) => SMOKE || await ask({
+        type: 'warning', message: 'Your last edits could not be saved.',
+        detail: `${reason ? `${reason}\n\n` : ''}If you close the program now, your last changes are lost.`,
+        buttons: ['Keep the program open', 'Close anyway'], defaultId: 0, cancelId: 0,
+      }) === 1,
+      stopWork: () => {
+        // from here on it is only cleaning up, nothing to look at
+        ending = action === 'quit';
+        if (win && !win.isDestroyed()) win.hide();
+        return stopAllWork();
+      },
+    });
+  } catch (err) {
+    // whatever it was, it must not keep the person from closing the program
+    console.error('[close] going on without the rest:', err);
+  }
+  if (r === 'stay') leaving = false;
+  return r;
+}
+
+/** The window's X, Alt+F4 and quitting all come here. */
+async function closeProgram(): Promise<void> {
+  const r = await leave('quit');
+  if (r === 'stay') return;
+  quitNow(r === 'go at once');
+}
+
+/** Quits without asking or waiting. A page that is stuck would never let its window close. */
+function quitNow(stuck = false): void {
+  allowQuit = ending = true;
+  if (stuck && win && !win.isDestroyed()) win.destroy();
+  app.quit();
+}
+
+// ------------------------------------------------------------------ busy
+
+const busy = new BusyState({
+  stayAwake: () => {
+    const id = powerSaveBlocker.start('prevent-app-suspension');
+    return () => { powerSaveBlocker.stop(id); };
+  },
+  showProgress: (p) => {
+    if (!win || win.isDestroyed()) return;
+    if (p === undefined) win.setProgressBar(-1);
+    else if (p === null) win.setProgressBar(2, { mode: 'indeterminate' });
+    else win.setProgressBar(p, { mode: 'normal' });
+  },
+  finished: () => {
+    // the taskbar button flashes until the person looks at the window
+    const w = win;
+    if (SMOKE || !w || w.isDestroyed() || w.isFocused()) return;
+    w.flashFrame(true);
+    w.once('focus', () => w.flashFrame(false));
+  },
+});
+
+function setBusy(b: Busy | null): void {
+  if (b?.what !== busy.now?.what) console.log(b ? `[busy] ${b.what}: Windows stays awake` : '[busy] done');
+  busy.set(b);
+}
+
+/** The page is loaded anew or its process has ended: nothing it was doing goes on. */
+function pageIsGone(): void {
+  pageSave.gone();
+  busy.reset();
+}
+
 // ------------------------------------------------------------------ updates
 
-type UpdateState = 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error' | 'dev' | 'portable';
-
 /** The portable zip has no uninstaller next to the program; the installer puts one there. Updates
- *  install with the installer, so a portable copy only says where new versions are. */
+ *  install with the installer, so a portable copy only says that there is a new version. */
 function isPortable(): boolean {
   if (!app.isPackaged) return false;
   try { return !readdirSync(path.dirname(process.execPath)).some((n) => /^uninstall .*\.exe$/i.test(n)); } catch { return false; }
 }
 const PORTABLE = isPortable();
-const UPDATES = app.isPackaged && !SMOKE && !PORTABLE;
-const update: { state: UpdateState; current: string; version?: string; percent?: number; notes?: string; error?: string } = {
-  state: UPDATES ? 'idle' : PORTABLE ? 'portable' : 'dev',
-  current: app.getVersion(),
-};
-// An update downloads only when the player says so (the splash's UPDATE NOW, or Settings) and
-// installs only with a restart they asked for. Outside the installed program (test runs included)
-// nothing downloads or installs at all.
-autoUpdater.autoDownload = false;
-autoUpdater.autoInstallOnAppQuit = false;
+/** Development runs only (npm run app): KZDS_SPLASH_TEST=found plays a made-up update (9.9.9) whose
+ *  first download fails and whose installer never starts, so every screen of the splash and of
+ *  Settings can be seen without a real release. */
+const SPLASH_TEST = !app.isPackaged && process.env.KZDS_SPLASH_TEST === 'found';
+// Outside the installed program (test runs included) nothing is checked, downloaded or installed.
+const UPDATE_MODE = SPLASH_TEST ? 'installed' : !app.isPackaged || SMOKE ? 'off' : PORTABLE ? 'portable' : 'installed';
 
-function sendUpdate() {
-  win?.webContents.send('kzds:update', { ...update });
-}
-
-/** The updater's own messages, with the full error texts the Settings line leaves out. */
+/** The updater's own messages, with the full error texts the Settings line leaves out. What went
+ *  wrong is in the program's log too. */
 const UPDATE_LOG = path.join(app.getPath('userData'), 'updates.log');
-function logUpdate(level: string, msg: unknown) {
+function logUpdate(level: 'info' | 'warn' | 'error', msg: unknown) {
   const text = msg instanceof Error ? (msg.stack ?? msg.message) : String(msg);
-  appendFile(UPDATE_LOG, `${new Date().toISOString()} ${level} ${text}\n`, () => {});
+  if (UPDATE_MODE !== 'off') appendFile(UPDATE_LOG, `${new Date().toISOString()} ${level} ${text}\n`, () => {});
 }
 
-function checkForUpdates() {
-  // checking again would hide "Restart and update" or a download under way
-  if (update.state === 'ready' || update.state === 'downloading') { sendUpdate(); return; }
-  autoUpdater.checkForUpdates().catch(() => { /* reported through 'error' */ });
+/** A small file from GitHub (latest.yml and its signature). */
+async function getSmallFile(url: string): Promise<{ status: number; body: Uint8Array }> {
+  const r = await net.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
+  if (Number(r.headers.get('content-length') ?? 0) > 100_000) throw new Error(`${url} is too large`);
+  return { status: r.status, body: new Uint8Array(await r.arrayBuffer()) };
 }
 
-/** Downloads the update that the last check found (the splash's UPDATE NOW or Settings). */
-function downloadUpdate() {
-  if (!UPDATES || update.state !== 'available') return;
-  update.state = 'downloading'; update.percent = 0; sendUpdate();
-  autoUpdater.downloadUpdate().catch(() => { /* reported through 'error' */ });
-}
+const updates = new Updates({
+  library: SPLASH_TEST ? new MadeUpUpdate() : autoUpdater as unknown as UpdaterLibrary,
+  mode: UPDATE_MODE,
+  current: app.getVersion(),
+  keys: SPLASH_TEST ? [] : UPDATE_KEYS,
+  get: getSmallFile,
+  address: releaseFile,
+  changed: (s) => {
+    win?.webContents.send('kzds:update', s);
+    splashFollow(s);
+  },
+  log: (level, text) => {
+    logUpdate(level, text);
+    log.write(level, `[updates] ${text.split('\n')[0]}`);
+  },
+});
 
 function setupUpdates() {
-  if (!UPDATES) return;
+  if (UPDATE_MODE === 'off') return;
   try { if (statSync(UPDATE_LOG).size > 256 * 1024) writeFileSync(UPDATE_LOG, ''); } catch { /* no log yet */ }
   autoUpdater.logger = { info: (m: unknown) => logUpdate('info', m), warn: (m: unknown) => logUpdate('warn', m), error: (m: unknown) => logUpdate('error', m) };
-  const ready = () => update.state === 'ready';
-  autoUpdater.on('checking-for-update', () => { if (ready()) return; update.state = 'checking'; sendUpdate(); });
-  autoUpdater.on('update-not-available', () => { if (ready()) return; update.state = 'none'; sendUpdate(); splashCheckResult('none'); });
-  autoUpdater.on('update-available', (info) => {
-    if (ready()) return;
-    update.state = 'available'; update.version = info.version; update.notes = notesText(info.releaseNotes); update.error = undefined; sendUpdate();
-    splashCheckResult('found', info.version);
-  });
-  autoUpdater.on('download-progress', (p) => {
-    if (ready()) return;
-    update.state = 'downloading'; update.percent = p.percent; sendUpdate();
-    splashSend({ kind: 'progress', percent: p.percent });
-  });
-  autoUpdater.on('update-downloaded', (info) => {
-    update.state = 'ready'; update.version = info.version; update.notes = notesText(info.releaseNotes) ?? update.notes; update.error = undefined; sendUpdate();
-    if (splashUpdating) installFromSplash();
-  });
-  autoUpdater.on('error', (err) => {
-    logUpdate('error', err);
-    if (ready()) return;
-    if (update.state === 'downloading') {
-      // the download failed: the update is still there to get
-      update.state = 'available';
-      update.error = undefined;
-      sendUpdate();
-      if (splashUpdating) { splashUpdating = false; splashSend({ kind: 'failed' }); }
-      return;
-    }
-    const p = updateProblem(err);
-    update.state = p.state;
-    update.error = p.state === 'error' ? p.text : undefined;
-    sendUpdate();
-    splashCheckResult('none');
-  });
   // the splash makes the first check itself; without it the check comes a little after the start
-  if (!splash) setTimeout(checkForUpdates, 3000);
-  // and every 4 hours while it stays open; that only changes the line in Settings
-  setInterval(checkForUpdates, 4 * 60 * 60 * 1000);
+  if (!splash || PORTABLE) setTimeout(() => updates.check(), 3000);
+  // and every 4 hours while it stays open; that only changes the line and the mark in Settings
+  setInterval(() => updates.check(), 4 * 60 * 60 * 1000);
 }
 
-function notesText(n: unknown): string | undefined {
-  if (!n) return undefined;
-  const raw = Array.isArray(n) ? n.map((x) => (x as { note?: string }).note ?? '').join('\n') : String(n);
-  // GitHub release notes arrive as HTML; the dialog shows plain text
-  return raw.replace(/<li>/gi, '- ').replace(/<br\s*\/?>/gi, '\n').replace(/<\/(p|li|h\d)>/gi, '\n').replace(/<[^>]+>/g, '')
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/\n{3,}/g, '\n\n').trim() || undefined;
-}
+/** Which version was being installed when the program ended (electron/installnote.ts). */
+const INSTALL_NOTE = path.join(app.getPath('userData'), 'installing.json');
+let notInstalled = UPDATE_MODE === 'installed' && !SPLASH_TEST ? failedInstall(INSTALL_NOTE, app.getVersion()) : null;
 
-// ------------------------------------------------------------------ running exports
-
-/** Asks whether to stop running exports. true: go ahead (also when none run). */
-async function confirmStopExports(action: 'quit' | 'update'): Promise<boolean> {
-  if (!runningExports()) return true;
-  if (SMOKE || !win) return true; // test runs never show a message box
-  const r = await dialog.showMessageBox(win, {
-    type: 'question',
-    title: APP_NAME,
-    message: 'A video is still being exported.',
-    detail: action === 'update' ? 'Restart and update now? The unfinished video is deleted.' : 'Quit now? The unfinished video is deleted.',
-    buttons: ['Keep exporting', action === 'update' ? 'Restart and update' : 'Quit'],
-    defaultId: 0,
-    cancelId: 0,
-    noLink: true,
+/** The installer did not do its work and this is still the old version: say so, once. */
+async function sayNotInstalled(version: string): Promise<void> {
+  console.warn(`[updates] version ${version} was not installed`);
+  if (!SPLASH_TEST) removeInstallNote(INSTALL_NOTE);
+  if (SMOKE) return;
+  const r = await ask({
+    type: 'warning',
+    message: `Version ${version} was not installed.`,
+    detail: `This is still version ${app.getVersion()}. Often a virus scanner has stopped the installer.\n\nYou can get the new version from its download page and install it yourself, or try again in Settings.`,
+    buttons: ['Open the download page', 'Close'], defaultId: 0, cancelId: 1,
   });
-  return r.response === 1;
+  if (r === 0) openOutside(releasePage(version));
+}
+
+/** Longest the program may still run after the installer was started. */
+const INSTALL_MS = 5000;
+let installing = false;
+
+/** Closes the program and starts the installer that was downloaded; it starts the new version. */
+async function installUpdate(): Promise<void> {
+  if (updates.status.state !== 'ready') return;
+  const version = updates.status.version ?? '';
+  const r = await leave('update');
+  if (r === 'stay') {
+    splashUpdating = false;
+    endSplash();
+    return;
+  }
+  // the last look at the file, right before it is run
+  if (!(await updates.fileIsGood())) {
+    leaving = false;
+    showMain();
+    return;
+  }
+  if (!SPLASH_TEST) writeInstallNote(INSTALL_NOTE, { version, from: app.getVersion(), at: Date.now() });
+  console.log(`[updates] installing version ${version}`);
+  log.flushSync();
+  allowQuit = installing = true;
+  try { updates.install(); } catch (err) { console.error('[updates] the installer could not be started:', err); }
+  if (r === 'go at once' && win && !win.isDestroyed()) win.destroy();
+  // the library quits the program even when the installer was blocked, and the next start says so;
+  // when it could not even try, the program is still here
+  setTimeout(() => {
+    allowQuit = leaving = installing = false;
+    updates.installFailed();
+    splashUpdating = false;
+    endSplash();
+    showMain();
+    void sayNotInstalled(version);
+  }, INSTALL_MS);
 }
 
 // ------------------------------------------------------------------ start-up splash
@@ -293,15 +476,22 @@ function setSplashEnabled(on: boolean) {
 
 /** Longest wait for GitHub's answer before the program opens without it. */
 const SPLASH_CHECK_MS = 3000;
-/** Development runs only (npm run app): KZDS_SPLASH_TEST=found plays a made-up update (9.9.9) whose
- *  first download fails, so every screen of the splash can be seen without a real release. */
-const SPLASH_TEST = !app.isPackaged && process.env.KZDS_SPLASH_TEST === 'found';
+/** Longest wait for the page before its window is shown without it. */
+const PAGE_READY_MS = 15_000;
+/** Longest the splash may take to end once nothing holds it up any more. */
+const SPLASH_END_MS = 8000;
 
 let splash: BrowserWindow | null = null;
+/** The splash waits for the first answer about updates. */
 let splashChecking = false;
-/** The player chose UPDATE NOW (or RETRY) and the download runs. */
+/** A question stands on the splash (update or not, try again or not). */
+let splashAsking = false;
+/** The player chose UPDATE NOW (or RETRY): the download runs, and the installer follows by itself.
+ *  With "OPEN THE PROGRAM, FINISH LATER" the download goes on and Settings has the rest. */
 let splashUpdating = false;
+/** The main window may be shown: its page is ready, or there is no use in waiting for it. */
 let pageReady = false;
+let shownOnce = false;
 const splashQueue: unknown[] = [];
 let splashListening = false;
 
@@ -338,69 +528,108 @@ function openSplash() {
   s.once('ready-to-show', () => s.show());
   s.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   s.webContents.on('will-navigate', (ev) => ev.preventDefault());
-  // the download cannot be stopped once the player said yes
-  s.on('close', (ev) => { if (splashUpdating) ev.preventDefault(); });
+  logPage(s, 'splash');
+  // closing it means the same as LATER: the program opens, and a download goes on
+  s.on('close', () => { splashUpdating = false; });
   // whatever ends the splash (done, closed, broken page), the program opens
   s.webContents.on('did-fail-load', () => s.destroy());
   s.webContents.on('render-process-gone', () => { if (!s.isDestroyed()) s.destroy(); });
   s.on('closed', () => {
     if (splash === s) splash = null;
-    splashChecking = false;
+    splashChecking = splashAsking = splashUpdating = false;
+    // also when the page is not ready: the program must not go on without any window
+    pageReady = true;
     showMain();
   });
   splashSend({ kind: 'version', current: app.getVersion() });
   void s.loadFile(path.join(APP_ROOT, 'electron', 'splash', 'index.html'));
 }
 
+/** Takes the splash away; the main window is shown first, so the screen is never empty. */
+function endSplash(): void {
+  const s = splash;
+  if (!s) return;
+  splash = null;
+  showMain();
+  if (!s.isDestroyed()) s.destroy();
+}
+
 /** The first update check, while the splash plays. No answer in time counts as up to date. */
 function splashCheck() {
   if (!splash) return;
   splashChecking = true;
-  if (SPLASH_TEST) { setTimeout(() => splashCheckResult('found', '9.9.9'), 900); return; }
-  if (!UPDATES) { splashCheckResult('none'); return; }
+  if (UPDATE_MODE !== 'installed') { splashCheckResult('none'); return; }
   setTimeout(() => splashCheckResult('none'), SPLASH_CHECK_MS);
-  checkForUpdates();
+  updates.check();
 }
 
 function splashCheckResult(result: 'none' | 'found', version?: string) {
   if (!splashChecking) return;
   splashChecking = false;
+  splashAsking = result === 'found';
   splashSend({ kind: 'check', result, version });
 }
 
-let splashTestTries = 0;
-function splashChoice(answer: string) {
-  if (answer !== 'update' && answer !== 'retry') return; // LATER: nothing downloads
-  splashUpdating = true;
-  if (SPLASH_TEST) {
-    // the made-up download: fails halfway the first time, then finishes
-    const fail = splashTestTries++ === 0;
-    let p = 0;
-    const t = setInterval(() => {
-      p += 7;
-      if (fail && p > 45) { clearInterval(t); splashUpdating = false; splashSend({ kind: 'failed' }); return; }
-      if (p >= 100) { clearInterval(t); splashSend({ kind: 'installing' }); setTimeout(() => { splashUpdating = false; splash?.close(); }, 1200); return; }
-      splashSend({ kind: 'progress', percent: p });
-    }, 120);
-    return;
+/** What the state of the update means for the splash. */
+function splashFollow(s: UpdateStatus) {
+  if (s.state !== 'checking') {
+    // a version that could not be installed a moment ago is not asked about again at this start
+    const offer = s.state === 'available' && s.version !== notInstalled?.version;
+    splashCheckResult(offer ? 'found' : 'none', s.version);
   }
-  if (update.state === 'ready') { installFromSplash(); return; }
-  downloadUpdate();
-  if (update.state !== 'downloading') { splashUpdating = false; splashSend({ kind: 'failed' }); }
+  if (!splashUpdating) return;
+  if (s.state === 'downloading') splashSend({ kind: 'progress', percent: s.percent ?? 0 });
+  else if (s.state === 'ready') {
+    splashSend({ kind: 'installing' });
+    setTimeout(() => { if (splashUpdating) void installUpdate(); }, 800);
+  } else if (s.state === 'available') {
+    splashUpdating = false;
+    splashAsking = true;
+    splashSend({ kind: 'failed' });
+  }
 }
 
-/** The update the splash downloaded is there: close and install it (the program starts again). */
-function installFromSplash() {
-  splashSend({ kind: 'installing' });
-  allowQuit = true;
-  setTimeout(() => autoUpdater.quitAndInstall(false, true), 800);
+function splashChoice(answer: string) {
+  splashAsking = false;
+  if (answer === 'background') splashUpdating = false;
+  if (answer !== 'update' && answer !== 'retry') { splashMustEnd(); return; } // LATER: nothing downloads
+  splashUpdating = true;
+  if (updates.status.state === 'ready') splashFollow(updates.status);
+  else if (!updates.download()) splashFollow({ ...updates.status, state: 'available' });
+}
+
+/** Nothing holds the splash up any more: it plays its end and says so. When it does not, because its
+ *  page is stuck, it is taken away. */
+function splashMustEnd() {
+  const s = splash;
+  if (!s || !pageReady) return;
+  setTimeout(() => {
+    if (splash !== s || splashAsking || splashUpdating) return;
+    console.warn('[splash] it did not end by itself');
+    endSplash();
+  }, SPLASH_END_MS);
+}
+
+/** The main window can be shown, now or when the splash has gone. */
+function pageIsReady() {
+  if (pageReady) return;
+  pageReady = true;
+  if (splash) { splashSend({ kind: 'ready' }); splashMustEnd(); } else showMain();
 }
 
 /** Shows the main window once its page is ready and the splash has gone. */
-function showMain() {
-  if (!win || win.isDestroyed() || win.isVisible() || !pageReady || splash || SMOKE) return;
-  win.maximize();
+function showMain(): void {
+  if (!win || win.isDestroyed() || win.isVisible() || !pageReady || splash || leaving || allowQuit || SMOKE) return;
+  if (!shownOnce) win.maximize();
+  shownOnce = true;
   win.show();
+  if (!notInstalled) return;
+  const note = notInstalled;
+  setTimeout(() => {
+    if (!notInstalled || leaving) return;
+    notInstalled = null;
+    void sayNotInstalled(note.version);
+  }, settleTime(note));
 }
 
 ipcMain.on('kzds:splashListening', (ev) => {
@@ -409,15 +638,19 @@ ipcMain.on('kzds:splashListening', (ev) => {
   for (const m of splashQueue.splice(0)) splash.webContents.send('kzds:splash', m);
 });
 ipcMain.on('kzds:splashChoice', (ev, answer: string) => { if (splash && ev.sender === splash.webContents) splashChoice(answer); });
-ipcMain.on('kzds:splashDone', (ev) => {
-  if (!splash || ev.sender !== splash.webContents) return;
-  const s = splash;
-  splash = null;
-  showMain(); // first, so the screen never goes empty between the two windows
-  s.destroy();
-});
+ipcMain.on('kzds:splashDone', (ev) => { if (splash && ev.sender === splash.webContents) endSplash(); });
 
 // ------------------------------------------------------------------ window
+
+/** Warnings and errors of a page go into the log. */
+function logPage(w: BrowserWindow, name: string): void {
+  w.webContents.on('console-message', (ev) => {
+    if (ev.level !== 'warning' && ev.level !== 'error') return;
+    if (!app.isPackaged && /^(%c)?Electron Security Warning/.test(ev.message)) return; // a page long, in runs from source only
+    const from = ev.sourceId ? ` (${ev.sourceId.split(/[?#]/)[0].split('/').pop()}:${ev.lineNumber})` : '';
+    log.write(ev.level === 'error' ? 'error' : 'warn', `[${name}] ${ev.message}${from}`);
+  });
+}
 
 function createWindow() {
   win = new BrowserWindow({
@@ -448,31 +681,68 @@ function createWindow() {
     // the local server (for requests from the test) and the page address
     w.webContents.once('did-finish-load', () => process.stdout.write(`KZDS_SMOKE_READY ${serverUrl}?mute=1 page=${PAGE_URL}?mute=1\n`));
   } else if (SMOKE) smokeTest(w);
-  else w.once('ready-to-show', () => {
-    pageReady = true;
-    if (splash) splashSend({ kind: 'ready' });
-    else showMain();
-  });
+  else {
+    w.once('ready-to-show', pageIsReady);
+    setTimeout(() => {
+      if (pageReady || win !== w) return;
+      console.warn(`[window] the page is not ready after ${PAGE_READY_MS / 1000} s; showing the window without it`);
+      pageIsReady();
+    }, PAGE_READY_MS);
+  }
+  logPage(w, 'page');
   // links to web sites (kill-zone.net match pages) open in the user's browser
   w.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    openOutside(url);
     return { action: 'deny' };
   });
   w.webContents.on('will-navigate', (ev, url) => {
-    if (!url.startsWith(PAGE_URL)) { ev.preventDefault(); if (/^https?:\/\//i.test(url)) void shell.openExternal(url); }
+    if (!url.startsWith(PAGE_URL)) { ev.preventDefault(); openOutside(url); }
   });
-  // closing during an export: ask first; the unfinished video is deleted when the program quits
+  // the window is held until everything is saved and stopped, then closes by itself
   w.on('close', (ev) => {
-    if (allowQuit || !runningExports()) return;
+    if (allowQuit) return;
     ev.preventDefault();
-    void confirmStopExports('quit').then((ok) => {
-      if (!ok) return;
-      allowQuit = true;
-      w.close();
+    void closeProgram();
+  });
+  // Windows is shutting down or logging off. It is not held up: the page saves while the other
+  // programs are asked. After "session-end" this process ends at once.
+  w.on('query-session-end', () => {
+    console.log('[close] Windows is shutting down or logging off');
+    void pageSave.ask();
+  });
+  w.on('session-end', () => {
+    allowQuit = true;
+    log.flushSync();
+  });
+  w.webContents.on('did-navigate', pageIsGone);
+  w.on('unresponsive', () => console.warn('[window] the page does not answer'));
+  w.on('responsive', () => console.log('[window] the page answers again'));
+  // the page cannot be loaded at all: say so instead of showing an empty window
+  w.webContents.on('did-fail-load', (_ev, code, description, url, isMainFrame) => {
+    if (!isMainFrame || code === -3 || w.isDestroyed()) return; // -3: another load took its place
+    console.error(`[window] ${url} could not be loaded: ${description} (${code})`);
+    if (SMOKE) {
+      process.stdout.write(`KZDS_SMOKE_FAILED the page could not be loaded: ${description}\n`);
+      if (!SMOKE_HOLD) app.exit(1);
+      return;
+    }
+    pageReady = true;
+    endSplash();
+    showMain();
+    void ask({
+      type: 'error',
+      message: 'The program could not load its window.',
+      detail: 'It gets its window through a connection inside this PC (127.0.0.1), and that connection failed. Often a security program blocks it. Allow this program there, then try again.\n\nIf that does not help, install the program again.',
+      buttons: ['Try again', 'Quit'], defaultId: 0, cancelId: 1,
+    }).then((r) => {
+      if (w.isDestroyed()) return;
+      if (r === 0) void w.loadURL(PAGE_URL).catch(() => { /* comes here again */ });
+      else quitNow();
     });
   });
   // the page process crashed or was killed: its exports are lost; offer to load the page again
   w.webContents.on('render-process-gone', (_ev, d) => {
+    pageIsGone();
     if (d.reason === 'clean-exit' || w.isDestroyed()) return;
     void exportsApi?.cancelAllExports().catch(() => 0);
     if (SMOKE) {
@@ -481,23 +751,27 @@ function createWindow() {
       return;
     }
     const why = d.reason === 'oom' ? 'It ran out of memory.' : d.reason === 'crashed' ? 'It crashed.' : `Reason: ${d.reason}.`;
-    void dialog.showMessageBox(w, {
+    void ask({
       type: 'error',
-      title: APP_NAME,
       message: 'The program window stopped working.',
       detail: `${why} Reload it to go on; open the demo again after that.`,
       buttons: ['Reload', 'Quit'],
       defaultId: 0,
       cancelId: 1,
-      noLink: true,
     }).then((r) => {
       if (w.isDestroyed()) return;
-      if (r.response === 0) w.webContents.reload();
-      else { allowQuit = true; app.quit(); }
+      if (r === 0) w.webContents.reload();
+      else quitNow();
     });
   });
-  w.on('closed', () => { if (win === w) win = null; });
-  void w.loadURL(SMOKE ? `${PAGE_URL}?mute=1` : PAGE_URL);
+  w.on('closed', () => {
+    if (win !== w) return;
+    win = null;
+    busy.reset();
+  });
+  void w.loadURL(SMOKE ? `${PAGE_URL}?mute=1` : PAGE_URL).catch(() => { /* did-fail-load says so */ });
+  // the splash was closed before there was a window
+  showMain();
 }
 
 function smokeTest(w: BrowserWindow) {
@@ -533,22 +807,30 @@ async function removeOldSmokeFolders(): Promise<void> {
   }
 }
 
+/** Only the program's own page may say this. */
+const fromPage = (ev: IpcMainEvent | IpcMainInvokeEvent): boolean => !!win && !win.isDestroyed() && ev.sender === win.webContents;
+
 ipcMain.handle('kzds:version', () => app.getVersion());
-ipcMain.handle('kzds:updateStatus', () => ({ ...update }));
-ipcMain.handle('kzds:checkForUpdates', async () => {
-  if (!UPDATES) { update.state = PORTABLE ? 'portable' : 'dev'; sendUpdate(); return; }
-  checkForUpdates();
-});
-ipcMain.on('kzds:downloadUpdate', () => downloadUpdate());
+ipcMain.handle('kzds:updateStatus', () => updates.status);
+ipcMain.handle('kzds:checkForUpdates', () => updates.check());
+ipcMain.on('kzds:downloadUpdate', () => { updates.download(); });
 ipcMain.handle('kzds:getSplash', () => splashEnabled());
 ipcMain.on('kzds:setSplash', (_ev, on: unknown) => { if (typeof on === 'boolean') setSplashEnabled(on); });
-ipcMain.on('kzds:installUpdate', () => {
-  if (!UPDATES || update.state !== 'ready') return;
-  void confirmStopExports('update').then(async (ok) => {
-    if (!ok) return;
-    allowQuit = true;
-    await stopAllWork();
-    setImmediate(() => autoUpdater.quitAndInstall(false, true));
+ipcMain.on('kzds:installUpdate', () => void installUpdate());
+// closing and work (window.kzds.onBeforeClose, setBusy, window.close)
+ipcMain.on('kzds:wantsSave', (ev) => { if (fromPage(ev)) pageSave.want(); });
+ipcMain.on('kzds:saved', (ev, id: unknown, problem: unknown) => { if (fromPage(ev)) pageSave.answer(id, problem); });
+ipcMain.on('kzds:busy', (ev, b: unknown) => { if (fromPage(ev)) setBusy(readBusy(b)); });
+ipcMain.on('kzds:close', (ev) => { if (fromPage(ev)) win?.close(); });
+// "Report a problem..."
+ipcMain.handle('kzds:report', async (_ev, page: unknown) => reportText(
+  [...aboutProgram(), ...await aboutGraphics()], page, await log.lastLines(REPORT_LINES)));
+ipcMain.on('kzds:openLogFolder', () => {
+  if (!log.folder) return;
+  if (SMOKE) { process.stdout.write(`KZDS_SMOKE_OPEN ${log.folder}\n`); return; }
+  try { mkdirSync(log.folder, { recursive: true }); } catch { /* the message below */ }
+  void shell.openPath(log.folder).then((problem) => {
+    if (problem) void ask({ type: 'warning', message: 'The log folder could not be opened.', detail: `It is ${log.folder}`, buttons: ['OK'] });
   });
 });
 ipcMain.handle('kzds:pickFolder', async (_ev, start?: string) => {
@@ -559,11 +841,41 @@ ipcMain.handle('kzds:pickFile', async (_ev, filters?: { name: string; extensions
   const r = await dialog.showOpenDialog(win!, { properties: ['openFile'], filters });
   return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
 });
-ipcMain.on('kzds:openExternal', (_ev, url: string) => {
-  if (typeof url === 'string' && /^https?:\/\//i.test(url)) void shell.openExternal(url);
+ipcMain.on('kzds:openExternal', (_ev, url: unknown) => openOutside(url));
+
+// ------------------------------------------------------------------ start
+
+const aboutProgram = () => programLines({
+  name: APP_NAME, version: app.getVersion(),
+  kind: SMOKE ? 'test run' : !app.isPackaged ? 'from source' : PORTABLE ? 'portable copy' : 'installed',
 });
 
+async function aboutGraphics(): Promise<string[]> {
+  const info = await app.getGPUInfo('basic').catch(() => null);
+  let features: unknown = null;
+  try { features = app.getGPUFeatureStatus(); } catch { /* left out */ }
+  return graphicsLines(info, features);
+}
+
+/** The first lines of the log. The graphics card is only known a moment after the start. */
+function startLog(): void {
+  log.open(path.join(app.getPath('userData'), 'logs'));
+  log.start(...aboutProgram());
+  let done = false;
+  const graphics = () => {
+    if (done) return;
+    done = true;
+    void aboutGraphics().then((lines) => log.start(...lines));
+  };
+  app.once('gpu-info-update', graphics);
+  setTimeout(graphics, 10_000).unref?.();
+  app.on('render-process-gone', (_ev, _page, d) => { if (d.reason !== 'clean-exit') console.error(`[crash] a page process ended: ${d.reason} (${d.exitCode})`); });
+  app.on('child-process-gone', (_ev, d) => { if (d.reason !== 'clean-exit') console.error(`[crash] ${d.name ?? d.type} ended: ${d.reason} (${d.exitCode})`); });
+}
+
 function main() {
+  let started = false;
+  startLog();
   app.whenReady().then(async () => {
     Menu.setApplicationMenu(null);
     // no spell checking anywhere: nothing to check, and no dictionary download
@@ -575,6 +887,7 @@ function main() {
       serverPort = await startServer();
       serverUrl = `http://127.0.0.1:${serverPort}/`;
     } catch (err) {
+      console.error('[start] the local server did not start:', err);
       splash?.destroy();
       if (!SMOKE) dialog.showErrorBox(APP_NAME, `The program could not start its local server:\n${String((err as Error)?.message ?? err)}`);
       else process.stdout.write(`KZDS_SMOKE_FAILED ${String((err as Error)?.message ?? err)}\n`);
@@ -583,21 +896,32 @@ function main() {
     }
     // the page address is handled here; anything else over http goes out as usual (the page itself
     // only uses its own address). A request that fails reaches the page as a network error
-    // (net::ERR_FAILED) instead of an error logged here.
+    // (net::ERR_FAILED); the reason is in the log.
     protocol.handle('http', (req) => {
       const answer = new URL(req.url).origin === PAGE_ORIGIN ? forwardToServer(req) : net.fetch(req, { bypassCustomProtocolHandlers: true });
-      return answer.catch(() => Response.error());
+      return answer.catch((err) => {
+        console.warn(`[window] a request of the page failed: ${req.method} ${new URL(req.url).pathname}: ${String((err as Error)?.message ?? err)}`);
+        return Response.error();
+      });
     });
     createWindow();
+    started = true;
     setupUpdates();
     splashCheck();
+  }).catch((err) => {
+    // without this the program would go on running with nothing on the screen
+    console.error('[start] failed:', err);
+    if (!SMOKE) dialog.showErrorBox(APP_NAME, 'The program could not start. Try it again, or install it again.');
+    else process.stdout.write(`KZDS_SMOKE_FAILED ${String((err as Error)?.message ?? err)}\n`);
+    app.exit(1);
   });
-  app.on('window-all-closed', () => app.quit());
-  // unfinished videos and kill-zone downloads are stopped and their partial files deleted before
-  // the program exits (the page cannot do it any more)
+  // the splash can be closed before the main window is there
+  app.on('window-all-closed', () => { if (started) app.quit(); });
+  // unfinished videos, kill-zone downloads and server files are stopped and their partial files
+  // deleted before the program exits (the page cannot do it any more)
   let cleaned = false;
   app.on('will-quit', (ev) => {
-    if (cleaned || (!runningExports() && !(downloadsApi?.activeDownloadCount() ?? 0))) return;
+    if (cleaned || !unfinishedWork()) return;
     ev.preventDefault();
     void stopAllWork().finally(() => { cleaned = true; app.quit(); });
   });
@@ -609,9 +933,20 @@ if (SMOKE) {
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  let startAgain = false;
   app.on('second-instance', () => {
+    if (installing) return; // the installer starts the new version
+    if (ending) {
+      // the window has just closed and the rest is being stopped: open again after that
+      if (!startAgain) app.relaunch();
+      startAgain = true;
+      return;
+    }
     if (splash) { splash.focus(); return; }
-    if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    if (!win.isVisible()) { pageReady = true; showMain(); }
+    win.focus();
   });
   main();
 }
