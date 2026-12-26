@@ -183,34 +183,45 @@ function waitingPiece(movie: Movie, it: MovieItem): DraftItem {
  * Take a clip off the timeline, or with `itemId` only that piece of it; the rest closes up. Nothing
  * of the edit is lost: the return value is every piece that waits with the clip now, in the order
  * the pieces had on the timeline. `waiting` are the ones that waited already.
+ *
+ * A clip that leaves in one go comes back as it was on the timeline (comingBack): what the user had cut
+ * out of it before stays out. One that was taken off piece by piece, to the last, comes back whole:
+ * nothing says which of the pieces were meant to stay.
  */
 export function takeOff(movie: Movie, clipId: string, waiting: readonly DraftItem[] = [], itemId?: string): DraftItem[] {
   const on = itemsOfClip(movie, clipId);
+  if (!on.length) return [...waiting];
   const off = new Set(on.filter((it) => itemId === undefined || it.id === itemId));
-  const order: { id: string; start: number; piece: DraftItem | null }[] = on.map((it) => (
+  const order: { id: string; start: number; piece: DraftItem | null; cutOut?: true }[] = on.map((it) => (
     { id: it.id, start: it.start, piece: off.has(it) ? waitingPiece(movie, it) : null }));
   // each piece that waits already goes behind the one it came after
   let last = -1;
   for (const w of waiting) {
     let at = last;
     if (w.after === '') at = -1;
-    else if (on.length) {
+    else {
       at = order.findIndex((o) => o.id === w.after);
       // the piece it came after is gone: by its time
       if (at < 0) at = order.findLastIndex((o) => o.start <= w.start);
     }
     last = at + 1;
-    order.splice(last, 0, { id: w.id ?? newId('it-'), start: w.start, piece: w });
+    order.splice(last, 0, { id: w.id ?? newId('it-'), start: w.start, piece: w, cutOut: true });
   }
   movie.items = movie.items.filter((it) => !off.has(it));
   const gone = new Set([...off].map((it) => it.id));
   movie.markers = movie.markers.filter((m) => !gone.has(m.itemId));
-  const some = on.length > off.size;
-  return order.flatMap(({ id, piece }, i) => {
+  const some = on.length > off.size, atOnce = itemId === undefined;
+  return order.flatMap(({ id, piece, cutOut }, i) => {
     if (!piece) return [];
     const { after: _, ...rest } = piece;
-    return [{ ...rest, id, ...(some ? { after: order[i - 1]?.id ?? '' } : {}) }];
+    return [{ ...rest, id, ...(some || (atOnce && cutOut) ? { after: order[i - 1]?.id ?? '' } : {}) }];
   });
+}
+
+/** The pieces that ticking a clip puts on the timeline again: the ones that wait with it, without
+ *  those that had been cut out of it. */
+export function comingBack(waiting: readonly DraftItem[] = []): DraftItem[] {
+  return waiting.filter((p) => p.after === undefined);
 }
 
 /** Waiting pieces that say nothing a raw clip over the rough cut [start, end] would not. */

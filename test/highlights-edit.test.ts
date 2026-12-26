@@ -2,7 +2,7 @@
 // trim, reorder), markers, effects and render jobs.  node test/highlights-edit.test.ts
 import assert from 'node:assert/strict';
 import {
-  addClip, addMarker, cameraKey, cloneEffect, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
+  addClip, addMarker, cameraKey, cloneEffect, comingBack, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
   itemsOfClip, jobForClip, jobForItems, keyAt, makeEffect, MIN_KEY_GAP, moveEffect, moveItem, moveKey, newFov, newItem, newPath,
   piecesOf, putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect,
   splitItem, takeOff, trimClip, trimItem, validEffect, victimsOf,
@@ -191,7 +191,16 @@ test('what is taken off waits whole and comes back whole, in any order', () => {
   }
   // a piece that waits while others are on the timeline says what it came after
   addClip(m, h, whole, 0);
-  assert.deepEqual(takeOff(m, h.id, [], b.id).map((p) => p.after), [a.id]);
+  let waiting = takeOff(m, h.id, [], b.id);
+  assert.deepEqual(waiting.map((p) => p.after), [a.id]);
+  // the clip leaves in one go: the piece that had been cut out does not come back with the others
+  waiting = takeOff(m, h.id, waiting);
+  assert.deepEqual(waiting.map((p) => [p.id, p.after]), [[a.id, undefined], [b.id, a.id], [c.id, undefined]]);
+  assert.deepEqual(comingBack(waiting), [whole[0], whole[2]]);
+  assert.deepEqual(takeOff(m, h.id, waiting), waiting, 'a clip that is off already stays as it is');
+  // and is cut out again as before when they are back
+  addClip(m, h, comingBack(waiting), 0);
+  assert.deepEqual(takeOff(m, h.id, waiting.filter((p) => p.after !== undefined), c.id).map((p) => [p.id, p.after]), [[b.id, a.id], [c.id, b.id]]);
 });
 
 test('new effects start with their settings; the camera picks the victim in range', () => {

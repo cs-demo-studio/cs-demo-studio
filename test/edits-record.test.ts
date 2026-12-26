@@ -53,6 +53,17 @@ test('a project comes back as it was saved, field by field', () => {
   assert.deepEqual(write(state), write(p));
 });
 
+test('a piece that was cut out of a clip is one also while the clip is off the timeline', () => {
+  const p = emptyState(found);
+  const [one] = addClip(p.movie, clip(p, A)), two = splitItem(p.movie, one.id, 222)!;
+  p.drafts[A] = takeOff(p.movie, A, takeOff(p.movie, A, [], two.id));
+  assert.deepEqual(p.drafts[A].map((x) => [x.id, x.after]), [[one.id, undefined], [two.id, one.id]]);
+  const { state } = again(write(p));
+  assert.deepEqual(state, p);
+  assert.deepEqual(again(write(again(write(p), []).state, [])).state, p, 'also after a day on which the clip was not found');
+});
+
+
 test('the record carries a copy of every found clip that has an edit, as it was found', () => {
   const rec = write(project());
   assert.deepEqual(rec.clips.map((h) => h.id), [A, B, C], 'on the timeline, trimmed, with an edit that waits; not the one thrown away');
@@ -235,6 +246,16 @@ test('what lies past the end of a shorter copy of the demo is kept and comes bac
   // an edge that was moved in the short copy is the new one
   state.movie.items.at(-1)!.end = 304;
   assert.equal(write(state, few, short).movie.items.find((it) => it.id === a.id)!.end, 304);
+});
+
+test('the pieces that wait with a clip keep their order when some of them lie past the end of a shorter copy', () => {
+  const piece = (id: string, start: number, more: object = {}) => ({ id, start, end: start + 1, effects: [], ...more });
+  const p = emptyState(found);
+  p.drafts[A] = [piece('late', 225), piece('early', 218), piece('later', 224, { after: 'early' }), piece('middle', 220), piece('last', 223)];
+  const short = timeline({ end: 222 }), few = detectHighlights(short);
+  const { state } = again(write(p), few, short);
+  assert.deepEqual(state.drafts[A].map((x) => x.id), ['early', 'middle']);
+  assert.deepEqual(again(write(state, few, short)).state.drafts, again(write(p)).state.drafts);
 });
 
 // ---------------------------------------------------------------- damaged values

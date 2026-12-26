@@ -20,7 +20,7 @@ import { formatDate } from '../ui/dom.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
 import {
-  addClip, addMarker, cameraBehind, cameraKey, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
+  addClip, addMarker, cameraBehind, cameraKey, comingBack, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
   isEditedItem, isFocus, isKeyed, isPath, isRawDraft, itemsOfClip, jobForClip, jobForItems, keyAt, keysOf, makeEffect, makeMove, manualHighlight, MIN_PIECE,
   moveItem, moveKey, moveToPath, newFocus, newFov, newPath, piecesOf, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeKey,
   removeMarker, resetClip, round3, splitItem, takeOff, trimClip, trimItem, type CameraMoveKind, type CameraPose, type FocusAimValues,
@@ -377,7 +377,7 @@ export class Project {
           Object.assign(d, emptyState(d.detected));
           this.notes.push('The edits file next to this demo could not be used.');
         }
-      } else if (this.sameEdits(d, sidecar.part)) d.sidecar = { checksum: sidecar.checksum, replaces: d.sidecar?.replaces ?? [] };
+      } else if (this.sameEdits(sidecar.part)) d.sidecar = { checksum: sidecar.checksum, replaces: d.sidecar?.replaces ?? [] };
       else this.sidecarOffer = sidecar;
     }
 
@@ -399,12 +399,11 @@ export class Project {
 
   /** The demo's edits hold the clip of the file next to it with the same edit (3.1 and older did not
    *  note that they had read the file). */
-  private sameEdits(d: DemoState, part: DemoPart): boolean {
+  private sameEdits(part: DemoPart): boolean {
     const h = this.byId(part.clip.id);
     if (!h) return false;
     const plain = (list: readonly DraftItem[]): string => JSON.stringify(list.map(({ start, end, effects, speed }) => [start, end, effects, speed ?? null]));
-    const mine = inMovie(d.movie, h.id) ? piecesOf(d.movie, h.id) : d.drafts[h.id] ?? rawPart(h).items;
-    return plain(mine) === plain(part.items);
+    return plain(this.clipItems(h) ?? rawPart(h).items) === plain(part.items);
   }
 
   /** Put a saved project on the clips found in the demo. Nothing changes when it cannot be used. */
@@ -781,7 +780,8 @@ export class Project {
   }
 
   /** Keep a clip (put it at the end of the movie, with the edit that waits with it) or take it off the
-   *  movie again. */
+   *  movie again. One that is taken off and kept again is as it was: pieces that had been cut out of it
+   *  stay out. */
   keep(id: string, on?: boolean): void {
     const d = this.demo, h = this.byId(id);
     if (!d || !h) return;
@@ -798,8 +798,10 @@ export class Project {
   }
 
   private putOnTimeline(d: DemoState, h: Highlight): void {
-    addClip(d.movie, h, d.drafts[h.id]);
-    delete d.drafts[h.id];
+    const waiting = d.drafts[h.id] ?? [], back = comingBack(waiting);
+    addClip(d.movie, h, back);
+    if (back.length < waiting.length) d.drafts[h.id] = waiting.filter((p) => !back.includes(p));
+    else delete d.drafts[h.id];
   }
 
   /** Take a clip, or with `itemId` one piece of it, off the timeline. Its edit waits with the clip:
@@ -965,8 +967,8 @@ export class Project {
     return true;
   }
 
-  /** Take an item off the movie; the rest closes up. Its edit waits with the clip and comes back when
-   *  the clip is ticked again. */
+  /** Take an item off the movie; the rest closes up. Its edit waits with the clip: with the last piece
+   *  of a clip all of them come back when the clip is ticked again. */
   removeItem(id: string): boolean {
     const d = this.demo, it = this.item(id);
     if (!d || !it) return false;
@@ -1706,11 +1708,13 @@ export class Project {
     if (this.app.state.screen === 'export') { this.syncPreview(0); this.emit(); } else this.app.set({ screen: 'export' });
   }
 
-  /** The items a clip has by itself: its items on the timeline, the edit waiting with it, or raw. */
+  /** The items a clip has by itself: its items on the timeline, the ones it gets when it is ticked, or
+   *  null for a raw clip. */
   private clipItems(h: Highlight): DraftItem[] | null {
     const d = this.demo;
     if (!d) return null;
-    return inMovie(d.movie, h.id) ? piecesOf(d.movie, h.id) : d.drafts[h.id] ?? null;
+    const items = inMovie(d.movie, h.id) ? piecesOf(d.movie, h.id) : comingBack(d.drafts[h.id]);
+    return items.length ? items : null;
   }
 
   /** The render job of what the Export screen exports (null when there is nothing). */
@@ -1726,7 +1730,7 @@ export class Project {
     const h = this.byId(this.target.id);
     if (!h) return [];
     const items = this.clipItems(h);
-    return [items?.length ? { clip: h, items } : rawPart(h)];
+    return [items ? { clip: h, items } : rawPart(h)];
   }
 
   /** File name base of the target (no extension). */

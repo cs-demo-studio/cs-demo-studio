@@ -96,6 +96,21 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
   return name;
 }
 
+/** Take every clip off the movie in one go and tick it again: it has the pieces it had, and what had been cut
+ *  out of it is still out. */
+function tickAgain({ p }: Program, { chance }: Random, say: () => string): void {
+  const near = (t: number) => t.toFixed(2);
+  const pieces = (id: string) => p.items().filter((it) => it.clipId === id).map(({ id: item, ...it }) => (
+    { ...it, start: near(it.start), end: near(it.end), markers: p.movie().markers.filter((m) => m.itemId === item).map((m) => m.time) }));
+  const waiting = (id: string) => (edits(p).waiting[id] as { id: string }[] | undefined ?? []).map((x) => x.id);
+  for (const id of new Set(p.items().map((it) => it.clipId))) {
+    const before = pieces(id), out = waiting(id);
+    if (chance(0.5)) p.keep(id, false); else { p.discard(id); p.discard(id, false); }
+    p.keep(id, true);
+    assert.deepEqual([pieces(id), waiting(id)], [before, out], `${id} ticked again, ${say()}`);
+  }
+}
+
 /** The same demo with a search that finds nothing: its kills cannot be read. */
 const blind = (demo: Demo): Demo => ({ id: demo.id, tl: { ...demo.tl, kills: [], rounds: [] } as unknown as DemoTimeline });
 /** The same recording, but it ends earlier: some edits have no place in it. */
@@ -124,6 +139,7 @@ async function sequence(n: number): Promise<void> {
       for (const s of states.slice(0, -1).reverse()) { x.p.undo(); assert.deepEqual(JSON.parse((x.p as unknown as { fingerprint(): string }).fingerprint()), JSON.parse(s), `undo, ${say()}`); }
       for (const s of states.slice(1)) { x.p.redo(); assert.deepEqual(JSON.parse((x.p as unknown as { fingerprint(): string }).fingerprint()), JSON.parse(s), `redo, ${say()}`); }
     }
+    if (r.chance(0.5)) { tickAgain(x, r, say); done.push('[ticked again]'); }
     const before = edits(x.p);
     if (r.chance(0.5)) {
       // a day on which not everything is found, and something is saved then

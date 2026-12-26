@@ -87,7 +87,8 @@ interface Rest {
   /** `before`: the ids of the items before it on the timeline, the nearest first. */
   items: { raw: object; before: string[] }[];
   markers: object[];
-  drafts: Record<string, object[]>;
+  /** `at`: its place among the pieces that wait with the clip. */
+  drafts: Record<string, { raw: object; at: number }[]>;
   trims: Record<string, Range>;
   discarded: string[];
   manual: unknown[];
@@ -453,19 +454,22 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
   }
 
   // ---- what waits with the clips
-  const onTimeline = new Set(movie.items.map((it) => it.clipId));
   const drafts: ProjectState['drafts'] = {};
   for (const [was, list] of Object.entries(saved.drafts)) {
     const clipId = clipOf.get(was);
     for (const p of list as unknown[]) {
       if (!obj(p)) continue;
-      if (!clipId || !inDemo(p)) { (rest.drafts[clipId ?? was] ??= []).push(p); continue; }
+      if (!clipId || !inDemo(p)) {
+        const id = clipId ?? was, there = rest.drafts[id] ??= [];
+        there.push({ raw: p, at: there.length + (drafts[id]?.length ?? 0) });
+        continue;
+      }
       const id = idOf(p.id);
       const transitionIn = into(p.transitionIn);
       const markers = (Array.isArray(p.markers) ? p.markers as unknown[] : []).flatMap((m) => (obj(m) && typeof m.id === 'string' && fin(m.time) ? [{ id: m.id, time: m.time }] : []));
       (drafts[clipId] ??= []).push({
         id, ...piece(id, p), ...(transitionIn !== 'cut' ? { transitionIn } : {}), ...(markers.length ? { markers } : {}),
-        ...(onTimeline.has(clipId) && typeof p.after === 'string' ? { after: p.after } : {}),
+        ...(typeof p.after === 'string' ? { after: p.after } : {}),
       });
     }
   }
@@ -522,7 +526,10 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
       ...(x.after !== undefined ? { after: x.after } : {}),
     }));
   }
-  for (const [id, list] of Object.entries(p.rest.drafts)) drafts[id] = [...(drafts[id] ?? []), ...list as DraftItem[]];
+  for (const [id, list] of Object.entries(p.rest.drafts)) {
+    const all = drafts[id] ??= [];
+    for (const { raw, at } of list) all.splice(at, 0, raw as DraftItem);
+  }
 
   return {
     version: RECORD_VERSION,

@@ -690,7 +690,6 @@ for (const [how, off] of [
   ['"Remove from movie", piece by piece', (p) => { for (const it of itemsOf(p, A)) p.removeItem(it.id); }],
   ['"Remove from movie", the last piece first', (p) => { for (const it of itemsOf(p, A).reverse()) p.removeItem(it.id); }],
   ['the Delete key', (p) => { for (const it of itemsOf(p, A)) { p.sel = { kind: 'item', id: it.id }; p.deleteSelection(); } }],
-  ['one piece by the button and the rest by unticking', (p) => { p.removeItem(itemsOf(p, A)[1].id); p.keep(A, false); }],
 ] as [string, (p: Project) => void][]) {
   test(`${how} keeps every piece of an edit; ticking the clip brings all of it back`, async () => {
     const demo = await newDemo();
@@ -747,9 +746,68 @@ test('a piece that was cut out waits in its place while the rest stays in the mo
   await wait();
   const y = await nextDay(x.p, demo);
   assert.equal(y.p.items().length, 3);
-  y.p.keep(A, false);
+  for (const it of y.p.items()) y.p.removeItem(it.id);
   y.p.keep(A, true);
   assert.deepEqual(y.p.items().map((it) => it.start), [217.037, 218.5, 220, 223]);
+});
+
+for (const [how, off] of [
+  ['unticking', (p) => p.keep(A, false)],
+  ['throwing away and bringing back', (p) => { p.discard(A); p.discard(A, false); }],
+] as [string, (p: Project) => void][]) {
+  test(`${how} leaves out what was cut out of the clip before, and so does the export of the clip alone`, async () => {
+    const demo = await newDemo();
+    const x = start();
+    await x.open(demo);
+    x.p.keep(A, true);
+    await editScreen(x);
+    for (const t of [220, 223]) { x.p.seekItem(itemsOf(x.p, A).at(-1)!.id, t); assert.ok(x.p.splitAtPlayhead()); await wait(); }
+    x.p.sel = { kind: 'item', id: itemsOf(x.p, A)[1].id };
+    assert.ok(x.p.deleteSelection());
+    await wait();
+    const cut = look(x.p, A), length = x.p.movieLength();
+    const alone = (p: ProjectT) => { p.exportClip(A); return p.targetJob()!.clips.map((c) => [c.demoStart, c.demoEnd]); };
+    assert.deepEqual(alone(x.p), [[217.037, 220], [223, 226.13]]);
+    off(x.p);
+    assert.deepEqual([alone(x.p), x.p.targetParts()[0].items.length], [[[217.037, 220], [223, 226.13]], 2]);
+    const y = await nextDay(x.p, demo);
+    assert.deepEqual([alone(y.p), y.p.clipEdited(A)], [[[217.037, 220], [223, 226.13]], true]);
+    y.p.keep(A, true);
+    assert.deepEqual([look(y.p, A), y.p.movieLength()], [cut, length]);
+    // the piece still waits: taken off piece by piece, the clip comes back whole
+    for (const it of itemsOf(y.p, A)) y.p.removeItem(it.id);
+    y.p.keep(A, true);
+    assert.deepEqual(itemsOf(y.p, A).map(range), [[217.037, 220], [220, 223], [223, 226.13]]);
+  });
+}
+
+test('a clip that is whole again after a piece was cut out of it comes back whole, and once', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await editScreen(x);
+  x.p.seekItem(itemsOf(x.p, A)[0].id, 222);
+  assert.ok(x.p.splitAtPlayhead());
+  x.p.removeItem(itemsOf(x.p, A)[1].id);
+  x.p.trimItem(itemsOf(x.p, A)[0].id, 'end', 226.13);
+  x.p.commit();
+  x.p.keep(A, false);
+  x.p.keep(A, true);
+  assert.deepEqual(itemsOf(x.p, A).map(range), [[217.037, 226.13]]);
+});
+
+test('an end that lies past the end of a shorter copy stays with the second half when the clip is split there', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  const short = await nextDay(x.p, { id: demo.id, tl: timeline({ end: 225 }) });
+  await editScreen(short);
+  short.p.seekItem(short.p.items()[0].id, 221);
+  assert.ok(short.p.splitAtPlayhead());
+  assert.deepEqual(short.p.items().map(range), [[217.037, 221], [221, 225]]);
+  assert.deepEqual((await nextDay(short.p, demo)).p.items().map(range), [[217.037, 221], [221, 226.13]]);
 });
 
 test('"Start over" drops the edit of one clip, in its place, as one undo step', async () => {
