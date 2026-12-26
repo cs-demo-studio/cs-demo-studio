@@ -202,9 +202,9 @@ test('quitting stops fetching server files and leaves no half file', async () =>
   for (let i = 0; i < 200 && half().length < 4; i++) await new Promise((r) => { setTimeout(r, 10); });
   assert.equal(half().length, 4);
   assert.equal(content.activeContentJobs(), 1);
-  assert.equal(await content.stopAllContentJobs(), 1);
+  await content.stopAllContentJobs();
   assert.deepEqual(readdirSync(maps), []);
   assert.equal(content.activeContentJobs(), 0);
   assert.equal(job.state, 'stopped');
-  assert.equal(await content.stopAllContentJobs(), 0);
+  await content.stopAllContentJobs(); // and with nothing to stop
 });

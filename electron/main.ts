@@ -119,7 +119,7 @@ let exportsApi: { activeExportCount(): number; cancelAllExports(): Promise<numbe
 /** kill-zone downloads of the local server (loaded with it). */
 let downloadsApi: { activeDownloadCount(): number; stopAllDownloads(): Promise<number>; cleanStaleDownloads(): Promise<void> } | null = null;
 /** Fetches of server files by the local server (loaded with it). */
-let contentApi: { activeContentJobs(): number; stopAllContentJobs(): Promise<number> } | null = null;
+let contentApi: { activeContentJobs(): number; stopAllContentJobs(): Promise<unknown> } | null = null;
 /** Settings and edits the local server is writing right now. */
 const writes = new Set<Promise<unknown>>();
 /** The way out is free: the window closes without being held. */

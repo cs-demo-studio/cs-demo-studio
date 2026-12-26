@@ -7,6 +7,10 @@ import { REPORT_PAGE } from '../core/links.ts';
 import { errorText, formatDuration, h } from './dom.ts';
 import { button, Dialog } from './widgets.ts';
 
+/** What the page adds to a report, given once at the start (src/main.ts). */
+let pageFacts: () => Promise<string[]> = async () => [];
+export function setReportFacts(facts: () => Promise<string[]>): void { pageFacts = facts; }
+
 /** What is open in the program, as lines of the report. */
 export function openDemoFacts(app: Pick<StudioApp, 'timeline' | 'problems'>): string[] {
   const i = app.timeline?.info;
@@ -17,7 +21,7 @@ export function openDemoFacts(app: Pick<StudioApp, 'timeline' | 'problems'>): st
   ];
 }
 
-export async function openReport(d: DesktopBridge, facts: string[]): Promise<void> {
+export async function openReport(d: DesktopBridge): Promise<void> {
   const text = h('textarea.vg-input.report-text', { readOnly: true, spellcheck: false, value: 'One moment...' });
   const dlg = new Dialog('Report a problem', { width: 680 });
   let shown: ReturnType<typeof setTimeout> | undefined;
@@ -40,7 +44,7 @@ export async function openReport(d: DesktopBridge, facts: string[]): Promise<voi
   );
   dlg.open();
   try {
-    text.value = await d.getReport(facts);
+    text.value = await d.getReport(await pageFacts().catch((err) => [`The page could not say what is open: ${errorText(err)}`]));
     copy.disabled = false;
   } catch (err) {
     text.value = `The report could not be put together: ${errorText(err)}`;

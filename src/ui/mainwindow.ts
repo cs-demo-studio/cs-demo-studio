@@ -75,10 +75,10 @@ export class MainWindow {
     this.titleNote = h('span.studio-title-note', { hidden: true });
     this.filesNote = h('button.studio-title-note.studio-files-note', { type: 'button', hidden: true, title: 'Show the list' });
     this.filesNote.addEventListener('click', () => { if (app.serverFiles) openServerFiles(app.serverFiles); });
-    const settings = button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' });
-    markNewVersion(settings);
     this.dropHint = h('div.drop-hint', { hidden: true }, h('div.vg-frame', null, h('div.vg-frame-title', null, 'Open Demo'), h('div.vg-frame-body', null, 'Drop the .dem file to open it.')));
 
+    const settings = button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' });
+    markNewVersion(settings);
     this.el = h('div.studio',
       null,
       h('div.studio-top', null,

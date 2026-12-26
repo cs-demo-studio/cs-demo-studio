@@ -7,6 +7,7 @@ import { desktop, type UpdateStatus } from '../app/desktop.ts';
 import { restartForUpdate, type RestartParts } from '../app/restart.ts';
 import { releasePage } from '../core/links.ts';
 import { h, setText } from './dom.ts';
+import { openReport } from './report.ts';
 import { button, messageBox } from './widgets.ts';
 
 export function statusText(s: UpdateStatus): string {
@@ -41,8 +42,8 @@ export function markNewVersion(settings: HTMLButtonElement): void {
 }
 
 /** The "Program" group for the Settings dialog: version, update state, Check / What is new /
- *  Download / Restart buttons, and `extra` (the start-up splash switch, which the dialog saves with
- *  OK, and "Report a problem..."). */
+ *  Download / Restart buttons, "Report a problem..." and `extra` (the start-up splash switch, which
+ *  the dialog saves with OK). */
 export function updateSection(extra?: HTMLElement): HTMLElement {
   const d = desktop();
   const group = h('div.vg-group.settings-updates', null, h('div.vg-group-title', null, 'Program'));
@@ -84,8 +85,10 @@ export function updateSection(extra?: HTMLElement): HTMLElement {
   // stop listening when the dialog is removed
   const obs = new MutationObserver(() => { if (!group.isConnected) { off(); obs.disconnect(); } });
   queueMicrotask(() => obs.observe(document.body, { childList: true, subtree: true }));
-  group.append(line, state, h('div.settings-buttons', null, check, news, download, page, restart));
-  if (extra) group.append(extra);
+  const report = button('Report a problem...', () => void openReport(d),
+    { title: 'Shows the version, this PC and the last lines of the log, to copy into a report. Nothing is sent by itself.' });
+  group.append(line, state, h('div.settings-buttons', null, check, news, download, page, restart),
+    h('div.settings-buttons.is-apart', null, extra, report));
   return group;
 }
 
