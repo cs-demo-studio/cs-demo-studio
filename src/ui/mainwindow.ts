@@ -16,6 +16,7 @@ import { ViewArea, type Aspect } from './viewarea.ts';
 import { button } from './widgets.ts';
 import { reportNote } from '../app/serverfiles.ts';
 import { openServerFiles } from './serverfiles.ts';
+import { markNewVersion } from './updates.ts';
 
 export interface MainWindowActions {
   openBrowser: () => void;
@@ -74,6 +75,8 @@ export class MainWindow {
     this.titleNote = h('span.studio-title-note', { hidden: true });
     this.filesNote = h('button.studio-title-note.studio-files-note', { type: 'button', hidden: true, title: 'Show the list' });
     this.filesNote.addEventListener('click', () => { if (app.serverFiles) openServerFiles(app.serverFiles); });
+    const settings = button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' });
+    markNewVersion(settings);
     this.dropHint = h('div.drop-hint', { hidden: true }, h('div.vg-frame', null, h('div.vg-frame-title', null, 'Open Demo'), h('div.vg-frame-body', null, 'Drop the .dem file to open it.')));
 
     this.el = h('div.studio',
@@ -87,7 +90,7 @@ export class MainWindow {
         this.filesNote,
         h('span.transport-spacer'),
         transport.extras,
-        button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' }),
+        settings,
       ),
       h('div.studio-left', null,
         h('div.vg-group.group-players', null, h('div.vg-group-title', null, 'Players'), this.players.el),

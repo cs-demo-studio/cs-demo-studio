@@ -2,12 +2,17 @@
 // (npm run dev, npm start) there is none, and everything here answers "not there".
 
 export interface UpdateStatus {
-  state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'error' | 'dev' | 'portable';
+  /** `available`: a new version is out and can be downloaded. `unsigned`: there is one, but it does
+   *  not carry the maker's signature and is not offered. `dev`: not the installed program. */
+  state: 'idle' | 'checking' | 'none' | 'available' | 'downloading' | 'ready' | 'unsigned' | 'error' | 'dev';
   current: string;          // installed version
   version?: string;         // the new version, when there is one
   percent?: number;         // download progress 0..100
-  notes?: string;           // release notes (plain text)
+  stalled?: boolean;        // downloading, but nothing has arrived for a minute
+  /** `error`: why the check failed. `available`: a sentence about the last try to get it. */
   error?: string;
+  /** The portable copy: it checks, but new versions come from the download page. */
+  portable?: boolean;
 }
 
 export interface DesktopBridge {
@@ -27,8 +32,9 @@ export interface DesktopBridge {
   /** A video or the render queue is being made (null: not any more). Windows stays awake meanwhile,
    *  closing asks first, and the taskbar button shows the progress (0 to 1, null when unknown). */
   setBusy(busy: { what: 'export' | 'queue'; progress: number | null } | null): void;
-  /** The text for a problem report: version, Windows, graphics card and the last lines of the log. */
-  getReport(): Promise<string>;
+  /** The text for a problem report: version, Windows, graphics card and the last lines of the log.
+   *  `page`: a few lines the page knows (the open demo, whether the game was found). */
+  getReport(page?: string[]): Promise<string>;
   openLogFolder(): void;
 }
 
