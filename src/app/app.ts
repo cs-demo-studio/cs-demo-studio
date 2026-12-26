@@ -573,6 +573,8 @@ export class StudioApp implements AppContext {
     try {
       src.draw(ctx, pw, ph, this.frameTime);
       this.renderLine.worked();
+      // (that line is about the demo's own picture, which is not the one on the screen any more)
+      this.hudLine.worked();
     } catch (err) {
       if (this.renderErrors++ === 0) console.error('[app] FrameSource.draw failed', err);
       this.renderLine.failed(`The preview failed to draw: ${(err as Error).message}`);

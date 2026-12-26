@@ -81,6 +81,27 @@ test('a preview that fails says so and stops saying so', () => quietly(async () 
   assert.equal(s.app.problems.render, null);
 }));
 
+test('what the HUD did in the last picture of the demo does not stand over a clip or the movie', () => quietly(async () => {
+  for (const [screen, playing] of [['clips', true], ['clips', false], ['edit', false], ['export', false]] as const) {
+    const s = await openStand();
+    s.hud.fails = 'made up';
+    s.app.seek(100);
+    s.run(0.2);
+    assert.ok(s.app.problems.hudDraw);
+    s.app.set({ screen });
+    s.app.setFrameSource(new StandClip(60));
+    if (!playing) s.app.pause();
+    s.run(0.5);
+    assert.ok(s.app.problems.hudDraw, 'it can still be read');
+    s.run(0.8);
+    assert.equal(s.app.problems.hudDraw, null, `${screen}, ${playing ? 'playing' : 'paused'}`);
+    // back at that moment of the demo it is said again
+    s.app.setFrameSource(null);
+    s.run(0.2);
+    assert.ok(s.app.problems.hudDraw);
+  }
+}));
+
 test('another demo starts without the lines of the last one', () => quietly(async () => {
   const s = await openStand();
   s.hud.fails = s.viewer.fails = 'made up';
