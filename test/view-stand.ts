@@ -34,6 +34,7 @@ export class StandCanvas extends EventTarget {
     drawImage: () => { this.copies++; }, clearRect: () => { this.clears++; }, isContextLost: () => this.lost,
   } as Record<string, unknown>, { get: (o, k) => (k in o ? o[k as string] : () => {}), set: (o, k, v) => { o[k as string] = v; return true; } });
   getContext() { return this.ctx; }
+  toDataURL() { return `data:${this.width}x${this.height}`; }
 }
 
 // ---------------------------------------------------------------- the parts of the app

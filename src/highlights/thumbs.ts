@@ -50,7 +50,8 @@ export class Thumbs {
 
   private next(): void {
     if (!this.waiting.size || !this.app.timeline) return;
-    if (this.busy() || this.app.exporting()) { this.schedule(1000); return; }
+    // (while the graphics card restarts every picture would come out black)
+    if (this.busy() || this.app.exporting() || this.app.viewer.lost) { this.schedule(1000); return; }
     // skip pictures whose card left the panel
     for (const [key, w] of this.waiting) {
       w.img = w.img.filter((i) => i.isConnected);
@@ -62,7 +63,9 @@ export class Thumbs {
     this.waiting.delete(key);
     try {
       const url = this.render(w.h);
-      if (url) {
+      if (this.app.viewer.lost) {
+        this.waiting.set(key, w);
+      } else if (url) {
         this.cache.set(key, url);
         for (const i of w.img) i.src = url;
       }
