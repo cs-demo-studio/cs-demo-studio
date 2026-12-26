@@ -722,10 +722,16 @@ test('no video encoder in the page, or no sound encoder: ffmpeg makes the video 
 
 test('through ffmpeg: the graphics card goes away in the middle, Cancel, a video without sound', async () => {
   const old = (): Server => { sessionStorage.setItem('kzds.exportMethod', 'ffmpeg'); return Object.assign(server(), { ffmpeg: true }); };
-  before(30, () => { card.take({ all: true }); setTimeout(() => card.give(), 900); });
-  let r = await run({ api: old(), seconds: 1 });
-  assert.deepEqual(r.api.jpegs, moments(60), r.error?.message);
-  assert.ok(r.said.includes('Waiting for the graphics card...'));
+  let r!: Run;
+  for (const heard of [0, 1, 60]) {
+    for (const n of [0, 30, 59]) {
+      reset();
+      before(n, () => { card.take({ all: true, heard }); setTimeout(() => card.give(), 900); });
+      r = await run({ api: old(), seconds: 1 });
+      assert.deepEqual(r.api.jpegs, moments(60), `heard ${heard} ms after picture ${n}: ${r.error?.message}`);
+      assert.ok(r.said.includes('Waiting for the graphics card...'));
+    }
+  }
   reset();
   before(30, () => card.take({ all: true }));
   failed(await run({ api: old(), seconds: 1 }), CARD);

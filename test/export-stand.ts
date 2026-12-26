@@ -174,6 +174,7 @@ export const view = { onRender: null as ((n: number, opts: Partial<RenderOptions
 const viewer = {
   canvas: viewCanvas,
   get lost() { return card.heard; },
+  answers: () => card.view && !card.heard,
   async restored(ms: number) {
     view.waits.push(ms);
     for (const until = clock.now + ms; card.heard;) { if (clock.now >= until) return false; await pause(Math.min(100, until - clock.now)); }

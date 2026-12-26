@@ -112,6 +112,9 @@ export class Card {
     return true;
   }
 
+  /** Asks the card itself, which takes half a millisecond, but knows of a loss before the page does. */
+  answers(): boolean { return !this.gone && this.real.answers?.() !== false; }
+
   dispose(): void { this.listening.abort(); }
 }
 

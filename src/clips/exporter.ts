@@ -629,39 +629,45 @@ async function exportWithFfmpeg(
     const inflight = new Set<Promise<void>>();
     let failure: unknown = null;
     let lastReport = 0;
-    /** Draws picture `n`, again when the graphics card went away meanwhile. */
-    const draw = async (n: number): Promise<void> => {
-      for (;;) {
-        try {
-          source.draw(ctx, width, height, n / fps);
-          await turn();
-        } catch (err) { if (!(err instanceof CardLost)) throw err; }
-        if (!card.gone) return;
-        onProgress(framesEnd * (n / frames), WAITING);
-        await card.back(signal);
-      }
+    /** Pictures to make once more: they were lost with the graphics card. (The server puts them in order.) */
+    const again: number[] = [];
+    const send = async (n: number): Promise<void> => {
+      const blob = await canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY).catch((err: unknown) => { if (card.answers()) throw err; return null; });
+      // (a canvas that was lost meanwhile gives a black picture without a word)
+      if (blob && card.answers()) await app.api.exportFrame(id, n, blob); else again.push(n);
     };
-    for (let n = 0; n < frames; n++) {
+    let next = 0, best = -1, tries = 0;
+    while (next < frames || inflight.size || again.length) {
       if (signal?.aborted) throw abortError();
       if (failure) throw failure;
       checkDemo(app, tl);
-      await draw(n);
+      if (card.gone) {
+        if (next > best) { best = next; tries = 0; }
+        if (++tries > 3) throw new Error(CARD_GONE_MESSAGE);
+        onProgress(framesEnd * (next / frames), WAITING);
+        await card.back(signal);
+      }
+      if (inflight.size >= MAX_IN_FLIGHT || (next === frames && !again.length)) {
+        await Promise.race(inflight);
+        continue;
+      }
+      const n = again.length ? again[0] : next;
+      try { source.draw(ctx, width, height, n / fps); } catch (err) {
+        if (err instanceof CardLost) continue;
+        throw err;
+      }
+      if (again.length) again.shift(); else next++;
       extras.onFrame?.(canvas, n);
-      const p: Promise<void> = canvasToBlob(canvas, 'image/jpeg', JPEG_QUALITY)
-        .then((blob) => app.api.exportFrame(id, n, blob))
-        .catch((err: unknown) => { failure ??= err; })
-        .finally(() => { inflight.delete(p); });
+      const p: Promise<void> = send(n).catch((err: unknown) => { failure ??= err; }).finally(() => { inflight.delete(p); });
       inflight.add(p);
-      while (inflight.size >= MAX_IN_FLIGHT) await Promise.race(inflight);
+      await turn();
       const now = performance.now();
-      if (now - lastReport > 200 || n === frames - 1) {
+      if (now - lastReport > 200 || next === frames) {
         lastReport = now;
-        const elapsed = (now - t0) / 1000;
-        const rate = (n + 1) / Math.max(1e-3, elapsed);
-        onProgress(framesEnd * ((n + 1) / frames), `Frame ${n + 1} of ${frames} · ${rate.toFixed(1)} frames/s · ${formatEta((frames - n - 1) / rate)} left`);
+        const rate = next / Math.max(1e-3, (now - t0) / 1000);
+        onProgress(framesEnd * (next / frames), `Frame ${next} of ${frames} · ${rate.toFixed(1)} frames/s · ${formatEta((frames - next) / rate)} left`);
       }
     }
-    await Promise.all(inflight);
     if (failure) throw failure;
     if (signal?.aborted) throw abortError();
     const videoSeconds = (performance.now() - t0) / 1000;
