@@ -3,6 +3,7 @@
 // main.ts mounts them once the app is up.
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
+import { desktop } from '../app/desktop.ts';
 import { PathView } from '../edit/pathview.ts';
 import { MovieTimeline } from '../edit/timeline.ts';
 import { EditTools } from '../edit/tools.ts';
@@ -42,6 +43,8 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
   const queue = new ExportQueue(app, project);
   hosts.exportPanel.replaceChildren(new ExportPanel(app, project, queue).el);
   mountEditsNotice(hosts.editsNotice, project);
+  // the window waits for the last edits before it closes, and asks when they cannot be saved
+  desktop()?.onBeforeClose?.(() => project.saveForClose());
   // window.studioQueue next to window.studioProject, for poking at it from the devtools console
   (window as unknown as { studioQueue: unknown }).studioQueue = queue;
 

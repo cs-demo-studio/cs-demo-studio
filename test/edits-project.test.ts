@@ -302,6 +302,32 @@ test('edits that could not be saved survive opening another demo', async () => {
   assert.equal(onDisk(key(two)), null);
 });
 
+test('closing waits for the last edit, and says so in time when it cannot be saved', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.saveForClose();
+  assert.equal(onDisk(key(demo)).movie.items.length, 1);
+  await x.p.saveForClose();
+  failWrites(FULL);
+  x.p.keep(B, true);
+  await assert.rejects(x.p.saveForClose(), new RegExp(FULL));
+  // a disk that does not answer: the program must hear of it before it stops waiting
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; });
+  net.answer = null;
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => { if (init?.method === 'PUT') await held; return real(url, init); };
+  const t0 = Date.now();
+  await assert.rejects(x.p.saveForClose(), /longer than usual/);
+  assert.ok(Date.now() - t0 < 2900);
+  release();
+  globalThis.fetch = real;
+  await until(() => !x.p.notice());
+  assert.equal(onDisk(key(demo)).movie.items.length, 2);
+});
+
 test('a page that goes away sends its last edit', async () => {
   const demo = await newDemo();
   const x = start();
@@ -383,6 +409,7 @@ test('edits made with a newer version are shown, and never written over', async 
   assert.equal(y.hasOlder(), false);
   y.keep(E, true);
   await y.flush();
+  await y.saveForClose();
   assert.deepEqual(onDisk(key(demo)), newer);
 });
 
