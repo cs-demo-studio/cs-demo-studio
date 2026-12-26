@@ -1,0 +1,217 @@
+// The installed program's log and the text of a problem report (electron/log.ts, electron/report.ts).
+//   node test/electron-log.test.ts
+import assert from 'node:assert/strict';
+import { after, test } from 'node:test';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { logConsole, StudioLog } from '../electron/log.ts';
+import { graphicsLines, programLines, reportText, userNameFilter } from '../electron/report.ts';
+
+const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-log-test-'));
+after(() => rmSync(dir, { recursive: true, force: true }));
+const read = (folder: string, name = 'studio.log') => readFileSync(path.join(folder, name), 'utf8');
+
+test('lines from before the folder is known are written too, with date and time', async () => {
+  const folder = path.join(dir, 'a', 'logs');
+  const log = new StudioLog({ date: () => new Date(2026, 0, 2, 3, 4, 5) });
+  log.start('Program 1.0');
+  log.write('info', '[export] begin');
+  log.open(folder);
+  log.write('error', 'went wrong\n  at one\n  at two');
+  assert.deepEqual(await log.lastLines(60), [
+    '2026-01-02 03:04:05 [start] Program 1.0',
+    '2026-01-02 03:04:05 [export] begin',
+    '2026-01-02 03:04:05 ERROR: went wrong',
+    '      at one',
+    '      at two',
+  ]);
+  assert.equal(read(folder).split('\n').length, 6);
+});
+
+test('the log is two files of at most the limit, each with what the PC is at its top', async () => {
+  const folder = path.join(dir, 'b');
+  const limit = 20_000;
+  let clock = 0;
+  const log = new StudioLog({ limit, clock: () => clock });
+  log.start('Program 1.0', 'Graphics card: made up');
+  log.open(folder);
+  for (let i = 0; i < 2000; i++) {
+    clock += 100; // slow enough for every line to count
+    log.write('info', `line ${i} ${'x'.repeat(60)}`);
+    if (i % 50 === 0) await log.lastLines(1);
+  }
+  const last = await log.lastLines(60);
+  assert.deepEqual(readdirSync(folder).sort(), ['studio.log', 'studio.old.log']);
+  for (const f of ['studio.log', 'studio.old.log']) {
+    assert.ok(statSync(path.join(folder, f)).size <= limit, `${f} has ${statSync(path.join(folder, f)).size} bytes`);
+    assert.match(read(folder, f).split('\n')[0], /\[start\] Program 1\.0$/);
+    assert.match(read(folder, f).split('\n')[1], /\[start\] Graphics card: made up$/);
+  }
+  assert.ok(statSync(path.join(folder, 'studio.old.log')).size > limit / 2);
+  assert.match(last.at(-1)!, /line 1999 /);
+  // the newest lines, also when they reach into the older file
+  const numbers = (await log.lastLines(250)).map((l) => /line (\d+) /.exec(l)?.[1]).filter(Boolean).map(Number);
+  assert.equal(numbers.at(-1), 1999);
+  assert.ok(numbers.length > 200);
+  assert.ok(numbers.every((n, i) => !i || n === numbers[i - 1] + 1), 'no line is missing or in the wrong place');
+});
+
+test('a file that is already full is put aside at the start', async () => {
+  const folder = path.join(dir, 'c');
+  mkdirSync(folder);
+  writeFileSync(path.join(folder, 'studio.log'), 'old\n'.repeat(500));
+  const log = new StudioLog({ limit: 2000 });
+  log.open(folder);
+  log.write('info', 'new');
+  await log.lastLines(1);
+  assert.match(read(folder), /^\S+ \S+ new\n$/);
+  assert.equal(read(folder, 'studio.old.log'), 'old\n'.repeat(500));
+});
+
+test('an error of every drawn picture leaves a few lines, and their number', async () => {
+  let clock = 0;
+  const log = new StudioLog({ clock: () => clock });
+  log.write('info', 'before');
+  for (let i = 0; i < 60 * 60 * 10; i++) { // ten minutes
+    log.write('error', 'cannot draw');
+    clock += 1000 / 60;
+  }
+  const lines = await log.lastLines(200);
+  assert.ok(lines.length <= 7, lines.join('\n'));
+  assert.match(lines[0], /before$/);
+  assert.match(lines[2], /ERROR: cannot draw \(and \d+ more times before this\)$/);
+  assert.match(lines.at(-1)!, /\[log\] \d+ more times: cannot draw$/);
+});
+
+test('lines that differ but come too fast are counted, and the log goes on afterwards', async () => {
+  let clock = 0;
+  const log = new StudioLog({ clock: () => clock });
+  for (let i = 0; i < 5000; i++) log.write('warn', `picture ${i}`);
+  clock += 20_000;
+  log.write('info', 'later');
+  const lines = await log.lastLines(200);
+  assert.match(lines.at(-2)!, /4800 more lines came too fast/);
+  assert.match(lines.at(-1)!, /later$/);
+});
+
+test('nothing that is wrong with the disk reaches the program', async () => {
+  // a file stands where the folder should be
+  const taken = path.join(dir, 'taken');
+  writeFileSync(taken, 'x');
+  const log = new StudioLog();
+  log.open(taken);
+  log.write('info', 'one');
+  log.write('error', 'two');
+  assert.match((await log.lastLines(5)).join('\n'), /one\n.*ERROR: two$/);
+  log.flushSync();
+  assert.equal(readFileSync(taken, 'utf8'), 'x');
+  // endless lines while nothing can be written stay a small amount of memory
+  for (let i = 0; i < 20_000; i++) log.start(`line ${i}`);
+  assert.ok((log as unknown as { waiting: string[] }).waiting.length <= 2000);
+});
+
+test('the older file being held by another program costs old lines only', async (t) => {
+  const folder = path.join(dir, 'held');
+  mkdirSync(path.join(folder, 'studio.old.log'), { recursive: true }); // cannot be replaced by a rename
+  writeFileSync(path.join(folder, 'studio.log'), 'old\n'.repeat(500));
+  const log = new StudioLog({ limit: 2000 });
+  log.open(folder);
+  log.write('info', 'new');
+  t.diagnostic((await log.lastLines(3)).join(' | '));
+  assert.match(read(folder), /^\S+ \S+ new\n$/);
+});
+
+test('what waits is written at once when the program ends, once', async () => {
+  const folder = path.join(dir, 'end');
+  const log = new StudioLog();
+  log.open(folder);
+  log.write('info', 'first');
+  log.flushSync();
+  assert.match(read(folder), /first\n$/);
+  // also while a write is under way
+  log.write('info', 'second');
+  void (log as unknown as { flush(): Promise<void> }).flush();
+  log.write('info', 'third');
+  log.flushSync();
+  await new Promise((r) => { setTimeout(r, 300); });
+  assert.deepEqual(read(folder).split('\n').filter(Boolean).map((l) => l.split(' ').pop()), ['first', 'second', 'third']);
+});
+
+test('a log folder that is emptied while the program runs is filled again', async () => {
+  const folder = path.join(dir, 'emptied');
+  const log = new StudioLog();
+  log.start('Program 1.0');
+  log.open(folder);
+  await log.lastLines(1);
+  rmSync(folder, { recursive: true });
+  log.write('info', 'still here');
+  await log.lastLines(1);
+  assert.match(read(folder), /Program 1\.0\n.*still here\n$/);
+});
+
+test('the console of the program goes into the log and is still printed', async () => {
+  const printed: unknown[][] = [];
+  const target = { debug() {}, info() {}, log: (...a: unknown[]) => { printed.push(a); }, warn() {}, error() { throw new Error('the console is gone'); } } as unknown as Console;
+  const log = new StudioLog();
+  logConsole(log, target);
+  target.log('[content] %d files', 3);
+  target.error('failed:', new Error('made up'));
+  assert.deepEqual(printed, [['[content] %d files', 3]]);
+  const text = (await log.lastLines(20)).join('\n');
+  assert.match(text, /\[content\] 3 files\n/);
+  assert.match(text, /ERROR: failed: Error: made up\n\s+at /);
+});
+
+test('the Windows user name is taken out of paths', () => {
+  const hide = userNameFilter('C:\\Users\\Jo Smith', 'jsmith');
+  assert.equal(hide('open C:\\Users\\Jo Smith\\Videos\\a.mp4'), 'open C:\\Users\\<user>\\Videos\\a.mp4');
+  assert.equal(hide('open c:/users/jo smith/Videos'), 'open c:/users/<user>/Videos');
+  assert.equal(hide('"C:\\\\Users\\\\Jo Smith\\\\Videos"'), '"C:\\\\Users\\\\<user>\\\\Videos"');
+  assert.equal(hide('file:///C:/Users/Jo%20Smith/a.js:12'), 'file:///C:/Users/<user>/a.js:12');
+  assert.equal(hide('/api/demo?path=C%3A%5CUsers%5CJo%20Smith%5Ca.dem'), '/api/demo?path=C%3A%5CUsers%5C<user>%5Ca.dem');
+  assert.equal(hide('C:\\Users\\JOSMIT~1\\AppData\\Local\\Temp'), 'C:\\Users\\<user>\\AppData\\Local\\Temp');
+  assert.equal(hide('D:\\jsmith\\demos and E:\\Backup\\Jo Smith'), 'D:\\<user>\\demos and E:\\Backup\\<user>');
+  assert.equal(hide('C:\\Users\\Jo Smith is not there.'), 'C:\\Users\\<user> is not there.');
+  // somebody else's folder, and a user folder in another place
+  assert.equal(hide('C:\\Users\\Another One\\x'), 'C:\\Users\\<user>\\x');
+  assert.equal(userNameFilter('E:\\Profiles\\jo', 'jo')('E:\\Profiles\\jo\\x'), 'E:\\Profiles\\<user>\\x');
+  // nothing else changes
+  for (const t of ['C:\\Users\\Public\\Videos\\a.mp4', 'jsmithson\\x and D:\\jsmiths\\y', 'maps/de_dust2.bsp', 'jsmith killed bot with ak47']) assert.equal(hide(t), t);
+  assert.equal(hide(hide('C:\\Users\\Jo Smith\\a')), 'C:\\Users\\<user>\\a');
+  assert.equal(userNameFilter('', '')('C:\\x'), 'C:\\x');
+});
+
+test('the log itself never holds the user name', async () => {
+  const folder = path.join(dir, 'names');
+  const log = new StudioLog({ clean: userNameFilter('C:\\Users\\Jo Smith', 'jsmith') });
+  log.open(folder);
+  log.write('info', '[export] saved -> C:\\Users\\Jo Smith\\Videos\\a.mp4');
+  log.flushSync();
+  assert.match(read(folder), /C:\\Users\\<user>\\Videos\\a\.mp4\n$/);
+});
+
+test('the report has the PC, the open demo and the last 60 lines', () => {
+  const about = [
+    ...programLines({ name: 'Program', version: '3.2.0', kind: 'portable copy' }),
+    ...graphicsLines({ gpuDevice: [
+      { vendorId: 0x10de, deviceId: 0x1f02, deviceString: 'NVIDIA GeForce RTX 2070', driverVersion: '32.0.16.2124' },
+      { vendorId: 0x1414, deviceId: 0x8c, deviceString: 'Microsoft Basic Render Driver', driverVersion: '10.0.1' },
+    ] }, { webgl: 'enabled', video_encode: 'disabled_software', raw_draw: 'disabled_off_ok' }),
+  ];
+  const text = reportText(about, ['Open demo: de_inferno, 34:12', 7, '', 'Game: found\n'], Array.from({ length: 100 }, (_, i) => `line ${i}`));
+  const lines = text.split('\n');
+  assert.equal(lines[0], 'Program 3.2.0 (portable copy)');
+  assert.match(text, /\nMemory: \d+\.\d GB \(\d+\.\d GB free\)\nProcessor: .*\d+ threads\n/);
+  assert.match(text, /\nGraphics card: NVIDIA GeForce RTX 2070, driver 32\.0\.16\.2124\nGraphics features: webgl enabled, video_encode disabled_software\n/);
+  assert.match(text, /\nOpen demo: de_inferno, 34:12\nGame: found\n\nLast 60 lines of the log:\nline 40\n/);
+  assert.equal(lines.at(-1), 'line 99');
+});
+
+test('graphics facts that are missing or strange do not break the report', () => {
+  assert.deepEqual(graphicsLines(null, null), ['Graphics card: not known']);
+  assert.deepEqual(graphicsLines({ gpuDevice: [null, 3, { vendorId: 4098, deviceId: 26657 }] }, 'x'), ['Graphics card: vendor 0x1002, device 0x6821']);
+  // only Windows' stand-in: no driver for the real card
+  assert.deepEqual(graphicsLines({ gpuDevice: [{ vendorId: 0x1414, deviceString: 'Microsoft Basic Render Driver' }] }, {}), ['Graphics card: Microsoft Basic Render Driver']);
+  assert.ok(existsSync(dir));
+});
