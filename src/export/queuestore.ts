@@ -12,10 +12,12 @@ const DB_NAME = 'kzds-export-queue';
 const STORE = 'queue';
 const KEY = 'queue';
 
-/** Pauses between the first tries to read (ms), about two seconds together, and after them and after
- *  writes that failed (seconds; the last one from then on). */
-const READ_AGAIN = [200, 400, 600, 800];
-const LATER = [1, 2, 5, 10, 30];
+/** Pauses after a try that failed (ms); the last one from then on. */
+const READ_AGAIN = [200, 400, 600, 800, 1_000, 2_000, 5_000, 10_000, 30_000];
+const WRITE_AGAIN = [1_000, 2_000, 5_000, 10_000, 30_000];
+const after = (pauses: number[], tries: number): number => pauses[Math.min(tries, pauses.length - 1)];
+/** So long the queue is waited for before it can be used without its saved entries, and before that is said. */
+const READY_MS = 3_000;
 /** A storage that never answers must not keep the queue waiting for good. */
 const ANSWER_MS = 8_000;
 
@@ -71,7 +73,7 @@ async function once(mode: IDBTransactionMode, ask: (s: IDBObjectStore) => IDBReq
 export class QueueStore {
   /** What is wrong, as a sentence; '' when all is well. */
   problem = '';
-  /** Resolves when the queue was read, or after the first tries to: then the queue can be used. */
+  /** Resolves when the queue was read, or after three seconds: then the queue can be used. */
   readonly ready: Promise<void>;
   /** 'closed': there is a queue of a later version, which is not written over. */
   private state: 'reading' | 'open' | 'closed' = 'reading';
@@ -90,7 +92,11 @@ export class QueueStore {
   constructor(got: (saved: QueueEntry[]) => void, changed: () => void) {
     this.got = got;
     this.changed = changed;
-    this.ready = this.read();
+    if (typeof indexedDB === 'undefined') { this.state = 'closed'; this.ready = Promise.resolve(); return; }
+    this.ready = new Promise<void>((resolve) => {
+      const timer = setTimeout(() => { this.say(NOT_READ); resolve(); }, READY_MS);
+      void this.read().then(() => { clearTimeout(timer); resolve(); });
+    });
   }
 
   private say(problem: string): void {
@@ -100,24 +106,15 @@ export class QueueStore {
   }
 
   private async read(): Promise<void> {
-    if (typeof indexedDB === 'undefined') { this.state = 'closed'; return; }
-    for (let i = 0; !(await this.tryRead()); i++) {
-      if (i < READ_AGAIN.length) { await wait(READ_AGAIN[i]); continue; }
-      this.say(NOT_READ);
-      this.readLater(0);
-      return;
-    }
-  }
-
-  private readLater(tries: number): void {
-    setTimeout(() => {
-      void this.tryRead().then((worked) => { if (!worked) this.readLater(tries + 1); });
-    }, LATER[Math.min(tries, LATER.length - 1)] * 1000);
+    for (let i = 0; !(await this.tryRead()); i++) await wait(after(READ_AGAIN, i));
   }
 
   private async tryRead(): Promise<boolean> {
-    let raw: unknown;
-    try { raw = await once('readonly', (s) => s.get(KEY)); } catch (err) {
+    let raw: unknown, saved: QueueEntry[];
+    try {
+      raw = await once('readonly', (s) => s.get(KEY));
+      saved = restoreQueue(raw);
+    } catch (err) {
       console.warn('[queue] the saved queue could not be read', err);
       return false;
     }
@@ -126,7 +123,6 @@ export class QueueStore {
       this.say(NEWER);
       return true;
     }
-    const saved = restoreQueue(raw);
     this.rest = unreadEntries(raw, saved);
     this.state = 'open';
     this.say('');
@@ -167,7 +163,7 @@ export class QueueStore {
         console.warn('[queue] the render queue could not be saved', err);
         this.waiting ??= list;
         this.say(NOT_SAVED);
-        this.timer = setTimeout(() => { this.timer = null; this.write(); }, LATER[Math.min(this.failures++, LATER.length - 1)] * 1000);
+        this.timer = setTimeout(() => { this.timer = null; this.write(); }, after(WRITE_AGAIN, this.failures++));
         return;
       }
       this.failures = 0;
