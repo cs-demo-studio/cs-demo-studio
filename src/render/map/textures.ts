@@ -2,6 +2,7 @@
 // (file names only), then a few stock WADs. Builds Three.js textures with the game's texture gamma,
 // and the "+N" animation sequences.
 import * as THREE from 'three';
+import { noteDamaged } from '../../core/damaged.ts';
 import type { GameFS } from '../../core/gamefs.ts';
 import type { BspFile } from '../../formats/bsp.ts';
 import { decodeMiptex, parseWad, type Wad } from '../../formats/wad.ts';
@@ -62,10 +63,16 @@ export interface MapTextureSet {
   dispose(): void;
 }
 
+/** Far above what 252 maps have (22 texture files, 8 million texels in use). A map can name the same big
+ *  texture under any number of its own, and each one is unpacked. */
+const MAX_WADS = 200;
+const MAX_TEXELS = 48_000_000;
+
 export function wadFileNames(wadKey: string | undefined): string[] {
   if (!wadKey) return [];
   const out: string[] = [];
   for (const part of wadKey.split(';')) {
+    if (out.length >= MAX_WADS) break;
     const p = part.trim().replace(/\\/g, '/');
     if (!p) continue;
     const base = p.substring(p.lastIndexOf('/') + 1).toLowerCase();
@@ -127,7 +134,7 @@ export async function loadMapTextures(fs: GameFS, bsp: BspFile, tables: GammaTab
     const load = async (name: string) => {
       const b = await fs.read(name);
       if (!b) return null;
-      try { return { name, wad: parseWad(b) }; } catch (e) { console.warn(`[map] ${name}: ${(e as Error).message}`); return null; }
+      try { return { name, wad: parseWad(b) }; } catch (e) { console.warn(`[map] ${name}: ${(e as Error).message}`); noteDamaged(name); return null; }
     };
     const results = await Promise.all(listed.map(load));
     listed.forEach((n, i) => { if (!results[i]) wadsMissing.push(n); });
@@ -145,7 +152,7 @@ export async function loadMapTextures(fs: GameFS, bsp: BspFile, tables: GammaTab
   const records = new Map<number, Uint8Array>();
   const missing: string[] = [];
   const wadsUsed = new Set<string>();
-  let done = 0;
+  let done = 0, texels = 0;
   for (const bt of bsp.textures) {
     const kind = surfaceKind(bt.name);
     const mt: MapTexture = {
@@ -162,9 +169,10 @@ export async function loadMapTextures(fs: GameFS, bsp: BspFile, tables: GammaTab
         if (rec) { source = w.name; break; }
       }
     }
-    if (!rec) { missing.push(bt.name); continue; }
+    if (!rec || texels > MAX_TEXELS) { missing.push(bt.name); continue; }
     try {
       const img = decodeMiptex(rec, tables.tex);
+      texels += img.width * img.height;
       mt.width = img.width;
       mt.height = img.height;
       mt.texture = makeTexture(img.rgba, img.width, img.height, opts.anisotropy);

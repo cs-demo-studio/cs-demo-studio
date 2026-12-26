@@ -324,6 +324,12 @@ export interface StudioConfig {
   gameFound?: boolean;
   /** In answers only: demo folders that are not there right now (a drive that is not connected). */
   missingDemoDirs?: string[];
+  /** In answers only: the game folder the person chose, when it is not there right now and gameDir is
+   *  another one that was found. */
+  missingGameDir?: string;
+  /** In answers only: another program has the settings file open. These are not the person's settings,
+   *  and nothing is written until the file can be read. */
+  unread?: boolean;
   /** In answers only: something the person should be told about the settings, once. */
   note?: string;
 }

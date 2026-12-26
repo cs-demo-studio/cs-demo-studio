@@ -44,9 +44,10 @@
   box-shadow: 0 1px 0 var(--BorderBright);
   margin-bottom: 1px;
 }
-/* the line about the saved edits (not being saved, could not be read ...), on every screen */
+/* under the top bar, on every screen, while there is something to say */
+.studio-notices { grid-area: notice; min-width: 0; }
+/* the line about the saved edits (not being saved, could not be read ...) */
 .studio-notice {
-  grid-area: notice;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -71,8 +72,14 @@
 .studio-files-note { background: none; border: 0; font: inherit; cursor: pointer; padding-top: 0; padding-bottom: 0; }
 .studio-files-note:hover { text-decoration: underline; }
 .studio-files-note.is-quiet { color: var(--DimBaseText); }
-.studio-download { display: inline-flex; align-items: center; gap: 6px; color: var(--DimBaseText); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.studio-download > .vg-button { flex: none; min-width: 0; }
+/* demo downloads, one line each */
+.download-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.download-line > span { min-width: 0; line-height: 16px; color: var(--DimBaseText); }
+.download-line > .vg-progress { flex: 1 1 80px; }
+.download-line > .vg-button { flex: none; }
+.studio-notices > .download-lines { display: flex; flex-wrap: wrap; gap: 3px 24px; padding: 3px 8px 4px 14px; border-bottom: 1px solid var(--BorderDark); }
+.studio-notices > .download-lines .vg-progress { flex: 0 0 120px; }
+.demobrowser-body > .download-lines { flex: none; display: flex; flex-direction: column; gap: 4px; padding-top: 6px; }
 .sf-body { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 2px; }
 .sf-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-head { padding-top: 4px; }
@@ -336,8 +343,6 @@
 .demobrowser-tabs > .vg-tabpanel[hidden] { display: none; }
 .demobrowser-row { display: flex; gap: 16px; align-items: center; }
 .demobrowser-site { min-width: 180px; }
-.demobrowser-download { flex: none; display: flex; gap: 6px; align-items: center; }
-.demobrowser-progress { flex: 1 1 auto; }
 
 .loading-info { min-height: 34px; padding: 10px 0 6px; line-height: 16px; }
 .loading-info.is-error { color: var(--BaseText); white-space: pre-wrap; user-select: text; -webkit-user-select: text; }

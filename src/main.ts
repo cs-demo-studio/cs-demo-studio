@@ -7,7 +7,7 @@ import { APP_NAME } from './core/product.ts';
 import type { StudioConfig, ViewerApi } from './contract/modules.ts';
 import { HttpServerApi } from './app/api.ts';
 import { StudioApp } from './app/app.ts';
-import { openDemo } from './app/loaddemo.ts';
+import { openDemo, waitWhilePicking } from './app/loaddemo.ts';
 import { loadModule } from './app/modules.ts';
 import { StubViewer } from './app/stubviewer.ts';
 import { DemoBrowser } from './ui/demobrowser.ts';
@@ -47,16 +47,13 @@ async function boot(): Promise<void> {
   app.problems.viewer = viewerProblem;
   (window as unknown as { studio: StudioApp }).studio = app;
 
-  // the open demo waits while another one is being chosen
-  let wasPlaying = false;
   const browser: DemoBrowser = new DemoBrowser({
     api,
-    onOpen: (d) => void openDemo(app, { kind: 'server', entry: d }),
+    onOpen: (d) => openDemo(app, { kind: 'server', entry: d }),
     onFile: (f, sidecar) => void openDemo(app, { kind: 'file', file: f, sidecar }),
     onSettings: () => settings(),
-    onShown: () => { wasPlaying = app.state.playing; app.pause(); },
-    onClosed: (chosen) => { if (wasPlaying && !chosen) app.play(); wasPlaying = false; },
-    onDownload: (line, open) => win.showDownload(line, open),
+    ...waitWhilePicking(app),
+    onDownloads: (lines) => win.downloads.show(lines),
   });
   setReportFacts(async () => {
     const found = (await api.config()).gameFound !== false;
@@ -113,9 +110,12 @@ async function boot(): Promise<void> {
     console.warn('[studio] /api/config could not be read; looking for the game files instead', err);
     return null;
   });
-  if (cfg?.note) await messageBox('Settings', cfg.note);
+  if (cfg?.unread) {
+    if (await messageBox('Settings', UNREAD, ['Try again', 'Go on']) === 0) { location.reload(); return; }
+  } else if (cfg?.note) await messageBox('Settings', cfg.note);
   // no game files (first run on a PC where the game folder was not found): ask for the folder first
-  if (!(await gameFilesFound(cfg, fs))) {
+  // (while the settings cannot be read, the right folder is most likely in them)
+  if (!cfg?.unread && !(await gameFilesFound(cfg, fs))) {
     await openSettings(api, {
       note: 'Counter-Strike 1.6 was not found. Choose the Half-Life folder.',
       onSaved: (_cfg, gameChanged) => { if (gameChanged) location.reload(); },
@@ -133,8 +133,10 @@ async function boot(): Promise<void> {
       void messageBox('Open Demo', errorText(err));
     }
   }
-  void browser.show();
+  void browser.show(true);
 }
+
+const UNREAD = 'Another program is using the settings file, so your settings cannot be read right now. Nothing in them was changed.\n\nWait a moment and press "Try again". If you go on without them, the program uses its own folders for now and gets no server files.';
 
 /** Load the page again, once the last edits are saved. When they cannot be, the user decides. */
 async function reloadPage(): Promise<void> {

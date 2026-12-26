@@ -2,9 +2,10 @@
 // render loop asks with get() and only draws models that are ready (setTimeline preloads them all
 // so exported frames never miss a model). A weapon model that is not there (a server's own model
 // that could not be found) is drawn as the stock model of the weapon it is named after.
-import { loadStudioModel } from '../../formats/mdl.ts';
+import { DamagedModel, loadStudioModel } from '../../formats/mdl.ts';
 import type { GameFS } from '../../core/gamefs.ts';
 import { normalizeGamePath } from '../../core/gamefs.ts';
+import { noteDamaged } from '../../core/damaged.ts';
 import { stockModelPath } from '../../core/serverfiles.ts';
 import { StudioGpuModel } from './gpu.ts';
 
@@ -43,6 +44,7 @@ export class StudioCache {
       // a file that cannot be read is treated like one that is not there: the stock model stands in
       p = loadStudioModel(this.fs, key).catch((err: unknown) => {
         console.warn(`[viewer] studio model ${key} failed to load: ${(err as Error)?.message ?? err}`);
+        if (err instanceof DamagedModel) noteDamaged(err.file);
         return null;
       }).then(async (m) => {
         let gpu = m ? new StudioGpuModel(key, m) : null;

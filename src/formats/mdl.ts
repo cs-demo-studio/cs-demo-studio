@@ -7,6 +7,10 @@
 //
 // Pure data, no Three.js: it also runs in Node (node file.ts) for checks.
 //
+// A model can come from a stranger. In a real one every list has a place of its own, so everything that
+// is read fits into the file once (class Reads); in one made to take all the memory many lists name the
+// same place.
+//
 // Layout notes (studio.h of the Half-Life SDK, all little endian):
 //   studiohdr_t        244 bytes  (offsets below)
 //   mstudiobone_t      112 bytes  name[32] parent flags bonecontroller[6] value[6] scale[6]
@@ -163,6 +167,8 @@ export class StudioModel {
   /** Raw bytes of the main file and of each sequence group file (index = group, 0 = main file). */
   private groupData: (Uint8Array | null)[] = [];
   private animCache = new Map<number, MdlAnim | null>();
+  /** Bytes in animCache. */
+  private animBytes = 0;
 
   constructor(groupData: (Uint8Array | null)[]) {
     this.groupData = groupData;
@@ -183,6 +189,13 @@ export class StudioModel {
       }
     }
     this.animCache.set(key, res);
+    this.animBytes += res?.data.byteLength ?? 0;
+    // the ones decoded first go when it gets too much: they are decoded again when they are needed
+    for (const [k, a] of this.animCache) {
+      if (this.animBytes <= MAX_ANIM_BYTES || k === key) break;
+      this.animCache.delete(k);
+      this.animBytes -= a?.data.byteLength ?? 0;
+    }
     return res;
   }
 
@@ -237,18 +250,38 @@ function decodeAnim(bytes: Uint8Array, base: number, bones: MdlBone[], numFrames
   return { numFrames, numBones: nb, data: out };
 }
 
-/** Far above what any model of the game has (501 frames, 352 events, 7 skins). */
-const MAX_FRAMES = 10_000;
-const MAX_EVENTS = 4_096;
-const MAX_EMPTY_SKINS = 100;
+/** What no model comes near. In brackets the most that 2160 models of the game, its mods and its servers
+ *  have, all parts of the model together. */
+const MAX_BONES = 128;                    // the viewer draws no more (124)
+const MAX_LIST = 5_000;                   // of anything else: movements (345), hitboxes (91), meshes (82), textures (50) ...
+const MAX_TRIANGLES = 500_000;            // (34,542)
+const MAX_POINTS = 500_000;               // (19,029)
+const MAX_EVENTS = 5_000;                 // (353)
+const MAX_FRAMES = 10_000;                // of one movement (501)
+const MAX_POSES = 250_000;                // frames times bones of one movement (38,076)
+const MAX_ANIM_BYTES = 64 * 1024 * 1024;  // of the decoded movements that are kept (all of a model: 31 MB)
 
-/** The count of a list, when `count` records of `size` bytes from `index` on fit into the file. */
-function checkList(bytes: Uint8Array, what: string, count: number, index: number, size: number): number {
-  if (count > 0 && (index < 0 || index + count * size > bytes.length)) throw new Error(`The model file is damaged (its ${what} do not fit into it).`);
-  return count;
+/** What is read from a model file, added up: never more than there is. */
+class Reads {
+  private readonly size: number;
+  private left: number;
+  constructor(bytes: Uint8Array) { this.size = this.left = bytes.length; }
+
+  take(what: string, bytes: number): void {
+    this.left -= bytes;
+    if (this.left < 0) throw new Error(`The model file is damaged (its ${what} do not fit into it).`);
+  }
+
+  /** The count of a list, when its records from `index` on are inside the file. */
+  list(what: string, count: number, index: number, size: number, most = MAX_LIST): number {
+    if (count <= 0) return 0;
+    if (count > most || index < 0 || index + count * size > this.size) throw new Error(`The model file is damaged (its ${what} do not fit into it).`);
+    this.take(what, count * size);
+    return count;
+  }
 }
 
-function readTextures(bytes: Uint8Array, dv: DataView, num: number, index: number): MdlTexture[] {
+function readTextures(bytes: Uint8Array, dv: DataView, reads: Reads, num: number, index: number): MdlTexture[] {
   const out: MdlTexture[] = [];
   for (let i = 0; i < num; i++) {
     const o = index + i * 80;
@@ -258,10 +291,11 @@ function readTextures(bytes: Uint8Array, dv: DataView, num: number, index: numbe
     const height = dv.getInt32(o + 72, true);
     const dataOfs = dv.getInt32(o + 76, true);
     const n = width * height;
-    if (width <= 0 || height <= 0 || dataOfs + n + 768 > bytes.length) {
+    if (width <= 0 || height <= 0 || dataOfs < 0 || dataOfs + n + 768 > bytes.length) {
       out.push({ name, flags, width: 1, height: 1, indices: new Uint8Array(1), palette: new Uint8Array(768) });
       continue;
     }
+    reads.take('textures', n + 768);
     out.push({
       name, flags, width, height,
       indices: bytes.slice(dataOfs, dataOfs + n),
@@ -271,13 +305,13 @@ function readTextures(bytes: Uint8Array, dv: DataView, num: number, index: numbe
   return out;
 }
 
-function readSkins(bytes: Uint8Array, dv: DataView, numSkinRef: number, numFamilies: number, skinIndex: number): Int16Array[] {
+function readSkins(dv: DataView, reads: Reads, numSkinRef: number, numFamilies: number, skinIndex: number): Int16Array[] {
   const fams: Int16Array[] = [];
   // (models that keep their textures in a second file have families of no entries here)
-  const count = numSkinRef > 0 ? checkList(bytes, 'skins', numFamilies, skinIndex, numSkinRef * 2) : Math.min(numFamilies, MAX_EMPTY_SKINS);
+  const count = reads.list('skins', numFamilies, numSkinRef > 0 ? skinIndex : 0, Math.max(0, numSkinRef) * 2);
   for (let f = 0; f < count; f++) {
-    const row = new Int16Array(numSkinRef);
-    for (let r = 0; r < numSkinRef; r++) row[r] = dv.getInt16(skinIndex + (f * numSkinRef + r) * 2, true);
+    const row = new Int16Array(Math.max(0, numSkinRef));
+    for (let r = 0; r < row.length; r++) row[r] = dv.getInt16(skinIndex + (f * numSkinRef + r) * 2, true);
     fams.push(row);
   }
   return fams;
@@ -299,13 +333,11 @@ export function parseMdl(bytes: Uint8Array, opts: ParseMdlOptions = {}): StudioM
   const version = dv.getInt32(4, true);
   if (version !== 10) throw new Error(`Studio model version ${version} is not supported (GoldSrc models are version 10)`);
   const i32 = (o: number) => dv.getInt32(o, true);
-  // A wrong count in a damaged file (or one made for it) would read for minutes or take all the
-  // memory: every list has to fit into the file.
-  const list = (what: string, count: number, index: number, size: number) => checkList(bytes, what, count, index, size);
+  const reads = new Reads(bytes);
 
   const groupData: (Uint8Array | null)[] = [bytes];
   const sg = opts.seqGroupFiles ?? [];
-  const numSeqGroups = list('sequence groups', i32(172), i32(176), 104);
+  const numSeqGroups = reads.list('sequence groups', i32(172), i32(176), 104);
   for (let g = 1; g < numSeqGroups; g++) groupData[g] = sg[g] ?? null;
 
   const m = new StudioModel(groupData);
@@ -318,19 +350,21 @@ export function parseMdl(bytes: Uint8Array, opts: ParseMdlOptions = {}): StudioM
   m.flags = i32(136);
 
   // Bones.
-  const boneIndex = i32(144), numBones = list('bones', i32(140), boneIndex, 112);
+  const boneIndex = i32(144), numBones = reads.list('bones', i32(140), boneIndex, 112, MAX_BONES);
   for (let i = 0; i < numBones; i++) {
     const o = boneIndex + i * 112;
     const name = cString(bytes, o, 32);
     const ctl = [0, 1, 2, 3, 4, 5].map((k) => i32(o + 40 + k * 4)) as MdlBone['controller'];
     const value = [0, 1, 2, 3, 4, 5].map((k) => dv.getFloat32(o + 64 + k * 4, true)) as MdlBone['value'];
     const scale = [0, 1, 2, 3, 4, 5].map((k) => dv.getFloat32(o + 88 + k * 4, true)) as MdlBone['scale'];
-    m.bones.push({ name, parent: i32(o + 32), flags: i32(o + 36), controller: ctl, value, scale });
+    const parent = i32(o + 32);
+    if (parent >= i) throw new Error('The model file is damaged (a bone hangs on one that comes later).');
+    m.bones.push({ name, parent, flags: i32(o + 36), controller: ctl, value, scale });
     m.boneByName.set(name.toLowerCase(), i);
   }
 
   // Bone controllers.
-  const ctlIndex = i32(152), numCtl = list('controllers', i32(148), ctlIndex, 24);
+  const ctlIndex = i32(152), numCtl = reads.list('controllers', i32(148), ctlIndex, 24);
   for (let i = 0; i < numCtl; i++) {
     const o = ctlIndex + i * 24;
     m.controllers.push({
@@ -341,7 +375,7 @@ export function parseMdl(bytes: Uint8Array, opts: ParseMdlOptions = {}): StudioM
   }
 
   // Hitboxes.
-  const hbIndex = i32(160), numHb = list('hitboxes', i32(156), hbIndex, 32);
+  const hbIndex = i32(160), numHb = reads.list('hitboxes', i32(156), hbIndex, 32);
   for (let i = 0; i < numHb; i++) {
     const o = hbIndex + i * 32;
     m.hitboxes.push({ bone: i32(o), group: i32(o + 4), bbmin: v3(dv, o + 8), bbmax: v3(dv, o + 20) });
@@ -355,16 +389,18 @@ export function parseMdl(bytes: Uint8Array, opts: ParseMdlOptions = {}): StudioM
   }
 
   // Sequences.
-  const seqIndex = i32(168), numSeq = list('sequences', i32(164), seqIndex, 176);
+  const seqIndex = i32(168), numSeq = reads.list('sequences', i32(164), seqIndex, 176);
+  let eventsLeft = MAX_EVENTS;
   for (let i = 0; i < numSeq; i++) {
     const o = seqIndex + i * 176;
-    const numEvents = Math.min(i32(o + 48), MAX_EVENTS), eventIndex = i32(o + 52);
+    const numEvents = i32(o + 48), eventIndex = i32(o + 52);
     const events: MdlEvent[] = [];
-    for (let e = 0; e < numEvents && eventIndex > 0; e++) {
+    for (let e = 0; e < numEvents && eventIndex > 0 && eventsLeft-- > 0; e++) {
       const eo = eventIndex + e * 76;
       if (eo + 76 > bytes.length) break;
       events.push({ frame: i32(eo), event: i32(eo + 4), type: i32(eo + 8), options: cString(bytes, eo + 12, 64) });
     }
+    const numFrames = i32(o + 56);
     m.sequences.push({
       index: i,
       label: cString(bytes, o, 32),
@@ -373,7 +409,8 @@ export function parseMdl(bytes: Uint8Array, opts: ParseMdlOptions = {}): StudioM
       activity: i32(o + 40),
       actWeight: i32(o + 44),
       events,
-      numFrames: i32(o + 56) <= MAX_FRAMES ? i32(o + 56) : 1,
+      // (more pictures than any model has: it is shown standing still)
+      numFrames: numFrames <= MAX_FRAMES && numFrames * numBones <= MAX_POSES ? numFrames : 1,
       motionType: i32(o + 68),
       motionBone: i32(o + 72),
       linearMovement: v3(dv, o + 76),
@@ -394,31 +431,33 @@ export function parseMdl(bytes: Uint8Array, opts: ParseMdlOptions = {}): StudioM
   }
 
   // Textures and skins: from the main file, or from "<name>T.mdl" when the main file has none.
-  const numTex = list('textures', i32(180), i32(184), 80);
+  const numTex = reads.list('textures', i32(180), i32(184), 80);
   if (numTex > 0) {
-    m.textures = readTextures(bytes, dv, numTex, i32(184));
+    m.textures = readTextures(bytes, dv, reads, numTex, i32(184));
     m.numSkinRef = i32(192);
-    m.skinFamilies = readSkins(bytes, dv, m.numSkinRef, i32(196), i32(200));
+    m.skinFamilies = readSkins(dv, reads, m.numSkinRef, i32(196), i32(200));
   } else if (opts.textureFile && opts.textureFile.length >= 244) {
     const tb = opts.textureFile;
     const tdv = new DataView(tb.buffer, tb.byteOffset, tb.byteLength);
-    m.textures = readTextures(tb, tdv, checkList(tb, 'textures', tdv.getInt32(180, true), tdv.getInt32(184, true), 80), tdv.getInt32(184, true));
+    const treads = new Reads(tb);
+    m.textures = readTextures(tb, tdv, treads, treads.list('textures', tdv.getInt32(180, true), tdv.getInt32(184, true), 80), tdv.getInt32(184, true));
     m.numSkinRef = tdv.getInt32(192, true);
-    m.skinFamilies = readSkins(tb, tdv, m.numSkinRef, tdv.getInt32(196, true), tdv.getInt32(200, true));
+    m.skinFamilies = readSkins(tdv, treads, m.numSkinRef, tdv.getInt32(196, true), tdv.getInt32(200, true));
   }
 
   // Body parts, submodels, meshes.
-  const bpIndex = i32(208), numBp = list('body parts', i32(204), bpIndex, 76);
+  const bpIndex = i32(208), numBp = reads.list('body parts', i32(204), bpIndex, 76);
+  const so = { models: 0, meshes: 0, points: 0, triangles: 0 };
   for (let i = 0; i < numBp; i++) {
     const o = bpIndex + i * 76;
     const bp: MdlBodyPart = { name: cString(bytes, o, 64), base: Math.max(1, i32(o + 68)), models: [] };
-    const modelIndex = i32(o + 72), numModels = list('models', i32(o + 64), modelIndex, 112);
-    for (let k = 0; k < numModels; k++) bp.models.push(readSubModel(bytes, dv, modelIndex + k * 112));
+    const modelIndex = i32(o + 72), numModels = reads.list('models', i32(o + 64), modelIndex, 112);
+    for (let k = 0; k < numModels; k++) bp.models.push(readSubModel(bytes, dv, reads, so, modelIndex + k * 112));
     m.bodyParts.push(bp);
   }
 
   // Attachments.
-  const attIndex = i32(216), numAtt = list('attachments', i32(212), attIndex, 88);
+  const attIndex = i32(216), numAtt = reads.list('attachments', i32(212), attIndex, 88);
   for (let i = 0; i < numAtt; i++) {
     const o = attIndex + i * 88;
     m.attachments.push({
@@ -429,13 +468,24 @@ export function parseMdl(bytes: Uint8Array, opts: ParseMdlOptions = {}): StudioM
   return m;
 }
 
-function readSubModel(bytes: Uint8Array, dv: DataView, o: number): MdlSubModel {
+/** How much of it a model has so far. */
+interface SoFar { models: number; meshes: number; points: number; triangles: number }
+
+function count(so: SoFar, what: keyof SoFar, more: number, most: number): void {
+  so[what] += more;
+  if (so[what] > most) throw new Error(`The model file is damaged (it has more than ${most} ${what}).`);
+}
+
+function readSubModel(bytes: Uint8Array, dv: DataView, reads: Reads, so: SoFar, o: number): MdlSubModel {
   const i32 = (p: number) => dv.getInt32(p, true);
   const name = cString(bytes, o, 64);
   const boundingRadius = dv.getFloat32(o + 68, true);
-  const meshIndex = i32(o + 76), numMesh = checkList(bytes, 'meshes', i32(o + 72), meshIndex, 20);
-  const vertInfo = i32(o + 84), vertIndex = i32(o + 88), numVerts = checkList(bytes, 'points', i32(o + 80), vertIndex, 12);
-  const normInfo = i32(o + 96), normIndex = i32(o + 100), numNorms = checkList(bytes, 'normals', i32(o + 92), normIndex, 12);
+  const meshIndex = i32(o + 76), numMesh = reads.list('meshes', i32(o + 72), meshIndex, 20);
+  const vertInfo = i32(o + 84), vertIndex = i32(o + 88), numVerts = reads.list('points', i32(o + 80), vertIndex, 12, MAX_POINTS);
+  const normInfo = i32(o + 96), normIndex = i32(o + 100), numNorms = reads.list('normals', i32(o + 92), normIndex, 12, MAX_POINTS);
+  count(so, 'models', 1, MAX_LIST);
+  count(so, 'meshes', numMesh, MAX_LIST);
+  count(so, 'points', numVerts + numNorms, MAX_POINTS * 2);
   const vertices = new Float32Array(numVerts * 3);
   for (let i = 0; i < numVerts * 3; i++) vertices[i] = dv.getFloat32(vertIndex + i * 4, true);
   const normals = new Float32Array(numNorms * 3);
@@ -447,7 +497,9 @@ function readSubModel(bytes: Uint8Array, dv: DataView, o: number): MdlSubModel {
     const mo = meshIndex + k * 20;
     const triIndex = i32(mo + 4);
     const skinRef = i32(mo + 8);
-    meshes.push(decodeTriCmds(bytes, dv, triIndex, skinRef, numVerts, numNorms));
+    const mesh = decodeTriCmds(bytes, dv, reads, triIndex, skinRef, numVerts, numNorms);
+    count(so, 'triangles', mesh.numTris, MAX_TRIANGLES);
+    meshes.push(mesh);
   }
   return { name, boundingRadius, vertices, vertBones, normals, normBones, meshes };
 }
@@ -457,7 +509,7 @@ function readSubModel(bytes: Uint8Array, dv: DataView, o: number): MdlSubModel {
  * (vertex, normal, s, t). Converted to a triangle list with the strip winding alternated
  * the way OpenGL does it.
  */
-function decodeTriCmds(bytes: Uint8Array, dv: DataView, p: number, skinRef: number, numVerts: number, numNorms: number): MdlMesh {
+function decodeTriCmds(bytes: Uint8Array, dv: DataView, reads: Reads, p: number, skinRef: number, numVerts: number, numNorms: number): MdlMesh {
   const out: number[] = [];
   const corner: number[][] = [];
   let guard = 0;
@@ -467,6 +519,7 @@ function decodeTriCmds(bytes: Uint8Array, dv: DataView, p: number, skinRef: numb
     if (n === 0) break;
     const fan = n < 0;
     if (fan) n = -n;
+    reads.take('triangles', 2 + n * 8);
     corner.length = 0;
     for (let i = 0; i < n; i++, p += 8) {
       if (p + 8 > bytes.length) break;
@@ -526,19 +579,28 @@ export function textureRgba(t: MdlTexture): Uint8Array {
   return rgba;
 }
 
+/** A model that is there and cannot be used. `file`: the one that is damaged, the model's own or the one
+ *  with its textures. */
+export class DamagedModel extends Error {
+  readonly file: string;
+  constructor(file: string, cause: Error) { super(cause.message, { cause }); this.file = file; }
+}
+
 /**
  * Load a studio model with its companion files through the game file system:
  * "<name>T.mdl" when the model keeps its textures outside, "<name>01.mdl".. for sequence groups.
+ * null when it is not there; throws DamagedModel when it is, and cannot be used.
  */
 export async function loadStudioModel(fs: GameFS, path: string): Promise<StudioModel | null> {
   const bytes = await fs.read(path);
   if (!bytes) return null;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (bytes.length < 244 || dv.getInt32(4, true) !== 10) return null;
+  if (bytes.length < 244 || dv.getInt32(4, true) !== 10) throw new DamagedModel(path, new Error('Not a model of the game'));
   const stem = path.replace(/\.mdl$/i, '');
+  const pictures = `${stem}T.mdl`;
   let textureFile: Uint8Array | null = null;
   if (dv.getInt32(180, true) === 0) {
-    textureFile = await fs.read(`${stem}T.mdl`) ?? await fs.read(`${stem}t.mdl`);
+    textureFile = await fs.read(pictures) ?? await fs.read(`${stem}t.mdl`);
   }
   const numSeqGroups = dv.getInt32(172, true);
   const seqGroupFiles: (Uint8Array | null)[] = [null];
@@ -547,5 +609,12 @@ export async function loadStudioModel(fs: GameFS, path: string): Promise<StudioM
     loads.push(fs.read(`${stem}${String(g).padStart(2, '0')}.mdl`).then((b) => { seqGroupFiles[g] = b; }));
   }
   await Promise.all(loads);
-  return parseMdl(bytes, { textureFile, seqGroupFiles });
+  try {
+    return parseMdl(bytes, { textureFile, seqGroupFiles });
+  } catch (err) {
+    // which of the two is it? The model's own file can be read without the other one
+    let file = path;
+    if (textureFile) try { parseMdl(bytes, { seqGroupFiles }); file = pictures; } catch { /* its own */ }
+    throw new DamagedModel(file, err as Error);
+  }
 }

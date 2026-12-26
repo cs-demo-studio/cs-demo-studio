@@ -85,6 +85,9 @@ export function computeSurfaces(bsp: BspFile): FaceSurfaces {
   };
 }
 
+/** Pages of light maps a map may fill; the biggest of 252 maps fills one. (A page is up to 8 MB.) */
+const MAX_PAGES = 16;
+
 /**
  * Pack the lightmaps of `faces` into atlas pages. Each face gets (w + 2) x (h + 2) texels, the outer
  * ring repeating the edge samples so bilinear filtering never reads a neighbour.
@@ -104,7 +107,8 @@ export function buildLightmapAtlas(bsp: BspFile, surf: FaceSurfaces, faces: numb
   let page = newPage();
   for (const f of order) {
     const bw = surf.lmW[f] + 2, bh = surf.lmH[f] + 2;
-    if (bw > pageWidth) continue; // cannot happen with sane maps; face stays without lightmap
+    // cannot happen with sane maps; the face stays without lightmap
+    if (surf.lmW[f] < 1 || surf.lmH[f] < 1 || bw > pageWidth || bh > maxPageHeight) continue;
     let placed = false;
     for (let attempt = 0; attempt < 2 && !placed; attempt++) {
       for (const s of page.shelves) {
@@ -122,9 +126,9 @@ export function buildLightmapAtlas(bsp: BspFile, surf: FaceSurfaces, faces: numb
           page.used += bh;
           page.placements.push({ face: f, x: 0, y: s.y });
           placed = true;
-        } else {
+        } else if (pages.length < MAX_PAGES) {
           page = newPage();
-        }
+        } else break;
       }
     }
   }

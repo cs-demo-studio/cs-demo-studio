@@ -19,7 +19,7 @@ export interface ServerFile {
 
 /** No fetched file may be larger than this. */
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
-/** All files fetched for one demo together. */
+/** Everything that is fetched for one demo together, thrown away or not. */
 export const MAX_TOTAL_BYTES = 512 * 1024 * 1024;
 /** Files asked for in one go. */
 export const MAX_FILES = 4000;

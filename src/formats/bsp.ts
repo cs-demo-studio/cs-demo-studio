@@ -4,6 +4,10 @@
 // order: entities, planes, textures, vertices, visibility, nodes, texinfo, faces, lighting,
 // clipnodes, leaves, marksurfaces, edges, surfedges, models.
 // Everything is copied into typed arrays so the renderer and the trace code can index it fast.
+//
+// A map can come from a stranger. In a real one every part of the file belongs to one list, and every
+// edge, face, texture and node is used once. A file made to hang the program names the same place again
+// and again, so that few bytes mean endless work; parseBsp refuses that (checked against 252 maps).
 import { cString, latin1 } from '../core/gamefs.ts';
 
 export const BSP_VERSION = 30;
@@ -112,6 +116,7 @@ function lumpTable(dv: DataView, size: number): Lump[] {
     if (ofs < 0 || len < 0 || ofs + len > size) throw new Error(`BSP lump ${i} is outside the file (offset ${ofs}, length ${len}, file ${size})`);
     out.push({ ofs, len });
   }
+  if (sumOf(out.map((l) => l.len)) > size) throw new Error('BSP lumps lie on top of each other');
   return out;
 }
 
@@ -122,33 +127,48 @@ function looksLikeEntityText(b: Uint8Array, l: Lump): boolean {
   return i < end && b[i] === 0x7b; // '{'
 }
 
-/** Far above the deepest tree of any known map (141 levels). */
-const MAX_DEPTH = 4_000;
+/** What no map comes near. In brackets the most that 252 maps of the game, its mods and its servers have. */
+const MAX_DEPTH = 1_000;                     // levels of a tree (140)
+const MAX_TEXTURES = 10_000;                 // (399)
+const MAX_SURFEDGES = 4_000_000;             // (184,942)
+const MAX_ENTITY_TEXT = 4 * 1024 * 1024;     // (187,650)
 
 /**
- * Whether every way down the tree from these nodes comes to a leaf. In a damaged map, or one made
- * for it, a node can lead back to itself, and everything that follows a point or a bullet down the
- * tree would then never come back.
+ * Whether the nodes below these heads are trees: every way down ends at a leaf, no node is reached a
+ * second time, and none is missing. Whatever follows a point, a bullet or a mark down the nodes relies
+ * on it. A node that leads back to itself never ends, and 60 nodes in a row whose two sides are the same
+ * next node have more ways down than anybody can wait for.
  */
-export function treeEnds(children: Int32Array, heads: number[]): boolean {
+export function isTree(children: Int32Array, heads: number[]): boolean {
   const n = children.length / 2;
-  const state = new Uint8Array(n); // 0 not seen, 1 on the way down, 2 done
-  const way: number[] = [];
-  const side: number[] = [];
-  const enter = (node: number) => { way.push(node); side.push(0); state[node] = 1; };
+  const seen = new Uint8Array(n);
+  let level: number[] = [];
   for (const head of heads) {
-    if (!(head >= 0 && head < n) || state[head] === 2) continue;
-    enter(head);
-    while (way.length) {
-      const i = way.length - 1, node = way[i];
-      if (side[i] === 2) { state[node] = 2; way.pop(); side.pop(); continue; }
-      const next = children[node * 2 + side[i]++];
-      if (next < 0 || next >= n || state[next] === 2) continue; // a leaf, or known to end
-      if (state[next] === 1 || way.length >= MAX_DEPTH) return false;
-      enter(next);
+    if (head < 0) continue; // a leaf
+    if (head >= n) return false;
+    if (!seen[head]) { seen[head] = 1; level.push(head); }
+  }
+  for (let depth = 1; level.length; depth++) {
+    if (depth > MAX_DEPTH) return false;
+    const next: number[] = [];
+    for (const node of level) {
+      for (const child of [children[node * 2], children[node * 2 + 1]]) {
+        if (child < 0) continue;
+        if (child >= n || seen[child]) return false;
+        seen[child] = 1;
+        next.push(child);
+      }
     }
+    level = next;
   }
   return true;
+}
+
+/** The sum of a list of counts (one below 0 counts as none). */
+function sumOf(counts: ArrayLike<number>): number {
+  let sum = 0;
+  for (let i = 0; i < counts.length; i++) if (counts[i] > 0) sum += counts[i];
+  return sum;
 }
 
 export function parseBsp(bytes: Uint8Array): BspFile {
@@ -166,6 +186,7 @@ export function parseBsp(bytes: Uint8Array): BspFile {
 
   // ---- entities
   const el = lumps[LUMP_ENTITIES];
+  if (el.len > MAX_ENTITY_TEXT) throw new Error(`BSP entity text of ${el.len} bytes`);
   let entEnd = el.ofs + el.len;
   while (entEnd > el.ofs && bytes[entEnd - 1] === 0) entEnd--;
   const entityText = latin1(bytes, el.ofs, entEnd);
@@ -183,12 +204,15 @@ export function parseBsp(bytes: Uint8Array): BspFile {
     planes[i * 4 + 3] = dv.getFloat32(o + 12, true);
     planeTypes[i] = dv.getInt32(o + 16, true);
   }
+  if (!planes.every(Number.isFinite)) throw new Error('BSP planes that are no numbers');
 
   // ---- textures
   const tl = lumps[LUMP_TEXTURES];
   const textures: BspMiptex[] = [];
   if (tl.len >= 4) {
     const n = dv.getInt32(tl.ofs, true);
+    if (n > MAX_TEXTURES || 4 + n * 4 > tl.len) throw new Error(`BSP with ${n} textures`);
+    let pixelsRead = 0;
     for (let i = 0; i < n; i++) {
       const rel = dv.getInt32(tl.ofs + 4 + i * 4, true);
       if (rel < 0 || rel + 40 > tl.len) { textures.push({ index: i, name: '', width: 0, height: 0, embedded: null }); continue; }
@@ -204,6 +228,8 @@ export function parseBsp(bytes: Uint8Array): BspFile {
         const size = 40 + pixels + (pixels >> 2) + (pixels >> 4) + (pixels >> 6) + 2 + 768;
         const end = Math.min(o + Math.max(size, mip0 + pixels), tl.ofs + tl.len);
         embedded = bytes.subarray(o, end);
+        if (mip0 + pixels <= embedded.length) pixelsRead += pixels;
+        if (pixelsRead > tl.len) throw new Error('BSP textures share their pixels');
       }
       textures.push({ index: i, name, width, height, embedded });
     }
@@ -325,6 +351,7 @@ export function parseBsp(bytes: Uint8Array): BspFile {
   // ---- surfedges (int32)
   const sel = lumps[LUMP_SURFEDGES];
   const nSurfEdges = Math.floor(sel.len / 4);
+  if (nSurfEdges > MAX_SURFEDGES || sumOf(faceNumEdges) > nSurfEdges) throw new Error('BSP faces share their edges');
   const surfEdges = new Int32Array(nSurfEdges);
   for (let i = 0, o = sel.ofs; i < nSurfEdges; i++, o += 4) surfEdges[i] = dv.getInt32(o, true);
 
@@ -345,7 +372,9 @@ export function parseBsp(bytes: Uint8Array): BspFile {
     });
   }
   if (models.length === 0) throw new Error('BSP has no models');
-  if (!treeEnds(nodeChildren, models.map((m) => m.headNode[0]))) throw new Error('The map file is damaged (its tree never ends).');
+  if (!isTree(nodeChildren, models.map((m) => m.headNode[0]))) throw new Error('BSP nodes are no tree');
+  if (sumOf(nodeNumFaces) > nFaces) throw new Error('BSP nodes share their faces');
+  if (models.some((m) => m.firstFace < 0 || m.firstFace + m.numFaces > nFaces) || sumOf(models.map((m) => m.numFaces)) > nFaces) throw new Error('BSP models share their faces');
 
   return {
     version, entityText, entities, planes, planeTypes, textures, vertices, visibility,

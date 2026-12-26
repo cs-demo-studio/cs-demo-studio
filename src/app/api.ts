@@ -144,9 +144,13 @@ export class HttpServerApi implements ServerApiClient {
   }
 }
 
+/** What a person reads when a demo they want to open was moved or deleted. */
+export const DEMO_GONE = 'The demo is not in its folder any more. Open it again with "Open Demo...".';
+
 /** Download a demo from the server with progress and cancel. */
 export async function downloadDemo(path: string, onProgress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<Uint8Array> {
   const r = await fetch(`/api/demo?path=${encodeURIComponent(path)}`, { signal });
+  if (r.status === 404) throw new Error(DEMO_GONE);
   await check(r, 'Loading the demo file');
   const total = Number(r.headers.get('Content-Length') ?? 0);
   if (!r.body || !total) return new Uint8Array(await r.arrayBuffer());
