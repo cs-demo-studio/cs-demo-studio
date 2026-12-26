@@ -12,7 +12,11 @@ import path from 'node:path';
 import { callsTo, madeUpVideo } from './export-calls.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-export-test-'));
-after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+after(async () => {
+  // (a test that failed may have left one that never ends by itself)
+  await Promise.all(started.filter((p) => p.exitCode === null && p.signalCode === null).map((p) => new Promise((r) => { p.once('close', r); p.kill(); })));
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
 const DATA = path.join(dir, 'data'), TMP = path.join(DATA, 'tmp');
 process.env.KZDS_DATA_DIR = DATA;
 
@@ -584,7 +588,7 @@ test('ffmpeg: a finished video gets its name in the same careful way', async () 
   assert.deepEqual([inFolder(), markers(), server.activeExportCount()], [['old way.mp4'], [], 0]);
 });
 
-test('ffmpeg: ending the program while the sound is added stops ffmpeg and leaves nothing', async () => {
+test('ffmpeg: ending the program while the sound is added stops ffmpeg and leaves nothing', { timeout: 20_000 }, async () => {
   const id = await throughFfmpeg();
   ffmpeg = 'hangs';
   const end = c.call(`/api/export/end?id=${id}`);
