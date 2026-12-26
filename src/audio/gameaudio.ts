@@ -341,14 +341,20 @@ export class GameAudio implements GameAudioApi {
   private async loadSample(name: string): Promise<AudioBuffer | null> {
     if (this.buffers.has(name)) return this.buffers.get(name) ?? null;
     let buf: AudioBuffer | null = null;
-    if (name.startsWith('!')) buf = await this.loadSentence(name.slice(1));
-    else {
-      const pcm = await this.readPcm(name);
-      if (pcm) {
-        buf = new AudioBuffer({ length: Math.max(1, pcm.data.length), numberOfChannels: 1, sampleRate: pcm.sampleRate });
-        buf.copyToChannel(pcm.data, 0);
-        if (pcm.loopStart !== null) this.loopStarts.set(name, pcm.loopStart / pcm.sampleRate);
+    try {
+      if (name.startsWith('!')) buf = await this.loadSentence(name.slice(1));
+      else {
+        const pcm = await this.readPcm(name);
+        if (pcm) {
+          buf = new AudioBuffer({ length: Math.max(1, pcm.data.length), numberOfChannels: 1, sampleRate: pcm.sampleRate });
+          buf.copyToChannel(pcm.data, 0);
+          if (pcm.loopStart !== null) this.loopStarts.set(name, pcm.loopStart / pcm.sampleRate);
+        }
       }
+    } catch (err) {
+      // one file that cannot be used costs its own sound, never all the others
+      buf = null;
+      console.warn(`[audio] ${name} could not be read:`, (err as Error)?.message ?? err);
     }
     this.buffers.set(name, buf);
     return buf;
@@ -357,7 +363,8 @@ export class GameAudio implements GameAudioApi {
   private async readPcm(name: string) {
     const bytes = await this.fs.read(`sound/${name}`);
     if (!bytes) return null;
-    const pcm = decodeWav(bytes);
+    let pcm: ReturnType<typeof decodeWav> = null;
+    try { pcm = decodeWav(bytes); } catch { /* damaged: the browser may still make something of it */ }
     if (pcm && pcm.sampleRate >= 3000 && pcm.sampleRate <= 384000) return pcm;
     // not plain PCM (or an odd rate): let the browser decode it
     try {
