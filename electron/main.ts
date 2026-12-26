@@ -426,6 +426,7 @@ async function sayNotInstalled(version: string): Promise<void> {
 /** Longest the program may still run after the installer was started. */
 const INSTALL_MS = 5000;
 let installing = false;
+let stillHere: ReturnType<typeof setTimeout> | undefined;
 
 /** Closes the program and starts the installer that was downloaded; it starts the new version. */
 async function installUpdate(): Promise<void> {
@@ -451,7 +452,7 @@ async function installUpdate(): Promise<void> {
   if (r === 'go at once' && win && !win.isDestroyed()) win.destroy();
   // the library quits the program even when the installer was blocked, and the next start says so;
   // when it could not even try, the program is still here
-  setTimeout(() => {
+  stillHere = setTimeout(() => {
     allowQuit = leaving = installing = false;
     updates.installFailed();
     splashUpdating = false;
@@ -920,6 +921,7 @@ function main() {
   // deleted before the program exits (the page cannot do it any more)
   let cleaned = false;
   app.on('will-quit', (ev) => {
+    clearTimeout(stillHere);
     if (cleaned || !unfinishedWork()) return;
     ev.preventDefault();
     void stopAllWork().finally(() => { cleaned = true; app.quit(); });

@@ -76,7 +76,12 @@ export class Updates {
     });
     lib.on('update-downloaded', (d: { version: string; downloadedFile?: string }) => {
       if (this.status.state !== 'downloading' || !this.offer) return;
-      if (d.version !== this.offer.version) { this.downloadFailed(new Error(`version ${d.version} came instead of ${this.offer.version}`)); return; }
+      if (d.version !== this.offer.version) {
+        const wrong = `version ${JSON.stringify(d.version)} came instead of ${this.offer.version}`;
+        p.log('error', wrong);
+        this.downloadFailed(new Error(wrong));
+        return;
+      }
       this.file = d.downloadedFile ?? null;
       this.set({ state: 'ready', version: d.version });
     });

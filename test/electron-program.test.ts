@@ -404,6 +404,18 @@ test('a download that fails on the splash: try again, and then it is installed',
   assert.deepEqual(p.e.boxes, []);
 }));
 
+test('while the program ends for an update, nothing says that it was not installed', () => timed({ finds: NEW }, async (p, tick) => {
+  await until(() => p.told().some((m) => m.kind === 'check'));
+  p.choose('update');
+  p.updater.emit('update-downloaded', { version: '3.3.0' });
+  tick(800);
+  await until(() => p.e.app.ended);
+  tick(10_000);
+  await wait(20);
+  assert.deepEqual(p.e.boxes, []);
+  assert.equal(existsSync(path.join(p.userData, 'installing.json')), true, 'the note is for the next start');
+}));
+
 test('Restart and update saves first, asks while a video is made, and leaves a note', () => program({ finds: NEW, files: { 'splash.json': '{"enabled":false}' } }, async (p) => {
   await until(() => p.main()!.visible);
   p.e.events.length = 0;
