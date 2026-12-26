@@ -379,7 +379,7 @@ export class Project {
           Object.assign(d, emptyState(d.detected));
           this.said.push('The edits file next to this demo could not be used.');
         }
-      } else if (this.sameEdits(sidecar.part)) d.sidecar = { checksum: sidecar.checksum, replaces: d.sidecar?.replaces ?? [] };
+      } else if (this.sameEdits(sidecar.part)) d.sidecar = { checksum: sidecar.checksum };
       else this.sidecarOffer = sidecar;
     }
 
@@ -524,7 +524,8 @@ export class Project {
     let saved: SavedProject | null = null;
     try {
       saved = checkProject(raw);
-      if (saved) this.putInstead(d, tl, saved);
+      // (the file next to the demo was read or put aside all the same)
+      if (saved) this.putInstead(d, tl, { ...saved, sidecar: d.sidecar ?? saved.sidecar });
     } catch (err) { console.error('[project] an older version could not be used', err); saved = null; }
     if (!saved) throw new Error('This earlier version is damaged and cannot be used.');
     const damaged = d.locked?.why === 'broken' ? d.locked.raw : null;
@@ -553,7 +554,7 @@ export class Project {
     const d = this.demo, s = this.sidecarOffer;
     if (!d?.ready || !s) return;
     this.sidecarOffer = null;
-    this.noteDown(() => { d.sidecar = { checksum: s.checksum, replaces: d.sidecar?.replaces ?? [] }; });
+    this.noteDown(() => { d.sidecar = { checksum: s.checksum }; });
   }
 
   /** Change something in the record that is no edit: there is nothing to undo, and the edits keep their

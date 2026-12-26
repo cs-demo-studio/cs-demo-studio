@@ -3,9 +3,9 @@
 // damaged values.  node test/edits-record.test.ts
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { addClip, addMarker, followRoughCut, makeEffect, splitItem, takeOff, trimClip } from '../src/highlights/edit.ts';
+import { addClip, addMarker, followRoughCut, isTrimmed, makeEffect, splitItem, takeOff, trimClip } from '../src/highlights/edit.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
-import { makeSidecar, partFromSidecar, readSidecar } from '../src/highlights/demoexport.ts';
+import { makeSidecar, partFromSidecar, readSidecar, type DemoPart } from '../src/highlights/demoexport.ts';
 import {
   checkProject, cloneClip, emptyRecord, emptyState, importClip, newerRecord, projectIsEmpty, readProject, relistTwins, workIn, writeProject,
   type ProjectState, type SavedProject,
@@ -342,7 +342,7 @@ function sidecar(kills = [KILLS[0], KILLS[1]]) {
 test('an imported clip stands for the found one of the same kills, also after saving, and until it is removed', () => {
   const p = emptyState(found);
   const h = importClip(p, sidecar(), 'sum');
-  assert.deepEqual(p.sidecar, { checksum: 'sum', replaces: [A] });
+  assert.deepEqual(p.sidecar, { checksum: 'sum' });
   assert.equal(clip(p, A), undefined);
   assert.equal(p.drafts[h.id].length, 1);
   const { state } = again(write(p));
@@ -367,7 +367,60 @@ test('an imported clip takes the place of an edited one on the timeline', () => 
   assert.deepEqual(again(write(p)).state, p);
   // a newer file for the same clip replaces the first
   const twice = importClip(p, sidecar(), 'sum2');
-  assert.deepEqual([p.all.filter((x) => x.id === twice.id).length, p.sidecar], [1, { checksum: 'sum2', replaces: [A] }]);
+  assert.deepEqual([p.all.filter((x) => x.id === twice.id).length, p.sidecar], [1, { checksum: 'sum2' }]);
+});
+
+test('a clip without a kill stands for the found one of the same kind, player and moment, and for no other', () => {
+  const kills = [{ t: 206, by: 6, dies: 2 }, { t: 207, by: 6, dies: 3 }, { t: 208, by: 6, dies: 4 }, { t: 209, by: 6, dies: 5 }];
+  // the same again in the next round
+  const demo = timeline({ kills: [...kills, ...kills.map((k) => ({ ...k, t: k.t + 200 }))] });
+  const all = detectHighlights(demo), clutches = all.filter((h) => h.kind === 'clutch');
+  assert.deepEqual(clutches.map((h) => [h.slot, h.kills.length, h.start, h.end]), [[1, 0, 206, 322], [1, 0, 406, 522]]);
+  const file = (over: Partial<Highlight>, own: Partial<Highlight> = {}): DemoPart => {
+    const h = { ...cloneClip(clutches[0]), id: 'auto:1:6:clutch:1209.00', ...own, ...over };
+    return partFromSidecar(readSidecar(json(makeSidecar({ clip: h, items: [{ start: h.start, end: h.end, effects: [] }] }, 'source.dem', { start: h.start, end: h.end, hasCuts: false }, 0)))!, 0, 900);
+  };
+  const gone = (part: DemoPart): string[] => {
+    const p = emptyState(all);
+    importClip(p, part, 'sum');
+    const next = again(write(p, all, demo), all, demo).state;
+    assert.deepEqual(next, p);
+    return all.filter((h) => !p.all.some((x) => x.id === h.id)).map((h) => h.id);
+  };
+  assert.deepEqual(gone(file({})), [clutches[0].id]);
+  assert.deepEqual(gone(file({ start: 300, end: 322 })), [clutches[0].id], 'also when only its end was exported');
+  assert.deepEqual(gone(file({ id: 'manual:import:auto:1:6:clutch:1209.00' })), [clutches[0].id], 'also when it was imported and exported once more');
+  assert.deepEqual(gone(file({ start: 330, end: 380 })), [], 'another part of the demo');
+  assert.deepEqual(gone(file({ slot: 2 })), [], 'another player');
+  assert.deepEqual(gone(file({ id: 'auto:1:6:multi:1209.00' })), [], 'another kind of clip');
+  assert.deepEqual(gone(file({ id: 'manual:abc', start: 210, end: 220 })), [], 'a clip that was added by hand');
+});
+
+test('the range of an imported clip is in whole thousandths, also when it comes from 3.1', () => {
+  const end = 226.31469726562;
+  const demo = timeline({ end });
+  const h: Highlight = { ...cloneClip(found[0]), id: 'auto:1:9:multi:1220.04', end: 226.4 };
+  const part = partFromSidecar(readSidecar(json(makeSidecar({ clip: h, items: [{ start: 217.0371, end: 226.4, effects: [] }] }, 'source.dem', { start: 217, end: 227, hasCuts: false }, 0)))!, 0, end);
+  assert.deepEqual([part.clip.autoEnd, part.clip.end, part.items[0]], [226.315, 226.315, { start: 217.037, end: 226.315, effects: [] }]);
+  const p = emptyState(detectHighlights(demo));
+  const { id } = importClip(p, part, 'sum');
+  const rec = write(p, detectHighlights(demo), demo);
+  Object.assign(rec.manual[0], { autoEnd: end, end });
+  const { state } = again(rec, detectHighlights(demo), demo);
+  assert.deepEqual([clip(state, id).autoEnd, isTrimmed(clip(state, id))], [226.315, false]);
+});
+
+test('a found clip that two imported ones stand for is listed again when both are removed', () => {
+  const p = emptyState(found);
+  const one = importClip(p, sidecar([KILLS[0]]), 'sum'), part = sidecar([KILLS[1]]);
+  const two = importClip(p, { ...part, clip: { ...part.clip, id: 'manual:import:auto:1:9:special:1224.13' } }, 'sum2');
+  const remove = (h: Highlight) => { p.all = p.all.filter((x) => x.id !== h.id); delete p.drafts[h.id]; relistTwins(p, h, found); };
+  remove(two);
+  assert.deepEqual([!!clip(p, A), !!clip(p, one.id)], [false, true]);
+  assert.deepEqual(again(write(p)).state, p);
+  remove(one);
+  assert.ok(clip(p, A));
+  assert.deepEqual(again(write(p)).state, p);
 });
 
 test('a found clip with an edit of its own is not hidden behind an imported one', () => {

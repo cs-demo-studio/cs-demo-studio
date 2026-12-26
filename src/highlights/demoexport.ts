@@ -2,7 +2,7 @@
 // exported demo, and turning a sidecar back into a clip when that demo is opened.
 // Plain functions (no DOM): used by the export dialog, the editor and the tests.
 import { draftOf, speedToLine, upgradeItem, type OldEdit } from './convert.ts';
-import { cloneEffect, readEffect, shiftEffect } from './edit.ts';
+import { cloneEffect, readEffect, round3, shiftEffect } from './edit.ts';
 import { checkSpeedLine, cloneSpeedLine, hasSpeed, shiftSpeedLine } from './speedline.ts';
 import type { DraftItem, Highlight, HighlightEffect, MovieItem } from './types.ts';
 
@@ -139,12 +139,13 @@ export function readSidecar(json: unknown): DemoSidecar | null {
   };
 }
 
-/** The clip a sidecar describes, in the opened demo's times, clamped to [min, max]. It comes back
- *  as a manual highlight (so it is saved with the demo) that keeps its badges, with its items. */
+/** The clip a sidecar describes, in the opened demo's times, clamped to [min, max] and to a thousandth
+ *  like every range (a cut demo ends between two of them). It comes back as a manual highlight (so it
+ *  is saved with the demo) that keeps its badges, with its items. */
 export function partFromSidecar(s: DemoSidecar, min: number, max: number): DemoPart {
   const h = s.clip;
-  const clamp = (t: number): number => Math.max(min, Math.min(max, t));
-  const start = clamp(h.start), end = Math.max(clamp(h.end), start + 0.05);
+  const clamp = (t: number): number => round3(Math.max(min, Math.min(max, t)));
+  const start = clamp(h.start), end = Math.max(clamp(h.end), round3(start + 0.05));
   const clip: Highlight = {
     id: `manual:import:${String(h.id).replace(/^manual:/, '')}`,
     kind: 'manual',

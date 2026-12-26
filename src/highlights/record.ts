@@ -46,9 +46,8 @@ export interface SavedDemo {
   game: 'cs16';
 }
 
-/** The .studio.json next to the demo that was read or put aside (its checksum), and the found clips
- *  that its clip stands for. */
-export interface SidecarNote { checksum: string; replaces: string[] }
+/** The .studio.json next to the demo that was read or put aside: its checksum. */
+export interface SidecarNote { checksum: string }
 
 export interface SavedProject {
   version: typeof RECORD_VERSION;
@@ -173,8 +172,7 @@ export function checkProject(raw: unknown): SavedProject | null {
     drafts,
     clips: Array.isArray(v.clips) ? v.clips : [],
     ...(v.convertedFrom === 1 ? { convertedFrom: 1 as const } : {}),
-    ...(obj(note) && typeof note.checksum === 'string'
-      ? { sidecar: { checksum: note.checksum, replaces: Array.isArray(note.replaces) ? note.replaces.filter((x): x is string => typeof x === 'string') : [] } } : {}),
+    ...(obj(note) && typeof note.checksum === 'string' ? { sidecar: { checksum: note.checksum } } : {}),
     ...(v.unread === true ? { unread: true as const } : {}),
     ...(v.more === true ? { more: true as const } : {}),
     ...(obj(v.demo) ? { demo: v.demo } : {}),
@@ -202,7 +200,9 @@ export function sortHighlights(list: Highlight[]): void {
   list.sort((a, b) => (a.round || 1e9) - (b.round || 1e9) || a.autoStart - b.autoStart || a.slot - b.slot);
 }
 
-/** A clip from a record (one added by hand, or the copy of a found one), or null when it is not whole. */
+/** A clip from a record (one added by hand, or the copy of a found one), or null when it is not whole.
+ *  The range it was made with is rounded like every other one: before 3.2 that of a clip from a
+ *  .studio.json was not. */
 function readClip(raw: unknown): Highlight | null {
   if (!obj(raw)) return null;
   const m = raw as Partial<Highlight>;
@@ -212,7 +212,7 @@ function readClip(raw: unknown): Highlight | null {
     id: m.id, kind: typeof m.kind === 'string' ? m.kind : 'manual', badges: Array.isArray(m.badges) ? m.badges.map(String) : ['Manual'],
     slot: m.slot, playerName: String(m.playerName ?? ''), round: fin(m.round) ? m.round : 0, liveRound: fin(m.liveRound) ? m.liveRound : 0,
     kills: m.kills.filter((k) => obj(k) && fin(k.time)).map((k) => ({ ...k, tags: Array.isArray(k.tags) ? [...k.tags] : [] })),
-    autoStart: m.autoStart, autoEnd: m.autoEnd, start: own ? m.start! : m.autoStart, end: own ? m.end! : m.autoEnd, coverage: fin(m.coverage) ? m.coverage : 1,
+    autoStart: round3(m.autoStart), autoEnd: round3(m.autoEnd), start: own ? m.start! : m.autoStart, end: own ? m.end! : m.autoEnd, coverage: fin(m.coverage) ? m.coverage : 1,
   };
 }
 
@@ -282,9 +282,14 @@ export function isImported(h: Highlight): boolean {
   return h.kind === 'manual' && h.id.startsWith('manual:import:');
 }
 
-/** A found clip that shows the same moment as an imported one: the same player and a kill in common. */
+/** A found clip that shows the same moment as an imported one: the same player and a kill in common.
+ *  A clutch can be won without one: then it is a clip of the same kind in the same part of the demo. */
 function isTwin(h: Highlight, imported: Highlight): boolean {
-  return h.kind !== 'manual' && h.slot === imported.slot && h.kills.some((k) => imported.kills.some((m) => Math.abs(m.time - k.time) < SAME_KILL));
+  if (h.kind === 'manual' || h.slot !== imported.slot) return false;
+  if (imported.kills.length) return h.kills.some((k) => imported.kills.some((m) => Math.abs(m.time - k.time) < SAME_KILL));
+  const was = readAutoId(imported.id.replace(/^manual:(import:)+/, ''));
+  const both = Math.min(h.autoEnd, imported.autoEnd) - Math.max(h.autoStart, imported.autoStart);
+  return was?.kind === h.kind && both > Math.min(h.autoEnd - h.autoStart, imported.autoEnd - imported.autoStart) / 2;
 }
 
 // ---------------------------------------------------------------- record -> project
@@ -402,9 +407,7 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
   // ---- the list
   const edited = new Set(clipOf.values());
   const imported = [...own.values()].filter(isImported);
-  const replaced = (h: Highlight): boolean => (
-    !edited.has(h.id) && imported.length > 0 && (!!saved.sidecar?.replaces.includes(h.id) || imported.some((m) => isTwin(h, m))));
-  const all = [...detected.filter((h) => !replaced(h)).map(cloneClip), ...extra, ...own.values()];
+  const all = [...detected.filter((h) => edited.has(h.id) || !imported.some((m) => isTwin(h, m))).map(cloneClip), ...extra, ...own.values()];
   for (const h of all) {
     if (own.has(h.id)) continue;
     h.start = h.autoStart;
@@ -486,7 +489,7 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
     state: {
       all, discarded, movie, drafts, rest, edges,
       ...(saved.convertedFrom ? { convertedFrom: saved.convertedFrom } : {}),
-      ...(saved.sidecar ? { sidecar: { checksum: saved.sidecar.checksum, replaces: [...saved.sidecar.replaces] } } : {}),
+      ...(saved.sidecar ? { sidecar: { ...saved.sidecar } } : {}),
       ...(saved.unread ? { unread: true as const } : {}),
       ...(saved.more ? { more: true as const } : {}),
     },
@@ -549,7 +552,7 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
     drafts,
     clips: [...clips, ...p.rest.clips as Highlight[]],
     ...(p.convertedFrom ? { convertedFrom: p.convertedFrom } : {}),
-    ...(p.sidecar ? { sidecar: { checksum: p.sidecar.checksum, replaces: [...p.sidecar.replaces] } } : {}),
+    ...(p.sidecar ? { sidecar: { ...p.sidecar } } : {}),
     ...(p.unread ? { unread: true as const } : {}),
     ...(p.more ? { more: true as const } : {}),
   };
@@ -565,8 +568,7 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
 export function importClip(p: ProjectState, part: DemoPart, checksum: string): Highlight {
   const h = cloneClip(part.clip);
   const items = part.items.map((x) => ({ ...x, id: newId('it-') }));
-  const out = p.all.filter((x) => x.id === h.id || isTwin(x, h));
-  const gone = new Set(out.map((x) => x.id));
+  const gone = new Set(p.all.filter((x) => x.id === h.id || isTwin(x, h)).map((x) => x.id));
   const at = p.movie.items.findIndex((it) => gone.has(it.clipId));
   for (const id of gone) {
     removeClip(p.movie, id);
@@ -578,15 +580,15 @@ export function importClip(p: ProjectState, part: DemoPart, checksum: string): H
   sortHighlights(p.all);
   if (at >= 0) addClip(p.movie, h, items, at);
   else if (!isRawDraft(items, h)) p.drafts[h.id] = items;
-  p.sidecar = { checksum, replaces: [...new Set([...(p.sidecar?.replaces ?? []), ...out.filter((x) => x.kind !== 'manual').map((x) => x.id)])] };
+  p.sidecar = { checksum };
   return h;
 }
 
-/** An imported clip was removed: the found clips it stood for are listed again. */
+/** An imported clip was removed: the found clips it stood for are listed again, unless another
+ *  imported one stands for them too. */
 export function relistTwins(p: ProjectState, gone: Highlight, detected: readonly Highlight[]): void {
   const others = p.all.filter(isImported);
-  const back = detected.filter((h) => (isTwin(h, gone) || p.sidecar?.replaces.includes(h.id))
-    && !p.all.some((x) => x.id === h.id) && !others.some((m) => isTwin(h, m)));
+  const back = detected.filter((h) => isTwin(h, gone) && !p.all.some((x) => x.id === h.id) && !others.some((m) => isTwin(h, m)));
   p.all = [...back.map(cloneClip), ...p.all];
   sortHighlights(p.all);
 }

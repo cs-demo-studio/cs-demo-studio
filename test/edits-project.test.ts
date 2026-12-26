@@ -7,6 +7,7 @@ import type { MapModel } from '../src/contract/modules.ts';
 import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
+import { isTrimmed } from '../src/highlights/edit.ts';
 import type { Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
@@ -958,6 +959,20 @@ test('an imported clip that was removed stays removed, and the found one is list
   assert.equal(y.p.byId(IMPORTED), null);
 });
 
+test('nor does it come back after the user went to an earlier version, from before the file was read', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo, { sidecar: beside([]) });
+  const y = await nextDay(x.p, demo, { sidecar: beside([xray('x', 219, 222)]) });
+  y.p.useSidecar();
+  await y.p.flush();
+  const { list, use } = await y.p.olderVersions();
+  await use(list.at(-1)!.name);
+  y.p.removeManual(IMPORTED);
+  const z = await nextDay(y.p, demo, { sidecar: beside([xray('x', 219, 222)]) });
+  assert.deepEqual([z.p.byId(IMPORTED), !!z.p.byId(A), z.p.sidecarOffer], [null, true, null]);
+});
+
 test('other edits in the file next to the demo are offered, and can be used or left', async () => {
   const demo = await newDemo();
   const mine = await start().open(demo);
@@ -1010,6 +1025,70 @@ test('a file next to the demo that 3.1 had read is not offered as something else
   const drafts = { [IMPORTED]: [{ start: 217.037, end: 226.13, effects: [xray('x', 219, 224)] }] };
   inBrowser('kzds-projects', 'C:\\demos\\edited.dem', { ...rest, version: 6, fileName: 'edited.dem', drafts });
   assert.ok((await start().open(edited, { path: 'C:\\demos\\edited.dem', sidecar })).sidecarOffer);
+});
+
+/** An edits file for the clip C of the same demo. */
+const besideC = () => JSON.parse(JSON.stringify(makeSidecar({
+  clip: {
+    ...clip, id: 'auto:7:9:multi:9.10', slot: 7, playerName: 'p7', autoStart: 418.77, autoEnd: 426.01, start: 418.77, end: 426.01,
+    kills: [{ time: 421.77, victim: 2, weapon: 'ak47', headshot: true, tags: [] }, { time: 424.01, victim: 3, weapon: 'ak47', headshot: false, tags: [] }],
+  },
+  items: [{ start: 418.77, end: 426.01, effects: [] }],
+}, 'source.dem', { start: 418.77, end: 426.01, hasCuts: false }, 0))) as unknown;
+
+test('a removed imported clip gives its found clip back for good, also next to another imported one', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo, { sidecar: beside([]) });
+  const y = await nextDay(x.p, demo, { sidecar: besideC() });
+  assert.deepEqual([y.p.byId(A), !!y.p.byId(C)], [null, true]);
+  y.p.useSidecar();
+  const both = edits(y.p);
+  assert.deepEqual([y.p.byId(A), y.p.byId(C)], [null, null]);
+  y.p.removeManual('manual:import:auto:7:9:multi:9.10');
+  const one = edits(y.p);
+  assert.deepEqual([y.p.byId(A), !!y.p.byId(C)], [null, true]);
+  y.p.undo();
+  assert.deepEqual(edits(y.p), both);
+  y.p.redo();
+  assert.deepEqual(edits(y.p), one);
+  assert.deepEqual(edits((await nextDay(y.p, demo, { sidecar: besideC() })).p), one);
+});
+
+test('a clutch that was won without a kill is not listed twice next to its own edits file', async () => {
+  const kills = [{ t: 206, by: 6, dies: 2 }, { t: 207, by: 6, dies: 3 }, { t: 208, by: 6, dies: 4 }, { t: 209, by: 6, dies: 5 }];
+  const found = (await start().open(await newDemo({ kills }))).all().find((h) => h.kind === 'clutch')!;
+  assert.deepEqual([found.slot, found.kills], [1, []]);
+  // (in the demo it was cut from the clip had another round and another time)
+  const own = { clip: { ...found, id: 'auto:1:6:clutch:1209.00', round: 6 }, items: [{ start: found.start, end: found.end, effects: [] }] };
+  const sidecar = JSON.parse(JSON.stringify(makeSidecar(own, 'source.dem', { start: found.start, end: found.end, hasCuts: false }, 0))) as unknown;
+  const demo = await newDemo({ kills, name: 'clutch.dem' });
+  const x = start();
+  await x.open(demo, { sidecar });
+  const listed = (p: ProjectT) => p.all().filter((h) => h.slot === 1).map((h) => h.id);
+  assert.deepEqual(listed(x.p), ['manual:import:auto:1:6:clutch:1209.00']);
+  const y = await nextDay(x.p, demo, { sidecar });
+  assert.deepEqual(listed(y.p), ['manual:import:auto:1:6:clutch:1209.00']);
+  y.p.removeManual('manual:import:auto:1:6:clutch:1209.00');
+  assert.deepEqual(listed(y.p), [found.id]);
+});
+
+test('an imported clip that ends with the demo is not called trimmed the next day', async () => {
+  const end = 226.31469726;
+  const demo = await newDemo({ end });
+  const sidecar = JSON.parse(JSON.stringify(makeSidecar(
+    { clip: { ...clip, end: 226.331 }, items: [{ start: 217.037, end: 226.331, effects: [] }] }, 'source.dem', { start: 217.037, end: 226.331, hasCuts: false }, 0))) as unknown;
+  const x = start();
+  await x.open(demo, { sidecar });
+  const imported = clipOf(x.p, IMPORTED);
+  assert.deepEqual([isTrimmed(imported), range(imported)], [false, [217.037, 226.315]]);
+  const y = await nextDay(x.p, demo, { sidecar });
+  assert.equal(isTrimmed(clipOf(y.p, IMPORTED)), false);
+  assert.deepEqual(edits(y.p), edits(x.p));
+  // 3.1 saved the exact end of the demo
+  const old = await newDemo({ end, name: 'cut.dem' });
+  inBrowser('kzds-projects', PATH, v6(old, 0, { manual: [{ ...imported, autoEnd: end, end }] }));
+  assert.equal(isTrimmed(clipOf(await start().open(old, { path: PATH }), IMPORTED)), false);
 });
 
 test('a bad value in a .studio.json costs one effect, never the clip list', async () => {
