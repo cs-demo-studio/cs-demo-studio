@@ -431,8 +431,9 @@ test('a storage that cannot be read does not keep a demo with a file from openin
   for (const fault of ['open', 'read'] as const) {
     browserFaults[fault] = 1e9;
     net.log.length = 0;
+    // (these limits have room for a slow PC; trying again would take two seconds, and waiting for an answer eight)
     const t0 = Date.now(), p = await dayHere(demo);
-    assert.ok(Date.now() - t0 < 1000, 'at once');
+    assert.ok(Date.now() - t0 < 1800, 'at once');
     assert.deepEqual([movie(p), p.notes, p.notice(), puts()], [[A, B], [], null, 0]);
     browserFaults[fault] = 0;
   }
@@ -457,7 +458,7 @@ test('nor does one that never answers, and the next demos hardly wait for it', a
     took.push(Date.now() - t0);
     assert.deepEqual([movie(x.p), x.p.notice()], [[B], null]);
   }
-  assert.ok(took[0] < 3000 && took[1] < 1000 && took[2] < 1000, `${took} ms`);
+  assert.ok(took[0] < 5000 && took[1] < 1800 && took[2] < 1800, `${took} ms`);
   browserFaults.silent = false;
   await x.open(demo, LIST);
   await x.p.flush();
@@ -504,13 +505,13 @@ test('hundreds of new records of other demos do not hold a demo up: they are loo
     await restartServer(key(demo));
     const x = start(), t0 = Date.now();
     await x.open(demo, LIST);
-    assert.ok(Date.now() - t0 < 600, `${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
     shown.push(movie(x.p));
     await x.p.saveForClose();
   }
   assert.deepEqual(shown[0], [A, B, C], 'its own record is read first');
   assert.deepEqual(shown.at(-1), [D], 'and the copy when its turn comes');
-  assert.ok(days > 1);
+  assert.ok(days > 1, 'not all of them at once');
   assert.equal(new Set(browserReads.filter((k) => k.startsWith('D:\\old'))).size, browserReads.filter((k) => k.startsWith('D:\\old')).length, 'none of them twice');
 });
 

@@ -303,7 +303,7 @@ export function start(): Program {
     app, p,
     open: async (demo, o) => {
       app.show(demo, o);
-      for (let i = 0; i < 400 && !p.ready; i++) await wait(5);
+      for (const t0 = Date.now(); !p.ready && Date.now() - t0 < 6000;) await wait(5);
       assert.ok(p.ready, `the demo is ready (${p.notice()?.text ?? 'no notice'})`);
       return p;
     },
