@@ -44,7 +44,8 @@ their HLTV demos for you.
   ready-made camera moves (orbit, follow from behind, push in on a kill, the victim's view),
   motion blur as a camera makes it (every frame averaged from many moments of the demo) and real
   depth of field with focus on a player or a distance and keyed focus pulls,
-  and pick a transition between clips. **Export**
+  and pick a transition between clips. Clips and the movie play with the game's sound, as the
+  finished video will have it. **Export**
   makes the video. Edits are saved per demo, can be undone, and are only rendered when you export.
 - **Keeps your work.** Edits belong to the demo itself, so you can move or rename it. The last 20
   earlier versions are kept, and when something cannot be saved the program says so and keeps trying.

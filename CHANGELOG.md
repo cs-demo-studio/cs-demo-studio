@@ -21,9 +21,17 @@ All notable changes to this project are listed here. The format is based on
   to the way you open it, and the others are under "Earlier versions...".
 - Taking a clip off the movie no longer throws its edit away. Tick it again and it is back as it was.
 - The portable version looks for new versions as well and opens the download page.
+- The view is drawn only when there is something new to see, and at most 60 times a second unless you choose
+  more. Before, an open demo kept the graphics card busy all the time, also when it was paused or behind a
+  game. A minimised window draws nothing, and the demo and its sound go on.
 
 ### Added
 
+- Clips, the movie on the Edit screen and the preview on the Export screen play with the game's sound, as the
+  finished video will have it, also in slow motion and in transitions. They were silent, so cuts and slow
+  motion could only be judged by ear after a whole export.
+- "Pictures per second" in Settings: 30, 60, 120 or as fast as the screen. It is for the view only; videos
+  have their own frame rate.
 - "Earlier versions..." on the Clips screen: the last 20 versions of your edits for each demo, with how much
   is in each. Undo takes that step back too.
 - "Start over" on the Edit screen makes a clip raw again.
@@ -65,6 +73,21 @@ Opening demos:
   settings file is damaged, the program says so once instead of losing them silently.
 - Picking another demo pauses the one that is open. A download from kill-zone.net that ends after you closed
   the window is offered in the top bar and no longer replaces the demo you are watching.
+
+Watching and editing:
+
+- With a clip picked, a click on a round, Page Up and Page Down, the Round and Kill buttons and Shift with the
+  arrows threw the clip to its last picture. They now leave the clip and go to that moment of the demo, and a
+  click on another player shows them from the moment on the screen.
+- After a driver update or another restart of the graphics card the view stayed black until the program was
+  started again. It now says what happened and comes back by itself.
+- In a clip set to exactly twice the speed the sound went on and off many times a second, in the exported
+  video as well.
+- One damaged sound file took away the sound of the whole demo and of every video made from it. Now only that
+  one sound is missing.
+- A line such as "The HUD failed to draw" goes away once the HUD works again. It stayed until the program was
+  started again.
+- A paused frame with motion blur or focus could miss a weapon or a player whose file arrived a moment late.
 
 Closing and updates:
 

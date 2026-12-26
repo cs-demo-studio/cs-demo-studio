@@ -507,9 +507,10 @@ Three ways to draw (`BlendMode` in `src/clips/compositor.ts`): an export draws e
 every frame; playback draws one picture per frame without either effect, because it has to keep
 up; the paused preview draws that one picture when a frame is first shown (so scrubbing costs
 what it did) and then adds samples for 24 ms per screen refresh, showing the average as it grows,
-until all are in. It then holds the finished picture and only redraws the HUD on it. A seek is a
-new frame and an edit a new source, so both start it again. The paused frame ends as exactly the
-picture the export makes, at the size of the view. The fly camera's view has neither effect.
+until all are in (`FrameSource.settled`), and then rests. A seek is a new frame and an edit a new
+source, so both start it again, and so does a file that arrives late (`ViewerApi.contents`). The
+paused frame ends as exactly the picture the export makes, at the size of the view. The fly
+camera's view has neither effect.
 
 What it costs, measured on the development PC (10 seconds of 1280x720 at 60 frames a second, one
 first person clip with a lot of movement; a 1920x1080 export took the same time, the work is in
@@ -529,6 +530,56 @@ target and strength the focus has there, a double click on the Focus lane does t
 mouse, and the key's settings pick the player or the distance and the strength. A new focus
 effect starts on the player killed first in its range (on the clip's own player under a path or
 a move camera), at a fixed distance when nobody was killed.
+
+## When the view is drawn
+
+The main loop (`src/app/app.ts`) runs with the screen, but no faster than "Pictures per second" in
+Settings (`src/app/pictures.ts`; localStorage `studio.pictures`: 30, 60, 120 or 0 for the screen's own
+speed; 60 when nothing was chosen). Every step moves time on, draws when a picture is due, feeds the sound
+and sends `tick`. The limit takes, of the moments at which the screen can show a picture, the one nearest to
+when the next is due, so a screen that runs a little beside the limit (59.94 Hz) shows every picture.
+Exports have their own frame rate and nothing to do with it.
+
+Whether a picture is due is decided in one place, `StudioApp.drawView`, by comparing everything a picture
+depends on with the last one: the state, the preview's source and time, the fly camera, the scoreboard held
+open, demo, map, HUD, size and pixel ratio, and two numbers of the viewer. Two pictures follow the last
+change, because a muzzle flash lasts one drawn frame. Nothing is drawn after that: an open demo that is
+paused costs nothing. So a new thing that changes the picture belongs in `app.state` or in that list;
+something without a value to compare calls `StudioApp.redraw()`.
+
+- `ViewerApi.changes` moves with every picture and setting of the viewer and with every game file that
+  arrives.
+- `ViewerApi.contents` moves only when a picture that was kept may be out of date: a file arrived, another
+  map or demo, the view came back. Whoever keeps a picture has it in the key.
+
+A minimised window is noticed by how rarely the screen asks for a picture; time and sound then go on by a
+timer and nothing is drawn. A window that is only covered still draws, because the program keeps its page
+awake for exports and so the page never hears of it.
+
+When the graphics card restarts (a driver update, waking up from sleep), three.js sends its data again.
+`Viewer.cameBack` sets the canvas size anew, because the browser otherwise hands out an empty copy of the
+canvas, and 2D canvases that are painted once are painted again (`src/core/canvas.ts`). `viewer.lost` says
+that the view is gone and `viewer.restored(ms)` waits for it. The page hears of a restart up to some tenths of
+a second late, and what is drawn until then is black. So whoever keeps a picture asks
+`viewer.answers()` after taking it (`src/render/lostview.ts`: one pixel, half a millisecond), as the clip
+pictures do. `electron/main.ts` turns off Chromium's rule that takes 3D away from a page after the second
+restart within two minutes.
+
+"The HUD failed to draw" and lines like it (`src/app/errorline.ts`) go away once a second has passed without
+a failure.
+
+## Clips with sound
+
+A clip and the movie play with the sound the export will have. `FrameSource.sound` is the export's own
+`AudioRenderPlan`, and `GameAudio.updateVideo` (`src/audio/videosound.ts`) plays it live. What both have to
+agree on is in `src/audio/runs.ts`: 0.6 s of sound from before a clip is joined in progress, 0.2 s of fade at
+a cut, silence above twice the speed (`tooFast`; a speed a hair above 2 counts as 2). Sounds are started
+0.15 s ahead at their exact moment, the clocks of screen and sound are evened out, and a sound follows the
+camera and the speed until the next one cuts it off. Pausing, dragging and playing backwards are silent: the
+sound comes back when the playhead has rested for 0.1 s, and up to 0.5 s after repeated interruptions.
+
+A damaged sound file costs only its own sound: `src/audio/wav.ts` reads it, else the browser tries, and
+when neither can it counts as missing.
 
 ## Export formats, vertical video and the render queue
 
@@ -1129,7 +1180,10 @@ Export: the view playing what is exported, the Export panel on the right, play b
 
 "Back to the demo" in the top bar (`StudioApp.backToDemo`) shows whenever the view is not the demo
 itself (the Edit and Export screens, a clip playing on the Clips screen) and returns to the demo
-on the Clips screen at the time it was left.
+on the Clips screen at the time it was left. A click on a round, a kill or another player, and the keys for
+them, leave a clip too, for that moment of the demo (`StudioApp.goTo`); the seek bar and the plain arrows
+stay in the clip. The round strip, the Rounds list and the players follow the moment on the screen
+(`StudioApp.shownTime`). While a movie is shown on Edit or Export the round and kill buttons are off.
 
 Keys. Every screen: Space play/pause, Ctrl+Z / Ctrl+Y undo / redo. Clips: Left/Right 5 s,
 Shift+Left/Right previous/next kill, PgUp/PgDn previous/next round, X x-ray, H HUD, F free camera
@@ -1154,6 +1208,8 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
   `test/open-demo.test.ts` opens it as a player's recording and as an HLTV demo, whole and damaged.
 - `test/fake/` runs `electron/main.ts` itself in plain Node, with stand-ins for Electron and the updater
   library, the real preload scripts and the start screen's own page.
+- `test/view-stand.ts` plays the main loop with a made-up screen, clock, view and mixer;
+  `test/paint-stand.ts` has small canvases that really paint, and `test/small-dom.ts` a small page.
 - `npm run dev` starts Vite on http://127.0.0.1:5173 with the local API; the browser test pages
   `test/*.html` are served at http://127.0.0.1:5173/test/<page>.html. `test/ui.html`,
   `test/ui-kz.html` (Open Demo with a made-up kill-zone site; nothing reaches the network) and
