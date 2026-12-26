@@ -28,7 +28,7 @@ import {
 import type { OlderVersion } from './editsapi.ts';
 import {
   checkProject, dropRest, emptyState, importClip, isImported, projectIsEmpty, readProject, recordVersion, RECORD_VERSION, relistTwins,
-  sortHighlights, writeProject, type ProjectState, type SavedDemo, type SavedProject,
+  sortHighlights, workSum, writeProject, type ProjectState, type SavedDemo, type SavedProject,
 } from './record.ts';
 import {
   addPoint, cloneSpeedLine, emptyLine, keepLength, pointAt, removePoint, scalePoints, slowStretch, SLOW_FACTOR,
@@ -137,7 +137,7 @@ interface DemoState extends ProjectState {
 
 const BOMB_LABEL: Record<string, string> = { planted: 'Bomb planted', defused: 'Bomb defused', exploded: 'Bomb exploded' };
 
-const MORE_EDITS = 'There are more edits of this demo from before version 3.2. They are under "Earlier versions...".';
+const MORE_EDITS = 'There are more edits of this demo, made with a version before 3.2. They are under "Earlier versions...".';
 
 export class Project {
   readonly app: StudioApp;
@@ -353,6 +353,7 @@ export class Project {
       }
     } else Object.assign(d, emptyState(d.detected));
     if (unread) d.unread = true;
+    if (got.kind === 'none' && got.before) d.before = got.before;
 
     /** The state on the clips is not in the demo's file yet. */
     let write = false;
@@ -383,18 +384,24 @@ export class Project {
       else this.sidecarOffer = sidecar;
     }
 
+    const found = got.kind === 'found' ? got : null;
+    // the edits as they were taken over: while they stay like this, what an older version changes counts
+    if (imported || (found?.source === 'before' && !d.locked)) d.before = { seen: {}, ...d.before, taken: workSum(this.record(d), d.detected) };
+
     d.failed = null;
     d.ready = true;
     this.planCache = null;
     this.committed = this.fingerprint();
-    if (got.kind === 'found' && got.source === 'file') this.store.seen(d.key, d.fileName, got.record.savedAt ?? '');
+    if (found?.base !== undefined) this.store.seen(d.key, d.fileName, found.base);
     if (write) {
-      // what came from elsewhere is kept when the first change replaces it; `others` are more edits
-      // that were found for this demo
-      const found = got.kind === 'found' ? got : null;
+      // what came from elsewhere is kept when the first change replaces it, and so is the version in the file
+      // when it takes its place now; `others` are more edits that were found for this demo
       const elsewhere = !!imported || found?.source === 'before' || found?.source === 'recording';
+      d.keep ||= !!found?.keep;
       // (looked for again: the edits themselves are the ones in the file, so they keep their date)
-      this.saveNow({ keepNext: elsewhere, others: found?.others }, found?.late ? found.record.savedAt : undefined);
+      const savedAt = found?.late && !imported ? found.record.savedAt : undefined;
+      if (savedAt && !found?.others?.length) this.store.note(d.key, d.fileName, this.record(d), { demo: d.facts, savedAt, savedBy: programVersion() });
+      else this.saveNow({ keepNext: elsewhere, others: found?.others }, savedAt);
     } else if (!d.locked) this.store.unchanged(d.key, d.fileName, this.record(d));
     if (imported && this.screen === 'clips') this.select(imported.id, false);
     this.syncPreview();
@@ -417,16 +424,17 @@ export class Project {
     delete d.sidecar;
     delete d.unread;
     delete d.more;
+    delete d.before;
     Object.assign(d, r.state);
     this.planCache = null;
     return r;
   }
 
   /** Put another state of the edits in the place of this one (undo, an earlier version). What is still
-   *  to be read or to be looked at stays as it is. */
+   *  to be read or to be looked at, and what was seen of older versions, stays as it is. */
   private putInstead(d: DemoState, tl: DemoTimeline, saved: SavedProject): void {
-    const { unread, more } = d;
-    this.putOn(d, tl, { ...saved, unread, more });
+    const { unread, more, before } = d;
+    this.putOn(d, tl, { ...saved, unread, more, before });
   }
 
   // ------------------------------------------------------------ what there is to say about the saved edits
@@ -579,8 +587,15 @@ export class Project {
     return d ? JSON.stringify(this.record(d)) : '';
   }
 
+  /** The date of a state that is saved now. No two states have the same one: by it the server knows a save that
+   *  is only sent again. */
+  private dateNow(): string {
+    const now = Date.now(), last = Date.parse(this.store.savedAt(this.demo?.key ?? '') ?? '');
+    return new Date(last >= now && last < now + 1000 ? last + 1 : now).toISOString();
+  }
+
   /** Hand the edits to the store, which writes them when they changed. */
-  saveNow(opts: Pick<SaveOptions, 'keepNext' | 'others'> = {}, savedAt = new Date().toISOString()): void {
+  saveNow(opts: Pick<SaveOptions, 'keepNext' | 'others'> = {}, savedAt = this.dateNow()): void {
     if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
     const d = this.demo;
     if (!d || !d.ready || d.locked) return;

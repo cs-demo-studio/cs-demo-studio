@@ -12,7 +12,7 @@ import type { Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
   A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, quit, start,
-  timeline, toDisk, wait, type Demo, type Program, type ProjectT,
+  timeline, toDisk, v6, wait, type Demo, type Program, type ProjectT,
 } from './edits-fixtures.ts';
 import { ended, recordingBytes } from './recording-bytes.ts';
 
@@ -31,7 +31,7 @@ const range = (x: { start: number; end: number }) => [x.start, x.end];
 const itemsOf = (p: ProjectT, id: string) => p.items().filter((it) => it.clipId === id);
 const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
 const FULL = 'The disk is full.';
-const MORE = 'There are more edits of this demo from before version 3.2. They are under "Earlier versions...".';
+const MORE = 'There are more edits of this demo, made with a version before 3.2. They are under "Earlier versions...".';
 /** What the list of earlier versions says: the clips in the movie of each, the newest first. */
 const versions = async (p: ProjectT) => (await p.olderVersions()).list.map((v) => v.items);
 /** Every write fails with this sentence (null: they work again). */
@@ -1113,14 +1113,6 @@ test('a bad value in a .studio.json costs one effect, never the clip list', asyn
 
 // ---------------------------------------------------------------- what 3.1 and older left
 
-/** A record as 3.1 saved it, with `n` kept clips. */
-function v6(demo: Demo, n: number, over: object = {}) {
-  const at = [[A, 217.0371, 226.1301], [B, 247.52, 252.52], [C, 418.77, 426.01], [D, 427.3, 432.3]] as const;
-  return {
-    version: 6, fileName: demo.tl.info.fileName, endTime: demo.tl.info.endTime, trims: {}, manual: [], discarded: [], drafts: {},
-    movie: { items: at.slice(0, n).map(([clipId, from, to], i) => ({ id: `it-${i + 1}`, clipId, start: from, end: to, effects: [xray(`x${i}`, from + 1, from + 2)], transitionIn: 'cut' })), markers: [] }, ...over,
-  };
-}
 const kept = (p: ProjectT) => p.items().length;
 
 test('the edits of 3.1 are found under the path, in other letter case, under the bare name, after a move and after a rename', async () => {
@@ -1256,7 +1248,7 @@ test('an earlier version that cannot be kept is said for what it is, and looked 
   await y.open(demo, { path: PATH });
   await y.p.flush();
   assert.deepEqual([kept(y.p), y.p.notes, y.p.notice()], [3, [MORE], null]);
-  assert.deepEqual((await versions(y.p)).sort(), [2, 3]);
+  assert.deepEqual(await versions(y.p), [2], 'and not the ones that are shown');
   assert.equal(onDisk(key(demo)).unread, undefined);
   // the disk has room again while the program still runs
   const other = await newDemo({ name: 'other.dem', end: 880 });

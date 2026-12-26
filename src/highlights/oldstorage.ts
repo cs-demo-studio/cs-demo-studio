@@ -6,9 +6,15 @@
 // Those versions kept a record under the path of the demo, or under the bare file name of one that was
 // dropped into the window, and forgot it when the file was moved, renamed or opened the other way.
 // So every record is looked at, and all that belong to the open demo are found (closeness).
+//
+// They may go on working on a demo that has a file with edits by now, so they are asked for whenever a demo
+// is opened. For one with a file that must be quick, also next to hundreds of large records: the list of
+// them is read, then the records that lie where this demo has or had one, and of the others only the
+// ones that were not there the last time. (One of those may be a copy of the demo under another name.)
+import { crc32 } from '../clips/zip.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { convertOldRecord, type OldSavedHighlights } from './convert.ts';
-import { checkProject, RECORD_VERSION, recordVersion, workIn, type SavedProject } from './record.ts';
+import { checkProject, RECORD_VERSION, recordVersion, rewrittenBy31, textSum, workIn, workSum, type SavedProject } from './record.ts';
 import type { Highlight } from './types.ts';
 
 const PROJECTS_DB = 'kzds-projects';
@@ -26,13 +32,9 @@ function unreadable(cause: unknown): OldStorageError {
 /** Longest wait for an answer of the browser storage (ms). One that never answers must not keep the
  *  clips of the demo away for good. */
 const ANSWER_MS = 8_000;
-
-function inTime<T>(p: Promise<T>): Promise<T> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(unreadable('no answer')), ANSWER_MS);
-    p.then(resolve, reject).finally(() => clearTimeout(timer));
-  });
-}
+/** How long the records that were not there the last time may hold up a demo that has a file (ms). Hundreds of
+ *  ordinary ones are read in that time; the ones that are left are looked at when it is opened again. */
+const OTHERS_MS = 200;
 
 /** The open demo, as the old records can be compared with it. */
 export interface DemoToFind {
@@ -44,45 +46,120 @@ export interface DemoToFind {
   detected: readonly Highlight[];
 }
 
-export type OldEdits =
-  /** `best` is what 3.1 showed when the demo was opened from this place, and if it had nothing there,
-   *  the record with the most work in it. `converted`: a 1.x record that was converted just now.
-   *  `others` belong to this demo too, as they were saved (1.x ones converted). */
-  | { kind: 'found'; best: SavedProject; converted: boolean; others: unknown[] }
-  | { kind: 'newer'; raw: unknown }
-  /** There is a record, but something in it cannot be used. */
-  | { kind: 'broken'; raw: unknown };
+/** What is known already for a demo that has a file with edits. */
+export interface KnownOld {
+  /** Where it had a record, and where it was opened from. */
+  places: readonly string[];
+  /** The records that were looked at before (OldFinds). */
+  listed?: string;
+}
 
-/** Hand every record of a database to `each`. A database that is not there has none. */
-function scan(name: string, each: (key: string, value: unknown) => void): Promise<void> {
+/** An old record that belongs to the open demo. */
+export interface OldRecord {
+  /** Where it lies: its key, for one of 1.x with "1.x:" before it. */
+  place: string;
+  /** How it belongs to the demo (closeness). */
+  close: number;
+  /** As it was saved (one of 1.x: converted). */
+  raw: unknown;
+  /** What it says; null when something in it cannot be used, or when a later version made it. */
+  project: SavedProject | null;
+  newer: boolean;
+  /** One of 1.x that was converted just now. */
+  converted: boolean;
+  /** How much work is in it, -1 when that cannot be told. */
+  amount: number;
+  /** The checksums of its work: as it is, and as 3.1 writes it by itself. The last one is of the record itself. */
+  work: string[];
+}
+
+export interface OldFinds {
+  records: OldRecord[];
+  /** Which records there are, of every demo, as far as they were looked at: a mark (markOf) for each. Missing when
+   *  there is no such storage. */
+  listed?: string;
+}
+
+/** The order in which they are shown: what 3.1 showed when the demo was opened from this place, else the
+ *  one with the most work in it. */
+export function closestFirst(records: readonly OldRecord[]): OldRecord[] {
+  // what the user knows comes first, however much there is elsewhere
+  const place = (r: OldRecord): number => (r.close <= 2 && r.amount > 0 ? r.close : 3);
+  return [...records].sort((a, b) => place(a) - place(b) || b.amount - a.amount || a.close - b.close);
+}
+
+// ---------------------------------------------------------------- the databases
+
+/** A promise for the end of `work`, which has to say `alive` at least every ANSWER_MS. */
+function inTime<T>(work: (resolve: (v: T) => void, reject: (err: unknown) => void, alive: () => void) => void): Promise<T> {
   return new Promise((resolve, reject) => {
-    const fail = (err: unknown): void => reject(unreadable(err));
-    let absent = false;
-    try {
-      const req = indexedDB.open(name);
-      // it was not there: do not make it
-      req.onupgradeneeded = () => { absent = true; req.transaction?.abort(); };
-      req.onerror = () => { if (absent) resolve(); else fail(req.error); };
-      req.onsuccess = () => {
-        const db = req.result;
-        const done = (end: () => void): void => { db.close(); end(); };
-        db.onversionchange = () => db.close();
-        try {
-          if (!db.objectStoreNames.contains(STORE)) { done(resolve); return; }
-          const cursor = db.transaction(STORE, 'readonly').objectStore(STORE).openCursor();
-          cursor.onerror = () => done(() => fail(cursor.error));
-          cursor.onsuccess = () => {
-            const c = cursor.result;
-            if (!c) { done(resolve); return; }
-            // (an exception in here would end the walk without an answer)
-            try { each(String(c.key), c.value); } catch (err) { console.warn('[edits] an old record was passed over', err); }
-            c.continue();
-          };
-        } catch (err) { done(() => fail(err)); }
-      };
-    } catch (err) { fail(err); }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = (how: () => void): void => { clearTimeout(timer); how(); };
+    const alive = (): void => { clearTimeout(timer); timer = setTimeout(() => reject(unreadable('no answer')), ANSWER_MS); };
+    alive();
+    try { work((v) => end(() => resolve(v)), (err) => end(() => reject(unreadable(err))), alive); } catch (err) { end(() => reject(unreadable(err))); }
   });
 }
+
+/** Opens a database; null when it is not there. */
+function openDb(name: string): Promise<IDBDatabase | null> {
+  let late = false;
+  return inTime<IDBDatabase | null>((resolve, reject) => {
+    const req = indexedDB.open(name);
+    let absent = false;
+    // it was not there: do not make it
+    req.onupgradeneeded = () => { absent = true; req.transaction?.abort(); };
+    req.onerror = () => { if (absent) resolve(null); else reject(req.error); };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => db.close();
+      if (!late && db.objectStoreNames.contains(STORE)) resolve(db); else { db.close(); resolve(null); }
+    };
+  }).finally(() => { late = true; });
+}
+
+interface OldDb { name: string; db: IDBDatabase }
+
+/** Runs `use` with the databases that are there, and closes them. */
+async function withDbs<T>(use: (dbs: OldDb[]) => Promise<T>): Promise<T> {
+  // (a browser that has no such list, or cannot tell: opening finds out)
+  const there = await inTime<IDBDatabaseInfo[] | null>((resolve) => { void Promise.resolve(indexedDB.databases?.()).then((l) => resolve(l ?? null), () => resolve(null)); });
+  const names = [PROJECTS_DB, HIGHLIGHTS_DB].filter((n) => !there || there.some((d) => d.name === n));
+  const dbs: OldDb[] = [];
+  try {
+    for (const name of names) {
+      const db = await openDb(name);
+      if (db) dbs.push({ name, db });
+    }
+    return await use(dbs);
+  } finally { for (const { db } of dbs) db.close(); }
+}
+
+function ask<T>({ db }: OldDb, what: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+  return inTime((resolve, reject) => {
+    const req = what(db.transaction(STORE, 'readonly').objectStore(STORE));
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+/** Hands every record of a database to `each`, one after the other. */
+function walk({ db }: OldDb, each: (key: IDBValidKey, value: unknown) => void): Promise<void> {
+  return inTime((resolve, reject, alive) => {
+    const cursor = db.transaction(STORE, 'readonly').objectStore(STORE).openCursor();
+    cursor.onerror = () => reject(cursor.error);
+    cursor.onsuccess = () => {
+      const c = cursor.result;
+      if (!c) { resolve(); return; }
+      alive();
+      // (an exception in here would end the walk without an answer)
+      try { each(c.key, c.value); } catch (err) { console.warn('[edits] an old record was passed over', err); }
+      c.continue();
+    };
+  });
+}
+
+// ---------------------------------------------------------------- whose record it is
 
 const samePath = (a: string, b: string): boolean => a.replaceAll('/', '\\').toLowerCase() === b.replaceAll('/', '\\').toLowerCase();
 
@@ -133,56 +210,74 @@ function closeness(key: string, raw: Record<string, unknown>, demo: DemoToFind):
   return named > 0 && there === named ? 6 : null;
 }
 
-/** The edits that versions before 3.2 saved for this demo; null when there are none. Rejects with an
- *  OldStorageError when that cannot be told. */
-export async function findOldEdits(demo: DemoToFind): Promise<OldEdits | null> {
-  if (typeof indexedDB === 'undefined') return null;
-  const names = new Set([PROJECTS_DB, HIGHLIGHTS_DB]);
+/** A record as one of the open demo; null when it is another demo's, or none. */
+function recordOf(db: string, key: IDBValidKey, value: unknown, demo: DemoToFind): OldRecord | null {
+  if (!value || typeof value !== 'object') return null;
+  const close = closeness(String(key), value as Record<string, unknown>, demo);
+  if (close === null) return null;
+  const { detected, tl } = demo, converted = db === HIGHLIGHTS_DB;
+  const convert = (v: OldSavedHighlights): SavedProject => convertOldRecord(v, detected, tl.info.startTime, tl.info.endTime);
+  let project: SavedProject | null = null, amount = -1;
+  // (the same record is the same work, also on a day on which the search finds other clips)
+  let work = [textSum(JSON.stringify(value))];
+  // what cannot be read counts as broken, not as missing
   try {
-    // (a browser that has no such list: opening finds out)
-    const there = indexedDB.databases ? await inTime(indexedDB.databases()) : null;
-    if (there) for (const n of [...names]) if (!there.some((d) => d.name === n)) names.delete(n);
-  } catch (err) { if (err instanceof OldStorageError) throw err; /* else opening finds out */ }
-
-  const hits: { raw: unknown; close: number; converted: boolean; text: string; project: SavedProject | null }[] = [];
-  const taken = new Set<string>();
-  /** `read` makes a project of the record; what it cannot read counts as broken, not as missing. */
-  const hit = (key: string, raw: Record<string, unknown>, converted: boolean, read: () => SavedProject | null): void => {
-    const close = closeness(key, raw, demo);
-    if (close === null) return;
-    taken.add(key);
-    let project: SavedProject | null = null;
-    try { project = read(); } catch (err) { console.error('[edits] an old record could not be read', err); }
-    hits.push({ raw: converted ? project ?? raw : raw, close, converted, text: JSON.stringify(raw), project });
-  };
-  if (names.has(PROJECTS_DB)) {
-    await inTime(scan(PROJECTS_DB, (key, value) => {
-      if (recordVersion(value) !== null) hit(key, value as Record<string, unknown>, false, () => checkProject(value));
-    }));
-  }
-  if (names.has(HIGHLIGHTS_DB)) {
-    await inTime(scan(HIGHLIGHTS_DB, (key, value) => {
-      const v = value as Partial<OldSavedHighlights> | null;
-      // (1.2 and later converted a record when they opened its demo: then theirs is the one that counts)
-      if (!v || v.version !== 1 || !v.edits || typeof v.edits !== 'object' || !Array.isArray(v.manual) || taken.has(key)) return;
-      hit(key, v as Record<string, unknown>, true, () => (
-        convertOldRecord(v as OldSavedHighlights, demo.detected, demo.tl.info.startTime, demo.tl.info.endTime)));
-    }));
-  }
-  const newer = hits.find((h) => (recordVersion(h.raw) ?? 0) > RECORD_VERSION);
-  if (newer) return { kind: 'newer', raw: newer.raw };
-  const work = (h: { project: SavedProject | null }): number => (h.project ? workIn(h.project) : -1);
-  // what the user knows comes first, however much there is elsewhere
-  const place = (h: (typeof hits)[number]): number => (h.close <= 2 && work(h) > 0 ? h.close : 3);
-  hits.sort((a, b) => place(a) - place(b) || work(b) - work(a) || a.close - b.close);
-  const [best, ...others] = hits;
-  if (!best) return null;
-  if (!best.project) return { kind: 'broken', raw: best.raw };
-  const texts = new Set([best.text]);
+    let made: SavedProject | null, by31: SavedProject | null;
+    if (converted) {
+      const v = value as OldSavedHighlights;
+      if (v.version !== 1 || !v.edits || typeof v.edits !== 'object' || !Array.isArray(v.manual)) return null;
+      made = convert(v);
+      // (3.1 converts only what is on clips it finds)
+      const ids = new Set([...detected, ...v.manual].map((h) => h?.id)), checked = Array.isArray(v.checked) ? v.checked : [];
+      by31 = convert({ ...v, edits: Object.fromEntries(Object.entries(v.edits).filter(([id]) => ids.has(id))), checked: checked.filter((id) => ids.has(id)) });
+    } else if (recordVersion(value) === null) return null;
+    else made = by31 = checkProject(value);
+    if (made && by31) {
+      work = [...new Set([workSum(made, detected), workSum(rewrittenBy31(by31, detected, tl), detected), ...work])];
+      amount = workIn(made);
+      project = made;
+    }
+  } catch (err) { console.error('[edits] an old record could not be read', err); }
   return {
-    kind: 'found',
-    best: best.project,
-    converted: best.converted,
-    others: others.filter((h) => work(h) !== 0 && !texts.has(h.text) && !!texts.add(h.text)).map((h) => h.raw),
+    place: placeOf(db, key), close, raw: project && converted ? project : value, project, converted, newer: (recordVersion(value) ?? 0) > RECORD_VERSION, amount, work,
   };
+}
+
+// ---------------------------------------------------------------- looking
+
+const placeOf = (db: string, key: IDBValidKey): string => (db === HIGHLIGHTS_DB ? `1.x:${String(key)}` : String(key));
+
+/** A record in a list of the ones that were looked at: five hex digits. */
+const MARK = 5;
+const markOf = (place: string): string => crc32(new TextEncoder().encode(place)).toString(16).padStart(8, '0').slice(0, MARK);
+
+/** The edits that versions before 3.2 saved for this demo. `known`: it has a file with edits (see above). Rejects
+ *  with an OldStorageError when that cannot be told. */
+export async function findOldEdits(demo: DemoToFind, known?: KnownOld): Promise<OldFinds> {
+  if (typeof indexedDB === 'undefined') return { records: [] };
+  return withDbs(async (dbs) => {
+    if (!dbs.length) return { records: [] };
+    const list: { from: OldDb; key: IDBValidKey; place: string }[] = [];
+    for (const from of dbs) for (const key of await ask(from, (s) => s.getAllKeys())) list.push({ from, key, place: placeOf(from.name, key) });
+
+    const records: OldRecord[] = [], keys = new Set<string>(), looked = new Set<string>();
+    const take = (from: OldDb, key: IDBValidKey, value: unknown): void => {
+      looked.add(placeOf(from.name, key));
+      // (1.2 and later converted a record when they opened its demo: then theirs is the one that counts)
+      const r = from.name === HIGHLIGHTS_DB && keys.has(String(key)) ? null : recordOf(from.name, key, value, demo);
+      if (r) { keys.add(String(key)); records.push(r); }
+    };
+    if (known) {
+      const mine = [demo.path, demo.fileName, ...known.places], marks = known.listed?.match(new RegExp(`.{${MARK}}`, 'g')) ?? [];
+      const near = list.filter((x) => mine.some((m) => samePath(m, x.place) || samePath(m, String(x.key))));
+      for (const { from, key } of near) take(from, key, await ask(from, (s) => s.get(key)));
+      const before = new Set(marks), until = performance.now() + OTHERS_MS;
+      for (const { from, key, place } of list) {
+        if (looked.has(place)) continue;
+        if (before.has(markOf(place))) looked.add(place);
+        else if (performance.now() < until) take(from, key, await ask(from, (s) => s.get(key)));
+      }
+    } else for (const from of dbs) await walk(from, (key, value) => take(from, key, value));
+    return { records, listed: list.filter((x) => looked.has(x.place)).map((x) => markOf(x.place)).sort().join('') };
+  });
 }
