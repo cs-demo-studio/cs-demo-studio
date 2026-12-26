@@ -130,7 +130,7 @@ export class ClipsPanel {
     const p = this.project, h = p.selected();
     const kept = new Set(p.items().map((it) => it.clipId)).size;
     const key = JSON.stringify([
-      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes,
+      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes, !!p.sidecarOffer,
       h ? [h.id, h.start, h.end, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id)] : null,
     ]);
     if (key === this.toolsKey) return;
@@ -139,10 +139,23 @@ export class ClipsPanel {
     clearEl(this.tools);
     if (!this.app.timeline || !p.ready) return;
     for (const note of p.notes) this.tools.append(el('div.vg-label-dim.hl-hint', null, note));
+    if (p.sidecarOffer) this.tools.append(this.sidecarOffer());
     if (h) this.tools.append(this.clipGroup(h));
     else this.tools.append(el('div.vg-label-dim.hl-hint', null, 'Click a clip to play it. Set its start and end on the timeline, then keep it for the movie or throw it away.'));
     this.tools.append(this.movieGroup(kept));
     this.tools.scrollTop = keep;
+  }
+
+  /** The demo has edits, and the file next to it holds others. */
+  private sidecarOffer(): HTMLElement {
+    const p = this.project;
+    return el('div', null,
+      el('div.vg-label-dim.hl-hint', null, 'The file next to this demo holds other edits than the ones saved here.'),
+      el('div.hl-row', { style: 'margin-top:6px' },
+        vgButton('Use the edits from the file', () => p.useSidecar(), {
+          small: true, disabled: p.exporting, title: 'The clip in the file takes the place of the same clip here, with its edit. Undo brings yours back.',
+        }),
+        vgButton('Keep mine', () => p.keepMine(), { small: true, disabled: p.exporting, title: 'Leave the edits as they are and do not ask again about this file' })));
   }
 
   private clipGroup(h: Highlight): HTMLElement {
