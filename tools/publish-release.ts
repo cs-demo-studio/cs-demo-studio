@@ -114,11 +114,14 @@ export async function publishRelease(r: Release, o: Outside): Promise<'published
   if (!keys.includes(line)) throw new Error(`The key in ${r.keyFile} is not one of those in electron/updatekeys.ts of version ${version}.`);
 
   o.say(`Version ${version} of ${repository}, commit ${commit.slice(0, 12)}`);
-  const releases = JSON.parse(await o.gh('api', `repos/${repository}/releases?per_page=100`)) as { tag_name: string; draft: boolean; prerelease: boolean }[];
+  const releases = JSON.parse(await o.gh('api', `repos/${repository}/releases?per_page=100`)) as { tag_name: string; draft: boolean; prerelease: boolean; assets?: { name: string }[] }[];
   const mine = releases.filter((x) => x.tag_name === tag);
   if (!mine.length) throw new Error(`GitHub has no release ${tag}. Has the Release workflow finished?`);
   if (mine.length > 1) throw new Error(`GitHub has ${mine.length} releases for ${tag}. Delete the ones that are wrong on the Releases page, then start again.`);
-  if (!mine[0].draft) throw new Error(`Version ${version} is published already.`);
+  if (!mine[0].draft) {
+    if (mine[0].assets?.some((a) => a.name === SIGNATURE)) throw new Error(`Version ${version} is published already.`);
+    throw new Error(`Version ${version} is published, but without the maker's signature, so the copies people have refuse it. Make it a draft again, then start this once more:\n  gh release edit ${tag} --draft --repo ${repository}`);
+  }
 
   // copies out there know only the keys they were built with
   const newest = releases.find((x) => !x.draft && !x.prerelease)?.tag_name;

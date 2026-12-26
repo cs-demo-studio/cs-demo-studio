@@ -60,9 +60,11 @@ another place that is not this PC.
    git push origin v3.3.0
    ```
 
-7. Wait for the Release workflow. It ends with a draft on the Releases page.
+7. Wait for the Release workflow. It ends with a draft on the Releases page. Do not press "Publish release"
+   there: the signature is still missing, and installed copies would refuse the version.
 8. Download the portable zip of the draft and try the program yourself, because the checks do not see
-   everything: play a clip with sound, export a video and a demo file, and watch both.
+   everything. Close the installed program first, or its window comes up instead: Settings has to say CS Demo
+   Studio 3.3.0. Play a clip with sound, export a video and a demo file, and watch both.
 9. Check the draft without publishing, in the folder the tag was made in:
 
    ```powershell
@@ -85,7 +87,22 @@ git push origin :refs/tags/v3.3.0
 git tag -d v3.3.0
 ```
 
+If a version was published on the web page after all, make it a draft again and go on from step 9:
+
+```powershell
+gh release edit v3.3.0 --draft
+```
+
 Once a version is published, a mistake in it is fixed with a higher version, never by exchanging its files.
+
+## The old address
+
+Up to version 3.1 this repository was `kill-zone-studio` in the account `dungeonmasterx69420`. Copies from that
+time ask for updates there. GitHub sends them on to the new address, but only for as long as nothing else has
+the old name, and these copies check no signature. So this holds for good:
+
+- Never make a repository or a fork called `kill-zone-studio` in that account again.
+- Never rename or delete that account. Whoever took its name could offer those copies any program.
 
 ## What the workflow does
 

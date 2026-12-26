@@ -1,8 +1,8 @@
 // Makes the two keys that sign updates (Ed25519): the main one, used for every release, and a spare
 // one for the day the main one is lost.
 //   node tools/update-key.ts <folder>
-// The private halves are written into that folder, which must not be in a Git folder, and never over
-// a key that is already there. The public halves are printed as the two lines for
+// The private halves are written into that folder, which must not be in a Git folder or in one that is
+// copied to the internet, and never over a key that is already there. The public halves are printed as the two lines for
 // electron/updatekeys.ts. What the keys are for is in electron/updatecheck.ts; a release is signed
 // with tools/publish-release.ts.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
@@ -18,19 +18,30 @@ export function publicLine(key: KeyObject): string {
   return createPublicKey(key).export({ type: 'spki', format: 'der' }).toString('base64');
 }
 
-/** The Git folder `dir` is in, or null. The folder itself may not exist yet, its drive has to; links are
- *  followed. */
-export function gitFolderOf(dir: string): string | null {
-  let at = path.resolve(dir);
+/** Where `dir` really is: links are followed. The folder itself may not exist yet, its drive has to. */
+function realFolder(dir: string): string {
+  let at = path.resolve(dir), rest = '';
   while (!existsSync(at)) {
     if (path.dirname(at) === at) throw new Error(`There is no drive ${at}, or nothing is in it. Name a folder on a drive this PC has, for example C:\\update-keys.`);
+    rest = path.join(path.basename(at), rest);
     at = path.dirname(at);
   }
-  at = realpathSync.native(at);
-  for (; ; at = path.dirname(at)) {
+  return path.join(realpathSync.native(at), rest);
+}
+
+/** The Git folder `dir` is in, or null. */
+export function gitFolderOf(dir: string): string | null {
+  for (let at = realFolder(dir); ; at = path.dirname(at)) {
     if (existsSync(path.join(at, '.git'))) return at;
     if (path.dirname(at) === at) return null;
   }
+}
+
+/** The folder around `dir` that is copied to the internet by itself, or null. */
+export function cloudFolderOf(dir: string, env: Record<string, string | undefined> = process.env): string | null {
+  const at = realFolder(dir), inside = (folder: string) => !/^\.\.([\\/]|$)/.test(path.relative(folder, at)) && !path.isAbsolute(path.relative(folder, at));
+  const known = [env.OneDrive, env.OneDriveConsumer, env.OneDriveCommercial].find((f) => f && existsSync(f) && inside(realpathSync.native(f)));
+  return known ?? /^.*?[\\/](?:onedrive|dropbox|google ?drive|my drive|icloud)[^\\/]*/i.exec(at)?.[0] ?? null;
 }
 
 /** Makes both keys in `dir` and gives back their public halves. */
@@ -38,6 +49,8 @@ export function makeKeys(dir: string): { main: string; spare: string } {
   const folder = path.resolve(dir);
   const git = gitFolderOf(folder);
   if (git) throw new Error(`${folder} is in the Git folder ${git}. A private key must never get into a repository: choose a folder outside of it.`);
+  const cloud = cloudFolderOf(folder);
+  if (cloud) throw new Error(`${folder} is in ${cloud}, which is copied to the internet. Whoever gets into that account could sign updates: choose another folder, for example C:\\update-keys.`);
   const files = [path.join(folder, KEY_FILES.main), path.join(folder, KEY_FILES.spare)];
   const there = files.find((f) => existsSync(f));
   if (there) throw new Error(`There is a key already: ${there}. It is not written over. Without it no update can be signed any more that people's copies take.`);
@@ -82,7 +95,6 @@ Then:
 2. Keep a copy of ${KEY_FILES.main} there too.
 3. Never put either of them into the repository, a chat, a mail or a cloud folder. Whoever has one
    can make an update that every copy of the program takes.`);
-  if (/onedrive|dropbox|google ?drive|icloud/i.test(folder)) console.log(`\nCareful: ${folder} looks like a folder that is copied to the internet. Move the keys out of it.`);
 }
 
 if (startedItself(import.meta.filename)) {

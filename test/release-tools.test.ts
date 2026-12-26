@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { after, test } from 'node:test';
 import { createHash, createPrivateKey, generateKeyPairSync } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { signatureIsGood } from '../electron/updatecheck.ts';
-import { gitFolderOf, KEY_FILES, makeKeys, publicLine } from '../tools/update-key.ts';
+import { cloudFolderOf, gitFolderOf, KEY_FILES, makeKeys, publicLine } from '../tools/update-key.ts';
 import { keysIn, publishRelease, readArgs, releaseFiles, UPGRADE_CHECK, type Outside } from '../tools/publish-release.ts';
 import { tidy } from './tidy.ts';
 
@@ -52,6 +52,23 @@ test('keys are not made in a Git folder, not even through a link', () => {
   assert.deepEqual(readdirSync(path.join(at, 'repo', 'sub')), []);
 });
 
+test('nor in a folder that is copied to the internet', () => {
+  const at = realpathSync.native(folder());
+  for (const name of ['OneDrive', 'OneDrive - Made up', 'Dropbox', 'Google Drive', 'iCloudDrive']) {
+    const inside = path.join(at, name, 'Desktop', 'keys');
+    assert.throws(() => makeKeys(inside), (err: Error) => err.message.includes(`is in ${path.join(at, name)}, which is copied to the internet`), name);
+    assert.equal(existsSync(path.join(at, name)), false);
+  }
+  // Windows names the folder, whatever it is called, and a link may lead into it
+  mkdirSync(path.join(at, 'my things', 'papers'), { recursive: true });
+  symlinkSync(path.join(at, 'my things', 'papers'), path.join(at, 'papers'), 'junction');
+  for (const key of ['OneDrive', 'OneDriveConsumer', 'OneDriveCommercial']) {
+    const env = { [key]: path.join(at, 'my things') };
+    assert.deepEqual([path.join(at, 'my things'), path.join(at, 'papers', 'keys'), path.join(at, 'my things too'), at].map((d) => cloudFolderOf(d, env)), [env[key], env[key], null, null]);
+  }
+  assert.equal(cloudFolderOf(at, { OneDrive: path.join(at, 'not there') }), null);
+});
+
 test('a drive that is not there, or an empty one, is said in words', () => {
   const free = [...'ZYXWVUTSRQPONMLKJIHGFED'].map((c) => `${c}:\\`).find((d) => !existsSync(d));
   assert.ok(free);
@@ -71,7 +88,7 @@ const MAIN = path.join(keyFolder, KEY_FILES.main), SPARE = path.join(keyFolder, 
 const source = (...keys: string[]) => `// '${KEYS.spare}' in a comment does not count\nexport const UPDATE_KEYS: readonly string[] = [\n${keys.map((k) => `  '${k}',\n`).join('')}];\n`;
 
 interface World {
-  releases: { tag_name: string; draft: boolean; prerelease: boolean }[];
+  releases: { tag_name: string; draft: boolean; prerelease: boolean; assets?: { name: string }[] }[];
   /** "<commit>:<file>" */
   git: Record<string, string>;
   tags: Record<string, string>;
@@ -170,7 +187,8 @@ test('an earlier try can be repeated', async () => {
 /** Every reason to stop, with nothing changed on GitHub (or only the signature uploaded). */
 const STOPS: [string, RegExp, (w: World, files: string) => void, object?, string[]?][] = [
   ['no such release', /GitHub has no release v3\.3\.0/, (w) => { w.releases.shift(); }],
-  ['published already', /published already/, (w) => { w.releases[0].draft = false; }],
+  ['published already', /published already/, (w) => { w.releases[0].draft = false; w.releases[0].assets = [{ name: 'latest.yml.sig' }]; }],
+  ['published on the web page, without a signature', /without the maker's signature.*gh release edit v3\.3\.0 --draft --repo/s, (w) => { w.releases[0].draft = false; }],
   ['two drafts', /2 releases for v3\.3\.0/, (w) => { w.releases.push({ ...w.releases[0] }); }],
   ['no tag in this folder', /no tag v3\.3\.0 in this folder/, (w) => { delete w.tags['v3.3.0']; }],
   ['a tag on another version', /is on version 3\.2\.9/, (w) => { w.git[`${COMMIT}:package.json`] = JSON.stringify({ ...PKG, version: '3.2.9' }); }],
@@ -198,7 +216,7 @@ for (const [name, says, change, more = {}, changed = []] of STOPS) {
     const t = world(change);
     await assert.rejects(publishRelease(release(more), t.o), says);
     assert.deepEqual(t.changed(), changed);
-    assert.equal(t.w.releases.some((r) => r.tag_name === 'v3.3.0' && !r.draft) && name !== 'published already', false);
+    assert.equal(t.w.releases.some((r) => r.tag_name === 'v3.3.0' && !r.draft) && !name.startsWith('published '), false);
   });
 }
 
