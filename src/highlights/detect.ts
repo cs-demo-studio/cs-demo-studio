@@ -8,6 +8,7 @@ import {
   CLIP_PAD_AFTER, CLIP_PAD_BEFORE, CLUTCH_MAX_LEAD, CLUTCH_MIN_ENEMIES, KILL_TAG_LABEL, MULTIKILL_GAP, SPECIAL_KILLS,
 } from './config.ts';
 import { coverageOf, multiKillLabel } from '../demo/analysis.ts';
+import { round3 } from './edit.ts';
 
 type Tracer = Pick<MapModel, 'traceLine'>;
 
@@ -393,7 +394,10 @@ export function detectHighlights(tl: DemoTimeline, map?: Tracer | null): Highlig
     for (const slot of slots) {
       const mine = inRound.filter((k) => k.killer === slot && countsAsKill(k));
       const make = (kind: HighlightKind, badges: string[], ks: KillEvent[], start: number, end: number, idTime: number): Highlight => {
-        const s = clamp(start), e = Math.max(clamp(end), s);
+        // to a thousandth, like every range the user sets and every range that is saved: a clip and
+        // the item made from it hold the same numbers, also after the demo was opened again. The id
+        // stays made from the time itself: it is in saved edits.
+        const s = round3(clamp(start)), e = Math.max(round3(clamp(end)), s);
         const first = ks.length ? ks[0].time : idTime;
         return {
           id: `auto:${slot}:${round.number}:${kind}:${idTime.toFixed(2)}`,

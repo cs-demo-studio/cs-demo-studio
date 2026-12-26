@@ -138,6 +138,22 @@ test('a rough cut change moves the item edges that sat on the old edges', () => 
   assert.equal(itemsOfClip(m, h.id).length, 2);
 });
 
+test('an edge that was saved to a thousandth is still the same edge', () => {
+  const m = emptyMovie();
+  // as 3.1 left it: the clip found at the kill time's last digit, the item read back rounded
+  const h = hl({ autoStart: 217.03709411621094, start: 217.03709411621094, end: 226.1300048828125, autoEnd: 226.1300048828125 });
+  const [it] = addClip(m, h);
+  [it.start, it.end] = [217.037, 226.13];
+  trimClip(h, 218.5, 224, 0, 900);
+  assert.equal(followRoughCut(m, h, 217.03709411621094, 226.1300048828125), true);
+  assert.deepEqual([it.start, it.end], [218.5, 224]);
+  // and two hundredths beside it is another edge
+  it.start = 218.52;
+  trimClip(h, 220, 224, 0, 900);
+  followRoughCut(m, h, 218.5, 224);
+  assert.equal(it.start, 218.52);
+});
+
 test('new effects start with their settings; the camera picks the victim in range', () => {
   const h = hl();
   const x = makeEffect('xray', h, 99, 101, null);

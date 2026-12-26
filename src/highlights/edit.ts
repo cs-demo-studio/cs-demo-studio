@@ -33,6 +33,12 @@ export function round3(x: number): number {
   return Math.round(x * 1000) / 1000;
 }
 
+/** Two demo times are the same edge: a thousandth of a second apart at most. Ranges are kept to a
+ *  thousandth; what versions before 3.2 saved can be a little off. */
+export function sameTime(a: number, b: number): boolean {
+  return Math.abs(a - b) <= 0.001 + 1e-9;
+}
+
 // ---------------------------------------------------------------- the rough cut of a clip
 
 /** Trim a clip to [start, end] inside [min, max] (the demo). */
@@ -215,11 +221,11 @@ export function followRoughCut(movie: Movie, h: Highlight, oldStart: number, old
   let changed = false;
   for (const it of movie.items) {
     if (it.clipId !== h.id) continue;
-    if (Math.abs(it.start - oldStart) < 1e-6 && h.start !== it.start) {
+    if (sameTime(it.start, oldStart) && h.start !== it.start) {
       it.start = round3(Math.min(h.start, it.end - MIN_PIECE));
       changed = true;
     }
-    if (Math.abs(it.end - oldEnd) < 1e-6 && h.end !== it.end) {
+    if (sameTime(it.end, oldEnd) && h.end !== it.end) {
       it.end = round3(Math.max(h.end, it.start + MIN_PIECE));
       changed = true;
     }

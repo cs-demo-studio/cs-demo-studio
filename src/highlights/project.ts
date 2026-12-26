@@ -21,7 +21,7 @@ import {
   addClip, addMarker, cameraBehind, cameraKey, cloneEffect, fitKeys, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
   isEditedItem, isFocus, isKeyed, isPath, itemsOfClip, jobForClip, jobForItems, keyAt, keysOf, makeEffect, makeMove, manualHighlight, MIN_PIECE,
   moveItem, moveKey, moveToPath, newFocus, newFov, newPath, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeItem, removeKey,
-  removeMarker, resetClip, round3, splitItem, trimClip, trimItem, validEffect, type CameraMoveKind, type CameraPose, type FocusAimValues,
+  removeMarker, resetClip, round3, sameTime, splitItem, trimClip, trimItem, validEffect, type CameraMoveKind, type CameraPose, type FocusAimValues,
 } from './edit.ts';
 import {
   addPoint, checkSpeedLine, cloneSpeedLine, emptyLine, keepLength, pointAt, removePoint, scalePoints, slowStretch, SLOW_FACTOR,
@@ -1649,7 +1649,7 @@ function cloneClip(h: Highlight): Highlight {
 
 /** Items that say nothing a raw clip over the rough cut would not. */
 function isRawDraft(items: DraftItem[], h: Highlight): boolean {
-  return items.length === 1 && !items[0].effects.length && !items[0].speed && Math.abs(items[0].start - h.start) < 1e-6 && Math.abs(items[0].end - h.end) < 1e-6;
+  return items.length === 1 && !items[0].effects.length && !items[0].speed && sameTime(items[0].start, h.start) && sameTime(items[0].end, h.end);
 }
 
 /** By round, then the time the clip was found at (so a trim does not move it in the list), then player. */
