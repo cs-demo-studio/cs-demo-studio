@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import type { MapModel } from '../src/contract/modules.ts';
 import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
+import { trimDemo } from '../src/demo/writer.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
 import type { Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
@@ -12,6 +13,7 @@ import {
   A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, start,
   timeline, toDisk, wait, type Demo, type Program, type ProjectT,
 } from './edits-fixtures.ts';
+import { ended, recordingBytes } from './recording-bytes.ts';
 
 after(close);
 beforeEach(() => {
@@ -28,6 +30,8 @@ const range = (x: { start: number; end: number }) => [x.start, x.end];
 const itemsOf = (p: ProjectT, id: string) => p.items().filter((it) => it.clipId === id);
 const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
 const FULL = 'The disk is full.';
+/** What the list of earlier versions says: the clips in the movie of each, the newest first. */
+const versions = async (p: ProjectT) => (await p.olderVersions()).list.map((v) => v.items);
 /** Every write fails with this sentence (null: they work again). */
 const failWrites = (why: string | null) => { net.answer = why === null ? null : (m) => (m === 'PUT' ? why : null); };
 /** The version that the next save replaces is kept (by itself that happens once in ten minutes). */
@@ -164,8 +168,8 @@ test('a demo that was moved, renamed, dropped in or opened from the list is the 
   assert.deepEqual([rec.fileName, rec.demo.file, rec.demo.path], ['ace on dust.dem', 'ace on dust.dem', PATH], 'a dropped file says no path: the last one stays');
 });
 
-test('a demo that is still being recorded keeps its edits while it grows', async () => {
-  const bytes = bytesOf(4711, 3 * ID_BYTES);
+test('a demo that is still being recorded keeps its edits while it grows, and when it has ended', async () => {
+  const bytes = recordingBytes(1, 40);
   const at = async (length: number, end: number): Promise<Demo> => ({ tl: timeline({ end }), id: await demoIdOf(bytes.slice(0, length)) });
   const first = await at(300_000, 260);
   const x = start();
@@ -178,14 +182,75 @@ test('a demo that is still being recorded keeps its edits while it grows', async
   assert.deepEqual(y.p.items(), x.p.items());
   y.p.keep(C, true);
   assert.notEqual(key(first), key(second));
-  const whole = await at(3 * ID_BYTES, 900.1234);
-  const z = await nextDay(y.p, whole);
+  const long = await at(3 * ID_BYTES, 700);
+  const z = await nextDay(y.p, long);
   assert.deepEqual(z.p.items().map((it) => it.clipId), [A, C]);
-  assert.match(key(whole), /^[0-9a-f]{32}$/);
+  assert.match(key(long), /^[0-9a-f]{32}$/);
   // it has its own file from then on
   z.p.keep(A, false);
-  assert.deepEqual((await nextDay(z.p, whole)).p.items().map((it) => it.clipId), [C]);
+  const again = await nextDay(z.p, long);
+  assert.deepEqual(again.p.items().map((it) => it.clipId), [C]);
   assert.deepEqual(onDisk(key(first)).movie.items.length, 1);
+  const done: Demo = { tl: timeline(), id: await demoIdOf(ended(bytes)) };
+  assert.notEqual(key(done), key(long));
+  const last = await nextDay(again.p, done);
+  assert.deepEqual(last.p.items().map((it) => it.clipId), [C]);
+  last.p.keep(E, true);
+  assert.deepEqual((await nextDay(last.p, done)).p.items().map((it) => it.clipId), [C, E]);
+  assert.deepEqual(onDisk(key(long)).movie.items.length, 1);
+});
+
+test('the earlier versions of a recording come along when it has ended', async () => {
+  const bytes = recordingBytes(3, 20);
+  const x = start();
+  await x.open({ tl: timeline(), id: await demoIdOf(bytes.slice(0, 500_000)) });
+  x.p.keep(A, true);
+  await x.p.flush();
+  keepReplaced(x.p);
+  x.p.keep(B, true);
+  const y = await nextDay(x.p, { tl: timeline(), id: await demoIdOf(ended(bytes)) });
+  await y.p.flush();
+  assert.deepEqual(await versions(y.p), [1]);
+});
+
+/** Two demo files cut from one demo at the same start (the second one ends later), with the program's own writer. */
+async function twoCuts(n: number): Promise<[Demo, Demo]> {
+  const source = recordingBytes(n);
+  const cut = async (name: string, to: number, end: number): Promise<Demo> => (
+    { tl: timeline({ name, end }), id: await demoIdOf(trimDemo(source, { start: 20, end: to }).bytes) });
+  return [await cut('clip.dem', 40, 440), await cut('clip (2).dem', 52, 452)];
+}
+
+test('two demo files that were cut from one demo at the same start keep their own edits, also the ones 3.1 made', async () => {
+  const [one, two] = await twoCuts(4);
+  assert.deepEqual(one.id!.head.subarray(544), two.id!.head.subarray(544), 'their first 1 MiB is the same');
+  const [P1, P2] = ['C:\\Videos\\clip.dem', 'C:\\Videos\\clip (2).dem'];
+  inBrowser('kzds-projects', P1, v6(one, 1));
+  inBrowser('kzds-projects', P2, v6(two, 3));
+  const x = start();
+  assert.deepEqual([kept(await x.open(one, { path: P1 })), x.p.notes], [1, []]);
+  assert.deepEqual([kept(await x.open(two, { path: P2 })), x.p.notes], [3, []], 'what 3.1 had for this file, not what the first one has');
+  x.p.keep(A, false);
+  assert.equal(kept(await x.open(one, { path: P1 })), 1);
+  const y = await nextDay(x.p, two, { path: P2 });
+  assert.deepEqual([kept(y.p), kept(await y.open(one, { path: P1 }))], [2, 1]);
+});
+
+test('a clip that was exported again with a later end opens with its own edits file, not with the edits of the first', async () => {
+  const [one, two] = await twoCuts(5);
+  const file = (to: number) => JSON.parse(JSON.stringify(makeSidecar(
+    { clip: { ...clip, end: to }, items: [{ start: 217.037, end: to, effects: [] }] }, 'source.dem', { start: 217.037, end: to, hasCuts: false }, 0))) as unknown;
+  const x = start();
+  await x.open(one, { sidecar: file(226.13) });
+  x.p.keep(IMPORTED, true);
+  await editScreen(x);
+  x.p.addEffect('xray');
+  const first = edits(x.p);
+  await x.open(two, { sidecar: file(238) });
+  assert.deepEqual([x.p.sidecarOffer, kept(x.p), range(clipOf(x.p, IMPORTED))], [null, 0, [217.037, 238]]);
+  x.p.keep(IMPORTED, true);
+  await x.open(one, { sidecar: file(226.13) });
+  assert.deepEqual([edits(x.p), x.p.sidecarOffer], [first, null]);
 });
 
 test('a demo without bytes (a test page) is known by its name and length', async () => {

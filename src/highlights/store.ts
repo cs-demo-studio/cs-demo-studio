@@ -5,7 +5,7 @@
 // Loading looks at, in this order:
 //   - what this run of the program could not write yet;
 //   - the demo's file;
-//   - the file of the same recording from when it was shorter than 1 MiB;
+//   - the file of the same recording from when the game was still making it;
 //   - the browser storage of 3.1 and older (./oldstorage.ts, only read).
 // "Could not be read" is never taken for "there is nothing": it is tried again for two seconds, then
 // the answer is `failed`, and nothing is written until a read has worked.
@@ -14,7 +14,7 @@
 // server said so. After a failure it is tried again after 1, 2, 5, 10 and then every 30 seconds, also
 // when another demo is open by then; meanwhile `problem` says what is wrong.
 import type { DemoId } from '../core/demoid.ts';
-import { isStartOf } from '../core/demoid.ts';
+import { isStartOf, recordingKey } from '../core/demoid.ts';
 import { httpEdits, isRefused, nowhere, type EditsApi, type EditsAnswer, type OlderVersion, type SaveRequest } from './editsapi.ts';
 import { findOldEdits, OldStorageError, type DemoToFind } from './oldstorage.ts';
 import { checkProject, newerRecord, RECORD_VERSION, recordVersion, type SavedProject } from './record.ts';
@@ -26,9 +26,9 @@ export interface DemoToLoad extends DemoToFind {
 }
 
 /** Where the edits came from: `run` = not written yet, `file`, `older` = an older version in place of a
- *  damaged or missing file, `short` = the file of the same recording when it was shorter, `before` =
- *  the browser storage of 3.1 and older. */
-export type EditsSource = 'run' | 'file' | 'older' | 'short' | 'before';
+ *  damaged or missing file, `recording` = the file of the same recording from when the game was still
+ *  making it, `before` = the browser storage of 3.1 and older. */
+export type EditsSource = 'run' | 'file' | 'older' | 'recording' | 'before';
 
 export type Loaded =
   | {
@@ -161,16 +161,10 @@ export class EditsStore {
     /** What is found elsewhere stands in for a file that was damaged. */
     const instead = (r: SavedProject): Pick<Extract<Loaded, { kind: 'found' }>, 'instead'> => (
       seen.damaged ? { instead: { why: 'damaged', date: r.savedAt ?? null } } : {});
-    if (demo.id) {
-      const id = demo.id;
-      const long = (key: string): number => Number(key.split('-')[1]);
-      for (const key of (await this.api.shortKeys()).filter((k) => long(k) < id.size).sort((a, b) => long(b) - long(a))) {
-        if (!(await isStartOf(key, id))) continue;
-        const short = await this.api.load(key);
-        if (short.state !== 'found') continue;
-        const got = this.understand({ ...short, older: 0 }, 'short');
-        return got.kind === 'found' ? { ...instead(got.record), ...got, others: await this.allOlder(key) } : got;
-      }
+    const earlier = await this.whileRecording(demo);
+    if (earlier) {
+      const got = this.understand({ ...earlier.answer, older: 0 }, 'recording');
+      return got.kind === 'found' ? { ...instead(got.record), ...got, others: await this.allOlder(earlier.key) } : got;
     }
     const old = await findOldEdits(demo);
     if (old?.kind === 'found') {
@@ -193,11 +187,30 @@ export class EditsStore {
     }
   }
 
+  /** The file of the same recording from when the game was still making it, and its key; the last one
+   *  when there are several. */
+  private async whileRecording({ id }: DemoToLoad): Promise<{ key: string; answer: Extract<EditsAnswer, { state: 'found' }> } | null> {
+    if (!id) return null;
+    const last = await recordingKey(id);
+    if (last) {
+      const answer = await this.api.load(last);
+      if (answer.state === 'found') return { key: last, answer };
+    }
+    // from when it was shorter than 1 MiB
+    const long = (key: string): number => Number(key.split('-')[1]);
+    for (const key of (await this.api.shortKeys()).filter((k) => long(k) < id.size).sort((a, b) => long(b) - long(a))) {
+      if (!(await isStartOf(key, id))) continue;
+      const answer = await this.api.load(key);
+      if (answer.state === 'found') return { key, answer };
+    }
+    return null;
+  }
+
   private async allOlder(key: string): Promise<unknown[]> {
     const out: unknown[] = [];
     try {
       for (const o of await this.api.listOlder(key)) out.push(await this.api.oneOlder(key, o.name));
-    } catch (err) { console.warn('[edits] the older versions of the shorter recording could not be read', err); }
+    } catch (err) { console.warn('[edits] the older versions from while it was recorded could not be read', err); }
     return out;
   }
 

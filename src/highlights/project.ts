@@ -389,7 +389,7 @@ export class Project {
     if (write) {
       // what came from elsewhere is kept when the first change replaces it; `others` are more edits
       // that were found for this demo
-      const elsewhere = !!imported || (got.kind === 'found' && (got.source === 'before' || got.source === 'short'));
+      const elsewhere = !!imported || (got.kind === 'found' && (got.source === 'before' || got.source === 'recording'));
       this.saveNow({ keepNext: elsewhere, others: got.kind === 'found' ? got.others : [] });
     } else if (!d.locked) this.store.unchanged(d.key, d.fileName, this.record(d));
     if (imported && this.screen === 'clips') this.select(imported.id, false);
