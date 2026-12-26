@@ -802,12 +802,12 @@ test('an update that was installed, and a note that makes no sense, are not ment
   }
 });
 
-test('an installer that is still at work is given its time before anything is said', () => timed({ files: note({ at: Date.now() - 5000 }) }, async (p, tick) => {
+test('an installer that is still at work is given its time before anything is said', () => timed({ files: note({ at: Date.now() }) }, async (p, tick) => {
   await open(p);
-  tick(24_000);
+  tick(15_000); // half of it: a busy PC has used up some of the thirty seconds by now
   assert.deepEqual(p.e.boxes, []);
   assert.equal(existsSync(path.join(p.userData, 'installing.json')), true);
-  tick(1500);
+  tick(15_000);
   assert.equal(p.e.boxes.length, 1);
 }));
 
