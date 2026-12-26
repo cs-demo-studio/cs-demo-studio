@@ -19,6 +19,7 @@ import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { APP_NAME, OLD_APP_NAME } from '../src/core/product.ts';
 import { makeDemo } from '../test/made-up-demo.ts';
+import { tidy } from '../test/tidy.ts';
 
 const PORT = 9407;
 const PAGE = 'http://kzds.localhost/';
@@ -231,6 +232,8 @@ function prepare(run: string, demos: string): Record<string, string> {
 }
 
 const step = (text: string) => console.log(text);
+/** Deletes the folder of a run. What the run said counts, also when something still holds a file in there. */
+const putAway = (run: string) => tidy(run).catch((err: Error) => step(`The folder ${run} stays there: ${err.message}`));
 
 // ------------------------------------------------------------------ both programs hidden, one data folder
 
@@ -318,7 +321,7 @@ async function onOneFolder(old: string, now: string): Promise<void> {
   } finally {
     for (const p of running) if (p.exitCode === null) p.kill();
     await sleep(500);
-    rmSync(run, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    await putAway(run);
   }
 }
 
@@ -450,7 +453,7 @@ async function withInstallers(oldSetup: string, newSetup: string): Promise<void>
   assert.ok(existsSync(path.join(oldData, 'edits')), 'settings and edits stay when the program is removed');
   step('removed, and the data is still there');
   rmSync(own[1], { force: true });
-  rmSync(run, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await putAway(run);
 }
 
 // ------------------------------------------------------------------

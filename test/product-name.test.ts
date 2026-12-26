@@ -1,7 +1,7 @@
 // The program has one name, also where a file cannot import it, and what an older version left under
 // the old name stays in use.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { mock, test } from 'node:test';
@@ -9,19 +9,15 @@ import { dataFolder, ownFolder, removeOldUpdaterFolder } from '../server/names.t
 import { newsOf, notSaid } from '../electron/said.ts';
 import { APP_NAME, OLD_APP_NAME } from '../src/core/product.ts';
 import { start, until, wait } from './fake/program.ts';
+import { tidy } from './tidy.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (f: string): string => readFileSync(path.join(ROOT, f), 'utf8');
 
 /** A folder of its own for one test. */
-function inFolder<T>(work: (dir: string) => T): T {
+async function inFolder<T>(work: (dir: string) => T | Promise<T>): Promise<T> {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-name-'));
-  const tidy = () => rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
-  let r: T;
-  try { r = work(dir); } catch (err) { tidy(); throw err; }
-  if (r instanceof Promise) return r.finally(tidy) as T;
-  tidy();
-  return r;
+  try { return await work(dir); } finally { await tidy(dir); }
 }
 
 test('every place that cannot import the name has the same one', () => {
@@ -75,7 +71,7 @@ test('videos and downloaded demos: the old folder is used until there is somethi
   assert.equal(ownFolder(dir), now);
 }));
 
-test('settings and edits: the folder of version 3.1 is used until there is work in one with the new name', () => {
+test('settings and edits: the folder of version 3.1 is used until there is work in one with the new name', async () => {
   const work = {
     nothing: () => {},
     'a log only': (d: string) => mkdirSync(path.join(d, 'logs'), { recursive: true }),
@@ -91,7 +87,7 @@ test('settings and edits: the folder of version 3.1 is used until there is work 
     for (const mine of ['settings', 'edits'] as const) expected.push([mine, old, 'now', !['nothing', 'a log only'].includes(old)]);
   }
   for (const mine of [...Object.keys(work), 'not there'] as Kind[]) expected.push([mine, 'not there', 'now', false]);
-  for (const [mine, old, used, other] of expected) inFolder((dir) => {
+  for (const [mine, old, used, other] of expected) await inFolder((dir) => {
     const at = { now: path.join(dir, APP_NAME), before: path.join(dir, OLD_APP_NAME) };
     for (const [kind, d] of [[mine, at.now], [old, at.before]] as const) {
       if (kind === 'nothing') mkdirSync(d); else if (kind !== 'not there') work[kind](d);

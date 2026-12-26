@@ -10,6 +10,7 @@ import path from 'node:path';
 import type { UpdateStatus } from '../src/app/desktop.ts';
 import { releasePage } from '../src/core/links.ts';
 import { start, until, wait, type Program, type StartOptions } from './fake/program.ts';
+import { tidy } from './tidy.ts';
 
 /** One program for one test; it is put away at the end, whatever happens. */
 async function program(o: StartOptions, fn: (p: Program) => Promise<void>): Promise<void> {
@@ -1013,7 +1014,7 @@ test('a test run takes its folder also when it is not a full path', async () => 
     await program({ env: { KZDS_SMOKE: 'hold', KZDS_SMOKE_DIR: path.relative(process.cwd(), folder) } }, async (p) => {
       assert.equal(p.e.app.getPath('userData'), folder);
     });
-  } finally { rmSync(folder, { recursive: true, force: true, maxRetries: 5 }); }
+  } finally { await tidy(folder); }
 });
 
 test('a test run shows no window and no box, opens nothing outside, and writes its own log', () => program({

@@ -16,6 +16,7 @@ import { DemoParser } from '../src/demo/parser.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { DEFAULT_SHOWS, makeDemo, type MadeUpDemo } from './made-up-demo.ts';
+import { tidy } from './tidy.ts';
 
 const T = [1, 2, 3, 4, 5], CT = [6, 7, 8, 9, 10];
 /** Delta recorded the default match himself. */
@@ -457,7 +458,7 @@ test('after a restart the match goes on when the sides have changed, else anothe
   assert.deepEqual(play(), ['1 0:1', '2 0:2', '3 0:3', '0 0:3', '0 0:1', '0 0:2'], 'the longer match counts');
 });
 
-test('as a program it writes the demo, also when the project is in a linked folder', () => {
+test('as a program it writes the demo, also when the project is in a linked folder', async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-made-up-')), link = path.join(dir, 'link');
   try {
     symlinkSync(path.join(import.meta.dirname, '..'), link, 'junction');
@@ -469,6 +470,6 @@ test('as a program it writes the demo, also when the project is in a linked fold
   } finally {
     // (the link first: what it leads to must stay)
     rmSync(link, { recursive: false, force: true });
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await tidy(dir);
   }
 });

@@ -14,9 +14,10 @@ import { UPDATE_KEYS } from '../electron/updatekeys.ts';
 import { Updates, type UpdateParts, type UpdaterLibrary } from '../electron/updates.ts';
 import { downloadProblem, signatureProblem, updateProblem } from '../electron/updatetext.ts';
 import type { UpdateStatus } from '../src/app/desktop.ts';
+import { tidy } from './tidy.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-updates-test-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => tidy(dir));
 const later = (ms = 0) => new Promise<void>((r) => { setTimeout(r, ms); });
 
 // ------------------------------------------------------------------ a made-up release

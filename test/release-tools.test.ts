@@ -10,10 +10,11 @@ import path from 'node:path';
 import { signatureIsGood } from '../electron/updatecheck.ts';
 import { gitFolderOf, KEY_FILES, makeKeys, publicLine } from '../tools/update-key.ts';
 import { keysIn, publishRelease, readArgs, releaseFiles, UPGRADE_CHECK, type Outside } from '../tools/publish-release.ts';
+import { tidy } from './tidy.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-release-test-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => tidy(dir));
 let n = 0;
 const folder = () => { const d = path.join(dir, String(++n)); mkdirSync(d); return d; };
 

@@ -7,9 +7,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { logConsole, StudioLog } from '../electron/log.ts';
 import { graphicsLines, programLines, reportText, userNameFilter } from '../electron/report.ts';
+import { tidy } from './tidy.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-log-test-'));
-after(() => rmSync(dir, { recursive: true, force: true }));
+after(() => tidy(dir));
 const read = (folder: string, name = 'studio.log') => readFileSync(path.join(folder, name), 'utf8');
 async function until(what: () => boolean): Promise<void> {
   for (const t = performance.now(); !what();) {

@@ -4,12 +4,13 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { tidy } from './tidy.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-runner-test-'));
-after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+after(() => tidy(dir));
 
 /** Runs the runner on a folder with these test files. */
 function runAll(files: Record<string, string>, seconds = 120): { code: number | null; out: string; took: number; folder: string } {

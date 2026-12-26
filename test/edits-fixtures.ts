@@ -2,7 +2,7 @@
 // folder, an IndexedDB in memory (what 3.1 and older left behind), a made-up demo with bytes, and an
 // app that opens and closes demos the way src/app/app.ts does. No 3D view, no page.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
@@ -14,6 +14,7 @@ import { convertOldRecord, type OldSavedHighlights } from '../src/highlights/con
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { checkProject, type SavedProject } from '../src/highlights/record.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
+import { tidy } from './tidy.ts';
 
 export const wait = (ms = 5) => new Promise<void>((r) => { setTimeout(r, ms); });
 
@@ -70,7 +71,7 @@ export async function close(): Promise<void> {
   await new Promise((r) => { server.close(r); });
   await editsSettled();
   for (const s of restarted.values()) await s.editsSettled();
-  rmSync(dataDir, { recursive: true, force: true });
+  await tidy(dataDir);
 }
 
 const fileOf = (key: string) => path.join(EDITS_DIR, `${key}.json`);

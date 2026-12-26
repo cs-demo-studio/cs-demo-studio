@@ -6,19 +6,20 @@
 import assert from 'node:assert/strict';
 import { after, describe, test } from 'node:test';
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { GameFS } from '../src/core/gamefs.ts';
 import { loadHud } from '../src/hud/index.ts';
 import { loadMap } from '../src/render/map/index.ts';
 import { DEFAULT_SHOWS } from './made-up-demo.ts';
+import { tidy } from './tidy.ts';
 
 const VERSION = '9.8.7';
 const TOOLS = path.join(import.meta.dirname, '..', 'tools');
 const windows = process.platform === 'win32';
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-smoke-test-'));
-after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+after(() => tidy(dir));
 
 /** The PowerShells of this PC: the workflows use pwsh, Windows itself brings powershell. */
 const shells = !windows ? [] : ['pwsh', 'powershell'].filter((name) => (process.env.PATH ?? '').split(';').some((folder) => {

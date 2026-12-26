@@ -4,7 +4,7 @@
 // are loaded anew.
 import http from 'node:http';
 import { registerHooks } from 'node:module';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,6 +12,7 @@ import vm from 'node:vm';
 import type { DesktopBridge } from '../../src/app/desktop.ts';
 import { APP_NAME, OLD_APP_NAME } from '../../src/core/product.ts';
 import { splashPage, type SplashPage } from './splash.ts';
+import { tidy } from '../tidy.ts';
 
 type Fake = typeof import('./electron.ts');
 type Updater = typeof import('./updater.ts');
@@ -188,7 +189,7 @@ export async function start(o: StartOptions = {}): Promise<Program> {
       for (const stop of left) stop();
       for (const [n, list] of before) for (const l of process.listeners(n as 'exit')) if (!list.includes(l)) process.removeListener(n, l);
       await wait(20);
-      rmSync(data, { recursive: true, force: true, maxRetries: 5 });
+      await tidy(data);
     },
   };
   await until(() => main() || e.app.ended);

@@ -15,6 +15,7 @@ import {
 import { HttpGameFS } from '../src/core/gamefs.ts';
 import { mergeReport, NO_ANSWER, reportNote, settleReport, whyText, type ServerFilesReport } from '../src/app/serverfiles.ts';
 import { playerModelStandIns } from '../src/render/players.ts';
+import { tidy } from './tidy.ts';
 
 // the server keeps its files under KZDS_DATA_DIR: point it at a folder of this run before it loads
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'kzds-content-test-'));
@@ -220,10 +221,9 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}/cs/`;
 });
 
-after(() => {
+after(async () => {
   server.close();
-  // (a virus scanner can hold a new folder for a moment)
-  rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  await tidy(dataDir);
 });
 
 const has = async (rel: string) => !!(await content.contentFile(rel)) || rel === 'models/w_ak47.mdl';

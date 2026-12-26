@@ -7,6 +7,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { tidy } from './tidy.ts';
 
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'kzds-edits-test-'));
 process.env.KZDS_DATA_DIR = dataDir;
@@ -22,7 +23,7 @@ before(async () => {
 after(async () => {
   server.closeAllConnections();
   await new Promise((r) => { server.close(r); });
-  rmSync(dataDir, { recursive: true, force: true });
+  await tidy(dataDir);
 });
 
 // every test has a demo of its own

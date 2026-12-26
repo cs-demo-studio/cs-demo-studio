@@ -6,9 +6,10 @@ import { after, test } from 'node:test';
 import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { tidy } from './tidy.ts';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'kzds-kz-test-'));
-after(() => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+after(() => tidy(root));
 const data = path.join(root, 'data'), demos = path.join(root, 'demos'), list = path.join(data, 'killzone-downloads.json');
 for (const d of [data, demos]) mkdirSync(d);
 process.env.KZDS_DATA_DIR = data;

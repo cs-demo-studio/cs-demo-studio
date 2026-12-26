@@ -13,7 +13,7 @@
 // in to an account that may publish releases. The key file can also be named in KZDS_UPDATE_KEY.
 import { createPrivateKey, sign, type KeyObject } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, promises as fsp, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -217,7 +217,8 @@ async function main(): Promise<void> {
     });
   } finally {
     lines.close();
-    rmSync(folder, { recursive: true, force: true });
+    // (a virus scanner can hold a file for a moment; that is no reason to say that something went wrong)
+    await fsp.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => console.log(`This folder can be deleted: ${folder}`));
   }
 }
 

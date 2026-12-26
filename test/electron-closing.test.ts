@@ -5,18 +5,19 @@ import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { BusyState, readBusy } from '../electron/busy.ts';
 import { atMost, PageSave, prepareToLeave, type LeaveParts, type Saved } from '../electron/closing.ts';
+import { tidy } from './tidy.ts';
 
 // the server keeps its files under KZDS_DATA_DIR: point it at a folder of this run before it loads
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'kzds-closing-test-'));
 process.env.KZDS_DATA_DIR = dataDir;
 process.env.KZDS_KZ_OFFLINE = '0';
 const content = await import('../server/content.ts');
-after(() => rmSync(dataDir, { recursive: true, force: true }));
+after(() => tidy(dataDir));
 
 /** The parts of a close, with a list of what happened. */
 function parts(o: { working?: 'export' | 'queue'; stop?: boolean; saved?: Saved; unsaved?: boolean; stuck?: boolean }): LeaveParts & { log: string[] } {

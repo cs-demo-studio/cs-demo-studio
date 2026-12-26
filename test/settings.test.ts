@@ -10,6 +10,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { tidy } from './tidy.ts';
 
 const root = mkdtempSync(path.join(os.tmpdir(), 'kzds-settings-test-'));
 const data = path.join(root, 'data');
@@ -37,7 +38,7 @@ before(async () => {
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', () => r()));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api/config`;
 });
-after(() => { server.close(); rmSync(root, { recursive: true, force: true }); });
+after(async () => { server.close(); await tidy(root); });
 
 interface Answer {
   gameDir: string; demoDirs: string[]; missingDemoDirs: string[]; outputDir: string; downloadDir: string; fetchServerFiles: boolean;

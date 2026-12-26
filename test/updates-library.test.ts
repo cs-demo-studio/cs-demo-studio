@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -14,6 +14,7 @@ import path from 'node:path';
 import type { UpdateStatus } from '../src/app/desktop.ts';
 import { Updates, type UpdaterLibrary } from '../electron/updates.ts';
 import { updateConfigText } from '../tools/write-update-config.ts';
+import { tidy } from './tidy.ts';
 
 const require = createRequire(import.meta.url);
 const { NsisUpdater } = require('electron-updater/out/NsisUpdater.js');
@@ -21,7 +22,7 @@ const { ElectronHttpExecutor } = require('electron-updater/out/electronHttpExecu
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-library-test-'));
 const servers: http.Server[] = [];
-after(() => { for (const s of servers) { s.closeAllConnections(); s.close(); } rmSync(dir, { recursive: true, force: true }); });
+after(async () => { for (const s of servers) { s.closeAllConnections(); s.close(); } await tidy(dir); });
 
 const PKG = JSON.parse(readFileSync(path.join(import.meta.dirname, '..', 'package.json'), 'utf8'));
 const { owner, repo } = PKG.build.publish[0];
