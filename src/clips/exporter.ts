@@ -160,24 +160,25 @@ async function serverFfmpeg(api: ServerApiClient): Promise<boolean | null> {
 /** Exports running in this page. */
 let running = 0;
 
-/** True while an export is running (a restart for an update would lose it). */
+/** Counts `work` as an export for as long as it takes: a video, or demo files that are cut. */
+export async function asExport<T>(work: () => Promise<T>): Promise<T> {
+  running++;
+  try { return await work(); } finally { running--; }
+}
+
+/** True while an export is running. It needs the open demo, and a restart for an update would lose it. */
 export function exportRunning(): boolean {
   return running > 0;
 }
 
-export async function exportJob(
+export function exportJob(
   job: RenderJob,
   app: AppContext,
   onProgress: (fraction: number, label: string) => void,
   signal?: AbortSignal,
   extras: ExportExtras = {},
 ): Promise<ExportResult> {
-  running++;
-  try {
-    return await exportWithBestMethod(job, app, onProgress, signal, extras);
-  } finally {
-    running--;
-  }
+  return asExport(() => exportWithBestMethod(job, app, onProgress, signal, extras));
 }
 
 async function exportWithBestMethod(

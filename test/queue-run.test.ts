@@ -459,6 +459,22 @@ test('there is no 3D view: every video says so, and none is made; demo files are
   assert.deepEqual([p.api.log, savedDemos], [[], ['a clip']]);
 });
 
+test('a demo that is dropped while demo files are cut has to wait, and the video after them is made', async () => {
+  const p = await program();
+  p.project.parts = [part()];
+  p.project.format = 'dem';
+  assert.ok(p.queue.addTarget());
+  p.project.format = 'mp4';
+  await lineUp(p, A);
+  const run = p.queue.renderAll();
+  await clock.run(until(() => texts().some((t) => t.includes('Cutting the demo...')), 'the cutting'));
+  assert.equal(await clock.run(openDemo(p.app, { kind: 'file', file: new File([bytesOf(4) as BufferSource as never], 'dropped.dem') })), 'failed');
+  assert.ok(texts().some((t) => t.includes('Wait for the export to finish.')));
+  await clock.run(run);
+  assert.deepEqual([states(p.queue), p.app.state.demoPath, opening.log], [['done', 'done'], A, []]);
+  assert.equal(exportRunning(), false);
+});
+
 // ------------------------------------------------------------------ the export window
 
 test('the export window: Windows is told from the first moment to the last', async () => {

@@ -7,7 +7,7 @@
 // program asks first (desktop().setBusy, from the first moment to whatever ends it).
 import type { StudioApp } from '../app/app.ts';
 import { desktop } from '../app/desktop.ts';
-import { exportJob } from '../clips/exporter.ts';
+import { asExport, exportJob } from '../clips/exporter.ts';
 import { askChoice, clearEl, el, Modal, Progress, vgButton } from '../clips/dom.ts';
 import { thumbSize } from '../clips/output.ts';
 import { downloadDemo, saveDemoSidecar, saveExportFile } from '../app/api.ts';
@@ -136,7 +136,17 @@ export function demoExportName(name: string, count: number): string {
  * and whether a clip had cuts inside it (which a demo cannot skip). An abort rejects with an
  * AbortError.
  */
-export async function saveDemoParts(
+export function saveDemoParts(
+  app: StudioApp,
+  hs: DemoPart[],
+  name: string,
+  report: (fraction: number, text: string) => void,
+  signal: AbortSignal,
+): Promise<{ file: string; cuts: boolean }> {
+  return asExport(() => cutDemoParts(app, hs, name, report, signal));
+}
+
+async function cutDemoParts(
   app: StudioApp,
   hs: DemoPart[],
   name: string,

@@ -84,7 +84,13 @@ async function viewerTurn(): Promise<() => void> {
   return release;
 }
 
-/** Whether a video export is running (from the sound mix to the last frame). */
+/** An export needs the open demo to the end. One window says so, however many demos were dropped. */
+function sayWait(): 'failed' {
+  waitBox ??= messageBox('Open Demo', 'Wait for the export to finish.').finally(() => { waitBox = null; });
+  return 'failed';
+}
+
+/** Whether an export is running: a video (from the sound mix to the last frame), or demo files. */
 async function exportBusy(app: StudioApp): Promise<boolean> {
   if (app.exporting()) return true;
   try {
@@ -120,10 +126,7 @@ export async function reopenDemo(app: StudioApp): Promise<OpenResult> {
 
 /** Opens a demo in place of the open one. `signal` cancels it like the window's Cancel button. */
 export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSignal): Promise<OpenResult> {
-  if (await exportBusy(app)) {
-    waitBox ??= messageBox('Open Demo', 'Wait for the export to finish.').finally(() => { waitBox = null; });
-    return 'failed';
-  }
+  if (await exportBusy(app)) return sayWait();
   if (signal?.aborted) return 'cancelled';
   for (const close of [...aboutOpenDemo]) close();
   current?.cancel();
@@ -243,7 +246,13 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
     // 5. switch the viewer over and preload the models (no Cancel from here on)
     const release = await viewerTurn();
     try {
-      if (cancelled) { map?.dispose(); return 'cancelled'; }
+      // (the next export of the render queue may have begun meanwhile)
+      const busy = await exportBusy(app);
+      if (cancelled || busy) {
+        map?.dispose();
+        dlg.close();
+        return cancelled ? 'cancelled' : sayWait();
+      }
       committed = true;
       dlg.lockCancel();
       app.closeDemo();
