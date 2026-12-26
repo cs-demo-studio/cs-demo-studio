@@ -420,7 +420,7 @@ function writeEntities(w: MsgWriter, now: Entities, base: { seq: number; entitie
 
 // ------------------------------------------------------------------ what the game says
 
-/** The game's messages of a frame, in the order the game sends them. */
+/** The game's messages of a frame. */
 function writeNews(w: MsgWriter, match: Match, frame: number, time: number): void {
   const { hltv, players, rounds, kills, models, teamOf, placeOf } = match;
   const round = match.roundAt(time);
@@ -644,7 +644,7 @@ export function makeDemo(options: MadeUpOptions = {}): MadeUpDemo {
       frameHeader(6, time, i + 1);
       out.bytes(new Uint8Array(shot.buffer));
     }
-    // the view once more, with the weapons and the field of view
+    // the view once more: place, angles, the weapons he has (left out here), the field of view
     const { eye, yaw } = viewAt(match, time);
     frameHeader(4, time, i + 1);
     for (const v of [...eye, 0, yaw, 0]) out.f32(v);
