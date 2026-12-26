@@ -79,8 +79,10 @@ export class PlayersPanel {
       }
       return;
     }
+    // the Edit and Export screens do not show it; the change of screen brings it up to date
+    if (app.state.screen !== 'clips') return;
     const now = performance.now();
-    const time = app.state.time;
+    const time = app.shownTime();
     // about 6 updates a second while playing; nothing while paused and unchanged
     if (!force && (now - this.lastUpdate < 150 || (time === this.lastTime && app.state.watched === this.lastWatched))) return;
     this.lastUpdate = now;

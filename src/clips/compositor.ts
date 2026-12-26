@@ -620,6 +620,12 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     get lost() { return work.some((g) => g.isContextLost?.() === true); },
     get settled() { return !refining; },
     get sound() { return (sound ??= app.timeline ? buildAudioPlan(job, plan, app.timeline) : null); },
+    demoAt: (t) => plan.demoAt(t)?.demo ?? null,
+    eyesAt(t) {
+      const { layers, transition: tr } = plan.at(t);
+      const camera = (tr ? (tr.progress < 0.5 ? tr.from : tr.to) : layers[0])?.camera;
+      return camera?.mode === 'pov' ? camera.slot : null;
+    },
     draw,
     dispose() {
       for (const c of [...layerCanvas, ...held, scene, tmp, tmp2]) { c.width = 1; c.height = 1; }

@@ -277,6 +277,10 @@ export interface FrameSource {
   readonly lost?: boolean;
   /** The sound that goes with the frames (missing or null: silent). */
   readonly sound?: AudioRenderPlan | null;
+  /** The demo time output time `t` shows; null when it shows none. */
+  demoAt?(t: number): number | null;
+  /** The player through whose eyes output time `t` is seen; null for any other camera. */
+  eyesAt?(t: number): number | null;
 }
 
 export interface AppContext {

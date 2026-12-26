@@ -232,6 +232,30 @@ export class StudioApp implements AppContext {
     this.set({ time });
   }
 
+  /** The demo time on the screen: the clip's or the movie's while one has the view. */
+  shownTime(): number {
+    return this.frameSource?.demoAt?.(this.frameTime) ?? this.state.time;
+  }
+
+  /**
+   * Go to a moment of the demo itself: a round, a kill. A clip that plays on the Clips screen is left
+   * for it. The Edit and Export screens show a movie, which has no rounds: nothing happens there.
+   */
+  goTo(time: number): void {
+    if (!this.frameSource) this.seek(time);
+    else if (this.state.screen === 'clips') this.leaveClip({ time });
+  }
+
+  /** From the clip that has the view to the demo, which goes on playing if the clip did. The clip is
+   *  let go as with "Back to the demo"; how it was trimmed and whether it is kept stays. */
+  private leaveClip(patch: Partial<StudioState>): void {
+    this.frameSource = null;
+    this.frameRate = 1;
+    this.frameTime = 0;
+    this.audio?.stopAll();
+    this.set(patch);
+  }
+
   play(): void {
     if (this.frameSource) {
       this.frameRate = 1;
@@ -269,10 +293,14 @@ export class StudioApp implements AppContext {
     if (this.state.playing) this.emit('state'); else this.set({ playing: true });
   }
 
+  /** Watch a player. A clip that shows somebody else is left for the demo, at the moment that is on
+   *  the screen. */
   watch(slot: number): void {
     const cam = this.state.camera;
     const camera: CameraSpec = cam.mode === 'chase' ? { ...cam, slot } : { mode: 'pov', slot };
-    this.set({ watched: slot, camera });
+    const clip = this.state.screen === 'clips' ? this.frameSource : null;
+    if (clip && clip.eyesAt?.(this.frameTime) !== slot) this.leaveClip({ time: this.shownTime(), watched: slot, camera });
+    else this.set({ watched: slot, camera });
   }
 
   setFrameSource(src: FrameSource | null, playFrom = 0): void {
