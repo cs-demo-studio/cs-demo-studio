@@ -3,6 +3,8 @@
 //   node test/edits-project.test.ts
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
@@ -1410,3 +1412,26 @@ test('a browser storage that never answers does not keep the clips away for good
 });
 
 test('the local server has nothing left to do at the end', async () => { await editsSettled(); });
+
+// ---------------------------------------------------------------- memory
+
+test('the demo that was open before is let go, also when a focus was worked out in it', async () => {
+  setFlagsFromString('--expose_gc');
+  const cleanUp = runInNewContext('gc') as () => void;
+  const x = start();
+  // (in a function of its own, so nothing here goes on holding the demo)
+  const before = await (async () => {
+    const demo = await newDemo();
+    await x.open(demo);
+    x.p.keep(A, true);
+    await editScreen(x);
+    x.p.seekItem(x.p.items()[0].id, 221);
+    x.p.focusDistanceOf(x.p.items()[0].id, 6, 221); // (asks where the head of that player is)
+    await x.p.flush();
+    return new WeakRef(demo.tl);
+  })();
+  assert.ok(before.deref());
+  await x.open(await newDemo());
+  for (let i = 0; i < 40 && before.deref(); i++) { await wait(5); cleanUp(); }
+  assert.equal(before.deref(), undefined, 'a demo with its map is some hundred MB');
+});
