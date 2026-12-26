@@ -311,7 +311,7 @@ export function isImported(h: Highlight): boolean {
 }
 
 /** The ids of the clips in a record that came with a .studio.json. */
-export function importedIn(p: SavedProject): string[] {
+export function importedIn(p: Pick<SavedProject, 'manual'>): string[] {
   return p.manual.flatMap((raw) => { const h = readClip(raw); return h && isImported({ ...h, kind: 'manual' }) ? [h.id] : []; });
 }
 

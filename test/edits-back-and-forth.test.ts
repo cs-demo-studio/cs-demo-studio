@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { demoIdOf } from '../src/core/demoid.ts';
-import { makeSidecar } from '../src/highlights/demoexport.ts';
+import { makeSidecar, partFromSidecar, readSidecar } from '../src/highlights/demoexport.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
   A, B, browser, browserFaults, browserReads, C, close, D, dayIn31, E, in31, inBrowser, KILLS, net, newDemo, olderOnDisk, onDisk, puts, restartServer, start,
@@ -585,6 +585,80 @@ test('the places of other demos are looked at again in turns, however many there
   dayIn31(pov, DROPPED, in31.add(D));
   await dayHere(demo);
   assert.deepEqual(older(demo).at(-1), [C, D]);
+});
+
+/** A clip that was exported as a demo file with its edits file: many are exactly as long as each other, and the kill comes
+ *  three seconds after the start. Of another kill only the demo of the match knows. `round` is the one there. */
+async function exported(name: string, by: number, dies: number, round: number) {
+  const end = 4.981450080871582, demo = await newDemo({ name, end, rounds: 1, kills: [{ t: 3.01, by, dies, hs: true }] });
+  const clip: Highlight = {
+    id: `auto:${by}:${round}:special:${round * 100 + 3}.01`, kind: 'special', badges: ['Headshot'], slot: by, playerName: `p${by}`, round, liveRound: round,
+    autoStart: 0, autoEnd: end, start: 0, end, coverage: 1,
+    kills: [{ time: 3.01, victim: dies, weapon: 'ak47', headshot: true, tags: ['headshot'] }, { time: 9.5, victim: 1, weapon: 'ak47', headshot: false, tags: [] }],
+  };
+  const sidecar = JSON.parse(JSON.stringify(makeSidecar({ clip, items: [{ start: 0, end, effects: [] }] }, 'match.dem', { start: 0, end, hasCuts: false }, 0))) as unknown;
+  const own = partFromSidecar(readSidecar(sidecar)!, 0, end).clip;
+  /** In 3.1, which has read the edits file: its clip goes into the movie, with `effects` effects. */
+  const tick = (effects: number) => (r: Record31): void => {
+    r.manual = [own];
+    r.movie.items = [{ id: 'it-1', clipId: own.id, start: 0, end: 4.981, effects: Array.from({ length: effects }, (_, i) => xray(`x${i}`, 1, 2 + i / 10)), transitionIn: 'cut' }];
+  };
+  return { demo, id: own.id, tick, list: { path: `C:\\demos\\${name}`, sidecar }, dropped: { sidecar } };
+}
+
+test('exported clips of the same length do not get the edits of each other', async () => {
+  const mine = await exported('match - p2 round 4 Headshot.dem', 2, 7, 4);
+  // another player's, another victim's, and one that only the clip of its edits file tells apart
+  const others = [
+    await exported('match - p1 round 4 Headshot.dem', 1, 6, 4), await exported('match - p2 round 5 Headshot.dem', 2, 8, 5), await exported('match - p2 round 6 Headshot.dem', 2, 7, 6),
+  ];
+  /** The movie, the clips from edits files, and what there is from 3.1. */
+  const what = (p: ProjectT) => [p.items().map((it) => [it.clipId, it.effects.length]), p.all().filter((h) => h.kind === 'manual').map((h) => h.id), p.notes];
+  // only opened here, and the others are worked on in 3.1 after that
+  assert.deepEqual(what(await dayHere(mine.demo, mine.list)), [[], [mine.id], []]);
+  for (const other of others) {
+    dayIn31(other.demo, other.list, other.tick(3));
+    for (const o of [mine.list, mine.dropped]) assert.deepEqual(what(await dayHere(mine.demo, o)), [[], [mine.id], []]);
+  }
+  assert.deepEqual(older(mine.demo), []);
+  // the same after a change here, and for a demo that is opened for the first time next to them
+  await dayHere(mine.demo, mine.list, (p) => { p.keep(mine.id, true); });
+  assert.deepEqual(what(await dayHere(mine.demo, mine.list)), [[[mine.id, 0]], [mine.id], []]);
+  assert.deepEqual(older(mine.demo), [[]], 'the one from before the change');
+  const fresh = await exported('match - p2 round 7 Headshot.dem', 2, 7, 7);
+  assert.deepEqual([what(await dayHere(fresh.demo, fresh.dropped)), older(fresh.demo)], [[[], [fresh.id], []], []]);
+  // the edits file was read once: the demo is known by its clip also when the file is not there any more
+  assert.deepEqual(what(await dayHere(mine.demo, { path: mine.list.path })), [[[mine.id, 0]], [mine.id], []]);
+  // it never was there: then the kill tells most of them apart, by its player, its victim, and how it was done
+  const bare = await exported('p2.dem', 2, 9, 4), body = await exported('body.dem', 2, 7, 4);
+  body.demo.tl.kills[0].headshot = false;
+  for (const { demo, list: { path } } of [bare, body]) {
+    const mark = await dayHere(demo, { path }, (p) => { p.addManual(1, 2); });
+    for (const p of [mark, await dayHere(demo, { path })]) assert.deepEqual([movie(p), p.all().filter((h) => h.id.includes('import')), p.notes], [[], [], []], path);
+  }
+  // a clip of two kills that was exported again, to end a little later, has both kills at the same moments
+  const kills = [{ t: 3.01, by: 2, dies: 7, hs: true }, { t: 3.5, by: 2, dies: 8 }], short = await newDemo({ name: 'short.dem', end: 5, rounds: 1, kills });
+  const clip = { ...partFromSidecar(readSidecar(mine.list.sidecar)!, 0, 5.3).clip, kills: kills.map((k) => ({ time: k.t, victim: k.dies, weapon: 'ak47', headshot: !!k.hs, tags: [] })) };
+  inBrowser('kzds-projects', 'C:\\demos\\longer.dem', v6(short, 0, { fileName: 'longer.dem', endTime: 5.3, manual: [clip] }));
+  assert.equal((await dayHere(short, { path: 'C:\\demos\\short.dem' })).byId(clip.id), null);
+});
+
+test('the edits of an exported clip are found under another name, and next to others under the same name', async () => {
+  const mine = await exported('match - p2 round 4 Headshot.dem', 2, 7, 4), other = await exported('match - p2 round 4 Headshot.dem', 2, 7, 9);
+  const copy = { ...mine.demo, tl: { ...mine.demo.tl, info: { ...mine.demo.tl.info, fileName: 'best one.dem' } } } as Demo;
+  await dayHere(mine.demo, mine.list);
+  // exported into another folder under the very same name
+  dayIn31(other.demo, { path: 'D:\\other\\match - p2 round 4 Headshot.dem' }, other.tick(3));
+  assert.deepEqual((await dayHere(mine.demo, mine.list)).items(), []);
+  dayIn31(copy, { path: 'D:\\best\\best one.dem' }, mine.tick(2));
+  const p = await dayHere(mine.demo, mine.list);
+  assert.deepEqual([p.items().map((it) => [it.clipId, it.effects.length]), p.notes], [[[mine.id, 2]], []]);
+  // it was still being recorded when 3.1 saw it: every kill that can be there is
+  browser.clear();
+  const live = await newDemo({ name: 'live.dem' }), clip = { ...partFromSidecar(readSidecar(mine.list.sidecar)!, 0, 440).clip, slot: 1, kills: [
+    { time: 220.037, victim: 6, weapon: 'ak47', headshot: false, tags: [] }, { time: 1200, victim: 9, weapon: 'ak47', headshot: false, tags: [] }] };
+  inBrowser('kzds-projects', 'live.dem', v6(live, 0, { endTime: 440, manual: [clip] }));
+  assert.ok((await dayHere(live, DROPPED)).byId(clip.id));
 });
 
 // ---------------------------------------------------------------- a storage that fails, or is large

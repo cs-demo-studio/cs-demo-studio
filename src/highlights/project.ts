@@ -294,7 +294,8 @@ export class Project {
     try {
       d.key ||= d.id?.key ?? await nameKey(d.fileName, d.endTime);
       sidecar = await this.readBeside(tl, beside);
-      got = await this.store.load({ key: d.key, id: d.id, path: d.path, fileName: d.fileName, tl, detected: d.detected }, d.stop.signal);
+      const imported = sidecar && sidecar !== 'useless' ? [sidecar.part.clip.id] : [];
+      got = await this.store.load({ key: d.key, id: d.id, path: d.path, fileName: d.fileName, tl, detected: d.detected, imported }, d.stop.signal);
     } catch (err) {
       console.error('[project] the saved edits could not be read', err);
       got = { kind: 'failed', reason: '', skippable: false };

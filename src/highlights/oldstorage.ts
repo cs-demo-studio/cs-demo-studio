@@ -16,7 +16,7 @@
 import { crc32 } from '../clips/zip.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { convertOldRecord, type OldSavedHighlights } from './convert.ts';
-import { checkProject, RECORD_VERSION, recordVersion, rewrittenBy31, textSum, workIn, workSum, type SavedProject } from './record.ts';
+import { checkProject, importedIn, RECORD_VERSION, recordVersion, rewrittenBy31, textSum, workIn, workSum, type SavedProject } from './record.ts';
 import type { Highlight } from './types.ts';
 
 const PROJECTS_DB = 'kzds-projects';
@@ -47,6 +47,9 @@ export interface DemoToFind {
   tl: DemoTimeline;
   /** The clips found in it. */
   detected: readonly Highlight[];
+  /** The clips that came with an edits file next to it (importedIn), as far as they are known. A demo file that was
+   *  cut out of another demo has one, and no other cut has the same. */
+  imported?: readonly string[];
 }
 
 /** What is known already for a demo that has a file with edits. */
@@ -166,36 +169,43 @@ function walk({ db }: OldDb, each: (key: IDBValidKey, value: unknown) => void): 
 
 const samePath = (a: string, b: string): boolean => a.replaceAll('/', '\\').toLowerCase() === b.replaceAll('/', '\\').toLowerCase();
 
-/** The moments of kills that a record names (in the ids of its clips), as [player, time]. */
-function killsNamed(raw: Record<string, unknown>): { slot: number; time: number; clutch: boolean }[] {
+/** A kill that a record names: in the id of a found clip, or whole in a clip that was added. */
+interface NamedKill { slot: number; time: number; clutch?: boolean; victim?: unknown; headshot?: unknown }
+
+const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
+
+function killsNamed(raw: Record<string, unknown>, { startTime, endTime }: DemoTimeline['info']): { found: NamedKill[]; own: NamedKill[] } {
   const keys = (x: unknown): string[] => (x && typeof x === 'object' ? Object.keys(x) : []);
-  const list = (x: unknown): unknown[] => (Array.isArray(x) ? x : []);
   const ids = [
     ...list((raw.movie as { items?: unknown } | undefined)?.items).map((it) => String((it as { clipId?: unknown } | null)?.clipId)),
     ...keys(raw.drafts), ...keys(raw.trims), ...keys(raw.edits), ...list(raw.checked).map(String), ...list(raw.discarded).map(String),
   ];
-  return ids.flatMap((id) => {
-    const m = /^auto:(\d+):\d+:([a-z]+):(-?\d+(?:\.\d+)?)$/.exec(id);
-    return m ? [{ slot: Number(m[1]), time: Number(m[3]), clutch: m[2] === 'clutch' }] : [];
-  });
+  return {
+    found: ids.flatMap((id) => {
+      const m = /^auto:(\d+):\d+:([a-z]+):(-?\d+(?:\.\d+)?)$/.exec(id);
+      return m ? [{ slot: Number(m[1]), time: Number(m[3]), clutch: m[2] === 'clutch' }] : [];
+    }),
+    // (a clip that was exported with less than all of its kills still has the others with it)
+    own: (list(raw.manual) as (Partial<Highlight> | null)[]).flatMap((h) => (list(h?.kills) as (Partial<Highlight['kills'][number]> | null)[])
+      .flatMap((k) => (k && k.time! >= startTime && k.time! <= endTime ? [{ slot: Number(h!.slot), time: k.time!, victim: k.victim, headshot: k.headshot }] : []))),
+  };
 }
 
-/** How many kills a record names, and how many of them are in the demo. */
-function killsInDemo(raw: Record<string, unknown>, tl: DemoTimeline): { named: number; there: number } {
-  const named = killsNamed(raw);
+const isInDemo = (n: NamedKill, tl: DemoTimeline): boolean => tl.kills.some((k) => (
   // (a clutch starts with the death of the last teammate, whoever killed him)
-  const there = named.filter((n) => tl.kills.some((k) => Math.abs(k.time - n.time) < 0.05 && (n.clutch || k.killer === n.slot)));
-  return { named: named.length, there: there.length };
-}
+  Math.abs(k.time - n.time) < 0.05 && (n.clutch || (k.killer === n.slot && (n.victim ?? k.victim) === k.victim && (n.headshot ?? k.headshot) === k.headshot))));
 
 /**
  * How a stored record belongs to the open demo, the closest first, or null when it is another demo's:
  * 1 kept under this path, 2 under the same path in other letter case, 3 under the bare file name,
  * 4 under another path with the same file name (all of the same length, to half a second; a record
  * that is only found by the name must not name kills of which none is in this demo); 5 under another
- * name but of exactly the same length, or of nearly the same with every kill it names in this demo (it
- * was renamed); 6 under this path or name and shorter, with every kill it names in this demo (it was
- * opened while the game was still recording it).
+ * name but of exactly the same length and not without a kill in common, or of nearly the same with every kill it
+ * names in this demo (it was renamed); 6 under this path or name and shorter, with every kill it names in this
+ * demo (it was opened while the game was still recording it).
+ *
+ * Demo files that were cut out of other demos are often exactly as long as each other, with the kill at the same
+ * moment. The clip of the edits file next to each tells them apart.
  */
 function closeness(key: string, raw: Record<string, unknown>, demo: DemoToFind): number | null {
   const { fileName, endTime } = raw;
@@ -203,14 +213,17 @@ function closeness(key: string, raw: Record<string, unknown>, demo: DemoToFind):
   if (typeof fileName !== 'string' || typeof endTime !== 'number') return null;
   const near = Math.abs(endTime - end) <= 0.5;
   const here = samePath(key, demo.path), byName = samePath(key, demo.fileName);
-  const { named, there } = killsInDemo(raw, demo.tl);
+  const { found, own } = killsNamed(raw, demo.tl.info), named = [...found, ...own], there = named.filter((n) => isInDemo(n, demo.tl)).length;
+  const cuts = importedIn({ manual: list(raw.manual) as Highlight[] }), mine = demo.imported ?? [];
+  const sameCut = cuts.length && mine.length ? cuts.some((id) => mine.includes(id)) : null;
   if (near && samePath(fileName, demo.fileName)) {
-    if (named && !there && !(here && /[\\/]/.test(key))) return null;
+    if (!(sameCut ?? (!named.length || there > 0)) && !(here && /[\\/]/.test(key))) return null;
     return key === demo.path ? 1 : here ? 2 : byName ? 3 : 4;
   }
-  if (!near && !(endTime < end && (here || byName))) return null;
-  if (near) return (Math.abs(endTime - end) < 1e-6 ? !named || there > 0 : named > 1 && there === named) ? 5 : null;
-  return named > 0 && there === named ? 6 : null;
+  if (sameCut === false || (!near && !(endTime < end && (here || byName)))) return null;
+  if (Math.abs(endTime - end) < 1e-6) return !named.length || there > 0 ? 5 : null;
+  if (near) return found.length > 1 && there === named.length ? 5 : null;
+  return named.length > 0 && there === named.length ? 6 : null;
 }
 
 /** A record as one of the open demo; null when it is another demo's, or none. */

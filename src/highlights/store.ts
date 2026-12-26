@@ -129,6 +129,9 @@ const WRITE_AGAIN = [1, 2, 5, 10, 30];
 
 const textOf = (err: unknown): string => String((err as Error | undefined)?.message ?? err);
 
+/** The demo with the clips that came with an edits file, also the ones that its own edits (`p`) hold. */
+const withClips = (demo: DemoToLoad, p: SavedProject): DemoToLoad => ({ ...demo, imported: [...demo.imported ?? [], ...importedIn(p)] });
+
 /** The answer when it comes within `ms`, else undefined. */
 function within<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
   return new Promise((resolve, reject) => {
@@ -216,7 +219,7 @@ export class EditsStore {
       const stand: Found = { ...instead(got.record), ...got };
       try {
         const older = await this.everyOlder(earlier.key);
-        return await this.weigh(stand, earlier.answer.record, await findOldEdits(demo), demo, older);
+        return await this.weigh(stand, earlier.answer.record, await findOldEdits(withClips(demo, got.record)), demo, older);
       } catch (err) {
         console.warn('[edits] not all of the other edits of this demo could be read', err);
         return { ...stand, record: { ...got.record, unread: true } };
@@ -243,7 +246,7 @@ export class EditsStore {
     try {
       const { before, demo: was, fileName } = got.record;
       const places = [...Object.keys(before?.seen ?? {}), fileName, ...[was?.path, was?.file].filter((x) => typeof x === 'string' && !!x) as string[]];
-      const finds = await within(findOldEdits(demo, { places, listed: before?.listed }), this.oldIsSlow ? OLD_WAIT_AGAIN : OLD_WAIT);
+      const finds = await within(findOldEdits(withClips(demo, got.record), { places, listed: before?.listed }), this.oldIsSlow ? OLD_WAIT_AGAIN : OLD_WAIT);
       this.oldIsSlow = !finds;
       if (!finds) throw new Error('the browser storage did not answer in time');
       const earlier = got.record.unread ? await this.whileRecording(demo) : null;
