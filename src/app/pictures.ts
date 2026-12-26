@@ -68,24 +68,38 @@ export function setPictureRate(n: number): void {
   try { localStorage.setItem(RATE_KEY, String(n)); } catch { /* storage off */ }
 }
 
-/** A screen this much faster than the limit still gets every picture (59.94 and 60 Hz, 61 Hz). */
-const SLACK = 0.03;
+/** A picture that comes early or late moves the next one along by this share of it. So the limit goes
+ *  with a screen that runs a little beside it: at 60, screens of 59.94, 60.05 and 61 Hz show every
+ *  picture and one of 119.88 Hz every second one. */
+const FOLLOW = 0.1;
+/** The screen's own step is evened out by this share of every call: single ones come early or late. */
+const EVEN = 0.1;
+/** After so many milliseconds without a call the screen's own step is found out anew. */
+const BREAK = 100;
 
-/** Lets pictures through at most `perSecond` times a second, as evenly as the screen's own steps allow. */
+/**
+ * Lets pictures through at most `perSecond` times a second, as evenly as the screen's own steps allow:
+ * of the moments at which the screen can show a picture it takes the one nearest to when the next is
+ * due. It has to be asked at every one of them.
+ */
 export class Pace {
   /** When the last picture was due, in milliseconds. */
   private due = -Infinity;
+  /** The last call, and milliseconds between two of them (0: not known yet). */
+  private asked = -Infinity;
+  private own = 0;
 
   /** `now`: the time the screen shows its next picture (milliseconds, rising). */
   ready(now: number, perSecond: number): boolean {
+    const since = now - this.asked;
+    this.asked = now;
+    this.own = since > BREAK ? 0 : this.own ? this.own + (since - this.own) * EVEN : since;
     if (!(perSecond > 0)) { this.due = now; return true; }
-    const step = 1000 / perSecond;
-    const late = now - this.due - step;
-    if (late < -step * SLACK) return false;
-    // Between two pictures of the screen the rest is carried over, so a 144 Hz screen gets 60 and
-    // not 48. Near enough to the screen's own step it follows the screen, and after a break it starts
+    const step = 1000 / perSecond, late = now - this.due - step;
+    if (late < -this.own / 2) return false;
+    // What is left over is carried on, so a 144 Hz screen gets 60 and not 48. After a break it starts
     // from here instead of catching up.
-    this.due = late > step * SLACK && late < step ? this.due + step : now;
+    this.due = late < step ? this.due + step + late * FOLLOW : now;
     return true;
   }
 }

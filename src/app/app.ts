@@ -435,8 +435,9 @@ export class StudioApp implements AppContext {
   private screenAsks(now: number): void {
     // the first call after a break may be the one a minimised window gets a second: wait for the next
     if (performance.now() - this.askedAt < UNSEEN_AFTER) {
+      const due = this.pace.ready(now, pictureRate());
       // (a picture that somebody else left on the 3D canvas is not left there for a moment)
-      if (this.unseen || this.viewerMoved() || this.pace.ready(now, pictureRate())) this.step(now, true);
+      if (due || this.unseen || this.viewerMoved()) this.step(now, true);
       this.seenAt = performance.now();
     }
     this.askedAt = performance.now();
