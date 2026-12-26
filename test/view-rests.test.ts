@@ -205,6 +205,11 @@ test('a canvas painted once is painted again after a restart, and the view hears
 
 // ---------------------------------------------------------------- so many a second
 
+/** Pictures a second for each kind of screen at a limit of 30, 60 and 120: every one of the screen's own, every
+ *  second one, every third one ... */
+const EVEN: Record<number, [at30: number, at60: number, at120: number]> = {
+  60: [30, 60, 60], 75: [37.5, 75, 75], 144: [28.8, 72, 144], 165: [33, 55, 165], 239: [239 / 8, 239 / 4, 239 / 2], 360: [30, 60, 120],
+};
 for (const hz of [60, 75, 144, 165, 239, 360]) {
   for (const limit of [30, 60, 120, 0]) {
     test(`a ${hz} Hz screen with ${limit || 'no'} limit: the right number of pictures and the right time`, async () => {
@@ -215,7 +220,7 @@ for (const hz of [60, 75, 144, 165, 239, 360]) {
       s.run(0.5, hz);
       const t0 = s.app.state.time, n0 = s.viewer.pictures.length;
       s.run(10, hz);
-      near((s.viewer.pictures.length - n0) / 10, limit ? Math.min(limit, hz) : hz, 1.1, 'pictures a second');
+      near((s.viewer.pictures.length - n0) / 10, limit ? EVEN[hz][[30, 60, 120].indexOf(limit)] : hz, 0.2, 'pictures a second');
       near(s.app.state.time - t0, 10, 0.05, 'seconds of the demo');
       s.app.set({ speed: 4 });
       const t1 = s.app.state.time;
@@ -272,13 +277,12 @@ test('pictures are spread evenly, also after a break', () => {
   const p = new Pace();
   const at: number[] = [];
   for (let i = 0; i < 1440; i++) if (p.ready(i * (1000 / 144), 60)) at.push(i * (1000 / 144));
-  const gaps = at.slice(1).map((v, i) => v - at[i]);
-  assert.ok(Math.max(...gaps) < 21 && Math.min(...gaps) > 13.8);
+  for (const [i, v] of at.slice(2).entries()) near(v - at[i + 1], 2000 / 144, 0.01, `picture ${i}`);
   // a long break: one picture at once, no burst to catch up
   const from = 60_000;
   let n = 0;
   for (let i = 0; i < 144; i++) if (p.ready(from + i * (1000 / 144), 60)) n++;
-  assert.ok(n >= 59 && n <= 61, `${n} pictures in the second after the break`);
+  assert.equal(n, 72, 'pictures in the second after the break');
 });
 
 /** A screen of `hz` pictures a second whose calls come up to `uneven` ms late: how many of its own steps
@@ -290,6 +294,8 @@ function played(hz: number, limit: number, uneven: number): { steps: Map<number,
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     if (!p.ready(1000 + (i * 1000) / hz + (seed / 4294967296) * uneven, limit)) continue;
     n++;
+    // (how fast the screen is has to be found out first)
+    if (i < hz / 2) continue;
     if (last >= 0) steps.set(i - last, (steps.get(i - last) ?? 0) + 1);
     last = i;
   }
@@ -308,16 +314,30 @@ test('a screen of a multiple of the limit gets every second or fourth picture, a
   }
 });
 
-test('any other faster screen keeps to the limit, as evenly as it can', () => {
-  for (const [hz, limit] of [[75, 60], [90, 60], [100, 60], [143.98, 60], [165, 60], [360, 60], [75, 30], [143.98, 120], [165, 120]]) {
-    for (const uneven of [0, 0.3, 1]) {
-      const { steps, perSecond } = played(hz, limit, uneven), what = `${hz} Hz at ${limit}, ${uneven} ms`;
-      near(perSecond, limit, limit * 0.005, what);
-      // the two numbers of steps around the limit; a call that comes late can make it one more or less now and then
-      const low = Math.floor(hz / limit + 0.01), rest = [...steps].filter(([k]) => k !== low && k !== low + 1).reduce((a, [, n]) => a + n, 0);
-      assert.ok(rest <= (uneven && hz > 300 ? 0.1 : 0.005) * perSecond * 300, `${what}: ${JSON.stringify([...steps])}`);
-    }
+test('on any other screen every picture stands for the same number of steps too', () => {
+  for (const [hz, limit, step] of [
+    [75, 60, 1], [90, 60, 1], [100, 60, 2], [143.98, 60, 2], [165, 60, 3], [180, 60, 3], [200, 60, 3], [280, 60, 5], [360, 60, 6],
+    [75, 30, 2], [100, 30, 3], [143.98, 30, 5], [143.98, 120, 1], [165, 120, 1], [200, 120, 2], [360, 120, 3],
+  ]) {
+    for (const uneven of [0, 0.3, ...(hz <= 280 ? [1] : [])]) assert.deepEqual([...played(hz, limit, uneven).steps.keys()], [step], `${hz} Hz at ${limit}, ${uneven} ms`);
   }
+});
+
+test('a graphics card that needs most of the time for a picture still gets its pauses, also after a hiccup', () => {
+  // a 240 Hz screen, and 10 ms for every picture: the page misses the moments in between
+  const p = new Pace(), step = 1000 / 240;
+  let free = 0, at: number[] = [];
+  for (let i = 0; i < 240 * 4; i++) {
+    const now = i * step;
+    if (now < free) continue;
+    // the first second nothing moves; after two there is a break
+    if (i === 480) free = now + 300;
+    else if (p.ready(now, 60) && i > 240) { at.push(i); free = now + 10; }
+  }
+  at = at.filter((i) => i < 480 || i > 600);
+  const steps = at.slice(1).map((v, i) => v - at[i]).filter((n) => n < 50);
+  assert.ok(steps.length > 130, `${steps.length}`);
+  assert.deepEqual([...new Set(steps)], [4]);
 });
 
 test('a usual screen of 59.94 Hz with uneven calls shows every picture of a playing demo', async () => {
@@ -345,8 +365,8 @@ test('clip pictures that are made meanwhile do not make the view faster than the
   // somebody draws with the same viewer four times a second: the view is put back at once each time
   const n = s.viewer.pictures.length;
   for (let i = 0; i < 40; i++) { s.viewer.changes++; s.run(0.25, 144); }
-  const extra = s.viewer.pictures.length - n - 600;
-  assert.ok(extra >= 0 && extra <= 40, `${extra} more than 60 a second`);
+  const extra = s.viewer.pictures.length - n - 720;
+  assert.ok(extra >= 0 && extra <= 40, `${extra} more than 72 a second`);
 });
 
 test('the watch: two pictures for a change, more while asked, none for the same again', () => {

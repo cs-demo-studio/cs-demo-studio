@@ -543,11 +543,13 @@ a move camera), at a fixed distance when nobody was killed.
 
 ## When the view is drawn
 
-The main loop (`src/app/app.ts`) runs with the screen, but no faster than "Pictures per second" in
+The main loop (`src/app/app.ts`) runs with the screen, but at about "Pictures per second" in
 Settings (`src/app/pictures.ts`; localStorage `studio.pictures`: 30, 60, 120 or 0 for the screen's own
 speed; 60 when nothing was chosen). Every step moves time on, draws when a picture is due, feeds the sound
-and sends `tick`. The limit takes, of the moments at which the screen can show a picture, the one nearest to
-when the next is due, so a screen that runs a little beside the limit (59.94 Hz) shows every picture.
+and sends `tick`. A picture always stands for the same number of the screen's own steps, the one that comes
+closest to the number chosen (`Pace`): at 60, every picture of a 60, 75 or 90 Hz screen, every second one at
+144 Hz (72 a second), every third at 165 Hz (55). Exactly 60 at 144 Hz would mean two steps and then three,
+which is seen as jerking. How long a step is comes from the last 24 calls, also when the page misses some.
 Exports have their own frame rate and nothing to do with it.
 
 Whether a picture is due is decided in one place, `StudioApp.drawView`, by comparing everything a picture

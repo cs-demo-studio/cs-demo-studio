@@ -32,7 +32,7 @@ All notable changes to this project are listed here. The format is based on
   did to it, at the end of the movie.
 - The portable version looks for new versions as well. When there is one, its button reads "Settings (update)",
   and Settings has a button that opens the download page.
-- The view is drawn only when there is something new to see, and at most 60 times a second unless you choose
+- The view is drawn only when there is something new to see, and about 60 times a second unless you choose
   more. Before, an open demo kept the graphics card busy all the time, also when it was paused. A minimised
   window draws nothing, and the demo and its sound go on. (A demo that plays on behind another window, for
   example a game, is still drawn: pause or minimise it.)
@@ -42,8 +42,9 @@ All notable changes to this project are listed here. The format is based on
 - Clips, the movie on the Edit screen and the preview on the Export screen play with the game's sound, as the
   finished video will have it, also in slow motion and in transitions. They were silent, so cuts and slow
   motion could only be judged by ear after a whole export.
-- "Pictures per second" in Settings: 30, 60, 120 or as fast as the screen. It is for the view only; videos
-  have their own frame rate.
+- "Pictures per second" in Settings: 30, 60, 120 or as fast as the screen. The number is matched to your screen
+  so that motion stays even: 60 is 72 on a 144 Hz screen. It is for the view only; videos have their own frame
+  rate.
 - "Earlier versions..." on the Clips screen brings earlier edits of a demo back. While you work a version is
   kept every ten minutes, and one from before you began; the last 20 stay. Undo takes that step back too.
 - If much of your work goes by mistake, at once or bit by bit, the movie as you had finished it is under

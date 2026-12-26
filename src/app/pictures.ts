@@ -1,6 +1,6 @@
-// When the view gets a new picture: only when there is something new to see (PictureWatch), and at
-// most so many times a second (Pace, "Pictures per second" in Settings). No clock and no page in
-// here, so the tests can play every screen.
+// When the view gets a new picture: only when there is something new to see (PictureWatch), and about
+// so many times a second (Pace, "Pictures per second" in Settings). No clock and no page in here, so the
+// tests can play every screen.
 
 // ---------------------------------------------------------------- something new
 
@@ -49,7 +49,7 @@ const RATE_KEY = 'studio.pictures';
 
 let rate: number | null = null;
 
-/** Pictures a second the view draws at most while something moves; 0 = as fast as the screen. */
+/** About how many pictures a second the view draws while something moves; 0 = as fast as the screen. */
 export function pictureRate(): number {
   if (rate === null) {
     rate = DEFAULT_RATE;
@@ -68,38 +68,45 @@ export function setPictureRate(n: number): void {
   try { localStorage.setItem(RATE_KEY, String(n)); } catch { /* storage off */ }
 }
 
-/** A picture that comes early or late moves the next one along by this share of it. So the limit goes
- *  with a screen that runs a little beside it: at 60, screens of 59.94, 60.05 and 61 Hz show every
- *  picture and one of 119.88 Hz every second one. */
-const FOLLOW = 0.1;
-/** The screen's own step is evened out by this share of every call: single ones come early or late. */
-const EVEN = 0.1;
-/** After so many milliseconds without a call the screen's own step is found out anew. */
+/** A picture stands for a whole number of the screen's own steps, always the same one: two and then three jerk.
+ *  It is the number that comes closest to the limit, and when two are about as close the smaller one. So at
+ *  60 a screen of 75 or 90 Hz shows every picture, 100 and 144 Hz every second one, 165 Hz every third. */
+const FASTER = 0.55;
+/** Another number has to be closer by this much before it takes the place of the one in use. */
+const STAY = 0.03;
+/** The last calls tell how long the screen's own step is. */
+const CALLS = 24;
+/** So many milliseconds without a call say nothing about it. */
 const BREAK = 100;
 
-/**
- * Lets pictures through at most `perSecond` times a second, as evenly as the screen's own steps allow:
- * of the moments at which the screen can show a picture it takes the one nearest to when the next is
- * due. It has to be asked at every one of them.
- */
+/** Lets about `perSecond` pictures a second through, evenly. It has to be asked whenever the screen can show
+ *  a new one. */
 export class Pace {
-  /** When the last picture was due, in milliseconds. */
-  private due = -Infinity;
-  /** The last call, and milliseconds between two of them (0: not known yet). */
   private asked = -Infinity;
-  private own = 0;
+  /** Milliseconds between the last calls. */
+  private gaps: number[] = [];
+  /** Steps of the screen since the last picture, and from one picture to the next. */
+  private passed = 0;
+  private every = 1;
 
   /** `now`: the time the screen shows its next picture (milliseconds, rising). */
   ready(now: number, perSecond: number): boolean {
-    const since = now - this.asked;
+    const gap = now - this.asked;
     this.asked = now;
-    this.own = since > BREAK ? 0 : this.own ? this.own + (since - this.own) * EVEN : since;
-    if (!(perSecond > 0)) { this.due = now; return true; }
-    const step = 1000 / perSecond, late = now - this.due - step;
-    if (late < -this.own / 2) return false;
-    // What is left over is carried on, so a 144 Hz screen gets 60 and not 48. After a break it starts
-    // from here instead of catching up.
-    this.due = late < step ? this.due + step + late * FOLLOW : now;
+    const goesOn = gap > 0 && gap <= BREAK;
+    if (goesOn && this.gaps.push(gap) > CALLS) this.gaps.shift();
+    if (!(perSecond > 0) || !goesOn) { this.passed = 0; return true; }
+
+    // A page that was busy has missed some of the screen's moments, so a call may be several steps after the
+    // one before. One of the shorter ones is a single step, and all of them together tell it exactly.
+    const single = [...this.gaps].sort((a, b) => a - b)[this.gaps.length >> 2];
+    const steps = (ms: number, step: number): number => Math.max(1, Math.round(ms / step));
+    const step = this.gaps.reduce((sum, g) => sum + g, 0) / this.gaps.reduce((n, g) => n + steps(g, single), 0);
+    this.passed += steps(gap, step);
+    const wanted = 1000 / perSecond / step;
+    if (wanted - this.every > FASTER + STAY || this.every - wanted > 1 - FASTER + STAY) this.every = Math.max(1, Math.ceil(wanted - FASTER));
+    if (this.passed < this.every) return false;
+    this.passed = 0;
     return true;
   }
 }

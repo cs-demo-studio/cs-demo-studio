@@ -8,7 +8,7 @@ const text = (rate: number): string => (rate ? String(rate) : 'As fast as the sc
 export function pictureRateRow(): { el: HTMLElement; save(): void } {
   const now = pictureRate();
   const select = h('select.vg-select', {
-    title: 'The view draws at most this many pictures a second while a demo plays or the camera moves. Fewer are less work for the graphics card. Videos you export have their own frame rate.',
+    title: 'About so many pictures a second are drawn while a demo plays or the camera moves, in even steps of your screen: 60 means 72 on a 144 Hz screen. Fewer are less work for the graphics card. Videos you export have their own frame rate.',
   }, ...PICTURE_RATES.map((r) => h('option', { value: String(r), selected: r === now }, text(r))));
   return {
     el: h('div.settings-files', null,
