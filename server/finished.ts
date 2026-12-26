@@ -59,9 +59,10 @@ async function readMarker(file: string): Promise<Marker | null> {
   } catch { return null; }
 }
 
-/** Deletes a file; true when it is gone. */
+/** Deletes a file; true when it is gone. (On a drive that was pulled out it is only out of reach.) */
 export async function removed(file: string): Promise<boolean> {
-  try { await fsp.rm(file, { force: true }); return true; } catch { return false; }
+  try { await fsp.rm(file, { force: true }); } catch { return false; }
+  return exists(path.dirname(file));
 }
 
 /** Whether an MP4 of this program is complete. The page writes the sizes of its parts last, so an

@@ -20,7 +20,7 @@ import type { FileHandle } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { codeOf, isHeld, pause, plainFileError, writeFileSafely } from './files.ts';
+import { codeOf, isHeld, makeFolder, pause, plainFileError, UNREACHABLE, writeFileSafely } from './files.ts';
 import { cleanUpAfter, exists, giveName, isWholeVideo, removed, removeLater, uniquePath, writeMarker, type Named } from './finished.ts';
 
 export interface ExportBegin { name: string; width: number; height: number; fps: number; frameFormat: 'jpeg' | 'png'; crf?: number }
@@ -142,7 +142,7 @@ class HttpError extends Error {
 }
 
 /** What another video folder would help against. */
-const ELSEWHERE = new Set(['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOTDIR', 'ENODEV', 'ENXIO', 'EIO']);
+const ELSEWHERE = new Set(['ENOSPC', 'EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOTDIR', 'ENODEV', 'ENXIO', 'EIO', ...UNREACHABLE]);
 
 /** A problem with a file in the video folder, as a sentence. */
 function fileError(err: unknown, where: string): HttpError {
@@ -165,7 +165,7 @@ export function sanitizeFileName(name: string): string {
 async function videoFolder(outputDir: () => Promise<string>): Promise<string> {
   const outDir = await outputDir();
   if (!path.isAbsolute(outDir)) throw new HttpError(400, `The video folder must be a full path (now "${outDir}"). Change it in Settings.`);
-  try { await fsp.mkdir(outDir, { recursive: true }); } catch (err) {
+  try { await makeFolder(outDir); } catch (err) {
     if (codeOf(err) === 'EEXIST') throw new HttpError(500, `${outDir} is a file and not a folder. Choose another video folder in Settings.`, err);
     throw fileError(err, outDir);
   }

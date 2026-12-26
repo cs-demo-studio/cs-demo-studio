@@ -36,12 +36,20 @@ export async function renameWithRetry(from: string, to: string, waitMs = 15_000)
   }
 }
 
+/** Makes a folder, and the ones above it, when it is not there. (Windows refuses to make the top of a drive,
+ *  D:\, also when it is there.) */
+export async function makeFolder(dir: string): Promise<void> {
+  try { await fsp.mkdir(dir, { recursive: true }); } catch (err) {
+    if (!(await fsp.stat(dir).then((s) => s.isDirectory(), () => false))) throw err;
+  }
+}
+
 let written = 0;
 
 /** Writes a file so that a crash, a power cut or a full disk leaves the old one as it was: the new
  *  one is written next to it, flushed to the disk and then takes its name. */
 export async function writeFileSafely(file: string, data: string | Uint8Array, waitMs = 5_000): Promise<void> {
-  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await makeFolder(path.dirname(file));
   const tmp = `${file}.${process.pid}-${++written}.tmp`;
   try {
     const fh = await fsp.open(tmp, 'w');
@@ -187,9 +195,14 @@ export function heldByAnother(err: unknown): boolean {
   return code === 'EBUSY' || ((err as NodeJS.ErrnoException | undefined)?.syscall === 'rename' && HELD.has(code));
 }
 
+/** What comes from a drive that is not ready (an empty card reader), one that was pulled out while it was in
+ *  use, and a PC on the network that is off. Most of what Windows says then has no code of its own. */
+export const UNREACHABLE: ReadonlySet<string> = new Set(['UNKNOWN', 'EBADF', 'ECONNRESET', 'ECONNABORTED', 'ENOTCONN', 'ENETUNREACH', 'EHOSTUNREACH', 'ETIMEDOUT']);
+
 /** A plain sentence for a file operation that failed. `where` is the folder or file as the person
  *  knows it. */
 export function plainFileError(err: unknown, where: string): string {
+  if (UNREACHABLE.has(codeOf(err))) return `${where} cannot be reached. Is the drive connected?`;
   switch (codeOf(err)) {
     case 'ENOSPC': return `The disk is full. There is no room left for ${where}.`;
     case 'EACCES': case 'EPERM': case 'EROFS': return `Windows does not let the program write to ${where}.`;

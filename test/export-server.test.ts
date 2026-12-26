@@ -56,7 +56,7 @@ const video = madeUpVideo();
 writeFileSync(path.join(dir, 'video.bin'), video.file);
 
 const real = { ...fs.promises };
-type Faults = Partial<Record<'rename' | 'link' | 'rm' | 'open' | 'mkdir' | 'readdir' | 'statfs', (...a: string[]) => unknown>>;
+type Faults = Partial<Record<'rename' | 'link' | 'rm' | 'open' | 'mkdir' | 'access' | 'readdir' | 'statfs', (...a: string[]) => unknown>>;
 /** Replaces calls of the file system; a stand-in that returns undefined lets the real one do it. */
 function broken(f: Faults): void {
   for (const [name, fn] of Object.entries(f)) {
@@ -472,6 +472,10 @@ test('problems with the video folder are said in words, with what helps', async 
   await says('no right to make the folder', { mkdir: (d) => (d === here ? fail('EPERM') : undefined) }, `Windows does not let the program write to ${here}.${elsewhere}`);
   await says('no right to write in it', { open: (f) => (f.startsWith(here) ? fail('EACCES') : undefined) }, `Windows does not let the program write to ${here}.${elsewhere}`);
   await says('controlled folder access', { open: (f) => (f.startsWith(here) ? fail('ENOENT') : undefined) }, `Windows does not let the program write to ${here}.${elsewhere}`);
+  // (an empty DVD drive, a mapped drive whose PC is off: Windows has no code for these)
+  videos = `${here} not ready`;
+  await says('a drive that is not ready', { mkdir: (d) => (d === videos ? fail('UNKNOWN', 'unknown error, mkdir') : undefined) }, `${videos} cannot be reached. Is the drive connected?${elsewhere}`);
+  videos = here;
   await says('no room at all', { open: (f) => (f.startsWith(here) ? fail('ENOSPC') : undefined) }, `The disk is full. There is no room left for ${here}.${elsewhere}`);
   videos = path.join(dir, 'a file');
   writeFileSync(videos, 'x');
@@ -503,6 +507,35 @@ test('the disk gets full in the middle: said in words, and nothing is left', asy
   assert.deepEqual([r.status, r.json.error], [500, `The disk is full. There is no room left for ${at('too large.mp4')}. Choose another video folder in Settings.`]);
   await c.cancel(id);
   assert.deepEqual([inFolder(), markers()], [[], []]);
+});
+
+test('the drive is pulled out in the middle: said in words, and the unfinished file goes once it is back', async () => {
+  for (const code of ['UNKNOWN', 'EBADF', 'ECONNRESET']) {
+    fullAfter(300_000, code);
+    const id = await begin('on a stick');
+    assert.equal((await c.append(id, 0, video.bytes.subarray(0, 200_000))).status, 204);
+    const r = await c.append(id, 200_000, video.bytes.subarray(200_000));
+    assert.deepEqual([r.status, r.json.error], [500, `${at('on a stick.mp4')} cannot be reached. Is the drive connected? Choose another video folder in Settings.`]);
+    // (deleting a file on a drive that is not there "works")
+    const onStick = (f: string) => f === videos || path.dirname(f) === videos;
+    broken({ rm: (f) => (onStick(f) ? Promise.resolve(null) : undefined), access: (f) => (onStick(f) ? fail('ENOENT') : undefined) });
+    await c.cancel(id);
+    assert.deepEqual([inFolder(), markers().length], [['on a stick.mp4.part'], 1], 'it is remembered');
+    Object.assign(fs.promises, real);
+    await nextStart();
+    await until(() => !inFolder().length && !markers().length);
+  }
+});
+
+test('the top of a drive is a video folder like any other', async () => {
+  mkdirSync(videos);
+  // Windows does not make one, also when it is there
+  broken({ mkdir: (d) => (d === videos ? fail('EPERM', 'operation not permitted, mkdir') : undefined) });
+  assert.equal((await c.json('/api/export/room')).json.folder, videos);
+  assert.equal((await c.finish(await sent())).json.file, at('a clip.mp4'));
+  assert.deepEqual((await save('round 4')).json, { file: at('round 4.dem') });
+  assert.deepEqual((await c.json(`/api/export/sidecar?for=${encodeURIComponent(at('round 4.dem'))}`, { a: 1 })).json, { file: at('round 4.studio.json') });
+  assert.deepEqual([inFolder(), markers()], [['a clip.mp4', 'round 4.dem', 'round 4.studio.json'], []]);
 });
 
 // ------------------------------------------------------------------ demo files
