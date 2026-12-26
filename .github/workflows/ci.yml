@@ -102,7 +102,8 @@ jobs:
         shell: pwsh
         run: |
           $old = 'Kill-Zone-Demo-Studio-Setup-3.1.0.exe'
-          Invoke-WebRequest -Uri "https://github.com/$env:GITHUB_REPOSITORY/releases/download/v3.1.0/$old" -OutFile $old
+          # (from the project's own page, also when this runs in somebody's fork)
+          Invoke-WebRequest -Uri "https://github.com/dungeonmasterx69420/kill-zone-studio/releases/download/v3.1.0/$old" -OutFile $old
           if ((Get-FileHash -LiteralPath $old -Algorithm SHA256).Hash -ne 'C318AF523FC0973048302B26CD21AAB9E470A7824AAE138D297F153C5677D311') { throw "$old is not the published file" }
 
       - name: Work with it, upgrade it, and look whether everything is there
