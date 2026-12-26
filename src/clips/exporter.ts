@@ -33,7 +33,7 @@ import { AAC_BITRATE, videoTimescale } from './mp4/codec.ts';
 import { Mp4Muxer, estimateMoovBytes, type Mp4Summary } from './mp4/mux.ts';
 import { UploadSink } from './mp4/upload.ts';
 import { EncoderError, H264Encoder, aacSupported, encodeAacLimited, forgetEncoders, leaveHardware, pickH264, type EncodedAudio, type H264Choice } from './mp4/webcodecs.ts';
-import { expectedBytes, roomText } from './output.ts';
+import { enoughRoom, expectedBytes, roomText } from './output.ts';
 import { encodePictures, StartOver } from './pictures.ts';
 import { planJob } from './plan.ts';
 import { abortError, pause, throwIfAborted, turn, untilAborted } from './wait.ts';
@@ -56,8 +56,9 @@ export interface ExportResult {
 export interface ExportExtras {
   /** Called after each frame is drawn (e.g. to show it small in the progress dialog). */
   onFrame?: (canvas: HTMLCanvasElement, index: number) => void;
-  /** The disk has less room than the video is expected to need: true to go on all the same. Without it
-   *  (the render queue, where nobody is there to answer) the export fails with that text. */
+  /** The disk has less room than the video needs, or hardly more: true to go on all the same. Without it
+   *  (the render queue, where nobody is there to answer) a video that should just fit is made, and one that
+   *  should not fails with that text. */
   askRoom?: (text: string) => Promise<boolean>;
   /** Shorter waits, for the tests: for the graphics card to come back, for an encoder to answer. */
   waits?: { backMs?: number; stallMs?: number };
@@ -266,11 +267,11 @@ async function whyNoEncoder(o: RenderJob['output'], signal: AbortSignal | undefi
 async function checkRoom(job: RenderJob, seconds: number, api: ServerApiClient, signal: AbortSignal | undefined, extras: ExportExtras): Promise<void> {
   if (typeof api.exportRoom !== 'function') return;
   const { free, disk } = await untilAborted(api.exportRoom(), signal);
-  const needed = expectedBytes(job.output, seconds);
-  if (free === null || needed <= free) return;
+  const { askRoom } = extras, needed = expectedBytes(job.output, seconds);
+  if (free === null || (askRoom ? enoughRoom(needed, free) : needed <= free)) return;
   const text = roomText(needed, free, disk);
-  if (!extras.askRoom) throw new Error(text);
-  if (!(await extras.askRoom(text))) throw abortError();
+  if (!askRoom) throw new Error(text);
+  if (!(await askRoom(text))) throw abortError();
 }
 
 // ------------------------------------------------------------------ sound mix

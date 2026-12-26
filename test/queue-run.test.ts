@@ -474,8 +474,8 @@ test('the export window: too little room is asked about', async () => {
     const p = await program();
     p.api.free = 1_000_000;
     const run = runExport(p.app, job(1), 'Exporting clip');
-    await clock.run(until(() => texts().some((t) => t.startsWith('Not enough room')), 'the question'));
-    assert.match(texts().at(-1)!, /^Not enough roomThis video needs about 2\.4 MB and D: has 1\.0 MB free\.Export anywayCancel$/);
+    await clock.run(until(() => texts().some((t) => t.startsWith('Little room on the disk')), 'the question'));
+    assert.match(texts().at(-1)!, /^Little room on the diskThis video needs about 2\.4 MB and D: has 1\.0 MB free\.Export anywayCancel$/);
     assert.deepEqual(p.api.log, ['room'], 'nothing is made before the answer');
     press(answer);
     await clock.run(run);

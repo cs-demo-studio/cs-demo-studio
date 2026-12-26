@@ -601,25 +601,25 @@ test('the disk gets full while the encoder hangs: that is what is said, and at o
   assert.ok(r.ms < 6_000, `${r.ms} ms`);
 });
 
-test('too little room is asked about before anything is made; the queue gets the reason', async () => {
-  const short = () => { const api = server(); api.free = 5_000_000; return api; };
-  const TEXT = 'This video needs about 7.2 MB and D: has 4.8 MB free.';
-  const asked: string[] = [];
-  let r = await run({ api: short(), extras: { askRoom: async (text) => { asked.push(text); return true; } } });
-  complete(r);
-  assert.deepEqual(asked, [TEXT]);
-  r = await run({ api: short(), extras: { askRoom: async () => false } });
-  assert.equal(r.error?.name, 'AbortError');
-  assert.deepEqual(r.api.log, ['room']);
-  r = await run({ api: short() });
-  failed(r, TEXT);
-  assert.deepEqual([r.api.log, sounding.encodes], [['room'], 1], 'nothing was rendered for it');
-  // enough room, and a drive that does not say
-  for (const free of [8_000_000, null]) {
-    const api = server();
-    api.free = free;
-    complete(await run({ api, extras: { askRoom: () => assert.fail('nothing to ask') } }));
+test('too little room, or hardly enough, is asked about before anything is made; the queue gets the reason', async () => {
+  const disk = (free: number | null) => { const api = server(); api.free = free; return api; };
+  const LESS = 'This video needs about 7.2 MB and D: has 4.8 MB free.', TIGHT = 'This video needs about 7.2 MB and D: has 7.6 MB free. That may not be enough.';
+  for (const [free, text] of [[5_000_000, LESS], [8_000_000, TIGHT]] as const) {
+    const asked: string[] = [];
+    let r = await run({ api: disk(free), extras: { askRoom: async (text) => { asked.push(text); return true; } } });
+    complete(r);
+    assert.deepEqual(asked, [text]);
+    r = await run({ api: disk(free), extras: { askRoom: async () => false } });
+    assert.equal(r.error?.name, 'AbortError');
+    assert.deepEqual(r.api.log, ['room']);
   }
+  sounding.encodes = 0;
+  const r = await run({ api: disk(5_000_000) });
+  failed(r, LESS);
+  assert.deepEqual([r.api.log, sounding.encodes], [['room'], 0], 'nothing was rendered for it');
+  complete(await run({ api: disk(8_000_000) }));
+  // enough room, and a drive that does not say
+  for (const free of [13_000_000, null]) complete(await run({ api: disk(free), extras: { askRoom: () => assert.fail('nothing to ask') } }));
 });
 
 test('a video folder that is not there is said at once', async () => {

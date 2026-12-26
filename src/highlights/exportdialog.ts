@@ -65,9 +65,9 @@ function busy(progress: number | null): void {
   desktop()?.setBusy?.(progress === null ? null : { what: 'export', progress });
 }
 
-/** The disk has less room than the video needs. */
+/** The disk has less room than the video needs, or hardly more. */
 async function askRoom(text: string): Promise<boolean> {
-  return await askChoice('Not enough room', text, ['Export anyway', 'Cancel']) === 0;
+  return await askChoice('Little room on the disk', text, ['Export anyway', 'Cancel']) === 0;
 }
 
 export async function runExport(app: StudioApp, job: RenderJob, title: string): Promise<void> {

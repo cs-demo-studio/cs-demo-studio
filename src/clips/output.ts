@@ -205,24 +205,30 @@ export function outputText(o: { width: number; height: number; fps: number }): s
 
 // ---------------------------------------------------------------- how large a video will be
 
-/** About how many bytes a video of `seconds` has: what its bit rates come to. Real ones had between a
- *  quarter less and a twentieth more. */
+/** About how many bytes a video of `seconds` has: what its bit rates come to. Measured with one graphics card:
+ *  a minute had a little less, eleven seconds up to a fifth more, a second full of shooting 1.6 times as much,
+ *  and quiet scenes had down to a sixth of it. */
 export function expectedBytes(o: { width: number; height: number; fps: number; crf: number }, seconds: number): number {
   return Math.round(((videoBitrate(o.width, o.height, o.fps, o.crf) + AAC_BITRATE) * Math.max(0, seconds)) / 8);
 }
 
-/** "3.4 MB", "24 MB", "4.3 GB", counted as Windows does. `finer`: two more digits. */
-export function sizeText(bytes: number, finer = false): string {
-  const mb = bytes / 2 ** 20, more = finer ? 2 : 0;
-  if (mb < 9.95) return `${Math.max(0.1, mb).toFixed(1 + more)} MB`;
-  return mb < 999.5 ? `${mb.toFixed(more)} MB` : `${(mb / 1024).toFixed(1 + more)} GB`;
+/** "3.4 MB", "24 MB", "4.3 GB", counted as Windows does. */
+export function sizeText(bytes: number): string {
+  const mb = bytes / 2 ** 20;
+  if (mb < 9.95) return `${Math.max(0.1, mb).toFixed(1)} MB`;
+  return mb < 999.5 ? `${mb.toFixed(0)} MB` : `${(mb / 1024).toFixed(1)} GB`;
 }
 
-/** The disk has less room than a video needs. */
+/** The disk has room for a video also when it gets larger than expected, and when other programs write
+ *  something meanwhile. */
+export function enoughRoom(needed: number, free: number): boolean {
+  return free >= 1.2 * needed + Math.min(needed / 2, 200 * 2 ** 20);
+}
+
+/** The disk has less room than a video needs, or hardly more. */
 export function roomText(needed: number, free: number, disk: string): string {
-  // (two amounts that are nearly the same would read as if there were enough)
-  const finer = sizeText(needed) === sizeText(free);
-  return `This video needs about ${sizeText(needed, finer)} and ${disk} has ${sizeText(free, finer)} free.`;
+  const needs = sizeText(needed), has = sizeText(free);
+  return `This video needs about ${needs} and ${disk} has ${has} free.${free < needed && needs !== has ? '' : ' That may not be enough.'}`;
 }
 
 // ---------------------------------------------------------------- the small picture of an export
