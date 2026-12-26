@@ -208,9 +208,11 @@ export class ExportPanel {
     if (tl && p.ready && this.app.state.screen === 'export') this.checkEncoder();
     else if (this.checked === 'gaps') this.checked = 'no';
     const seconds = tl && p.ready && !dem ? this.seconds(clip) : 0;
+    // the text, not the seconds, goes into the key: those change with every step of a drag on the Edit screen
+    const makes = seconds > 0 ? `${fmtLength(seconds)}, about ${sizeText(expectedBytes(p.output, seconds))}` : '';
     const key = JSON.stringify([
       !!tl, p.ready || p.waitText, p.exporting, p.output, p.format, clip ? highlightName(clip) : null, !!this.app.audio,
-      count, movieLength, rows, parts.length, cuts, canExport, seconds,
+      count, movieLength, rows, parts.length, cuts, canExport, makes,
       this.checked, this.support.size, open, q.running, q.problem(),
       q.entries.map((e) => [e.id, e.state, e.state === 'rendering' ? Math.round(e.progress * 100) : 0, e.note]),
     ]);
@@ -307,7 +309,7 @@ export class ExportPanel {
       disabled: p.exporting || !canExport,
       title: !canExport ? 'There is nothing to export yet' : 'Line this export up as it is now, to render it later with the others in the queue',
     });
-    if (seconds > 0) this.body.append(el('div.ex-size', { title: SIZE_TITLE }, `${fmtLength(seconds)}, about ${sizeText(expectedBytes(o, seconds))}`));
+    if (makes) this.body.append(el('div.ex-size', { title: SIZE_TITLE }, makes));
     this.body.append(el('div.hl-row.ex-go', null, go, add));
 
     // ---- queue

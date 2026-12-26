@@ -73,6 +73,19 @@ test('the length and the size of the video are next to the Export button', async
   assert.doesNotMatch(s.text(), /about/);
 });
 
+test('a step of a drag that changes nothing one can read builds nothing anew', async () => {
+  const s = open();
+  await checked();
+  const button = () => (s.panel.el as unknown as SmallElement).querySelectorAll('.ex-go')[0];
+  const before = button();
+  assert.ok(before);
+  for (const seconds of [45.01, 45.02, 45.03]) s.change({ movieLength: () => seconds });
+  assert.equal(button(), before);
+  s.change({ movieLength: () => 60 });
+  assert.notEqual(button(), before);
+  assert.match(s.text(), /1:00, about/);
+});
+
 test('what the encoder refuses is greyed out, and the settings move to the nearest format', async () => {
   encoding.supports = (c) => c.width * c.height * c.framerate! <= 1920 * 1080 * 120;
   const s = open({ width: 3840, height: 2160, fps: 60 });
