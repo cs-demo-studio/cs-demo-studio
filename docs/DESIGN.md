@@ -589,8 +589,9 @@ a cut, silence above twice the speed (`tooFast`; a speed a hair above 2 counts a
 camera and the speed until the next one cuts it off. Pausing, dragging and playing backwards are silent: the
 sound comes back when the playhead has rested for 0.1 s, and up to 0.5 s after repeated interruptions.
 
-A damaged sound file costs only its own sound: `src/audio/wav.ts` reads it, else the browser tries, and
-when neither can it counts as missing.
+Sounds are read like in the game: plain PCM files, and nothing else (`src/audio/wav.ts`). A browser could play
+packed ones too, but a few kilobytes of those can hold hours of silence. All sounds of a demo together have
+at most 128 million samples (`MAX_SAMPLES`). A file that cannot be read costs only its own sound.
 
 ## Export formats, vertical video and the render queue
 
@@ -695,7 +696,9 @@ started again. So:
   the view.
 
 Waiting counts only time in which the PC was awake (`Patience` in `src/clips/wait.ts`), so a sleep does not
-end an export, and Cancel ends every wait.
+end an export, and Cancel ends every wait. No demo is opened while a video is made or demo files are cut
+(`asExport`, `exportRunning`); one that began to load before that looks once more before it takes the place of
+the open one.
 
 The file (`server/export.ts`, `server/finished.ts`) is written as `<name>.mp4.part`. A virus scanner, a
 backup or OneDrive often has a new file open just when it is to be renamed, and Windows does not rename it
@@ -1005,6 +1008,10 @@ notes after the map and after the models: a fetched file is deleted and listed a
 gets a good one, and a file of a game folder stays and is named. The demo opens without the map, or with
 the stock model.
 
+Texts and edits files of strangers. Of what a player tells about himself 255 letters are kept, as in the game,
+and a line of chat is broken without measuring more than may fit on it (`wrapRuns` in `src/hud/hudlogic.ts`).
+An edits file next to a demo is read up to 4 MB (`SIDECAR_BYTES` in `src/core/sidecar.ts`).
+
 Limits besides the ones above: 1200 requests for one demo, redirects included; three other hosts that
 redirects may lead to; 4 KB or one second of a page that is no file; no ports below 1024 but 80 and 443.
 The folder is kept under 4 GB: above it the files used longest ago are deleted until it is at 90 percent
@@ -1167,7 +1174,8 @@ that the update was not installed. How a release is made is in [RELEASING.md](RE
 The installer is electron-builder's, with a few steps of its own in `build/installer.nsh`, because the
 program file got a new name after version 3.1. Without them the old icons and a taskbar pin would be deleted
 and a person's own shortcuts would lead nowhere. A copy that had the old file name once keeps it as a second
-name of the program (a hard link).
+name of the program (a hard link). Its registry says that there are no icons to keep, so that the setup of 3.1
+makes new ones when somebody goes back with it; the installers from 3.2 on know that they can keep them.
 
 ## Module interfaces (see src/contract/modules.ts for the exact types)
 

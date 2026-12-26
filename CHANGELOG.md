@@ -94,10 +94,14 @@ Opening demos:
 - Damaged map, model, sprite and sky files, or ones made to do harm, no longer freeze the program or take all
   the memory. A fetched one is deleted, so that "Try again" gets a good one. A damaged map in your game folder
   is named, with what to do.
+- Nor does a demo that was made to do harm: with a player's name of thousands of letters, a small sound that
+  unpacks to hours of silence, or a huge edits file next to it.
 - Settings can be saved while a demo folder or the game is not there, for example on a drive that is not
   connected, and a game folder on such a drive stays the chosen one. If the settings file is damaged, the
   program says so once instead of losing them silently. If another program has it open, the program says that
   and lets you try again.
+- "Show the splash at start" is saved with the rest of the settings. It was saved also when a folder was refused
+  and you left with Cancel.
 - A match from kill-zone.net is no longer lost when a virus scanner looks at the new demo at the wrong moment.
 - Picking another demo pauses the one that is open, and it goes on when you cancel. Dropping several demos, or
   demos during an export, no longer leaves a pile of windows.
@@ -151,6 +155,8 @@ Render queue:
 
 - Cancel while a demo loads stops the queue, and the export stays in line. Before, it was marked as failed and
   the next demo began to load.
+- A demo that you drop into the window while demo files are cut has to wait, as it does during a video. Before,
+  the next video in the queue failed.
 - An export remembers which recording it is from. When the game has recorded over that demo, the queue says so
   instead of making a video of the wrong match.
 - A clip that you queued from a dropped demo while the game was still recording it can be rendered once you drop
