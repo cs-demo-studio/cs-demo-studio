@@ -1,11 +1,12 @@
-// Safe writes, renames that wait, damaged files and plain error sentences (server/files.ts).
+// Safe writes, renames that wait, damaged files, lists that wait for a file that is held, and plain error
+// sentences (server/files.ts).
 //   node test/files.test.ts
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import fs, { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { plainFileError, readJsonFile, renameWithRetry, writeFileSafely, writeJsonFile } from '../server/files.ts';
+import { EntryFile, heldByAnother, plainFileError, readJsonFile, renameWithRetry, writeFileSafely, writeJsonFile } from '../server/files.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-files-test-'));
 after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
@@ -83,6 +84,89 @@ test('reading tells apart: found, none, damaged and failed', async () => {
     assert.equal(existsSync(file), false);
   }
   assert.equal((await readJsonFile(dir)).kind, 'failed');
+});
+
+test('a byte order mark that an editor left does not make a file damaged', async () => {
+  const file = path.join(dir, 'mark.json');
+  writeFileSync(file, '\ufeff{"a":1}');
+  assert.deepEqual(await readJsonFile(file), { kind: 'found', value: { a: 1 } });
+});
+
+/** While `held.on` is set, nobody can read or replace `file`: what Windows does for a backup program. */
+function hold(t: { after: (f: () => void) => void }, file: string): { on: boolean } {
+  const held = { on: true };
+  const { readFile, rename } = fs.promises;
+  const busy = (syscall: string) => Promise.reject(Object.assign(new Error(`EBUSY: resource busy or locked, ${syscall}`), { code: syscall === 'open' ? 'EBUSY' : 'EPERM', syscall }));
+  fs.promises.readFile = ((f: string, ...a: []) => (held.on && f === file ? busy('open') : readFile(f, ...a))) as typeof readFile;
+  fs.promises.rename = ((a: string, b: string) => (held.on && (a === file || b === file) ? busy('rename') : rename(a, b))) as typeof rename;
+  t.after(() => { Object.assign(fs.promises, { readFile, rename }); });
+  return held;
+}
+const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
+
+test('a list that another program holds loses nothing, and the new entry is written once it is free', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const file = path.join(dir, 'list.json'), old = { a: 'one', b: 'two' };
+  writeFileSync(file, JSON.stringify(old));
+  const list = new EntryFile<string>(file, 60);
+  assert.deepEqual(await list.entries(), old);
+  const held = hold(t, file);
+  await list.change((all) => { all.c = 'three'; return true; });
+  await list.change((all) => { delete all.a; return true; });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), old, 'nothing was written');
+  assert.deepEqual(await list.entries(), { b: 'two', c: 'three' }, 'but it counts already');
+  held.on = false;
+  for (let i = 0; i < 50 && !readFileSync(file, 'utf8').includes('three'); i++) await wait(20);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { b: 'two', c: 'three' });
+});
+
+test('a list that is held from the start: the first entry of this run does not replace the old ones', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const file = path.join(dir, 'list2.json');
+  writeFileSync(file, '{"a":"one"}');
+  const held = hold(t, file), list = new EntryFile<string>(file, 60_000);
+  await list.change((all) => { all.b = 'two'; return true; });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { a: 'one' });
+  held.on = false;
+  // the next look at it writes what waits
+  assert.deepEqual(await list.entries(), { a: 'one', b: 'two' });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { a: 'one', b: 'two' });
+});
+
+test('a list on a full disk keeps the old file and tries again', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const file = path.join(dir, 'list3.json');
+  writeFileSync(file, '{"a":"one"}');
+  const list = new EntryFile<string>(file, 60_000);
+  await failing('open', 'ENOSPC', 1e9, () => list.change((all) => { all.b = 'two'; return true; }));
+  assert.equal(readFileSync(file, 'utf8'), '{"a":"one"}');
+  await list.change(() => false);
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { a: 'one', b: 'two' });
+});
+
+test('changes of a list at the same moment all arrive, a damaged list is put aside, and it can be cleared', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const file = path.join(dir, 'list4.json'), list = new EntryFile<number>(file);
+  await Promise.all(Array.from({ length: 10 }, (_, i) => list.change((all) => { all[`n${i}`] = i; return true; })));
+  assert.equal(Object.keys(JSON.parse(readFileSync(file, 'utf8')) as object).length, 10);
+  // and those that begin while an earlier one is being written
+  const more: Promise<void>[] = [];
+  for (let i = 10; i < 20; i++) { more.push(list.change((all) => { all[`n${i}`] = i; return true; })); await wait(i % 3); }
+  await Promise.all(more);
+  assert.equal(Object.keys(JSON.parse(readFileSync(file, 'utf8')) as object).length, 20);
+  for (const bad of ['{"n1": 1', '[1, 2]']) {
+    writeFileSync(file, bad);
+    assert.equal(Object.keys(await list.entries()).length, 20, 'what was known is not lost with it');
+    assert.equal(readFileSync(path.join(dir, 'list4.damaged.json'), 'utf8'), bad);
+    assert.equal(Object.keys(JSON.parse(readFileSync(file, 'utf8')) as object).length, 20);
+  }
+  await list.clear();
+  assert.deepEqual([existsSync(file), await list.entries()], [false, {}]);
+});
+
+test('which errors say that another program has the file', () => {
+  const err = (code: string, syscall: string) => Object.assign(new Error(code), { code, syscall });
+  assert.deepEqual([err('EBUSY', 'open'), err('EPERM', 'rename'), err('EACCES', 'rename'), err('EPERM', 'open'), err('ENOSPC', 'rename'), null].map(heldByAnother), [true, true, true, false, false, false]);
 });
 
 test('errors are said in words, without codes', () => {

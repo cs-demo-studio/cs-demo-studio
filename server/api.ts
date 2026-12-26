@@ -10,9 +10,9 @@ import path from 'node:path';
 import { handleExportRoutes, isNetworkPath } from './export.ts';
 import { DATA_DIR, DEFAULT_OUTPUT_DIR, DEFAULT_DOWNLOAD_DIR } from './paths.ts';
 import { detectGameDir, findGameDirs, isGameDir } from './gamedir.ts';
-import { plainFileError, readJsonFile, writeJsonFile } from './files.ts';
+import { heldByAnother, plainFileError, putAside, readJsonFile, renameWithRetry, writeJsonFile } from './files.ts';
 import { downloadedDemoFiles, killzoneRoutes, setKzDownloadDir } from './sources/killzone.ts';
-import { contentFile, contentRoutes } from './content.ts';
+import { contentFile, contentRoutes, isFetched } from './content.ts';
 import { editsRoutes } from './edits.ts';
 import { APP_NAME } from '../src/core/product.ts';
 
@@ -29,10 +29,21 @@ const CONFIG_FILE = path.join(DATA_DIR, 'settings.json');
 const DEFAULT_GAME_DIR = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life';
 export const SEARCH_DIRS = ['cstrike', 'cstrike_downloads', 'valve', 'valve_downloads'];
 
+/** The settings in use, once the file was read. */
 let configCache: StudioConfig | null = null;
+/** What the settings file holds: only what the person chose. A game folder in it can be another one than
+ *  the one in use (its drive is not connected). */
+let configSaved: SavedConfig = {};
 let configLoading: Promise<StudioConfig> | null = null;
+/** Settings to go on with while the file cannot be read. It is looked at again after `until`. */
+let stopgap: { config: StudioConfig; until: number } | null = null;
 /** What the person should be told about the settings, '' for nothing. Gone once they are saved. */
 let configNote = '';
+
+type SavedConfig = Partial<StudioConfig>;
+
+/** How long a settings file that another program has open is waited for. */
+const HELD_WAIT_MS = 3_000;
 
 class ApiError extends Error {
   status: number;
@@ -41,42 +52,82 @@ class ApiError extends Error {
 
 export async function loadConfig(): Promise<StudioConfig> {
   if (configCache) return configCache;
+  if (stopgap && performance.now() < stopgap.until) return stopgap.config;
   // the first requests of a page come together: read the file once
   configLoading ??= readConfig().finally(() => { configLoading = null; });
   return configLoading;
 }
 
-/** The settings file. `lost`: there was one, but nothing in it could be used. */
-async function readSettings(): Promise<{ saved: Partial<StudioConfig>; lost: boolean }> {
-  for (let tries = 0; ; tries++) {
+/** The settings file as it is now. `lost`: there was one, but nothing in it could be used, and it was put
+ *  aside under that name. null: another program has it open, and nobody knows what is in it. */
+async function readSettings(waitMs: number): Promise<{ saved: SavedConfig; there: boolean; lost: string | null } | null> {
+  const until = performance.now() + waitMs;
+  for (;;) {
     const r = await readJsonFile(CONFIG_FILE);
-    if (r.kind === 'found' && !Array.isArray(r.value)) return { saved: r.value as Partial<StudioConfig>, lost: false };
-    if (r.kind === 'none') return { saved: {}, lost: false };
-    // another program may have the file open for a moment
-    if (r.kind === 'failed' && tries < 5) { await new Promise((done) => setTimeout(done, 200)); continue; }
-    return { saved: {}, lost: true };
+    if (r.kind === 'none') return { saved: {}, there: false, lost: null };
+    if (r.kind === 'found' && !Array.isArray(r.value)) return { saved: rightKinds(r.value as Record<string, unknown>), there: true, lost: null };
+    // a damaged file is only given up once it is put aside
+    const aside = r.kind === 'damaged' ? r.keptAs : r.kind === 'found' ? await putAside(CONFIG_FILE) : null;
+    if (aside) return { saved: {}, there: false, lost: aside };
+    if (performance.now() >= until) return null;
+    await new Promise((done) => setTimeout(done, 200));
   }
 }
 
-async function readConfig(): Promise<StudioConfig> {
-  const { saved, lost } = await readSettings();
-  let gameDir = process.env.CS16_DIR || saved.gameDir || '';
-  if (!gameDir || !(await isGameDir(gameDir))) gameDir = (await detectGameDir()) || gameDir || DEFAULT_GAME_DIR;
-  configCache = {
-    gameDir,
-    demoDirs: Array.isArray(saved.demoDirs) ? saved.demoDirs.filter((d) => typeof d === 'string') : [],
-    outputDir: saved.outputDir || DEFAULT_OUTPUT_DIR,
-    downloadDir: saved.downloadDir || DEFAULT_DOWNLOAD_DIR,
-    // the person may have switched it off: after losing the settings it waits until they looked
-    fetchServerFiles: !lost && saved.fetchServerFiles !== false,
+/** The settings of a file. One of the wrong kind counts as not there, except that server files are not
+ *  fetched unless the file says so clearly. */
+function rightKinds(v: Record<string, unknown>): SavedConfig {
+  const s: Record<string, unknown> = { ...v };
+  for (const k of ['gameDir', 'outputDir', 'downloadDir']) if (typeof s[k] !== 'string' || !(s[k] as string).trim()) delete s[k];
+  if (Array.isArray(s.demoDirs)) s.demoDirs = s.demoDirs.filter((d) => typeof d === 'string' && d.trim()); else delete s.demoDirs;
+  if (s.fetchServerFiles !== undefined) s.fetchServerFiles = s.fetchServerFiles === true;
+  return s as SavedConfig;
+}
+
+/** The settings the program works with: what was chosen, and for the rest what it finds by itself. */
+async function inUse(saved: SavedConfig): Promise<StudioConfig> {
+  const chosen = process.env.CS16_DIR || saved.gameDir || '';
+  return {
+    gameDir: chosen && await isGameDir(chosen) ? chosen : (await detectGameDir()) || chosen || DEFAULT_GAME_DIR,
+    demoDirs: saved.demoDirs ?? [],
+    outputDir: saved.outputDir ?? DEFAULT_OUTPUT_DIR,
+    downloadDir: saved.downloadDir ?? DEFAULT_DOWNLOAD_DIR,
+    fetchServerFiles: saved.fetchServerFiles ?? true,
   };
-  setKzDownloadDir(configCache.downloadDir);
-  if (lost) {
-    configNote = 'Your settings could not be read and were reset. Please look at them once. Getting missing server files is switched off until you switch it on again.';
-    console.warn(`[settings] ${CONFIG_FILE} could not be read; the settings were reset`);
-    await writeJsonFile(CONFIG_FILE, configCache).catch((err: unknown) => console.warn(`[settings] could not be written: ${(err as Error)?.message ?? err}`));
+}
+
+function useConfig(cfg: StudioConfig): StudioConfig {
+  configCache = cfg;
+  stopgap = null;
+  configNote = '';
+  setKzDownloadDir(cfg.downloadDir);
+  return cfg;
+}
+
+async function readConfig(waitMs = stopgap ? 0 : HELD_WAIT_MS): Promise<StudioConfig> {
+  const r = await readSettings(waitMs);
+  if (!r) {
+    // Most likely it is whole. Nothing is written, and it is read again soon.
+    if (!stopgap) console.warn(`[settings] ${CONFIG_FILE} cannot be read right now`);
+    const config = stopgap?.config ?? await inUse({ fetchServerFiles: false });
+    stopgap = { config, until: performance.now() + 500 };
+    setKzDownloadDir(config.downloadDir);
+    return config;
   }
-  return configCache;
+  if (stopgap) console.log('[settings] the file could be read again');
+  // the person may have switched it off: after losing the settings it waits until they looked
+  configSaved = r.lost ? { fetchServerFiles: false } : r.saved;
+  const cfg = useConfig(await inUse(configSaved));
+  if (r.lost) {
+    configNote = 'Your settings could not be read and were reset. Please look at them once. Getting missing server files is switched off until you switch it on again.';
+    console.warn(`[settings] ${CONFIG_FILE} was damaged; the settings were reset`);
+    // when that cannot be written, the next start finds the damaged file again and says it again
+    await writeJsonFile(CONFIG_FILE, configSaved).catch(async (err: unknown) => {
+      console.warn(`[settings] could not be written: ${(err as Error)?.message ?? err}`);
+      await renameWithRetry(r.lost!, CONFIG_FILE, 1_000).catch(() => {});
+    });
+  }
+  return cfg;
 }
 
 async function isDir(p: string): Promise<boolean> {
@@ -89,21 +140,40 @@ const samePath = (a: string, b: string): boolean => {
   return plain(a) === plain(b);
 };
 
-/** Checks what a settings change changes; throws ApiError(400) with a message for the Settings
- *  dialog. What stays as it was is not looked at: a game that was never found or a demo folder on a
- *  disk that is not connected must not keep the person from changing something else. */
-async function checkChange(c: StudioConfig, cur: StudioConfig): Promise<void> {
-  const newDirs = c.demoDirs.filter((d) => !cur.demoDirs.some((x) => samePath(x, d)));
-  const changed: [string, string][] = newDirs.map((d) => ['demo folder', d]);
-  if (!samePath(c.gameDir, cur.gameDir)) changed.push(['game folder', c.gameDir]);
-  if (!samePath(c.downloadDir, cur.downloadDir)) changed.push(['download folder', c.downloadDir]);
-  if (!samePath(c.outputDir, cur.outputDir)) changed.push(['video folder', c.outputDir]);
+/** A folder as it was typed. (Explorer copies a path with quotes around it.) */
+const typed = (p: string): string => p.trim().replace(/^"+|"+$/g, '').trim();
+
+/** What a settings change changes. The rest is not looked at, let alone written: a game folder on a drive
+ *  that is not connected, or a video folder nobody ever chose, stays what it is in the file. */
+async function changesOf(next: Partial<StudioConfig>, cur: StudioConfig): Promise<SavedConfig> {
+  const out: SavedConfig = {};
+  const folder = (v: unknown, now: string): string | undefined => (typeof v === 'string' && !samePath(typed(v), now) ? typed(v) : undefined);
+  const game = folder(next.gameDir, cur.gameDir), above = game && await gameFolderOf(game);
+  if (above !== undefined && !samePath(above, cur.gameDir)) out.gameDir = above;
+  const video = folder(next.outputDir, cur.outputDir);
+  if (video !== undefined) out.outputDir = video;
+  const downloads = folder(next.downloadDir, cur.downloadDir);
+  if (downloads) out.downloadDir = downloads;
+  if (Array.isArray(next.demoDirs)) {
+    const dirs = next.demoDirs.filter((d) => typeof d === 'string').map(typed).filter(Boolean);
+    if (dirs.length !== cur.demoDirs.length || dirs.some((d, i) => d !== cur.demoDirs[i])) out.demoDirs = dirs;
+  }
+  if (typeof next.fetchServerFiles === 'boolean' && next.fetchServerFiles !== cur.fetchServerFiles) out.fetchServerFiles = next.fetchServerFiles;
+  return out;
+}
+
+/** Checks a change; throws ApiError(400) with a message for the Settings dialog. */
+async function checkChange(c: SavedConfig, cur: StudioConfig): Promise<void> {
+  const changed: [string, string][] = (c.demoDirs ?? []).filter((d) => !cur.demoDirs.some((x) => samePath(x, d))).map((d) => ['demo folder', d]);
+  if (c.gameDir !== undefined) changed.push(['game folder', c.gameDir]);
+  if (c.downloadDir !== undefined) changed.push(['download folder', c.downloadDir]);
+  if (c.outputDir !== undefined) changed.push(['video folder', c.outputDir]);
   // checked first: looking at \\server\share makes Windows contact that computer
   for (const [what, p] of changed) if (p && isNetworkPath(p)) throw new ApiError(400, `The ${what} ${p} is on another computer. Use a folder on this PC or a mapped drive letter.`);
   for (const [what, p] of changed) {
-    if (!p || !path.isAbsolute(p)) throw new ApiError(400, `The ${what} must be a full path, for example ${EXAMPLE[what] ?? 'D:\\demos'}`);
+    if (!path.isAbsolute(p)) throw new ApiError(400, `The ${what} ${p ? `"${p}" ` : ''}must be a full path, for example ${EXAMPLE[what]}`);
   }
-  if (!samePath(c.gameDir, cur.gameDir) && !(await isDir(path.join(c.gameDir, 'cstrike')))) {
+  if (c.gameDir !== undefined && !(await isDir(path.join(c.gameDir, 'cstrike')))) {
     throw new ApiError(400, `There is no cstrike folder in ${c.gameDir}. Choose the Half-Life folder that contains cstrike and valve.`);
   }
 }
@@ -111,43 +181,63 @@ const EXAMPLE: Record<string, string> = {
   'game folder': 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life',
   'video folder': 'C:\\Users\\you\\Videos',
   'download folder': 'C:\\Users\\you\\Downloads',
+  'demo folder': 'D:\\demos',
 };
 
 /** The Half-Life folder when the cstrike folder inside it was picked. */
 async function gameFolderOf(dir: string): Promise<string> {
-  if (!/[\\/]cstrike[\\/]*$/i.test(dir) || await isDir(path.join(dir, 'cstrike'))) return dir;
+  if (isNetworkPath(dir) || !/[\\/]cstrike[\\/]*$/i.test(dir) || await isDir(path.join(dir, 'cstrike'))) return dir;
   const up = path.dirname(dir.replace(/[\\/]+$/, ''));
   return await isDir(path.join(up, 'cstrike')) ? up : dir;
 }
 
-export async function saveConfig(next: Partial<StudioConfig>): Promise<StudioConfig> {
-  const cur = await loadConfig();
-  const merged: StudioConfig = {
-    gameDir: typeof next.gameDir === 'string' ? await gameFolderOf(next.gameDir.trim()) : cur.gameDir,
-    demoDirs: Array.isArray(next.demoDirs) ? next.demoDirs.filter((d) => typeof d === 'string').map((d) => d.trim()).filter(Boolean) : cur.demoDirs,
-    outputDir: typeof next.outputDir === 'string' ? next.outputDir.trim() : cur.outputDir,
-    downloadDir: typeof next.downloadDir === 'string' && next.downloadDir.trim() ? next.downloadDir.trim() : cur.downloadDir,
-    fetchServerFiles: typeof next.fetchServerFiles === 'boolean' ? next.fetchServerFiles : cur.fetchServerFiles,
-  };
-  await checkChange(merged, cur);
+const HELD_ERROR = 'Another program is using the settings file. Try again in a moment.';
+
+/** One after the other: each builds on what the one before has written. */
+let saving: Promise<unknown> = Promise.resolve();
+export function saveConfig(next: Partial<StudioConfig>): Promise<StudioConfig> {
+  const mine = saving.then(() => save(next));
+  saving = mine.catch(() => {});
+  return mine;
+}
+
+async function save(next: Partial<StudioConfig>): Promise<StudioConfig> {
+  await loadConfig();
+  if (!configCache) await readConfig(HELD_WAIT_MS);
+  // the file as it is now: another window may have changed it
+  const r = configCache && await readSettings(HELD_WAIT_MS);
+  if (!r) throw new ApiError(503, HELD_ERROR);
+  let cur = configCache!;
+  if (r.there && JSON.stringify(r.saved) !== JSON.stringify(configSaved)) {
+    configSaved = r.saved;
+    cur = await inUse(configSaved);
+  }
+  const changes = await changesOf(next, cur);
+  await checkChange(changes, cur);
+  const saved: SavedConfig = { ...configSaved, ...changes };
   // written first: what the program uses and what it finds at the next start are the same
-  try { await writeJsonFile(CONFIG_FILE, merged); } catch (err) { throw new ApiError(500, `The settings were not saved. ${plainFileError(err, 'the program\'s data folder')}`); }
-  configCache = merged;
-  configNote = '';
-  setKzDownloadDir(merged.downloadDir);
-  return configCache;
+  if (!r.there || Object.keys(changes).length) {
+    try { await writeJsonFile(CONFIG_FILE, saved); } catch (err) {
+      throw new ApiError(500, heldByAnother(err) ? HELD_ERROR : plainFileError(err, 'the program\'s data folder'));
+    }
+  }
+  configSaved = saved;
+  return useConfig({ ...cur, ...changes });
 }
 
 /** What /api/config answers: the settings and what the Settings dialog says about them. */
-async function configAnswer(cfg: StudioConfig): Promise<StudioConfig & { gameFound: boolean; missingDemoDirs: string[]; note?: string }> {
+async function configAnswer(cfg: StudioConfig): Promise<StudioConfig & { gameFound: boolean; missingDemoDirs: string[]; missingGameDir?: string; unread?: true; note?: string }> {
   // a drive that is not connected can take Windows long to answer for: that is "not there" too
   const soon = (d: string) => Promise.race([isDir(d), new Promise<boolean>((r) => { setTimeout(() => r(false), 1_500).unref(); })]);
   const there = await Promise.all(cfg.demoDirs.map(soon));
+  const chosen = process.env.CS16_DIR ? undefined : configSaved.gameDir;
   return {
     ...cfg,
     // false when no Counter-Strike 1.6 was found (gameDir is then only a guess)
     gameFound: await isGameDir(cfg.gameDir),
     missingDemoDirs: cfg.demoDirs.filter((_, i) => !there[i]),
+    ...(chosen && !samePath(chosen, cfg.gameDir) ? { missingGameDir: chosen } : {}),
+    ...(stopgap ? { unread: true as const } : {}),
     ...(configNote ? { note: configNote } : {}),
   };
 }
@@ -227,7 +317,7 @@ async function sendFile(res: ServerResponse, file: string, cache: boolean) {
   res.statusCode = 200;
   res.setHeader('Content-Type', FILE_TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream');
   res.setHeader('Content-Length', String(st.size));
-  // the player's .cfg files change when they play; game data does not
+  // the player's .cfg files change when they play, fetched files can be fetched anew; game data does not change
   res.setHeader('Cache-Control', cache && !/\.cfg$/i.test(file) ? 'max-age=3600' : 'no-store');
   // pipeline closes the file also when the page stops reading (demo load cancelled, page closed)
   await pipeline(createReadStream(file), res);
@@ -289,7 +379,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (await handleExportRoutes(req, res, url, async () => (await loadConfig()).outputDir)) return true;
     if (await editsRoutes(req, res, url)) return true;
     if (await contentRoutes(req, res, url, {
-      has: async (rel) => !!(await resolveGameFile(rel)),
+      find: resolveGameFile,
       fetchAllowed: async () => (await loadConfig()).fetchServerFiles,
     })) return true;
     switch (url.pathname) {
@@ -305,7 +395,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
           return true;
         }
         if (!file) { sendJson(res, 404, { error: 'not found', path: rel }); return true; }
-        await sendFile(res, file, true);
+        await sendFile(res, file, !isFetched(file));
         return true;
       }
       case '/api/gamedirs':

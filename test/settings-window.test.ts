@@ -1,0 +1,100 @@
+// The Settings window (src/ui/settings.ts): it sends only what was changed in it, and says which folders are
+// not there and when it does not show the person's own settings.
+//   node test/settings-window.test.ts
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { ServerApiClient, StudioConfig } from '../src/contract/modules.ts';
+import { smallPage, type SmallElement } from './small-dom.ts';
+
+Object.assign(globalThis, {
+  localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+  fetch: async () => { throw new Error('no server here'); },
+});
+smallPage();
+const { openSettings } = await import('../src/ui/settings.ts');
+
+const HL = 'C:\\games\\hl';
+const base: StudioConfig = { gameDir: HL, demoDirs: ['D:\\demos', 'E:\\more demos'], outputDir: 'C:\\videos', downloadDir: 'C:\\down', fetchServerFiles: true };
+
+const body = () => (globalThis as unknown as { document: { body: SmallElement } }).document.body;
+const turn = () => new Promise((r) => { setTimeout(r, 5); });
+const windows = () => body().querySelectorAll('.vg-modal-layer');
+interface Shown {
+  /** Game folder, demo folders, download folder, video folder. */
+  fields: SmallElement[];
+  fetch: SmallElement;
+  /** What the window sent, one entry for each OK. */
+  sent: Partial<StudioConfig>[];
+  /** The lines of text in it. */
+  says: () => string[];
+  press(text: string): Promise<void>;
+}
+async function open(t: { after: (f: () => void) => void }, cfg: Partial<StudioConfig> = {}, answer: (patch: Partial<StudioConfig>) => Partial<StudioConfig> = () => ({}), note?: string): Promise<Shown> {
+  const sent: Partial<StudioConfig>[] = [], now = { ...base, ...cfg };
+  const api = { config: async () => now, saveConfig: async (patch: Partial<StudioConfig>) => { sent.push(patch); return { ...now, ...patch, ...answer(patch) }; } } as unknown as ServerApiClient;
+  const done = openSettings(api, { note });
+  await turn();
+  const el = windows()[0], press = async (text: string) => { windows().at(-1)!.querySelectorAll('.dlg-btn').find((b) => b.textContent === text)!.click(); await turn(); };
+  t.after(async () => { while (windows().length) await press(windows().length > 1 ? 'OK' : 'Cancel').catch(() => windows().at(-1)!.remove()); await done; });
+  return {
+    fields: el.querySelectorAll('.settings-field').map((f) => f.querySelector('input,textarea')!), fetch: el.querySelector('.settings-files')!.querySelector('input')!, sent, press,
+    says: () => el.querySelectorAll('.settings-note,.settings-dirs-note,.settings-status').filter((x) => !x.hidden && x.textContent).map((x) => x.textContent),
+  };
+}
+
+test('it sends what was changed in it, and nothing else', async (t) => {
+  const cases: [string, (s: Shown) => void, Partial<StudioConfig>][] = [
+    ['nothing', () => {}, {}],
+    ['only spaces and an empty line', (s) => { s.fields[0].value = ` ${HL} `; s.fields[1].value += '\n\n'; }, {}],
+    ['the game folder', (s) => { s.fields[0].value = 'E:\\hl'; }, { gameDir: 'E:\\hl' }],
+    ['one demo folder less', (s) => { s.fields[1].value = 'E:\\more demos'; }, { demoDirs: ['E:\\more demos'] }],
+    ['the download folder', (s) => { s.fields[2].value = 'E:\\down'; }, { downloadDir: 'E:\\down' }],
+    ['the video folder', (s) => { s.fields[3].value = 'E:\\videos'; }, { outputDir: 'E:\\videos' }],
+    ['no server files', (s) => { s.fetch.checked = false; }, { fetchServerFiles: false }],
+  ];
+  for (const [what, act, patch] of cases) {
+    const s = await open(t);
+    assert.deepEqual(s.fields.map((f) => f.value), [HL, 'D:\\demos\nE:\\more demos', 'C:\\down', 'C:\\videos']);
+    assert.deepEqual(s.says(), []);
+    act(s);
+    await s.press('OK');
+    assert.deepEqual([s.sent, windows().length], [[patch], 0], what);
+  }
+});
+
+test('the chosen game folder is not there: it is named, and OK does not put another one in its place', async (t) => {
+  const s = await open(t, { missingGameDir: 'Q:\\Half-Life', missingDemoDirs: ['E:\\more demos'] });
+  assert.deepEqual(s.says(), ['Not there right now: Q:\\Half-Life. Until it is back, the program uses the folder above.', 'Not there right now: E:\\more demos']);
+  await s.press('OK');
+  assert.deepEqual(s.sent, [{}]);
+});
+
+test('settings that cannot be read right now: it says that these are not the person\'s own', async (t) => {
+  assert.deepEqual((await open(t, { unread: true, note: 'something else' })).says(), ['Another program is using the settings file. These are not your settings. Close this window and open it again in a moment.']);
+});
+
+test('a note about the settings is at the top, unless the program asks for something itself', async (t) => {
+  const reset = await open(t, { note: 'Your settings were reset.' });
+  assert.deepEqual(reset.says(), ['Your settings were reset.']);
+  await reset.press('Cancel');
+  assert.deepEqual((await open(t, { note: 'Your settings were reset.' }, undefined, 'Choose the Half-Life folder.')).says(), ['Choose the Half-Life folder.']);
+});
+
+test('what could not be saved is said, and the window stays with what was typed', async (t) => {
+  let refuses = true;
+  const s = await open(t, {}, () => { if (refuses) throw new Error('The demo folder "demos" must be a full path.'); return {}; });
+  s.fields[1].value = 'demos';
+  await s.press('OK');
+  assert.deepEqual([s.says(), windows().length, s.fields[1].value], [['The demo folder "demos" must be a full path.'], 1, 'demos']);
+  refuses = false;
+  await s.press('OK');
+  assert.deepEqual([s.sent.length, windows().length], [2, 0]);
+});
+
+test('a demo folder that was just added and is not there is named once, one from before is not', async (t) => {
+  const s = await open(t, { missingDemoDirs: ['E:\\more demos'] }, (p) => ({ missingDemoDirs: ['E:\\more demos', ...(p.demoDirs?.includes('Q:\\x') ? ['Q:\\x'] : [])] }));
+  s.fields[1].value += '\nQ:\\x';
+  await s.press('OK');
+  assert.equal(windows().length, 1);
+  assert.match(body().textContent, /Not there right now: Q:\\x\s+It stays in the list, and the demos show up as soon as the folder is there\./);
+});

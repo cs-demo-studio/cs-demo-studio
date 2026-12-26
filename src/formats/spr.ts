@@ -20,6 +20,9 @@ export const SPR_ADDITIVE = 1;
 export const SPR_INDEXALPHA = 2;
 export const SPR_ALPHATEST = 3;
 
+/** Ten times what any of 933 sprites of the game, its mods and its servers has (101). */
+const MAX_FRAMES = 1_000;
+
 export function parseSprite(bytes: Uint8Array): Sprite {
   if (bytes.length < 44) throw new Error('Sprite file is too short');
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -32,6 +35,7 @@ export function parseSprite(bytes: Uint8Array): Sprite {
   const maxWidth = dv.getInt32(20, true);
   const maxHeight = dv.getInt32(24, true);
   const numFrames = dv.getInt32(28, true);
+  if (numFrames > MAX_FRAMES) throw new Error(`Sprite with ${numFrames} frames`);
   let p = 40;
   const palCount = dv.getInt16(p, true);
   p += 2;
@@ -75,9 +79,15 @@ export function parseSprite(bytes: Uint8Array): Sprite {
       readSingle();
     } else {
       const count = dv.getInt32(p, true);
+      if (count < 1 || frames.length + count > MAX_FRAMES) throw new Error(`Sprite with a group of ${count} frames`);
       p += 4 + count * 4; // intervals
       for (let k = 0; k < count; k++) readSingle();
     }
   }
+  // The frames get one sheet with places of the same size: one very wide and one very high frame would
+  // make that far bigger than the file (in real sprites it is at most three times as big).
+  let w = 0, h = 0, pixels = 0;
+  for (const f of frames) { w = Math.max(w, f.width); h = Math.max(h, f.height); pixels += f.width * f.height; }
+  if (w * h * frames.length > 4 * pixels + 1_000_000) throw new Error(`Sprite with frames of very different sizes (up to ${w}x${h})`);
   return { type, texFormat, maxWidth, maxHeight, frames };
 }

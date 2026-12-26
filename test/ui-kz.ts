@@ -5,7 +5,7 @@
 //   #9002  stopped by the server (another window pressed Stop): the job turns to "Stopped."
 //   #9003  the site fails: the job turns to an error
 //   #9004  1.5 MB, finishes and opens
-// ?selftest=1 runs them and writes the results as JSON into <pre id="result">.
+// ?selftest=1 runs them and writes the results as JSON into <pre id="result">, with what is wrong in "wrong".
 import '../src/ui/vgui.css';
 import '../src/ui/app.css';
 import type { DemoEntry, ServerApiClient } from '../src/contract/modules.ts';
@@ -90,10 +90,10 @@ const api = {
 } as unknown as ServerApiClient;
 
 // the dialog keeps its last tab in localStorage: put the value back afterwards
-const TAB_KEY = 'kzds.openDemoTab';
+const TAB_KEY = 'kzds.openDemoTab.used';
 const savedTab = localStorage.getItem(TAB_KEY);
-localStorage.setItem(TAB_KEY, '0');
-const browser = new DemoBrowser({ api, onOpen: (d) => opened.push(d), onFile: () => {}, onSettings: () => {} });
+localStorage.setItem(TAB_KEY, 'kz');
+const browser = new DemoBrowser({ api, onOpen: async (d) => { opened.push(d); return 'open'; }, onFile: () => {}, onSettings: () => {} });
 if (savedTab === null) localStorage.removeItem(TAB_KEY); else localStorage.setItem(TAB_KEY, savedTab);
 (window as unknown as { kzTest: unknown }).kzTest = { browser, jobs, calls, opened };
 
@@ -101,9 +101,6 @@ interface Inside {
   kzList: ListView<KzMatch>;
   kzAll: KzMatch[];
   kzStatus: HTMLElement;
-  kzStop: HTMLButtonElement;
-  kzDownloadRow: HTMLElement;
-  downloading: Map<string, KzJob>;
   openMatch(m: KzMatch): Promise<void>;
 }
 const b = browser as unknown as Inside;
@@ -117,41 +114,45 @@ async function until(fn: () => boolean, ms = 8000): Promise<boolean> {
   return true;
 }
 
+/** The lines about the downloads in the window. */
+const lines = () => [...document.querySelectorAll<HTMLElement>('.download-line')];
+const line = (id: number) => lines().find((l) => l.textContent?.includes(`#${id}`));
+const lineText = (id: number) => line(id)?.querySelector('span')?.textContent ?? '';
+const stopButton = (id: number) => [...(line(id)?.querySelectorAll('button') ?? [])].find((x) => x.textContent === 'Stop');
+
 async function selftest(): Promise<void> {
-  const res: Record<string, unknown> = {};
+  const res: Record<string, unknown> = {}, wrong: string[] = [];
+  const check = (what: string, ok: boolean, is: unknown) => { res[what] = is; if (!ok) wrong.push(what); };
   await browser.show();
+  await until(() => b.kzAll.length > 0);
   const status = () => b.kzStatus.textContent ?? '';
   const row = (id: number) => b.kzAll.find((m) => m.id === id)!;
   const cell = (id: number) => {
-    const i = b.kzList.el.querySelectorAll('.vg-list-row');
-    const rows = [...i] as HTMLElement[];
-    const r = rows.find((el) => el.children[0]?.textContent === `#${id}`);
-    const last = r?.children[r.children.length - 1] as HTMLElement | undefined;
-    return { text: last?.textContent ?? null, title: last?.title ?? null };
+    const rows = [...b.kzList.el.querySelectorAll<HTMLElement>('.vg-list-row')];
+    const last = [...(rows.find((el) => el.children[0]?.textContent === `#${id}`)?.children ?? [])].at(-1) as HTMLElement | undefined;
+    return `${last?.textContent ?? ''}|${last?.title ?? ''}`;
   };
-  res.sizeFormat = [downloadSize({ received: Math.round(12.3 * MB), total: Math.round(87.6 * MB) }), downloadSize({ received: 3 * MB, total: 0 }), downloadSize({ received: 300 * 1024, total: 900 * 1024 })];
-  res.rowsShown = b.kzAll.length;
-  res.downloadRowHiddenAtStart = b.kzDownloadRow.hidden;
+  const sizes = [downloadSize({ received: Math.round(12.3 * MB), total: Math.round(87.6 * MB) }), downloadSize({ received: 3 * MB, total: 0 }), downloadSize({ received: 300 * 1024, total: 900 * 1024 })];
+  check('sizeFormat', sizes.join() === '12.3 of 87.6 MB,3.0 MB,300 KB of 900 KB', sizes);
+  check('rowsShown', b.kzAll.length === 4, b.kzAll.length);
+  check('noLineAtStart', !lines().length, lines().length);
 
   // 1. #9001: size shown once known, then Stop
   const p1 = b.openMatch(row(9001));
-  res.stopShown = await until(() => !b.kzDownloadRow.hidden && !b.kzStop.disabled);
-  res.sizeUnknown = (await until(() => /: \d+(\.\d)? MB$/.test(status()))) ? status() : status();
-  res.sizeKnown = (await until(() => /of 87\.6 MB$/.test(status()))) ? status() : status();
-  res.column = cell(9001);
-  b.kzStop.click();
-  res.afterStopClick = status();
-  res.stopDisabledAfterClick = b.kzStop.disabled;
+  check('stopShown', await until(() => !!stopButton(9001)), lineText(9001));
+  check('sizeUnknown', await until(() => /: \d+(\.\d)? MB$/.test(lineText(9001))), lineText(9001));
+  check('sizeKnown', await until(() => /of 87\.6 MB$/.test(lineText(9001))), lineText(9001));
+  check('column', /^\d+%\|.* of 87\.6 MB$/.test(cell(9001)), cell(9001));
+  stopButton(9001)!.click();
+  check('stopping', lineText(9001) === 'Stopping the download of match #9001...' && !stopButton(9001), lineText(9001));
   await p1;
-  res.afterStop = status();
-  res.downloadRowHiddenAfterStop = b.kzDownloadRow.hidden;
+  check('afterStop', status() === 'Match #9001: download stopped.' && !lines().length, status());
   const job1 = [...jobs.values()].find((j) => j.match === 9001)!;
-  res.cancelCalls = calls.filter((c) => c.startsWith('POST /api/kz/cancel'));
-  res.job1State = `${job1.state}${job1.error ? `: ${job1.error}` : ''}`;
+  check('stoppedOnTheServer', calls.filter((c) => c.startsWith('POST /api/kz/cancel')).length === 1 && job1.error === 'Stopped.', `${job1.state}: ${job1.error}`);
   const polls = job1.polls;
   await sleep(800);
-  res.pollsAfterStop = job1.polls - polls;
-  res.columnAfterStop = cell(9001);
+  check('notAskedAfterStop', job1.polls === polls, job1.polls - polls);
+  check('columnAfterStop', cell(9001) === '|', cell(9001));
 
   // 2. #9002: the server stops it
   const p2 = b.openMatch(row(9002));
@@ -160,22 +161,19 @@ async function selftest(): Promise<void> {
   job2.state = 'error';
   job2.error = 'Stopped.';
   await p2;
-  res.serverStopped = status();
+  check('serverStopped', status() === 'Match #9002: download stopped.' && !lines().length, status());
 
-  // 3. #9003: the site fails
+  // 3. #9003: the site fails; the line stays until it is closed
   await b.openMatch(row(9003));
-  res.failed = status();
+  check('failed', lineText(9003) === 'Match #9003 (de_inferno) could not be downloaded: The site did not answer.', lineText(9003));
 
   // 4. #9004: finishes and opens
   await b.openMatch(row(9004));
-  res.opened = opened.map((d) => d.path);
-  res.dialogOpenAfterDone = browser.isOpen;
-  res.downloadRowHiddenAtEnd = b.kzDownloadRow.hidden;
-  res.unknownKzCalls = calls.filter((c) => !/^(GET \/api\/kz\/(sites|matches|job)|POST \/api\/kz\/(download|cancel))\b/.test(c));
-  res.calls = calls;
+  check('opened', opened.map((d) => d.path).join() === 'C:\\KZ test\\match_9004.dem' && !browser.isOpen, opened.map((d) => d.path));
+  check('unknownKzCalls', !calls.some((c) => !/^(GET \/api\/kz\/(sites|matches|job)|POST \/api\/kz\/(download|cancel))\b/.test(c)), calls.length);
   const pre = document.createElement('pre');
   pre.id = 'result';
-  pre.textContent = JSON.stringify(res, null, 1);
+  pre.textContent = JSON.stringify({ wrong, ...res }, null, 1);
   document.body.append(pre);
 }
 

@@ -2,6 +2,7 @@
 // and BillboardBatch draws any number of camera-facing (or upright / oriented) quads of one atlas
 // in a single draw call, sorted back to front every frame.
 import * as THREE from 'three';
+import { noteDamaged } from '../core/damaged.ts';
 import type { GameFS } from '../core/gamefs.ts';
 import { normalizeGamePath } from '../core/gamefs.ts';
 import type { Sprite } from '../contract/modules.ts';
@@ -138,6 +139,7 @@ export class SpriteCache {
         if (bytes) {
           try { a = makeAtlas(key, parseSprite(bytes), true); } catch (err) {
             console.warn(`[viewer] sprite ${key}: ${(err as Error).message}`);
+            noteDamaged(key);
           }
         } else {
           console.warn(`[viewer] sprite not found: ${key}`);

@@ -18,8 +18,10 @@ export interface ServerFilesReport {
   address: string;
   /** Files the server required that are still not there. */
   missing: MissingServerFile[];
-  /** Files fetched while this demo opened. */
+  /** Files fetched for this demo. */
   fetched: { path: string; bytes: number }[];
+  /** Some of them came after the demo was opened: it has to be opened once more to show them. */
+  late?: boolean;
 }
 
 interface Job {
@@ -50,6 +52,8 @@ async function errorOf(r: Response): Promise<string> {
   try { return String(((await r.json()) as { error?: string }).error ?? `HTTP ${r.status}`); } catch { return `HTTP ${r.status}`; }
 }
 
+export const NO_ANSWER = 'The address does not answer';
+
 /** A fetch's short reason as a line of the list. */
 export function whyText(reason: string): string {
   const http = /^HTTP (\d+)$/.exec(reason);
@@ -60,9 +64,8 @@ export function whyText(reason: string): string {
     return `The address answered ${reason}`;
   }
   switch (reason) {
-    case 'no connection': return 'The address does not answer';
-    case 'no answer': return 'The address stopped answering';
-    case 'silent before': return 'No answer a moment ago';
+    case 'no connection': case 'no answer': return NO_ANSWER;
+    case 'closed': return 'The address closed the connection';
     case 'skipped': return 'You did not wait for it';
     case 'address refused': return 'The address is not on the internet';
     case 'empty file': return 'The address sent an empty file';
@@ -75,7 +78,7 @@ export interface PrepareOptions {
   skip?: AbortSignal;
   /** Files are being fetched from the address in the demo (true), or not any more. */
   fetching?: (on: boolean) => void;
-  /** Ask the address also when it did not answer a moment ago. */
+  /** The person asks for it: wait longer for an address that does not answer. */
   again?: boolean;
 }
 
@@ -113,7 +116,9 @@ export async function prepareServerFiles(
   else if (!fetchAllowed) all('Getting missing files is switched off in Settings');
   else {
     try {
-      const r = await postJson('/api/content/fetch', { address, files: missing.map((f) => ({ path: f.path, name: f.name })), again: !!opts.again }, signal);
+      const r = await postJson('/api/content/fetch', {
+        address, files: missing.map((f) => ({ path: f.path, name: f.name })), keep: files.map((f) => f.path), again: !!opts.again,
+      }, signal);
       if (!r.ok) {
         all(await errorOf(r));
       } else {
@@ -168,14 +173,35 @@ export function settleReport(report: ServerFilesReport, map: { loaded: boolean; 
   return { ...report, missing: report.missing.filter(keep) };
 }
 
-/** The report of a demo after its missing files were asked for once more. */
+/** The report of an open demo after its missing files were asked for once more. */
 export function mergeReport(before: ServerFilesReport, now: ServerFilesReport): ServerFilesReport {
   const still = new Map(now.missing.map((f) => [f.path, f]));
   return {
     address: before.address,
     missing: before.missing.flatMap((f) => still.get(f.path) ?? []),
     fetched: [...before.fetched, ...now.fetched],
+    late: before.late || now.fetched.length > 0,
   };
+}
+
+/** Files that a demo could not use because they are damaged. Fetched ones are deleted and count as missing,
+ *  so "Try again" gets them once more. A file of the person's own game folder stays. `gone`: the paths of
+ *  the deleted ones. */
+export async function dropDamaged(
+  tl: Pick<DemoTimeline, 'resources'>, report: ServerFilesReport, damaged: string[],
+): Promise<{ report: ServerFilesReport; gone: string[] }> {
+  if (!damaged.length) return { report, gone: [] };
+  let gone: string[] = [];
+  try {
+    const r = await postJson('/api/content/damaged', { files: damaged });
+    if (r.ok) gone = ((await r.json()) as { gone: string[] }).gone;
+  } catch (err) {
+    console.warn('[studio] damaged files could not be deleted', err);
+  }
+  const lost = neededFiles(tl.resources).filter((f) => gone.includes(f.path))
+    .map((f) => ({ path: f.path, kind: f.kind, why: 'The file was damaged', standIn: standIn(f) }));
+  const others = <T extends { path: string }>(list: T[]) => list.filter((f) => !gone.includes(f.path));
+  return { report: { ...report, missing: [...others(report.missing), ...lost], fetched: others(report.fetched) }, gone };
 }
 
 /** "3 server files missing" for the top bar, '' when there is nothing to say. */
