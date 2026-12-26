@@ -67,6 +67,7 @@
 .sf-instead { flex: 1 1 24%; min-width: 0; }
 .sf-why { flex: 1 1 34%; min-width: 0; }
 .sf-size { width: 70px; }
+.sf-status { min-height: 16px; padding-top: 2px; }
 .settings-files { display: flex; align-items: center; gap: 8px; padding-left: 100px; }
 .settings-files .vg-check { flex: none; }
 .settings-files .vg-label-dim { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

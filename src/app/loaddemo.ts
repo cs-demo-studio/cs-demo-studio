@@ -59,6 +59,28 @@ async function exportBusy(app: StudioApp): Promise<boolean> {
   }
 }
 
+/** The open demo as something openDemo can open again; null when none is open or the demo list no
+ *  longer has it. */
+export async function sourceOfOpen(app: StudioApp): Promise<DemoSource | null> {
+  if (app.demoFile) return { kind: 'file', file: app.demoFile };
+  const path = app.timeline ? app.state.demoPath : null;
+  if (!path) return null;
+  const entry = (await app.api.demos()).find((d) => d.path === path);
+  return entry ? { kind: 'server', entry } : null;
+}
+
+/** Loads the open demo once more. Its edits are saved and come back with it. */
+export async function reopenDemo(app: StudioApp): Promise<OpenResult> {
+  try {
+    const src = await sourceOfOpen(app);
+    if (src) return await openDemo(app, src);
+  } catch (err) {
+    console.warn('[studio] the demo could not be found again', err);
+  }
+  void messageBox('Open Demo', 'The demo is not in its folder any more. Open it again with "Open Demo...".');
+  return 'failed';
+}
+
 /** Opens a demo in place of the open one. `signal` cancels it like the window's Cancel button. */
 export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSignal): Promise<OpenResult> {
   if (await exportBusy(app)) {

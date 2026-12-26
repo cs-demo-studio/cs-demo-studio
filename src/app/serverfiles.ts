@@ -168,6 +168,16 @@ export function settleReport(report: ServerFilesReport, map: { loaded: boolean; 
   return { ...report, missing: report.missing.filter(keep) };
 }
 
+/** The report of a demo after its missing files were asked for once more. */
+export function mergeReport(before: ServerFilesReport, now: ServerFilesReport): ServerFilesReport {
+  const still = new Map(now.missing.map((f) => [f.path, f]));
+  return {
+    address: before.address,
+    missing: before.missing.flatMap((f) => still.get(f.path) ?? []),
+    fetched: [...before.fetched, ...now.fetched],
+  };
+}
+
 /** "3 server files missing" for the top bar, '' when there is nothing to say. */
 export function reportNote(report: ServerFilesReport | null): string {
   if (!report) return '';

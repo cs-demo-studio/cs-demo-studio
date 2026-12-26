@@ -11,7 +11,7 @@ import path from 'node:path';
 import {
   cleanAddress, fetchUrl, kindOf, looksLike, neededFiles, standIn, stockModelPath, teamModelPath,
 } from '../src/core/serverfiles.ts';
-import { reportNote, settleReport, whyText, type ServerFilesReport } from '../src/app/serverfiles.ts';
+import { mergeReport, reportNote, settleReport, whyText, type ServerFilesReport } from '../src/app/serverfiles.ts';
 import { playerModelStandIns } from '../src/render/players.ts';
 
 // the server keeps its files under KZDS_DATA_DIR: point it at a folder of this run before it loads
@@ -140,6 +140,16 @@ test('the list of missing files: texture files count only when the map lacks tex
   assert.equal(reportNote({ address: '', missing: [], fetched: [{ path: 'a', bytes: 1 }, { path: 'b', bytes: 1 }] }), '2 server files fetched');
   assert.equal(reportNote({ address: '', missing: [], fetched: [] }), '');
   assert.equal(reportNote(null), '');
+});
+
+test('asking once more: what came is no longer missing, the rest has its new reason', () => {
+  const f = (p: string, why: string) => ({ path: p, kind: 'model' as const, why, standIn: '' });
+  const before: ServerFilesReport = { address: 'http://a', missing: [f('m1', 'old'), f('m2', 'old')], fetched: [{ path: 'm0', bytes: 5 }] };
+  // (the second look also names files the first report had left out on purpose, such as unneeded texture files)
+  const now: ServerFilesReport = { address: 'http://a', missing: [f('m2', 'new'), f('x.wad', 'new')], fetched: [{ path: 'm1', bytes: 7 }] };
+  const r = mergeReport(before, now);
+  assert.deepEqual(r.missing, [f('m2', 'new')]);
+  assert.deepEqual(r.fetched.map((x) => x.path), ['m0', 'm1']);
 });
 
 test('why a file was not fetched, as a line of the list', () => {

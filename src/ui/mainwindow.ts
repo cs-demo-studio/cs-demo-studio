@@ -75,7 +75,7 @@ export class MainWindow {
     this.title = h('span.studio-title');
     this.titleNote = h('span.studio-title-note', { hidden: true });
     this.filesNote = h('button.studio-title-note.studio-files-note', { type: 'button', hidden: true, title: 'Show the list' });
-    this.filesNote.addEventListener('click', () => { if (app.serverFiles) openServerFiles(app.serverFiles); });
+    this.filesNote.addEventListener('click', () => openServerFiles(app, () => this.updateTitle()));
     this.download = h('span.studio-title-note.is-quiet.studio-download', { hidden: true });
     this.dropHint = h('div.drop-hint', { hidden: true }, h('div.vg-frame', null, h('div.vg-frame-title', null, 'Open Demo'), h('div.vg-frame-body', null, 'Drop the .dem file to open it.')));
 

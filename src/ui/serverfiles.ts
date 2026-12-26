@@ -1,14 +1,22 @@
 // "Server files" window: the files the demo's server required that are missing (with what is shown
-// in their place and why they are not there) and the files fetched while the demo opened.
-import type { ServerFilesReport } from '../app/serverfiles.ts';
-import { formatBytes, h } from './dom.ts';
+// in their place and why they are not there) and the files fetched while the demo opened. "Try
+// again" asks the address in the demo once more for the missing ones.
+import type { StudioApp } from '../app/app.ts';
+import { reopenDemo } from '../app/loaddemo.ts';
+import { mergeReport, prepareServerFiles } from '../app/serverfiles.ts';
+import { errorText, formatBytes, h, setText } from './dom.ts';
 import { button, Dialog } from './widgets.ts';
 
 let open: Dialog | null = null;
 
-export function openServerFiles(report: ServerFilesReport): void {
+/** `changed`: the open demo has a new report. `after`: what came of asking again, and whether the
+ *  demo has to be opened once more to show it. */
+export function openServerFiles(app: StudioApp, changed: () => void, after = { text: '', reopen: false }): void {
+  const report = app.serverFiles, tl = app.timeline;
+  if (!report || !tl) return;
   open?.close();
-  const dlg = new Dialog('Server files', { width: 640, onClose: () => { if (open === dlg) open = null; } });
+  const stop = new AbortController();
+  const dlg = new Dialog('Server files', { width: 640, onClose: () => { stop.abort(); if (open === dlg) open = null; } });
   open = dlg;
   const parts: (Node | null)[] = [
     h('div.vg-label-dim.sf-line', null, report.address ? `Download address in the demo: ${report.address}` : 'The demo names no download address.'),
@@ -33,7 +41,30 @@ export function openServerFiles(report: ServerFilesReport): void {
     );
   }
   if (!report.missing.length && !report.fetched.length) parts.push(h('div.vg-label.sf-head', null, 'Every file the server required is on this PC.'));
-  dlg.body.insertBefore(h('div.sf-body', null, ...parts), dlg.buttons);
-  dlg.buttons.append(button('Close', () => dlg.close(), { isDefault: true, cls: 'dlg-btn' }));
+  const status = h('div.vg-label-dim.sf-status', null, after.text);
+  dlg.body.insertBefore(h('div.sf-body', null, ...parts, status), dlg.buttons);
+  if (report.missing.length && report.address) {
+    const again = button('Try again', async () => {
+      again.disabled = true;
+      try {
+        const now = await prepareServerFiles(tl, (text, f) => setText(status, f === null ? text : `${text} ${Math.floor(f * 100)}%`), stop.signal, { again: true });
+        if (stop.signal.aborted || app.timeline !== tl) return;
+        app.serverFiles = mergeReport(report, now);
+        changed();
+        const n = now.fetched.length;
+        openServerFiles(app, changed, {
+          text: n ? `${n === 1 ? 'One file is' : `${n} files are`} here now. Open the demo again to see ${n === 1 ? 'it' : 'them'}.` : 'Nothing new was found.',
+          reopen: n > 0,
+        });
+      } catch (err) {
+        if (!stop.signal.aborted) { setText(status, errorText(err)); again.disabled = false; }
+      }
+    }, { cls: 'dlg-btn', title: 'Ask the address in the demo for the missing files once more' });
+    dlg.buttons.append(again);
+  }
+  if (after.reopen) {
+    dlg.buttons.append(button('Open the demo again', () => { dlg.close(); void reopenDemo(app); }, { cls: 'dlg-btn', title: 'Load the demo once more, with the files that are here now' }));
+  }
+  dlg.buttons.append(button('Close', () => { stop.abort(); dlg.close(); if (open === dlg) open = null; }, { isDefault: true, cls: 'dlg-btn' }));
   dlg.open();
 }
