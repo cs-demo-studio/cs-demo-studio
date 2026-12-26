@@ -133,8 +133,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .vg-frame-close::before { content: 'r'; }
 .vg-frame-close:active { border-color: var(--sunken); padding: 1px 0 0 1px; }
-.vg-frame-body { flex: 1 1 auto; min-height: 0; padding: 4px 12px 12px; }
+.vg-frame-body { flex: 1 1 auto; min-height: 0; padding: 4px 12px 12px; overflow-wrap: anywhere; }
 .vg-frame-buttons { display: flex; justify-content: flex-end; gap: 6px; padding-top: 10px; }
+.vg-status { margin-top: 6px; min-height: 16px; max-height: 40vh; overflow-y: auto; white-space: pre-wrap; user-select: text; -webkit-user-select: text; }
 
 /* modal dialog layer (no dimming: the game draws dialogs straight over the menu) */
 .vg-modal-layer { position: fixed; inset: 0; z-index: 100; }

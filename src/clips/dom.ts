@@ -116,8 +116,15 @@ export class Progress {
   }
 }
 
-/** A modal VGUI frame centred on the window. With `closeBox` the title bar gets the game's close
- *  box (it calls onCloseBox, or close()); with `draggable` the frame moves by its title bar. */
+/** What a window says under its bar: how far it is, the file it made, or what went wrong. A long list of
+ *  failed exports scrolls, so the buttons under it stay on the screen. */
+export function statusText(): HTMLElement {
+  return el('div.vg-label-dim.vg-status.vg-scroll');
+}
+
+/** A modal VGUI frame centred on the window. It stays inside when the window gets smaller or its text longer.
+ *  With `closeBox` the title bar gets the game's close box (it calls onCloseBox, or close()); with `draggable`
+ *  the frame moves by its title bar. */
 export class Modal {
   readonly layer: HTMLElement;
   readonly frame: HTMLElement;
@@ -126,6 +133,8 @@ export class Modal {
   readonly titleEl: HTMLElement;
   private titleText: Text;
   onCloseBox: (() => void) | null = null;
+  private stayInside = (): void => { const r = this.frame.getBoundingClientRect(); this.moveTo(r.left, r.top); };
+  private grows = new ResizeObserver(this.stayInside);
   constructor(title: string, width: number, opts: { closeBox?: boolean; draggable?: boolean } = {}) {
     this.titleText = document.createTextNode(title);
     this.titleEl = el('div.vg-frame-title', null, this.titleText);
@@ -147,6 +156,8 @@ export class Modal {
     const r = this.frame.getBoundingClientRect();
     this.frame.style.left = `${Math.max(0, Math.round((innerWidth - r.width) / 2))}px`;
     this.frame.style.top = `${Math.max(0, Math.round((innerHeight - r.height) / 2.4))}px`;
+    addEventListener('resize', this.stayInside);
+    this.grows.observe(this.frame);
   }
   /** Put the frame's top left corner at (x, y), kept inside the window. */
   moveTo(x: number, y: number): void {
@@ -154,7 +165,11 @@ export class Modal {
     this.frame.style.left = `${Math.round(Math.min(Math.max(0, x), Math.max(0, innerWidth - r.width)))}px`;
     this.frame.style.top = `${Math.round(Math.min(Math.max(0, y), Math.max(0, innerHeight - r.height)))}px`;
   }
-  close(): void { this.layer.remove(); }
+  close(): void {
+    this.layer.remove();
+    removeEventListener('resize', this.stayInside);
+    this.grows.disconnect();
+  }
   private makeDraggable(): void {
     this.titleEl.addEventListener('pointerdown', (ev) => {
       if ((ev.target as HTMLElement).closest('button') || ev.button !== 0) return;

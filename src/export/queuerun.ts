@@ -17,7 +17,7 @@
 import type { StudioApp } from '../app/app.ts';
 import { desktop } from '../app/desktop.ts';
 import { demoIsLoading, openDemo, type DemoSource } from '../app/loaddemo.ts';
-import { clearEl, el, Modal, Progress, vgButton } from '../clips/dom.ts';
+import { clearEl, el, Modal, Progress, statusText, vgButton } from '../clips/dom.ts';
 import { exportJob } from '../clips/exporter.ts';
 import type { DemoEntry } from '../contract/modules.ts';
 import type { DemoId } from '../core/demoid.ts';
@@ -233,7 +233,7 @@ export class ExportQueue {
     const makes = el('div.vg-label-dim', { style: 'margin:2px 0 6px' }, '');
     const bar = new Progress();
     const thumb = new FrameThumb(16, 9);
-    const status = el('div.vg-label-dim', { style: 'margin-top:6px;min-height:16px;white-space:pre-wrap' }, '');
+    const status = statusText();
     const cancel = vgButton('Cancel', () => { ctrl.abort(); cancel.disabled = true; status.textContent = 'Cancelling...'; },
       { title: 'Stop this export. The ones after it stay in the queue.' });
     dlg.body.append(label, makes, bar.el, thumb.el, status);

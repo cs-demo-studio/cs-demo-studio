@@ -8,7 +8,7 @@
 import type { StudioApp } from '../app/app.ts';
 import { desktop } from '../app/desktop.ts';
 import { asExport, exportJob } from '../clips/exporter.ts';
-import { askChoice, clearEl, el, Modal, Progress, vgButton } from '../clips/dom.ts';
+import { askChoice, clearEl, el, Modal, Progress, statusText, vgButton } from '../clips/dom.ts';
 import { thumbSize } from '../clips/output.ts';
 import { downloadDemo, saveDemoSidecar, saveExportFile } from '../app/api.ts';
 import { demoIdOf, isStartOf } from '../core/demoid.ts';
@@ -75,7 +75,7 @@ export async function runExport(app: StudioApp, job: RenderJob, title: string): 
   const dlg = new Modal(title, 460);
   const label = el('div.vg-label', { style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, job.name);
   const bar = new Progress();
-  const status = el('div.vg-label-dim', { style: 'margin-top:6px;min-height:16px;white-space:pre-wrap' }, '');
+  const status = statusText();
   const thumb = new FrameThumb(job.output.width, job.output.height);
   const cancel = vgButton('Cancel', () => { ctrl.abort(); cancel.disabled = true; status.textContent = 'Cancelling...'; });
   dlg.body.append(label, bar.el, thumb.el, status);
@@ -214,7 +214,7 @@ export async function runDemoExport(app: StudioApp, hs: DemoPart[], name: string
   const dlg = new Modal(title, 460);
   const label = el('div.vg-label', { style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, demoExportName(name, hs.length));
   const bar = new Progress();
-  const status = el('div.vg-label-dim', { style: 'margin-top:6px;min-height:16px;white-space:pre-wrap' }, '');
+  const status = statusText();
   const cancel = vgButton('Cancel', () => { ctrl.abort(); cancel.disabled = true; status.textContent = 'Cancelling...'; });
   dlg.body.append(label, bar.el, status);
   dlg.buttons.append(cancel);

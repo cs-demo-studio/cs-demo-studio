@@ -61,14 +61,15 @@
 .studio-screens { display: flex; flex: none; margin-left: 10px; }
 .studio-screens .vg-button { min-width: 64px; }
 .studio-title {
-  min-width: 0;
+  flex: 0 1000 auto;
+  min-width: 60px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   padding-left: 8px;
   color: var(--BaseText);
 }
-.studio-title-note { flex: none; white-space: nowrap; padding-left: 8px; color: var(--BrightControlText); }
+.studio-title-note { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 8px; color: var(--BrightControlText); }
 .studio-files-note { background: none; border: 0; font: inherit; cursor: pointer; padding-top: 0; padding-bottom: 0; }
 .studio-files-note:hover { text-decoration: underline; }
 .studio-files-note.is-quiet { color: var(--DimBaseText); }
