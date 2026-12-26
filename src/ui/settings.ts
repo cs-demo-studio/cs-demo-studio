@@ -64,7 +64,8 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   const d = desktop();
   const splash = d ? checkBox('Show the splash at start', true, () => {},
     'The camcorder screen when the program starts. It also checks for a new version and asks whether to install it.') : null;
-  if (d && splash) void d.getSplash().then((on) => { splash.checked = on; }, () => {});
+  let splashWas: boolean | null = null;
+  if (d && splash) void d.getSplash().then((on) => { splash.checked = splashWas = on; }, () => {});
   const removeFetched = button('Delete fetched files', async () => {
     removeFetched.disabled = true;
     try { await clearContent(); } catch (err) { setText(status, errorText(err)); status.className = 'vg-label settings-status is-error'; }
@@ -125,12 +126,12 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     if (out.value.trim() !== cfg.outputDir) patch.outputDir = out.value.trim();
     if (dl.value.trim() !== cfg.downloadDir) patch.downloadDir = dl.value.trim();
     if (fetchFiles.checked !== (cfg.fetchServerFiles !== false)) patch.fetchServerFiles = fetchFiles.checked;
-    if (d && splash) d.setSplash(splash.checked);
     setText(status, 'Saving...');
     status.className = 'vg-label-dim settings-status';
     ok.disabled = true;
     try {
       const saved = await api.saveConfig(patch);
+      if (splash && splashWas !== null && splash.checked !== splashWas) d!.setSplash(splash.checked);
       pictures.save();
       close();
       opts.onSaved?.(saved, !samePath(saved.gameDir, cfg.gameDir));

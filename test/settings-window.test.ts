@@ -91,6 +91,29 @@ test('what could not be saved is said, and the window stays with what was typed'
   assert.deepEqual([s.sent.length, windows().length], [2, 0]);
 });
 
+test('the tick for the splash is saved with the rest: not when a folder is refused, and not by itself', async (t) => {
+  const told: boolean[] = [];
+  Object.assign(globalThis, { kzds: { getSplash: async () => true, setSplash: (on: boolean) => { told.push(on); }, getUpdateStatus: async () => ({ state: 'none' }), onUpdate: () => () => {}, version: '3.2.0' } });
+  t.after(() => { delete (globalThis as { kzds?: unknown }).kzds; });
+  let refuses = true;
+  const refuse = () => { if (refuses) throw new Error('no'); return {}; };
+  const tick = () => windows()[0].querySelectorAll('label').find((l) => l.textContent.includes('Show the splash at start'))!.querySelector('input')!;
+  let s = await open(t, {}, refuse);
+  assert.equal(tick().checked, true);
+  tick().checked = false;
+  await s.press('OK');
+  await s.press('Cancel');
+  assert.deepEqual([windows().length, told], [0, []]);
+  refuses = false;
+  s = await open(t, {}, refuse);
+  await s.press('OK');
+  assert.deepEqual(told, []);
+  s = await open(t, {}, refuse);
+  tick().checked = false;
+  await s.press('OK');
+  assert.deepEqual(told, [false]);
+});
+
 test('a demo folder that was just added and is not there is named once, one from before is not', async (t) => {
   const s = await open(t, { missingDemoDirs: ['E:\\more demos'] }, (p) => ({ missingDemoDirs: ['E:\\more demos', ...(p.demoDirs?.includes('Q:\\x') ? ['Q:\\x'] : [])] }));
   s.fields[1].value += '\nQ:\\x';
