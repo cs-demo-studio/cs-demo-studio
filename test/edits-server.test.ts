@@ -111,7 +111,7 @@ test('the version from before a session is kept, then one every ten minutes at m
   });
   assert.deepEqual(older(), ['2026-12-26-100100-000.json', '2026-12-26-100400-000.json'], 'the one that was about to be replaced');
   assert.deepEqual((await get('', '/older')).body, [
-    { name: '2026-12-26-100400-000', date: rec(4).savedAt, items: 4, clips: 2 }, { name: '2026-12-26-100100-000', date: rec(1).savedAt, items: 1, clips: 1 },
+    { name: '2026-12-26-100400-000', date: rec(4).savedAt, items: 4, clips: 2, others: 0 }, { name: '2026-12-26-100100-000', date: rec(1).savedAt, items: 1, clips: 1, others: 0 },
   ]);
   assert.deepEqual((await get('&name=2026-12-26-100100-000', '/older')).body, rec(1));
 });
@@ -157,6 +157,22 @@ test('a save that is sent once more without its mark does not take the place of 
   await put(rec(9), at(rec(2)));
   assert.equal((await put(rec(2), at(rec(2)))).status, 200);
   assert.deepEqual(onDisk(), rec(9));
+});
+
+test('the list of older versions says how much is in each, also when nothing is in the movie', async () => {
+  await put(rec(1));
+  const all = {
+    movie: { items: [{ clipId: 'a' }, { clipId: 'b' }, { clipId: 'a' }], markers: [] },
+    manual: [{ id: 'a' }, { id: 'm1' }, { id: 'm2' }], trims: { b: {}, c: {}, m1: {} }, drafts: { c: [], d: [] }, discarded: ['e', 'm2'],
+  };
+  const contents = [
+    [all, [3, 2, 5]], [{ ...all, movie: { items: [] } }, [0, 0, 7]], [{ manual: [{ id: 'x' }] }, [0, 0, 1]], [{ discarded: ['x', 'y'] }, [0, 0, 2]],
+    [{ movie: 5, manual: 'x', trims: null, drafts: [1], discarded: {} }, [0, 0, 0]], [{ movie: { items: [null, 4] }, manual: [null, 'x'] }, [2, 1, 0]],
+  ] as const;
+  for (const [i, [content]] of contents.entries()) await put({ version: 7, savedAt: rec(i + 2).savedAt, ...content }, '&keep=1');
+  await put(rec(30), '&keep=1');
+  const list = (await get('', '/older')).body as { items: number; clips: number; others: number }[];
+  assert.deepEqual(list.map((v) => [v.items, v.clips, v.others]).reverse(), [[1, 1, 0], ...contents.map(([, numbers]) => numbers)]);
 });
 
 test('the newest 20 older versions stay', async () => {

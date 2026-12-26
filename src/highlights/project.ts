@@ -996,6 +996,9 @@ export class Project {
     return true;
   }
 
+  /** Other pieces of the item's clip are on the timeline too. */
+  isOneOfSeveral(it: MovieItem): boolean { return itemsOfClip(this.movie(), it.clipId).length > 1; }
+
   /** Take an item off the movie; the rest closes up. Its edit waits with the clip: with the last piece
    *  of a clip all of them come back when the clip is ticked again. */
   removeItem(id: string): boolean {

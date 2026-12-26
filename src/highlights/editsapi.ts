@@ -15,6 +15,8 @@ export interface OlderVersion {
   /** Clips on the movie timeline, and how many different clips they were cut from. */
   items: number;
   clips: number;
+  /** Other clips that were added, trimmed, edited or thrown away. */
+  others: number;
 }
 
 export interface SaveRequest {

@@ -35,7 +35,7 @@ const SHORT_KEY_FILE = /^([0-9a-f]{32}-\d{1,7})\.json$/;
 const OLDER_NAME = /^\d{4}-\d{2}-\d{2}-\d{6}-\d{3}(-\d{1,4})?$/;
 
 /** A saved project as far as this module looks at it. */
-interface SavedRecord { version: number; savedAt?: unknown; movie?: unknown }
+interface SavedRecord { version: number; savedAt?: unknown; movie?: unknown; manual?: unknown; trims?: unknown; drafts?: unknown; discarded?: unknown }
 
 /** An older version as the list shows it. */
 export interface OlderVersion {
@@ -45,6 +45,9 @@ export interface OlderVersion {
   /** Clips on the movie timeline, and how many different clips they were cut from. */
   items: number;
   clips: number;
+  /** Clips that are not in the movie and not as the program found them either: added by hand, trimmed,
+   *  with an edit that waits, thrown away. */
+  others: number;
 }
 
 /** What is saved for a demo. `instead` is set when the file itself was damaged or gone: the record is
@@ -162,15 +165,22 @@ export async function shortKeys(): Promise<string[]> {
   return names.map((n) => SHORT_KEY_FILE.exec(n)?.[1]).filter((k) => k !== undefined);
 }
 
+/** How much is in a record, in clips. */
+function countClips({ movie, manual, trims, drafts, discarded }: SavedRecord): Pick<OlderVersion, 'items' | 'clips' | 'others'> {
+  const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+  const keys = (v: unknown): string[] => (v && typeof v === 'object' && !Array.isArray(v) ? Object.keys(v) : []);
+  const of = (v: unknown, field: string): unknown => (v as Record<string, unknown> | null)?.[field];
+  const items = list(of(movie ?? null, 'items')).map((it) => of(it, 'clipId')), clips = new Set(items);
+  const others = [...list(manual).map((h) => of(h, 'id')), ...keys(trims), ...keys(drafts), ...list(discarded)].filter((id) => !clips.has(id));
+  return { items: items.length, clips: clips.size, others: new Set(others).size };
+}
+
 export async function listOlder(key: string): Promise<OlderVersion[]> {
   const out: OlderVersion[] = [];
   for (const name of await olderNames(key)) {
     try {
       const r = await readRecord(olderFile(key, name));
-      if (r.kind !== 'found') continue;
-      const items = (r.record.movie as { items?: unknown } | undefined)?.items;
-      const clipIds = Array.isArray(items) ? items.map((it) => (it as { clipId?: unknown } | null)?.clipId) : [];
-      out.push({ name, date: dateOf(r.record), items: clipIds.length, clips: new Set(clipIds).size });
+      if (r.kind === 'found') out.push({ name, date: dateOf(r.record), ...countClips(r.record) });
     } catch (err) { console.warn('[edits] an older version could not be read', err); }
   }
   return out;

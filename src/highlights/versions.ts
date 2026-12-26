@@ -13,7 +13,7 @@ export async function openVersions(project: Project): Promise<void> {
     await messageBox('Earlier versions', errorText(err));
     return;
   }
-  const dlg = new Dialog('Earlier versions', { width: 440 });
+  const dlg = new Dialog('Earlier versions', { width: 540 });
   const status = h('div.vg-label-dim.versions-status', null, 'Undo brings back what you have now. It is also kept as an earlier version.');
   const take = async (v: OlderVersion | null): Promise<void> => {
     if (!v || use.disabled) return;
@@ -30,6 +30,8 @@ export async function openVersions(project: Project): Promise<void> {
     { key: 'date', title: 'Saved', value: (v) => (v.date ? formatDate(Date.parse(v.date)) : 'Before version 3.2') },
     { key: 'items', title: 'Clips in the movie', width: 120, align: 'right', value: (v) => String(v.items) },
     { key: 'clips', title: 'Clips kept', width: 90, align: 'right', value: (v) => String(v.clips) },
+    // (added by hand, trimmed, with an edit but not in the movie, thrown away)
+    { key: 'others', title: 'Other clips changed', width: 130, align: 'right', value: (v) => String(v.others) },
   ], { emptyText: 'There are no earlier versions.', onSelect: (v) => { use.disabled = !v; }, onActivate: (v) => void take(v) });
   const use = button('Use this one', () => void take(list.selected), { isDefault: true, cls: 'dlg-btn' });
   use.disabled = true;

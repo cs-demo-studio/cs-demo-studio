@@ -52,6 +52,7 @@ const KEEP_LENGTH_TITLE = 'Changing the speed line leaves the clip as long on sc
 const EMPTY_HINT = 'The movie is empty. Keep clips on the Clips screen to put them on the timeline.';
 const PICK_HINT = 'Click a clip on the timeline to pick it. Effects and transitions stay on the clip until you export.';
 const REMOVE_TITLE = 'Take this clip off the movie. Its edit waits with it: tick the clip on the Clips screen to bring both back.';
+const REMOVE_PIECE_TITLE = 'Take this piece off the movie. The rest of the clip stays. Undo brings it back.';
 const START_OVER_TITLE = 'Throw away what you did to this clip here: cuts, effects, speed, transitions and markers. '
   + 'It stays in the movie, raw, with the start and end it has on the Clips screen. Undo brings the edit back.';
 
@@ -205,7 +206,10 @@ export class EditTools {
     const picked = p.selectedItem()?.id ?? null;
     const rows = items.map((it) => {
       const h = p.clipOf(it);
-      return { id: it.id, name: h ? `${h.playerName}, ${roundText(h)}` : 'Clip', badge: h?.badges[0] ?? '', length: fmtLength(itemLength(it)), transition: it.transitionIn };
+      return {
+        id: it.id, name: h ? `${h.playerName}, ${roundText(h)}` : 'Clip', badge: h?.badges[0] ?? '', length: fmtLength(itemLength(it)), transition: it.transitionIn,
+        piece: p.isOneOfSeveral(it),
+      };
     });
     const key = JSON.stringify([p.exporting, picked, rows]);
     if (this.movieQuiet) { this.movieKey = key; return; }
@@ -234,7 +238,7 @@ export class EditTools {
         r.badge ? el('span.et-badge', null, r.badge) : null,
         el('span.num.et-len', null, r.length));
       if (r.id === picked) { row.classList.add('is-selected'); pickedRow = row; }
-      const x = el('button.vg-button.is-small.hl-x', { type: 'button', title: REMOVE_TITLE }, 'x');
+      const x = el('button.vg-button.is-small.hl-x', { type: 'button', title: r.piece ? REMOVE_PIECE_TITLE : REMOVE_TITLE }, 'x');
       x.disabled = p.exporting;
       x.addEventListener('click', (ev) => { ev.stopPropagation(); p.removeItem(r.id); });
       row.append(x);
@@ -308,9 +312,9 @@ export class EditTools {
     const kills = h ? h.kills.filter((k) => k.time >= item.start && k.time <= item.end).length : 0;
     const chosen = p.sel?.kind === 'effect' ? p.sel.id : p.sel?.kind === 'key' ? p.sel.effect : null;
     const length = p.itemOutLength(item).toFixed(1);
-    const edited = p.canStartOver(item.clipId);
+    const edited = p.canStartOver(item.clipId), piece = p.isOneOfSeveral(item);
     const key = JSON.stringify([
-      item.id, item.start, item.end, h ? [h.id, h.playerName, roundText(h), h.badges] : null, kills, item.effects, chosen, hasRange, p.exporting, length, edited,
+      item.id, item.start, item.end, h ? [h.id, h.playerName, roundText(h), h.badges] : null, kills, item.effects, chosen, hasRange, p.exporting, length, edited, piece,
     ]);
     if (key === this.itemKey) return;
     this.itemKey = key;
@@ -361,7 +365,7 @@ export class EditTools {
     );
     list.scrollTop = keep;
     this.itemFoot.replaceChildren(
-      vgButton('Remove from movie', () => { p.removeItem(itemId); }, { disabled: p.exporting, title: REMOVE_TITLE }),
+      vgButton('Remove from movie', () => { p.removeItem(itemId); }, { disabled: p.exporting, title: piece ? REMOVE_PIECE_TITLE : REMOVE_TITLE }),
       vgButton('Start over', () => { p.startOver(clipId); }, { disabled: p.exporting || !edited, title: START_OVER_TITLE }));
   }
 
