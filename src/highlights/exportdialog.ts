@@ -2,11 +2,16 @@
 // picture of the frame being made, cancel, and "Show in folder" at the end; or cuts the clips out
 // of the open demo as demo files (runDemoExport). The render queue (src/export/queuerun.ts) uses
 // the same pieces without these dialogs: the small picture (FrameThumb) and saveDemoParts.
+//
+// While either of them works, Windows stays awake, the taskbar shows how far it is, and closing the
+// program asks first (desktop().setBusy, from the first moment to whatever ends it).
 import type { StudioApp } from '../app/app.ts';
+import { desktop } from '../app/desktop.ts';
 import { exportJob } from '../clips/exporter.ts';
-import { clearEl, el, Modal, Progress, vgButton } from '../clips/dom.ts';
+import { askChoice, clearEl, el, Modal, Progress, vgButton } from '../clips/dom.ts';
 import { thumbSize } from '../clips/output.ts';
 import { downloadDemo, saveDemoSidecar, saveExportFile } from '../app/api.ts';
+import { demoIdOf, isStartOf } from '../core/demoid.ts';
 import { trimDemoInWorker } from '../demo/client.ts';
 import { makeZip } from '../clips/zip.ts';
 import { demoRangeOf, makeSidecar, numberedName, SIDECAR_EXT, type DemoPart } from './demoexport.ts';
@@ -55,12 +60,22 @@ export class FrameThumb {
   };
 }
 
+/** Tells Windows that an export is running; null when it has ended. */
+function busy(progress: number | null): void {
+  desktop()?.setBusy?.(progress === null ? null : { what: 'export', progress });
+}
+
+/** The disk has less room than the video needs. */
+async function askRoom(text: string): Promise<boolean> {
+  return await askChoice('Not enough room', text, ['Export anyway', 'Cancel']) === 0;
+}
+
 export async function runExport(app: StudioApp, job: RenderJob, title: string): Promise<void> {
   const ctrl = new AbortController();
   const dlg = new Modal(title, 460);
   const label = el('div.vg-label', { style: 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis' }, job.name);
   const bar = new Progress();
-  const status = el('div.vg-label-dim', { style: 'margin-top:6px;min-height:16px;white-space:normal' }, '');
+  const status = el('div.vg-label-dim', { style: 'margin-top:6px;min-height:16px;white-space:pre-wrap' }, '');
   const thumb = new FrameThumb(job.output.width, job.output.height);
   const cancel = vgButton('Cancel', () => { ctrl.abort(); cancel.disabled = true; status.textContent = 'Cancelling...'; });
   dlg.body.append(label, bar.el, thumb.el, status);
@@ -69,16 +84,18 @@ export async function runExport(app: StudioApp, job: RenderJob, title: string): 
 
   let file: string | null = null;
   try {
+    busy(0);
     const res = await exportJob(job, app, (f, text) => {
       bar.set(f);
-      status.textContent = text;
-    }, ctrl.signal, { onFrame: thumb.onFrame });
+      busy(f);
+      if (!ctrl.signal.aborted) status.textContent = text;
+    }, ctrl.signal, { onFrame: thumb.onFrame, askRoom });
     file = res.file;
     console.info(`[highlights] exported ${res.file}: ${res.frames} frames in ${res.seconds.toFixed(1)} s${res.sound ? '' : ', no sound'}`);
     dlg.setTitle('Video exported');
     bar.set(1);
-    status.textContent = [res.file, res.note].filter(Boolean).join('\n');
-    status.style.whiteSpace = 'pre-wrap';
+    // (a note that says where the file is does not need the place above it)
+    status.textContent = [res.note?.includes(res.file) ? '' : res.file, res.note].filter(Boolean).join('\n');
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {
       dlg.setTitle('Export cancelled');
@@ -87,8 +104,9 @@ export async function runExport(app: StudioApp, job: RenderJob, title: string): 
       console.error('[highlights] export failed', err);
       dlg.setTitle('Export failed');
       status.textContent = String((err as Error)?.message ?? err);
-      status.style.whiteSpace = 'pre-wrap';
     }
+  } finally {
+    busy(null);
   }
   clearEl(dlg.buttons);
   if (file) {
@@ -129,10 +147,7 @@ export async function saveDemoParts(
   if (!tl) throw new Error('No demo is open.');
   const sourceName = tl.info.fileName;
   report(0, 'Reading the demo file...');
-  let bytes: Uint8Array;
-  if (app.demoFile) bytes = new Uint8Array(await app.demoFile.arrayBuffer());
-  else if (app.state.demoPath) bytes = await downloadDemo(app.state.demoPath, (n, total) => report(0.2 * n / total, 'Reading the demo file...'), signal);
-  else throw new Error('The open demo file cannot be read again.');
+  const bytes = await readDemoAgain(app, (f) => report(0.2 * f, 'Reading the demo file...'), signal);
   const ranges = hs.map((p) => demoRangeOf(p.items));
   const cutting = (n: number): string => (hs.length > 1 ? `Cutting demo ${n + 1} of ${hs.length}...` : 'Cutting the demo...');
   report(0.2, cutting(0));
@@ -163,6 +178,26 @@ export async function saveDemoParts(
   return { file, cuts: ranges.some((r) => r.hasCuts) };
 }
 
+/** The bytes of the open demo, read from its file once more. The game may have recorded another demo over it
+ *  since: that one is not cut. */
+async function readDemoAgain(app: StudioApp, progress: (fraction: number) => void, signal: AbortSignal): Promise<Uint8Array> {
+  const path = app.state.demoPath ?? '', id = app.demoId;
+  let bytes: Uint8Array;
+  if (app.demoFile) {
+    // (a file that has changed since it was dropped cannot be read any more)
+    try { bytes = new Uint8Array(await app.demoFile.arrayBuffer()); } catch (err) {
+      console.warn('[highlights] the dropped demo could not be read again', err);
+      throw new Error(`${app.demoFile.name} was changed, moved or deleted since you opened it. Open it again.`);
+    }
+  } else if (path) bytes = await downloadDemo(path, (n, total) => progress(n / total), signal);
+  else throw new Error('The open demo file cannot be read again.');
+  if (id) {
+    const now = await demoIdOf(bytes);
+    if (now.key !== id.key && !(await isStartOf(id.key, now))) throw new Error(`The file at ${path} is another demo now, so the one that is open here cannot be cut any more.`);
+  }
+  return bytes;
+}
+
 /** saveDemoParts with its dialog: progress, cancel, and how to play the demo at the end. */
 export async function runDemoExport(app: StudioApp, hs: DemoPart[], name: string, title: string): Promise<void> {
   const ctrl = new AbortController();
@@ -177,8 +212,10 @@ export async function runDemoExport(app: StudioApp, hs: DemoPart[], name: string
 
   let file: string | null = null;
   try {
+    busy(0);
     const res = await saveDemoParts(app, hs, name, (f, text) => {
       bar.set(f);
+      busy(f);
       if (!ctrl.signal.aborted) status.textContent = text;
     }, ctrl.signal);
     file = res.file;
@@ -201,6 +238,8 @@ export async function runDemoExport(app: StudioApp, hs: DemoPart[], name: string
       dlg.setTitle('Export failed');
       status.textContent = String((err as Error)?.message ?? err);
     }
+  } finally {
+    busy(null);
   }
   clearEl(dlg.buttons);
   if (file) {

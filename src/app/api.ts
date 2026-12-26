@@ -11,28 +11,32 @@ async function check(r: Response, what: string): Promise<Response> {
   throw new Error(msg);
 }
 
+/** A request of an export. What went wrong is a sentence for the person: the server's own, or that it
+ *  does not answer. */
+async function ask(url: string, init: RequestInit, what: string): Promise<Response> {
+  let r: Response;
+  try { r = await fetch(url, init); } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    console.warn(`[export] ${what}: no answer from the local server`, err);
+    throw new Error('The program does not answer. Close it and start it again.');
+  }
+  if (r.ok) return r;
+  const said = await r.json().then((b: { error?: string } | null) => b?.error, () => undefined);
+  throw new Error(said && /[.!?]$/.test(said) ? said : `${what} failed${said ? `: ${said}` : ` (HTTP ${r.status})`}.`);
+}
+
+const post = (body?: BodyInit, type = 'application/octet-stream'): RequestInit => ({ method: 'POST', ...(body === undefined ? {} : { headers: { 'Content-Type': type }, body }) });
+const postJson = (value: unknown): RequestInit => post(JSON.stringify(value), 'application/json');
+
 export class HttpServerApi implements ServerApiClient {
   private base: string;
-  /** export id -> time of the last call for it (ms) */
-  private exports = new Map<string, number>();
+  /** Exports that have begun and not ended. The exporter ends every one it begins, however long it takes. */
+  private exports = new Set<string>();
   constructor(base = '') { this.base = base; }
 
   /** Number of exports between exportBegin and exportEnd/exportCancel. The main loop pauses the
-   *  live view meanwhile so it does not fight the exporter over the viewer canvas. An export with
-   *  no call for 60 s (exporter crashed without cancelling) stops counting. */
-  get activeExports(): number {
-    const now = performance.now();
-    let n = 0;
-    for (const [id, t] of this.exports) {
-      if (now - t < 60_000) n++;
-      else this.exports.delete(id);
-    }
-    return n;
-  }
-
-  private touch(id: string): void {
-    if (this.exports.has(id)) this.exports.set(id, performance.now());
-  }
+   *  live view meanwhile so it does not fight the exporter over the viewer canvas. */
+  get activeExports(): number { return this.exports.size; }
 
   async config(): Promise<StudioConfig> {
     return (await check(await fetch(`${this.base}/api/config`), 'Reading the settings')).json();
@@ -51,57 +55,38 @@ export class HttpServerApi implements ServerApiClient {
     return (await check(await fetch(`${this.base}/api/demos`), 'Listing demos')).json();
   }
 
+  private exportUrl(what: string, id: string, more = ''): string {
+    return `${this.base}/api/export/${what}?id=${encodeURIComponent(id)}${more}`;
+  }
+
   async exportBegin(req: ExportBegin): Promise<{ id: string }> {
-    const r = await fetch(`${this.base}/api/export/begin`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-    });
-    const res = await (await check(r, 'Starting the video export')).json() as { id: string };
-    this.exports.set(res.id, performance.now());
+    const res = await (await ask(`${this.base}/api/export/begin`, postJson(req), 'Starting the video export')).json() as { id: string };
+    this.exports.add(res.id);
     return res;
   }
 
   async exportFrame(id: string, index: number, image: Blob): Promise<void> {
-    this.touch(id);
-    const r = await fetch(`${this.base}/api/export/frame?id=${encodeURIComponent(id)}&n=${index}`, {
-      method: 'POST',
-      headers: { 'Content-Type': image.type || 'application/octet-stream' },
-      body: image,
-    });
-    await check(r, `Sending frame ${index}`);
+    await ask(this.exportUrl('frame', id, `&n=${index}`), post(image, image.type || undefined), `Sending frame ${index}`);
   }
 
   async exportAudio(id: string, wav: Blob): Promise<void> {
-    this.touch(id);
-    const r = await fetch(`${this.base}/api/export/audio?id=${encodeURIComponent(id)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'audio/wav' },
-      body: wav,
-    });
-    await check(r, 'Sending the sound track');
+    await ask(this.exportUrl('audio', id), post(wav, 'audio/wav'), 'Sending the sound track');
   }
 
-  async exportEnd(id: string): Promise<{ file: string }> {
-    this.touch(id);
-    // ffmpeg may need a while to finish: keep the export counted while waiting
-    const keep = setInterval(() => this.touch(id), 10_000);
-    try {
-      const r = await fetch(`${this.base}/api/export/end?id=${encodeURIComponent(id)}`, { method: 'POST' });
-      return await (await check(r, 'Finishing the video')).json();
-    } finally {
-      clearInterval(keep);
-      this.exports.delete(id);
-    }
+  async exportEnd(id: string): Promise<{ file: string; note?: string }> {
+    try { return await (await ask(this.exportUrl('end', id), post(), 'Finishing the video')).json(); } finally { this.exports.delete(id); }
   }
 
   async exportCancel(id: string): Promise<void> {
     this.exports.delete(id);
-    const r = await fetch(`${this.base}/api/export/cancel?id=${encodeURIComponent(id)}`, { method: 'POST' });
-    await check(r, 'Cancelling the export');
+    await ask(this.exportUrl('cancel', id), post(), 'Cancelling the export');
   }
 
   // ---------------------------------------------------------------- file export (MP4 made in the page)
+
+  async exportRoom(): Promise<{ folder: string; disk: string; free: number | null }> {
+    return (await ask(`${this.base}/api/export/room`, postJson({}), 'Looking into the video folder')).json();
+  }
 
   /** File exports not yet finished or cancelled; cancelled with a beacon when the page goes away
    *  (reload, window closed) so their partial files are deleted at once. */
@@ -109,18 +94,14 @@ export class HttpServerApi implements ServerApiClient {
   private pagehideHooked = false;
 
   async exportFileBegin(req: ExportFileBegin): Promise<{ id: string; file: string }> {
-    const r = await fetch(`${this.base}/api/export/file/begin`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(req),
-    });
-    const res = await (await check(r, 'Starting the video file')).json() as { id: string; file: string };
-    this.exports.set(res.id, performance.now());
+    const res = await (await ask(`${this.base}/api/export/file/begin`, postJson(req), 'Starting the video file')).json() as { id: string; file: string };
+    this.exports.add(res.id);
     this.fileExports.add(res.id);
     if (!this.pagehideHooked && typeof window !== 'undefined') {
       this.pagehideHooked = true;
       window.addEventListener('pagehide', () => {
-        for (const id of this.fileExports) navigator.sendBeacon(`${this.base}/api/export/file/cancel?id=${encodeURIComponent(id)}`);
+        // (left: a video that has its last byte is not deleted)
+        for (const id of this.fileExports) navigator.sendBeacon(this.exportUrl('file/cancel', id, '&left=1'));
         this.fileExports.clear();
       });
     }
@@ -128,31 +109,19 @@ export class HttpServerApi implements ServerApiClient {
   }
 
   async exportFileAppend(id: string, at: number, data: Blob): Promise<void> {
-    this.touch(id);
-    const r = await fetch(`${this.base}/api/export/file/append?id=${encodeURIComponent(id)}&at=${at}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: data,
-    });
-    await check(r, 'Writing the video file');
+    await ask(this.exportUrl('file/append', id, `&at=${at}`), post(data), 'Writing the video file');
   }
 
   async exportFileWrite(id: string, at: number, data: Blob): Promise<void> {
-    this.touch(id);
-    const r = await fetch(`${this.base}/api/export/file/write?id=${encodeURIComponent(id)}&at=${at}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/octet-stream' },
-      body: data,
-    });
-    await check(r, 'Writing the video file');
+    await ask(this.exportUrl('file/write', id, `&at=${at}`), post(data), 'Writing the video file');
   }
 
-  async exportFileFinish(id: string): Promise<{ file: string; bytes: number }> {
-    this.touch(id);
-    try {
-      const r = await fetch(`${this.base}/api/export/file/finish?id=${encodeURIComponent(id)}`, { method: 'POST' });
-      return await (await check(r, 'Finishing the video file')).json();
-    } finally {
+  async exportFileAlive(id: string): Promise<void> {
+    await ask(this.exportUrl('file/alive', id), post(), 'Going on with the export');
+  }
+
+  async exportFileFinish(id: string): Promise<{ file: string; bytes: number; note?: string }> {
+    try { return await (await ask(this.exportUrl('file/finish', id), post(), 'Finishing the video file')).json(); } finally {
       this.exports.delete(id);
       this.fileExports.delete(id);
     }
@@ -161,8 +130,7 @@ export class HttpServerApi implements ServerApiClient {
   async exportFileCancel(id: string): Promise<void> {
     this.exports.delete(id);
     this.fileExports.delete(id);
-    const r = await fetch(`${this.base}/api/export/file/cancel?id=${encodeURIComponent(id)}`, { method: 'POST' });
-    await check(r, 'Cancelling the export');
+    await ask(this.exportUrl('file/cancel', id), post(), 'Cancelling the export');
   }
 
   async ffmpegAvailable(): Promise<boolean> {
@@ -172,8 +140,7 @@ export class HttpServerApi implements ServerApiClient {
   }
 
   async reveal(file: string): Promise<void> {
-    const r = await fetch(`${this.base}/api/reveal?path=${encodeURIComponent(file)}`, { method: 'POST' });
-    await check(r, 'Showing the file in Explorer');
+    await ask(`${this.base}/api/reveal?path=${encodeURIComponent(file)}`, post(), 'Showing the file in Explorer');
   }
 }
 
@@ -199,22 +166,14 @@ export async function downloadDemo(path: string, onProgress: (loaded: number, to
 
 /** Save a demo file export (.dem or .zip) in the video folder; answers the full path it got. */
 export async function saveExportFile(name: string, ext: '.dem' | '.zip', data: Uint8Array): Promise<string> {
-  const r = await fetch(`/api/export/save?name=${encodeURIComponent(name)}&ext=${encodeURIComponent(ext)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/octet-stream' },
-    body: data as BufferSource,
-  });
-  return ((await (await check(r, 'Saving the demo')).json()) as { file: string }).file;
+  const r = await ask(`/api/export/save?name=${encodeURIComponent(name)}&ext=${encodeURIComponent(ext)}`, post(data as BufferSource), 'Saving the demo');
+  return (await r.json() as { file: string }).file;
 }
 
 /** Write "<name>.studio.json" next to a demo saved by saveExportFile. */
 export async function saveDemoSidecar(demoFile: string, sidecar: unknown): Promise<string> {
-  const r = await fetch(`/api/export/sidecar?for=${encodeURIComponent(demoFile)}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(sidecar, null, 2),
-  });
-  return ((await (await check(r, 'Saving the edits file')).json()) as { file: string }).file;
+  const r = await ask(`/api/export/sidecar?for=${encodeURIComponent(demoFile)}`, post(JSON.stringify(sidecar, null, 2), 'application/json'), 'Saving the edits file');
+  return (await r.json() as { file: string }).file;
 }
 
 /** The "<name>.studio.json" next to a listed demo, or null when it has none. */

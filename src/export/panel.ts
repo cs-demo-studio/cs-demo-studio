@@ -7,15 +7,20 @@
 // first time the Export screen is shown. What the encoder refuses is greyed out; what has not
 // been tried yet is greyed out too, for the few seconds that takes. A size the graphics card
 // cannot draw the 3D view at (its largest drawing buffer is smaller) is greyed out as well.
+// Only an encoder's own "no" counts: a try that went wrong is made again a few seconds later, and
+// again when the screen is opened the next time. When the graphics card restarted, or its encoder is
+// not used any more (leaveHardware), all of them are tried anew.
 import './export.css';
 import type { StudioApp } from '../app/app.ts';
 import { BLUR_SAMPLES_CHOICES, clampSamples } from '../clips/blur.ts';
 import { clearEl, el, fmtLength, vgButton, vgGroup } from '../clips/dom.ts';
 import { videoBitrate } from '../clips/mp4/codec.ts';
-import { encoderOffers } from '../clips/mp4/webcodecs.ts';
+import { encoderEra, encoderOffers, forgetEncoders } from '../clips/mp4/webcodecs.ts';
 import {
-  degreesAcross, HUD_MODES, isVertical, nearestOffered, nothingOffered, OUTPUT_FPS, OUTPUT_SIZES, QUALITY_STEPS, supportKey, VIEW_STEPS,
+  degreesAcross, expectedBytes, HUD_MODES, isVertical, nearestOffered, nothingOffered, OUTPUT_FPS, OUTPUT_SIZES, QUALITY_STEPS, sizeText, supportKey,
+  VIEW_STEPS,
 } from '../clips/output.ts';
+import { planJob } from '../clips/plan.ts';
 import { demoRangeOf, type DemoPart } from '../highlights/demoexport.ts';
 import { highlightName, itemLength, roundText } from '../highlights/edit.ts';
 import { runDemoExport, runExport } from '../highlights/exportdialog.ts';
@@ -37,9 +42,12 @@ const CUTS_NOTE = 'This clip has cuts inside it. A demo cannot skip time, so it 
 const CUTS_NOTE_MANY = 'Some clips have cuts inside them. A demo cannot skip time, so each plays from its first kept moment to its last.';
 const ZIP_NOTE = 'Each clip is saved as its own demo, numbered in this order, in one .zip. Transitions are not included.';
 const EMPTY_NOTE = 'The movie is empty. Keep clips on the Clips screen, or send one clip here with its Export button.';
-const NO_SOUND_NOTE = 'The game sound module is not loaded: videos are exported without sound.';
+const NO_SOUND_NOTE = 'The sounds of this demo could not be loaded: videos are exported without sound.';
 const CHECKING_NOTE = 'Checking what this PC\'s video encoder can do...';
 const REFUSED_NOTE = 'Greyed out sizes and frame rates are more than this PC\'s video encoder or graphics card can do.';
+const SIZE_TITLE = 'How long the video will be and about how large its file. A lower quality or a smaller size makes it smaller.';
+/** A format whose try went wrong is tried again after a pause, a few times. */
+const ENCODER_ROUNDS = 4, ENCODER_PAUSE_MS = 3_000;
 
 /** One line of the list of what will be exported. */
 interface Row { name: string; badge: string; length: string }
@@ -76,8 +84,10 @@ export class ExportPanel {
   private key = '';
   /** What the encoder said to each size and frame rate so far (supportKey). */
   private support = new Map<string, boolean>();
-  /** 'no': not asked yet, 'busy': asking, 'done'. */
-  private checked: 'no' | 'busy' | 'done' = 'no';
+  /** 'no': not asked yet, 'busy': asking, 'done', 'gaps': some have not answered. */
+  private checked: 'no' | 'busy' | 'done' | 'gaps' = 'no';
+  /** encoderEra() of the answers. */
+  private era = encoderEra();
   /** The longest side the graphics card draws the 3D view at; 0 = not asked yet. */
   private maxSide = 0;
 
@@ -91,35 +101,58 @@ export class ExportPanel {
     project.on(() => this.render());
     queue.on(() => this.render());
     app.on('state', () => this.render());
+    app.viewer.canvas.addEventListener?.('webglcontextrestored', () => {
+      // what was asked while the graphics card was away says nothing about it
+      forgetEncoders();
+      this.render();
+    });
     this.render();
   }
 
   // ------------------------------------------------------------ what the encoder can do
 
-  /** Ask the encoder about every size and frame rate, the picked size first. Once. */
+  /** Ask the encoder about every size and frame rate that has no answer yet, the picked size first. */
   private checkEncoder(): void {
+    if (this.era !== encoderEra()) {
+      this.era = encoderEra();
+      this.support.clear();
+      this.checked = 'no';
+    }
     if (this.checked !== 'no') return;
     this.checked = 'busy';
+    void this.askEncoder(this.era);
+  }
+
+  private async askEncoder(era: number): Promise<void> {
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
     const o = this.project.output;
     const sizes = [...OUTPUT_SIZES].sort((a, b) => Number(b.width === o.width && b.height === o.height) - Number(a.width === o.width && a.height === o.height));
-    void (async () => {
+    let left = 0;
+    for (let round = 0; round < ENCODER_ROUNDS && (left || !round); round++) {
+      if (round) await wait(ENCODER_PAUSE_MS);
+      left = 0;
       for (const s of sizes) {
         for (const fps of OUTPUT_FPS) {
+          const key = supportKey(s.width, s.height, fps);
+          if (this.support.has(key)) continue;
           // an export has the encoder to itself
-          while (this.project.exporting) await new Promise((r) => setTimeout(r, 500));
-          this.support.set(supportKey(s.width, s.height, fps), this.drawable(s.width, s.height) && await encoderOffers(s.width, s.height, fps));
+          while (this.project.exporting) await wait(500);
+          const offer = this.drawable(s.width, s.height) ? await encoderOffers(s.width, s.height, fps) : 'no';
+          // these answers do not count any more: from the start
+          if (era !== encoderEra()) { this.render(); return; }
+          if (offer === 'failed') left++; else this.support.set(key, offer === 'yes');
         }
         this.render();
       }
-      this.checked = 'done';
-      // settings from another PC, or an encoder that changed: move to the nearest format that works
-      const now = this.project.output;
-      const near = nearestOffered(this.support, now);
-      if (near.width !== now.width || near.height !== now.height || near.fps !== now.fps) {
-        this.project.setOutput({ width: near.width, height: near.height, fps: near.fps });
-      }
-      this.render();
-    })();
+    }
+    this.checked = left ? 'gaps' : 'done';
+    // settings from another PC, or an encoder that changed: move to the nearest format that works
+    const now = this.project.output;
+    const near = nearestOffered(this.support, now);
+    if (near.width !== now.width || near.height !== now.height || near.fps !== now.fps) {
+      this.project.setOutput({ width: near.width, height: near.height, fps: near.fps });
+    }
+    this.render();
   }
 
   /** The 3D view can be drawn at this size: the graphics card's limits for a drawing buffer and
@@ -140,10 +173,17 @@ export class ExportPanel {
     return Math.max(width, height) <= this.maxSide;
   }
 
-  /** A size at a frame rate cannot be picked: the encoder refused it, or has not been asked yet. */
+  /** A size at a frame rate cannot be picked: the encoder refused it, or has not answered yet. */
   private off(width: number, height: number, fps: number): boolean {
     if (this.checked === 'done' && nothingOffered(this.support)) return false;
     return this.support.get(supportKey(width, height, fps)) !== true;
+  }
+
+  /** Seconds of video the export makes. */
+  private seconds(clip: Highlight | null): number {
+    if (!clip) return this.project.movieLength();
+    const job = this.project.targetJob();
+    return job ? planJob(job).duration : 0;
   }
 
   // ------------------------------------------------------------ the panel
@@ -163,10 +203,12 @@ export class ExportPanel {
     const q = this.queue;
     const open = q.nowOpen();
     if (tl && p.ready && this.app.state.screen === 'export') this.checkEncoder();
+    else if (this.checked === 'gaps') this.checked = 'no';
+    const seconds = tl && p.ready && !dem ? this.seconds(clip) : 0;
     const key = JSON.stringify([
       !!tl, p.ready || p.waitText, p.exporting, p.output, p.format, clip ? highlightName(clip) : null, !!this.app.audio,
-      count, movieLength, rows, parts.length, cuts, canExport,
-      this.checked, this.support.size, open, q.running,
+      count, movieLength, rows, parts.length, cuts, canExport, seconds,
+      this.checked, this.support.size, open, q.running, q.problem(),
       q.entries.map((e) => [e.id, e.state, e.state === 'rendering' ? Math.round(e.progress * 100) : 0, e.note]),
     ]);
     if (key === this.key) return;
@@ -178,7 +220,7 @@ export class ExportPanel {
     this.head.textContent = !tl ? 'No demo open.' : !p.ready ? p.waitText : '';
     if (!tl || !p.ready) {
       // the queue does not need the open demo: it can be looked at and run without one
-      if (q.entries.length) this.body.append(this.queueGroup());
+      if (q.entries.length || q.problem()) this.body.append(this.queueGroup());
       return;
     }
 
@@ -214,7 +256,7 @@ export class ExportPanel {
         (v) => {
           const [width, height] = v.split('x').map(Number);
           // keep the frame rate when the new size has it, else the nearest one it has
-          const near = this.checked === 'done' ? nearestOffered(this.support, { width, height, fps: o.fps }) : { width, height, fps: o.fps };
+          const near = this.checked === 'done' || this.checked === 'gaps' ? nearestOffered(this.support, { width, height, fps: o.fps }) : { width, height, fps: o.fps };
           p.setOutput(near.width === width && near.height === height ? near : { width, height });
         });
       const view = isVertical(o) ? pick(
@@ -229,7 +271,7 @@ export class ExportPanel {
       const hud = pick(HUD_MODES.map((m): [HudMode, string] => [m.id, m.label]), o.hud ?? 'edit', (v) => p.setOutput({ hud: v }), HUD_TITLE);
       const blur = pick(BLUR_QUALITY, String(clampSamples(o.samples)), (v) => p.setOutput({ samples: Number(v) }), BLUR_TITLE);
       for (const s of [size, view, fps, quality, hud, blur]) if (s) s.disabled = p.exporting;
-      const refused = this.checked === 'done' && !nothingOffered(this.support) && [...this.support.values()].some((ok) => !ok);
+      const refused = (this.checked === 'done' || this.checked === 'gaps') && !nothingOffered(this.support) && [...this.support.values()].some((ok) => !ok);
       fields.push(
         this.field('Size', size),
         view ? this.field('View', view) : null,
@@ -261,6 +303,7 @@ export class ExportPanel {
       disabled: p.exporting || !canExport,
       title: !canExport ? 'There is nothing to export yet' : 'Line this export up as it is now, to render it later with the others in the queue',
     });
+    if (seconds > 0) this.body.append(el('div.ex-size', { title: SIZE_TITLE }, `${fmtLength(seconds)}, about ${sizeText(expectedBytes(o, seconds))}`));
     this.body.append(el('div.hl-row.ex-go', null, go, add));
 
     // ---- queue
@@ -283,6 +326,7 @@ export class ExportPanel {
     const anyDone = q.entries.some((e) => e.state === 'done');
     const clear = anyDone ? vgButton('Remove finished', () => q.removeDone(), { disabled: busy, title: 'Take the finished exports off the list. The files stay.' }) : null;
     return vgGroup('Queue',
+      q.problem() ? el('div.ex-q-problem', null, q.problem()) : null,
       q.entries.length ? list : el('div.vg-label-dim.hl-note', null, 'Nothing is lined up.'),
       q.entries.length ? el('div.hl-row.ex-queue-go', null, all, clear) : null);
   }
