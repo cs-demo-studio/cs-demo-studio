@@ -25,6 +25,9 @@ All notable changes to this project are listed here. The format is based on
   sets of edits for one demo (opened from the list, or dropped into the window). The first time you see the
   one that belongs to the way you open it, and from then on always that one. The others are under "Earlier
   versions...".
+- You can go back to 3.1 for a while and come again: what you edited there is on the screen the next time you
+  open the demo here. If you changed the demo in both, your edits here stay, the ones from 3.1 are under
+  "Earlier versions...", and the Clips screen says so.
 - Taking a clip off the movie no longer throws its edit away. Tick it again and it is back with everything you
   did to it, at the end of the movie.
 - The portable version looks for new versions as well. When there is one, its button reads "Settings (update)",
@@ -43,6 +46,8 @@ All notable changes to this project are listed here. The format is based on
   have their own frame rate.
 - "Earlier versions..." on the Clips screen brings earlier edits of a demo back. While you work a version is
   kept every ten minutes, and one from before you began; the last 20 stay. Undo takes that step back too.
+- If much of your work goes by mistake, at once or bit by bit, the movie as you had finished it is under
+  "Earlier versions..." too, also after you closed the program. These have up to ten places of their own.
 - "Start over" on the Edit screen makes a clip raw again.
 - When edits cannot be saved, a line on every screen says so and why, and the program keeps trying until it
   works. Before, nobody was told and the edits were lost.

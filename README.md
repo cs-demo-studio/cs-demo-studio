@@ -48,8 +48,8 @@ their HLTV demos for you.
   finished video will have it. **Export**
   makes the video. Edits are saved per demo, can be undone, and are only rendered when you export.
 - **Keeps your work.** Edits belong to the demo itself, so you can move or rename it. While you work, an
-  earlier version is kept every ten minutes, and one from before you began; the last 20 stay. When something
-  cannot be saved, the program says so and keeps trying.
+  earlier version is kept every ten minutes, one from before you began, and one before much of your work
+  goes by mistake. When something cannot be saved, the program says so and keeps trying.
 
 ## What you need
 
@@ -185,7 +185,8 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 - Demos downloaded from kill-zone.net: `Downloads\CS Demo Studio` (changeable in Settings)
 
 If you had version 3.1 or older, these folders keep the name Kill-Zone Demo Studio, with everything in
-them. Edits made with an older version are taken over the first time a demo is opened.
+them. Edits made with an older version are taken over when you open the demo, also when you went back to it
+for a while.
 
 ### Privacy
 

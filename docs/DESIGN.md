@@ -964,17 +964,30 @@ when it passes 1 MiB and when it ends: `recordingKey(id)` is the one it had whil
 `isStartOf(key, id)` tells whether a key is one the demo had earlier. `loaddemo.ts` takes the key before
 the worker gets the bytes (`StudioApp.demoId`).
 
-The files (`server/edits.ts`): `<data>/edits/<key>.json`, and the last 20 earlier versions in
-`<data>/edits/older/<key>/<date>.json`. A replaced version is kept before the first change of a run, then
-at most every ten minutes, when the page asks for it, and when the file is not the one the page saw last.
-Versions from before 3.2 have no date and are never pushed out. A damaged file is put aside as
-`<key>.damaged.json` and the newest earlier version takes its place. Work on one demo's files is done one
-after the other.
+The files (`server/edits.ts`): `<data>/edits/<key>.json`, and the earlier versions in
+`<data>/edits/older/<key>/<date and time>.json`. A replaced version is kept before the first change of a
+run, then at most every ten minutes, when the page asks for it, and when the file is not the one the page
+saw last. The newest 20 stay. One with nothing in it is not kept by itself. Edits made with versions before
+3.2 have no date and are never pushed out; the list says before which time each was made. A damaged file is
+put aside as `<key>.damaged.json` and the newest earlier version with a date takes its place. Work on one
+demo's files is done one after the other.
+
+Before much of the work goes, in one step or piece by piece, the state it was in is kept, whatever the ten
+minutes say. For each demo the server remembers, in memory only, the states with the most in them (pieces in
+the movie; clips that were added, trimmed or edited; effects, keys, speed points, transitions and markers;
+clips that were thrown away) and the last one before things were only taken away: a finished movie often had
+a clip more at first. They are kept before a state with less than half of one kind and at least 2 pieces,
+2 clips, 8 things inside or 5 thrown away fewer, or with nothing left at all. What is only the rest of a
+version that was kept is not kept again, apart from one state that stood for a minute, so an emptying makes
+one version or two. These files end with `-full` and have places of their own: the newest three, and of the
+others the seven with the most in them. When there is no room for the copy, the emptier state is not
+written either.
 
 The record (`src/highlights/record.ts`, version 7) holds the clips thrown away, trimmed and added, the
 movie, the waiting pieces, the whole found clips that have an edit (so an edit never loses its clip), what
-is known of the demo, and when and by which version it was saved. `readProject` and `writeProject` are pure
-functions; loading, saving and undo all go through them. A clip id in a record stands for, in this order:
+is known of the demo, when and by which version it was saved, and what versions before 3.2 had of the demo
+(`before`, see below). `readProject` and `writeProject` are pure functions; loading, saving and undo all go
+through them. A clip id in a record stands for, in this order:
 the found clip with that id, a found clip of the same player with all its kills, the copy in the record, a
 clip made from the times of the edits. What still has no place, for example in a shorter copy of the demo,
 is written back unchanged. A damaged effect or key costs only itself.
@@ -1002,6 +1015,30 @@ finds its own edits. 3.1 kept edits under the path or the bare file name, so one
 sets: the one under the path it is opened from is used, else the one with the most work, and the others
 become earlier versions. `convert.ts` brings records of versions 2 and 3 (zoom and speed effects, still
 free cameras) up to date.
+
+Whose record it is (`closeness`) is told by the file name, the length and the kills it names. Demo files that
+were cut out of other demos are often exactly as long as each other, with the kill at the same moment: the
+clip of the edits file next to each tells them apart.
+
+Somebody may go back to 3.1, or use it next to this version, and work on there. So this storage is asked
+whenever a demo is opened, also when it has a file (`EditsStore.lookBack`, `weigh`):
+
+- `before` in the record says what was there the last time. `seen`: for each old record of the demo, by its
+  place, the checksums of its work, of its work as 3.1 writes it by itself, and of the record. `taken`: the
+  checksum of the work here as it was taken over. `listed`: a mark for every old record of any demo that was
+  looked at. Undo and going to an earlier version leave this field alone.
+- What counts is the work (`workText` in `record.ts`). Ids, dates, digits behind the thousandth and a record
+  that 3.1 only wrote anew say nothing.
+- Newer work is shown when the work here is still what was taken over, or what that very record said the last
+  time; the state it replaces becomes an earlier version. Else the edits here stay, the others become an
+  earlier version, and the Clips panel says so.
+- A movie that was emptied in 3.1 is not followed, because 3.1 deletes its record then.
+- A demo with a file waits 2 seconds for this storage at most, and 0.3 after it took longer once. When it
+  fails or does not answer, the edits of the file are shown and it is asked again the next time.
+- Read are every record under a file name the demo has or had, then for at most 200 ms the ones that were not
+  there the last time, and in what is left of 60 ms the others in turns, because the game records over the
+  same file name again and again. Opening a demo takes about 45 ms without old records and about 130 next to
+  600 of them on the development PC.
 
 An edits file next to a demo (`<name>.studio.json`, "Export formats" below) is offered when there are
 edits already. A clip out of it stands for the found clip of the same moment, which is then not listed a
@@ -1106,7 +1143,7 @@ name of the program (a hard link).
 | PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog, 503 while another program has the file open |
 | GET | `/api/edits?key=` | | the saved edits of a demo: found (`record`, `older`: how many earlier versions, `instead`: an earlier one stands in) or none |
 | PUT | `/api/edits?key=[&keep=1][&keepnext=1][&base=]` | JSON record | `{ older }`; `keep` keeps the replaced version, `keepnext` the next one, `base` is the version the page saw last; 409 when the file is of a newer version |
-| GET | `/api/edits/older?key=[&name=]` | | the list of earlier versions (`name`, `date` and how much is in each), or one of them |
+| GET | `/api/edits/older?key=[&name=]` | | the list of earlier versions (`name`, `date`, how much is in each, and for one without a date when it was `found`), or one of them |
 | POST | `/api/edits/older?key=` | JSON record | adds an earlier version |
 | GET | `/api/edits/keys` | | the keys of short recordings that have not ended (below 1 MiB) |
 | GET | `/api/gamedirs` | | Half-Life folders found on this PC, best first |
@@ -1257,6 +1294,9 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
 - `test/view-stand.ts` plays the main loop with a made-up screen, clock, view and mixer;
   `test/paint-stand.ts` has small canvases that really paint, and `test/small-dom.ts` a small page, on
   which `test/open-demo-window.test.ts` and `test/settings-window.test.ts` run the real windows.
+- `test/edits-fixtures.ts` has days in this version and days in 3.1 on one storage, with the real project,
+  store and local server: `test/edits-back-and-forth.test.ts` mixes them (its arguments are the number of
+  random mixes and a seed), `test/edits-taken-away.test.ts` loses work in every way the screens have.
 - `test/loading-demo.test.ts` opens demos with stand-ins for the parser, the map, the sound and the server.
   `test/server-files.test.ts` has made-up file servers with habits of all kinds; `test/damaged-files.test.ts`
   has files that would take for ever or all the memory.
@@ -1285,6 +1325,6 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
   several runs may go at once. Requests from the test process go straight to the server url.
 - The upgrade test: `node tools/upgrade-test.ts --old <3.1.0 portable program> --new <program>` lets the
   published 3.1.0 make one edit of every kind, opens the same data with this version and compares
-  everything, both hidden on a folder of their own. CI also installs the real 3.1.0 on a machine of GitHub
-  and lets its updater install the new version.
+  everything, then works on in 3.1.0 and comes again, all hidden on a folder of their own. CI also installs
+  the real 3.1.0 on a machine of GitHub and lets its updater install the new version.
 - Tests must not start the game or play sound: audio tests render offline and inspect the numbers.
