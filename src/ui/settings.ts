@@ -126,10 +126,15 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     if (out.value.trim() !== cfg.outputDir) patch.outputDir = out.value.trim();
     if (dl.value.trim() !== cfg.downloadDir) patch.downloadDir = dl.value.trim();
     if (fetchFiles.checked !== (cfg.fetchServerFiles !== false)) patch.fetchServerFiles = fetchFiles.checked;
-    setText(status, 'Saving...');
-    status.className = 'vg-label-dim settings-status';
     ok.disabled = true;
     try {
+      // The game was not found, so the folder in the field is only a guess, and OK must not sound like a yes to it.
+      if (cfg.gameFound === false && !cfg.missingGameDir && patch.gameDir === undefined) {
+        const goOn = await messageBox('Settings', `Counter-Strike 1.6 is not in ${cfg.gameDir}.\n\nThe program takes maps, models and sounds from the game. Without it there is little to see or hear.`, ['Choose the folder', 'Go on without it']) === 1;
+        if (!goOn) { game.focus(); return; }
+      }
+      setText(status, 'Saving...');
+      status.className = 'vg-label-dim settings-status';
       const saved = await api.saveConfig(patch);
       if (splash && splashWas !== null && splash.checked !== splashWas) d!.setSplash(splash.checked);
       pictures.save();

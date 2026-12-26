@@ -69,6 +69,25 @@ test('the chosen game folder is not there: it is named, and OK does not put anot
   assert.deepEqual(s.sent, [{}]);
 });
 
+test('the game was not found: OK does not pass for a yes to the folder that was only guessed', async (t) => {
+  const s = await open(t, { gameFound: false });
+  const asks = () => windows()[1]?.querySelector('.vg-frame-body')!.textContent ?? '';
+  await s.press('OK');
+  assert.match(asks(), /^Counter-Strike 1\.6 is not in C:\\games\\hl\./);
+  await s.press('Choose the folder');
+  assert.deepEqual([windows().length, s.sent.length, s.says()], [1, 0, []], 'the window stays, and nothing was saved');
+  // the other settings can be changed all the same
+  s.fields[3].value = 'E:\\videos';
+  await s.press('OK');
+  await s.press('Go on without it');
+  assert.deepEqual([windows().length, s.sent], [0, [{ outputDir: 'E:\\videos' }]]);
+  // a folder that was typed or picked is looked at by the server
+  const other = await open(t, { gameFound: false });
+  other.fields[0].value = 'E:\\hl';
+  await other.press('OK');
+  assert.deepEqual([windows().length, other.sent], [0, [{ gameDir: 'E:\\hl' }]]);
+});
+
 test('settings that cannot be read right now: it says that these are not the person\'s own', async (t) => {
   assert.deepEqual((await open(t, { unread: true, note: 'something else' })).says(), ['Another program is using the settings file. These are not your settings. Close this window and open it again in a moment.']);
 });
