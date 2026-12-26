@@ -1,0 +1,302 @@
+// Stand-ins for the tests of saved edits: the real project, store and local server on a throwaway data
+// folder, an IndexedDB in memory (what 3.1 and older left behind), a made-up demo with bytes, and an
+// app that opens and closes demos the way src/app/app.ts does. No 3D view, no page.
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import type { CameraSpec, FrameSource, MapModel } from '../src/contract/modules.ts';
+import type { DemoTimeline, KillEvent, PlayerState, RoundInfo, Team } from '../src/contract/types.ts';
+import { demoIdOf, ID_BYTES, type DemoId } from '../src/core/demoid.ts';
+import type { Highlight } from '../src/highlights/types.ts';
+
+export const wait = (ms = 5) => new Promise<void>((r) => { setTimeout(r, ms); });
+
+// ---------------------------------------------------------------- the local server
+
+export const dataDir = mkdtempSync(path.join(os.tmpdir(), 'kzds-project-test-'));
+process.env.KZDS_DATA_DIR = dataDir;
+const { handleApi } = await import('../server/api.ts');
+export const { EDITS_DIR, editsSettled } = await import('../server/edits.ts');
+const server = http.createServer((req, res) => { void handleApi(req, res); });
+await new Promise<void>((r) => { server.listen(0, '127.0.0.1', r); });
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+
+/** Every request of the page, and a way to answer one in the server's place: an error sentence, a
+ *  whole answer, or 'gone' for none at all. */
+export const net = {
+  log: [] as string[],
+  answer: null as ((method: string, url: string) => string | { status: number; text: string } | null) | null,
+};
+const realFetch = globalThis.fetch;
+globalThis.fetch = async (input, init) => {
+  const url = String(input), method = init?.method ?? 'GET';
+  net.log.push(`${method} ${url}`);
+  const said = net.answer?.(method, url) ?? null;
+  if (said === 'gone') throw new TypeError('Failed to fetch');
+  if (said !== null && typeof said === 'object') return new Response(said.text, { status: said.status });
+  if (said !== null) return new Response(JSON.stringify({ error: said }), { status: 500 });
+  return realFetch(url.startsWith('/') ? base + url : url, init);
+};
+export const puts = () => net.log.filter((x) => x.startsWith('PUT')).length;
+
+/** Every program that was started. */
+const programs: ProjectT[] = [];
+
+/** Ends the server; call it when all tests are done. */
+export async function close(): Promise<void> {
+  // (what a failed test left unsaved would be tried again for ever)
+  net.answer = () => ({ status: 200, text: '{"older":0}' });
+  for (const p of programs) await p.flush().catch(() => {});
+  server.closeAllConnections();
+  await new Promise((r) => { server.close(r); });
+  await editsSettled();
+  rmSync(dataDir, { recursive: true, force: true });
+}
+
+const fileOf = (key: string) => path.join(EDITS_DIR, `${key}.json`);
+/** The record in a demo's file (null: no file). */
+export function onDisk(key: string): any { // eslint-disable-line @typescript-eslint/no-explicit-any
+  try { return JSON.parse(readFileSync(fileOf(key), 'utf8')); } catch { return null; }
+}
+export function toDisk(key: string, record: unknown): void {
+  writeFileSync(fileOf(key), typeof record === 'string' ? record : JSON.stringify(record));
+}
+
+// ---------------------------------------------------------------- the browser storage of 3.1 and older
+
+/** database -> key -> record. */
+export const browser = new Map<string, Map<string, unknown>>();
+/** How many opens and reads fail from now on, whether opening never answers, and how often something
+ *  was opened for writing. */
+export const browserFaults = { open: 0, read: 0, silent: false, writes: 0 };
+export function inBrowser(db: string, key: string, record: unknown): void {
+  if (!browser.has(db)) browser.set(db, new Map());
+  browser.get(db)!.set(key, structuredClone(record));
+}
+interface Req { result: unknown; error: unknown; onsuccess?: () => void; onerror?: () => void; onupgradeneeded?: () => void; transaction?: { abort(): void } }
+const failed = () => new DOMException('Internal error opening backing store for indexedDB.open.', 'UnknownError');
+(globalThis as unknown as { indexedDB: unknown }).indexedDB = {
+  databases: async () => [...browser.keys()].map((name) => ({ name, version: 1 })),
+  open(name: string) {
+    const req: Req = { result: null, error: null };
+    if (browserFaults.silent) return req;
+    setTimeout(() => {
+      if (browserFaults.open > 0) { browserFaults.open--; req.error = failed(); req.onerror?.(); return; }
+      if (!browser.has(name)) {
+        let aborted = false;
+        req.transaction = { abort: () => { aborted = true; } };
+        req.onupgradeneeded?.();
+        assert.ok(aborted, `the database ${name} would have been made`);
+        req.error = new DOMException('aborted', 'AbortError');
+        req.onerror?.();
+        return;
+      }
+      const rows = [...browser.get(name)!];
+      const store = {
+        openCursor() {
+          const cur: Req = { result: null, error: null };
+          let i = 0;
+          const next = () => setTimeout(() => {
+            if (browserFaults.read > 0) { browserFaults.read--; cur.error = failed(); cur.onerror?.(); return; }
+            cur.result = i < rows.length ? { key: rows[i][0], value: structuredClone(rows[i][1]), continue: () => { i++; next(); } } : null;
+            cur.onsuccess?.();
+          }, 0);
+          next();
+          return cur;
+        },
+      };
+      req.result = {
+        objectStoreNames: { contains: () => true }, close() {},
+        transaction: (_: string, mode: string) => { if (mode !== 'readonly') browserFaults.writes++; return { objectStore: () => store }; },
+      };
+      req.onsuccess?.();
+    }, 0);
+    return req;
+  },
+};
+
+// ---------------------------------------------------------------- the page
+
+const g = globalThis as unknown as Record<string, unknown>;
+/** The page's listeners; pagehide() is what the browser does when the page goes away. */
+const listeners: Record<string, (() => void)[]> = {};
+g.location = { href: base };
+g.addEventListener = (ev: string, cb: () => void) => { (listeners[ev] ??= []).push(cb); };
+g.requestAnimationFrame = (cb: () => void) => setTimeout(cb, 0);
+g.document = { visibilityState: 'visible', addEventListener: () => {}, createElement: () => ({ width: 2, height: 2, getContext: () => ({}) }) };
+export function pagehide(): void { for (const cb of listeners.pagehide?.splice(0) ?? []) cb(); }
+
+const { Project } = await import('../src/highlights/project.ts');
+export type ProjectT = InstanceType<typeof Project>;
+
+// ---------------------------------------------------------------- a made-up demo
+
+const teamOf = (slot: number): Team => (slot <= 5 ? 'T' : 'CT');
+/** Kill times in a demo are 32 bit floats. */
+export const f32 = (x: number): number => new Float32Array([x])[0];
+
+export interface KillSpec { t: number; by: number; dies: number; hs?: boolean }
+export interface DemoSpec { kills?: KillSpec[]; rounds?: number; end?: number; start?: number; name?: string }
+
+/** Two players' 2K, a wallbang without a headshot, and headshots, over three rounds of 200 seconds. */
+export const KILLS: KillSpec[] = [
+  { t: 220.0371, by: 1, dies: 6 }, { t: 224.13, by: 1, dies: 7 }, { t: 250.52, by: 2, dies: 8, hs: true },
+  { t: 421.77, by: 7, dies: 2, hs: true }, { t: 424.01, by: 7, dies: 3 }, { t: 430.3, by: 1, dies: 8, hs: true },
+  { t: 640.9, by: 3, dies: 9, hs: true }, { t: 641.4, by: 3, dies: 10 }, { t: 649.4, by: 3, dies: 6 },
+];
+
+export function timeline(spec: DemoSpec = {}): DemoTimeline {
+  const rounds: RoundInfo[] = Array.from({ length: spec.rounds ?? 3 }, (_, i) => ({
+    number: i + 1, liveNumber: i + 1, warmup: false, startTime: (i + 1) * 200, freezeEndTime: (i + 1) * 200 + 5, endTime: (i + 1) * 200 + 120, winner: 'T' as Team,
+    reason: '#Terrorists_Win', scoreT: 0, scoreCT: 0, bombPlantTime: null,
+  }));
+  const end = spec.end ?? 900.1234;
+  const kills = (spec.kills ?? KILLS).filter((k) => k.t <= end).map((k) => ({
+    time: f32(k.t), round: Math.min(rounds.length, Math.max(1, Math.floor(k.t / 200))), killer: k.by, victim: k.dies, headshot: !!k.hs, weapon: 'ak47', teamKill: false,
+    killerTeam: teamOf(k.by), victimTeam: teamOf(k.dies), killerOrigin: null, victimOrigin: null,
+  } as KillEvent));
+  const slots = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+  const roundAt = (t: number) => rounds.findLast((r) => r.startTime <= t) ?? null;
+  const alive = (slot: number, t: number) => !kills.some((k) => k.victim === slot && k.round === roundAt(t)?.number && k.time <= t);
+  const playerAt = (slot: number, t: number) => ({
+    slot, present: true, alive: alive(slot, t), team: teamOf(slot), origin: [slot * 100, 0, 0], viewAngles: [0, 0, 0], velocity: [0, 0, 0], ducking: false, gaitSequence: 3,
+  } as unknown as PlayerState);
+  return {
+    info: { fileName: spec.name ?? 'match.dem', mapName: 'de_made', recorderSlot: 0, hltv: true, startTime: spec.start ?? 0, endTime: end, maxClients: 32 },
+    players: slots.map((slot) => ({ slot, name: `p${slot}`, team: teamOf(slot) })),
+    rounds, kills, shots: [], sounds: [], effects: [], chat: [], screenFades: [], bombEvents: [], resources: { models: [], sounds: [], events: [], decals: [] },
+    sample: (time: number) => ({ time, frameIndex: 0, players: slots.map((s) => playerAt(s, time)), entities: [], pov: null }),
+    playerAt, roundAt, teamAt: teamOf, nameAt: (slot: number) => `p${slot}`, aliveAt: (team: Team, t: number) => slots.filter((s) => teamOf(s) === team && alive(s, t)),
+    fovAt: () => null,
+  } as unknown as DemoTimeline;
+}
+
+/** The bytes of demo number `n` (a header and then noise). */
+export function bytesOf(n: number, length = ID_BYTES + 1000): Uint8Array {
+  const b = new Uint8Array(length);
+  let x = n * 7919 + 1;
+  for (let i = 0; i < length; i++) { x = (x * 1103515245 + 12345) & 0x7fffffff; b[i] = x >> 16; }
+  b.set(new TextEncoder().encode('HLDEMO\0\0'));
+  b.set([0, 0, 0, 0], 540);
+  return b;
+}
+
+export interface Demo { tl: DemoTimeline; id: DemoId | null }
+let demos = 0;
+/** A demo of its own: nothing is saved for it yet. */
+export async function newDemo(spec: DemoSpec = {}): Promise<Demo> {
+  return { tl: timeline(spec), id: await demoIdOf(bytesOf(++demos)) };
+}
+
+// ---------------------------------------------------------------- a stand-in for the app
+
+export interface OpenOptions {
+  /** Its path in the demo list; without one it was dropped into the window. */
+  path?: string;
+  sidecar?: unknown;
+  map?: MapModel | null;
+}
+
+export class FakeApp {
+  timeline: DemoTimeline | null = null;
+  map: MapModel | null = null;
+  hud = null;
+  audio = null;
+  demoFile: unknown = null;
+  demoId: DemoId | null = null;
+  demoSidecar: unknown = null;
+  viewer = { canvas: { width: 2, height: 2 }, setSize() {}, render: () => ({ origin: [0, 0, 0], angles: [0, 0, 0], fovY: 74, slot: 1, present: true }), project: () => null };
+  state = {
+    demoPath: null as string | null, time: 0, playing: false, speed: 1, watched: 1, camera: { mode: 'pov', slot: 1 } as CameraSpec,
+    highlightPlayer: null as number | null, screen: 'clips',
+  };
+  frameSource: FrameSource | null = null;
+  frameTime = 0;
+  frameRate = 1;
+  flyPreview = false;
+  setViewShape(): void {}
+  private cbs: Record<string, Set<() => void>> = { timeline: new Set(), state: new Set(), tick: new Set() };
+  on(ev: string, cb: () => void) { this.cbs[ev].add(cb); return () => { this.cbs[ev].delete(cb); }; }
+  emit(ev: string) { for (const cb of [...this.cbs[ev]]) cb(); }
+  set(patch: Record<string, unknown>) { this.state = { ...this.state, ...patch }; this.emit('state'); }
+  seek(t: number) {
+    if (this.frameSource) this.frameTime = Math.min(this.frameSource.duration, Math.max(0, t)); else this.state = { ...this.state, time: t };
+    this.emit('state');
+  }
+  play() { this.set({ playing: true }); }
+  pause() { if (this.state.playing) this.set({ playing: false }); }
+  setFrameSource(src: FrameSource | null, from = 0) {
+    this.frameSource = src;
+    this.frameTime = src ? Math.min(src.duration, Math.max(0, from)) : 0;
+    this.set({ playing: !!src });
+  }
+  closeDemo() {
+    if (this.frameSource) this.setFrameSource(null);
+    this.timeline = this.map = this.demoFile = this.demoId = null;
+    this.demoSidecar = null;
+    this.state = { ...this.state, demoPath: null, playing: false, time: 0, screen: 'clips' };
+    this.emit('timeline');
+    this.emit('state');
+  }
+  /** closeDemo and setDemo of src/app/app.ts; does not wait for the saved edits. */
+  show(demo: Demo, o: OpenOptions = {}) {
+    this.closeDemo();
+    this.timeline = demo.tl;
+    this.map = o.map ?? null;
+    this.demoId = demo.id;
+    this.demoFile = o.path === undefined ? {} : null;
+    this.demoSidecar = o.sidecar ?? null;
+    this.state = { ...this.state, demoPath: o.path ?? demo.tl.info.fileName, screen: 'clips' };
+    this.emit('timeline');
+    this.emit('state');
+  }
+}
+
+export interface Program { app: FakeApp; p: ProjectT; open: (demo: Demo, o?: OpenOptions) => Promise<ProjectT> }
+
+/** Start the program (again): a new page on the same data folder and the same browser storage. */
+export function start(): Program {
+  const app = new FakeApp();
+  const p = new Project(app as never);
+  programs.push(p);
+  return {
+    app, p,
+    open: async (demo, o) => {
+      app.show(demo, o);
+      for (let i = 0; i < 400 && !p.ready; i++) await wait(5);
+      assert.ok(p.ready, `the demo is ready (${p.notice()?.text ?? 'no notice'})`);
+      return p;
+    },
+  };
+}
+
+/** Save, start again and open the demo: what a user finds the next day. */
+export async function nextDay(p: ProjectT, demo: Demo, o?: OpenOptions): Promise<Program> {
+  await p.flush();
+  const again = start();
+  await again.open(demo, o);
+  return again;
+}
+
+/** Everything the project holds of the edits, to compare one with another field by field. (As JSON,
+ *  which has no negative zero; the order of what was thrown away means nothing.) */
+export function edits(p: ProjectT) {
+  const d = (p as unknown as { demo: Record<string, unknown> }).demo;
+  const discarded = [...d.discarded as string[]].sort();
+  return JSON.parse(JSON.stringify({ clips: d.all, discarded, movie: d.movie, waiting: d.drafts, sidecar: d.sidecar, convertedFrom: d.convertedFrom, unread: d.unread })) as {
+    clips: Highlight[]; discarded: string[]; movie: ReturnType<ProjectT['movie']>; waiting: Record<string, unknown>; sidecar?: unknown; convertedFrom?: unknown; unread?: unknown;
+  };
+}
+
+/** Go to the Edit screen with the movie paused. */
+export async function editScreen(x: Pick<Program, 'app'>): Promise<void> {
+  x.app.set({ screen: 'edit' });
+  x.app.pause();
+  await wait();
+}
+
+/** The clips the search finds in the made-up demo. */
+export const A = 'auto:1:1:multi:220.04', B = 'auto:2:1:special:250.52', C = 'auto:7:2:multi:421.77', D = 'auto:1:2:special:430.30', E = 'auto:3:3:multi:640.90';

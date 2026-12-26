@@ -1,246 +1,368 @@
-// Saved projects, per demo, in the browser's IndexedDB (the installed program serves the page at
-// a fixed address, so the storage survives restarts).
+// The saved edits of demos, as the project loads and saves them. Since 3.2 they are one file per demo
+// on the local server (./editsapi.ts, server/edits.ts), under a key made from what is in the demo
+// (src/core/demoid.ts); what is in a record is ./record.ts.
 //
-// Automatic highlights are found again every time a demo opens; only what the user did is saved:
-// rough cuts (by highlight id), highlights added by hand, the ones thrown away, and the movie.
+// Loading looks at, in this order:
+//   - what this run of the program could not write yet;
+//   - the demo's file;
+//   - the file of the same recording from when it was shorter than 1 MiB;
+//   - the browser storage of 3.1 and older (./oldstorage.ts, only read).
+// "Could not be read" is never taken for "there is nothing": it is tried again for two seconds, then
+// the answer is `failed`, and nothing is written until a read has worked.
 //
-// 1.x saved its edits in the database "kzds-highlights". That database is only read (see
-// ./convert.ts) and never written or deleted, so the old edits stay on disk as a backup and an
-// older version of the program still finds them.
-//
-// Records are version 6 since 1.6 (an item can have motion blur and focus effects, which 1.5 does
-// not know). Older records are brought up to date when they are read (./convert.ts):
-//
-//   - version 5 (1.5) and version 4 (1.4): nothing to change, the record is read as it is;
-//   - version 3 (1.3): the speed effects of every item become its speed line (speedToLine);
-//   - version 2 (1.2): that, and zooms become field of view keys and still free cameras become
-//     one-key paths (upgradeItem).
-//
-// Before a record of an older version is replaced, the record as that version wrote it is copied
-// into a backup database: "kzds-projects-1.5" for a version 5 record and "kzds-projects-1.4" for a
-// version 4 record (always: the version that wrote it cannot read what replaces it),
-// "kzds-projects-1.3" for a version 3 record and "kzds-projects-1.2" for a version 2 record (when
-// reading them changes anything). Each is written once per demo and never read by the program:
-// the old data stays on disk as a backup. The record itself is saved as version 6 right away, so
-// this happens once.
-import type { DraftItem, Highlight, Movie } from './types.ts';
-import { hasOldEffects, hasOldSpeed, speedToLine, upgradeItem, type OldSavedHighlights } from './convert.ts';
+// Saving: one write per demo at a time, and the newest state wins. A state counts as saved when the
+// server said so. After a failure it is tried again after 1, 2, 5, 10 and then every 30 seconds, also
+// when another demo is open by then; meanwhile `problem` says what is wrong.
+import type { DemoId } from '../core/demoid.ts';
+import { isStartOf } from '../core/demoid.ts';
+import { httpEdits, isRefused, nowhere, type EditsApi, type EditsAnswer, type OlderVersion, type SaveRequest } from './editsapi.ts';
+import { findOldEdits, OldStorageError, type DemoToFind } from './oldstorage.ts';
+import { checkProject, newerRecord, RECORD_VERSION, recordVersion, type SavedProject } from './record.ts';
 
-export interface SavedProject {
-  version: 6;
-  /** The demo (a record is only used for the same file name and length). */
-  fileName: string;
-  endTime: number;
-  /** Rough cuts of found highlights that differ from the detected range. */
-  trims: Record<string, { start: number; end: number }>;
-  /** Highlights added by hand, whole. */
-  manual: Highlight[];
-  /** Highlights thrown away on the Clips screen. */
-  discarded: string[];
-  movie: Movie;
-  /** Edits waiting with a clip that is not on the timeline (see DraftItem). */
-  drafts: Record<string, DraftItem[]>;
-  /** Set when the record was made from a 1.x record. */
-  convertedFrom?: 1;
+export interface DemoToLoad extends DemoToFind {
+  /** The demo's key, and its first bytes (null for a demo without a file). */
+  key: string;
+  id: DemoId | null;
 }
 
-export function projectIsEmpty(p: SavedProject): boolean {
-  return !Object.keys(p.trims).length && !p.manual.length && !p.discarded.length && !p.movie.items.length && !Object.keys(p.drafts).length;
-}
+/** Where the edits came from: `run` = not written yet, `file`, `older` = an older version in place of a
+ *  damaged or missing file, `short` = the file of the same recording when it was shorter, `before` =
+ *  the browser storage of 3.1 and older. */
+export type EditsSource = 'run' | 'file' | 'older' | 'short' | 'before';
 
-const DB_NAME = 'kzds-projects';
-const OLD_DB_NAME = 'kzds-highlights';
-/** Records of 1.2 (version 2), 1.3 (version 3), 1.4 (version 4) and 1.5 (version 5) as they were
- *  before they were brought up to date. Write only. */
-const BACKUP_DB_NAMES: Record<number, string> = { 2: 'kzds-projects-1.2', 3: 'kzds-projects-1.3', 4: 'kzds-projects-1.4', 5: 'kzds-projects-1.5' };
-const STORE = 'demos';
-
-const dbs = new Map<string, Promise<IDBDatabase | null>>();
-let warned = false;
-
-function warnOnce(what: string, err: unknown): void {
-  if (warned) return;
-  warned = true;
-  console.warn(`[project] edits could not be ${what}; they are kept only while the program runs`, err);
-}
-
-function openDb(name: string): Promise<IDBDatabase | null> {
-  const have = dbs.get(name);
-  if (have) return have;
-  const p = new Promise<IDBDatabase | null>((resolve) => {
-    if (typeof indexedDB === 'undefined') { resolve(null); return; }
-    let req: IDBOpenDBRequest;
-    try {
-      req = indexedDB.open(name, 1);
-    } catch (err) {
-      warnOnce('opened', err);
-      resolve(null);
-      return;
-    }
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE);
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      // another window upgrades or deletes the database: let go of it, open again on the next use
-      db.onversionchange = () => { db.close(); dbs.delete(name); };
-      resolve(db);
-    };
-    req.onerror = () => { warnOnce('opened', req.error); dbs.delete(name); resolve(null); };
-    req.onblocked = () => { warnOnce('opened', new Error('blocked by another window')); dbs.delete(name); resolve(null); };
-  });
-  dbs.set(name, p);
-  return p;
-}
-
-async function getRecord(dbName: string, demoKey: string): Promise<unknown> {
-  const db = await openDb(dbName);
-  if (!db) return null;
-  return new Promise<unknown>((resolve) => {
-    try {
-      const req = db.transaction(STORE, 'readonly').objectStore(STORE).get(demoKey);
-      req.onsuccess = () => resolve(req.result ?? null);
-      req.onerror = () => { warnOnce('loaded', req.error); resolve(null); };
-    } catch (err) {
-      warnOnce('loaded', err);
-      resolve(null);
-    }
-  });
-}
-
-/** Writes still running (flushProjectSaves waits for them). */
-const pending = new Set<Promise<void>>();
-
-/** Put (or, with rec null, delete) one record and wait until it is written. */
-function writeRecord(dbName: string, demoKey: string, rec: unknown): Promise<void> {
-  const p = (async () => {
-    const db = await openDb(dbName);
-    if (!db) return;
-    await new Promise<void>((resolve) => {
-      try {
-        const tx = db.transaction(STORE, 'readwrite');
-        const st = tx.objectStore(STORE);
-        if (rec === null) st.delete(demoKey); else st.put(rec, demoKey);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => { warnOnce('saved', tx.error); resolve(); };
-        tx.onabort = () => { warnOnce('saved', tx.error); resolve(); };
-      } catch (err) {
-        warnOnce('saved', err);
-        resolve();
-      }
-    });
-  })();
-  pending.add(p);
-  void p.finally(() => pending.delete(p));
-  return p;
-}
-
-/** Save the project of one demo (replaces the old one). A project with nothing in it is deleted. */
-export function saveProject(demoKey: string, rec: SavedProject): Promise<void> {
-  // a converted record is kept even when empty, so the 1.x record is not converted again
-  const empty = projectIsEmpty(rec) && !rec.convertedFrom;
-  return writeRecord(DB_NAME, demoKey, empty ? null : rec);
-}
-
-/**
- * The project saved for a demo, or null. Fields are checked; bad ones come back empty.
- * `upgraded` says the record was written by an earlier version and was brought up to date just
- * now (a 1.4 or 1.5 record, or a 1.2 or 1.3 record with effects that changed): the record as it was is
- * in the backup database of that version, and the caller saves the new one.
- */
-export async function loadProject(demoKey: string): Promise<{ project: SavedProject; upgraded: boolean } | null> {
-  const raw = await getRecord(DB_NAME, demoKey);
-  const project = checkProject(raw);
-  if (!project) return null;
-  const upgraded = needsUpgrade(raw);
-  const backup = upgraded ? backupDbFor(raw) : null;
-  if (backup) await writeRecord(backup, demoKey, raw);
-  return { project, upgraded };
-}
-
-const obj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
-
-/** The item and draft lists of a raw record, whatever else is wrong with it. */
-function effectHolders(raw: unknown): { start: number; end: number; effects?: unknown }[] {
-  const v = raw as { movie?: unknown; drafts?: unknown } | null;
-  if (!obj(v)) return [];
-  const items = obj(v.movie) && Array.isArray(v.movie.items) ? v.movie.items : [];
-  const drafts = obj(v.drafts) ? Object.values(v.drafts).flatMap((d) => (Array.isArray(d) ? d : [])) : [];
-  return [...items, ...drafts].filter(obj) as { start: number; end: number; effects?: unknown }[];
-}
-
-/** A raw record has to be saved again in today's version: it is from 1.4 or 1.5 (its content
- *  stays as it is, but 1.4 could not read an orbit or a follow camera added to it, and 1.5 no
- *  motion blur or focus effect), or it is from 1.2 or 1.3 and has something reading it changes: a
- *  speed effect, or in a 1.2 record a zoom or a still free camera. */
-export function needsUpgrade(raw: unknown): boolean {
-  if (obj(raw) && (raw.version === 4 || raw.version === 5) && typeof raw.fileName === 'string') return true;
-  if (!obj(raw) || (raw.version !== 2 && raw.version !== 3)) return false;
-  const old = raw.version === 2;
-  return effectHolders(raw).some((it) => hasOldSpeed(it.effects) || (old && hasOldEffects(it.effects)));
-}
-
-/** The backup database a raw record is copied to before it is brought up to date. */
-export function backupDbFor(raw: unknown): string | null {
-  return obj(raw) && typeof raw.version === 'number' ? BACKUP_DB_NAMES[raw.version] ?? null : null;
-}
-
-/** A raw record as a project of today, or null when it is not one. Records of 1.2 (version 2)
- *  and 1.3 (version 3) get their effects brought up to date, a record of 1.4 (version 4) or 1.5
- *  (version 5) is taken as it is; the raw record is not changed. */
-export function checkProject(raw: unknown): SavedProject | null {
-  const v = raw as (Partial<Omit<SavedProject, 'version'>> & { version?: unknown }) | null;
-  if (!v || typeof v !== 'object' || (v.version !== 2 && v.version !== 3 && v.version !== 4 && v.version !== 5 && v.version !== 6) || typeof v.fileName !== 'string') return null;
-  const version = v.version;
-  const fresh = <T extends { start: number; end: number; effects?: unknown }>(it: T): T => (
-    !obj(it) ? it : version === 2 ? upgradeItem(it) : version === 3 ? speedToLine(it) : it);
-  const drafts: SavedProject['drafts'] = {};
-  if (obj(v.drafts)) {
-    for (const [id, list] of Object.entries(v.drafts)) drafts[id] = Array.isArray(list) ? list.map(fresh) : list;
+export type Loaded =
+  | {
+    kind: 'found'; record: SavedProject; source: EditsSource;
+    /** How many older versions there are. */
+    older: number;
+    /** Set when the file was damaged or gone: the older version's date (null: it does not say). */
+    instead?: { why: 'damaged' | 'gone'; date: string | null };
+    /** A 1.x record that was converted just now. */
+    converted?: boolean;
+    /** More edits of this demo, for the older versions. */
+    others?: unknown[];
+    /** The browser storage could be read now, which it could not when this file was started. */
+    late?: boolean;
   }
-  return {
-    version: 6,
-    fileName: v.fileName,
-    endTime: typeof v.endTime === 'number' ? v.endTime : 0,
-    trims: obj(v.trims) ? v.trims as SavedProject['trims'] : {},
-    manual: Array.isArray(v.manual) ? v.manual : [],
-    discarded: Array.isArray(v.discarded) ? v.discarded.filter((x) => typeof x === 'string') : [],
-    movie: {
-      items: obj(v.movie) && Array.isArray(v.movie.items) ? v.movie.items.map(fresh) : [],
-      markers: obj(v.movie) && Array.isArray(v.movie.markers) ? v.movie.markers : [],
-    },
-    drafts,
-    ...(v.convertedFrom === 1 ? { convertedFrom: 1 as const } : {}),
-  };
+  | { kind: 'none'; damaged: boolean }
+  /** Made by a later version: shown as far as this one understands it, and never written over. */
+  | { kind: 'newer'; record: SavedProject }
+  /** There is something, but it cannot be used. */
+  | { kind: 'broken'; raw: unknown; older: number }
+  /** `skippable`: it is the storage of old versions that cannot be read; the demo has no file yet. */
+  | { kind: 'failed'; reason: string; skippable: boolean };
+
+/** Why the edits of a demo are not being saved. */
+export interface SaveProblem {
+  /** The demo's key and its file name. */
+  key: string;
+  file: string;
+  reason: string;
 }
 
-/** The record 1.x saved for a demo, or null. Read only. */
-export async function loadOldRecord(demoKey: string): Promise<OldSavedHighlights | null> {
-  // do not create the old database on a PC that never had it
-  if (typeof indexedDB === 'undefined') return null;
-  try {
-    const list = await indexedDB.databases?.();
-    if (list && !list.some((d) => d.name === OLD_DB_NAME)) return null;
-  } catch { /* no list: try to open it */ }
-  const v = await getRecord(OLD_DB_NAME, demoKey) as Partial<OldSavedHighlights> | null;
-  const ok = v && v.version === 1 && typeof v.fileName === 'string' && v.edits && typeof v.edits === 'object' && Array.isArray(v.manual);
-  if (!ok) return null;
-  return {
-    ...(v as OldSavedHighlights),
-    checked: Array.isArray(v.checked) ? v.checked.filter((x) => typeof x === 'string') : [],
-    transitions: v.transitions && typeof v.transitions === 'object' ? v.transitions : {},
-  };
+interface Entry {
+  key: string;
+  file: string;
+  /** The newest state that was loaded or handed over, as JSON without when and by what it was saved. */
+  latest: string;
+  /** A state that is not written yet, and the one that is being written. */
+  waiting: Write | null;
+  sending: Write | null;
+  /** Records to put among the older versions. */
+  others: unknown[];
+  /** `savedAt` of the version in the file. */
+  base: string;
+  writing: Promise<void> | null;
+  failures: number;
+  reason: string;
+  timer: ReturnType<typeof setTimeout> | null;
 }
 
-/** Starts the saves the editor has waiting (set by the editor). */
-let startWaitingSaves: (() => void) | null = null;
+interface Write { record: SavedProject; keep: boolean; keepNext: boolean }
 
-export function onFlushProjectSaves(fn: () => void): void {
-  startWaitingSaves = fn;
+export interface SaveOptions {
+  /** Put the version that is replaced among the older ones. */
+  keep?: boolean;
+  /** Put this one there when it is replaced. */
+  keepNext?: boolean;
+  /** More versions to put there. */
+  others?: unknown[];
 }
 
-/** Save what is waiting and wait until it is written (e.g. before the program restarts). */
+/** Pauses between the tries to read (ms), about two seconds together. A place that takes longer than
+ *  READ_LONGEST to fail is not tried again by itself. */
+const READ_AGAIN = [200, 400, 600, 800];
+const READ_LONGEST = 6_000;
+/** Pauses after a write that failed (seconds); the last one from then on. */
+const WRITE_AGAIN = [1, 2, 5, 10, 30];
+
+const textOf = (err: unknown): string => String((err as Error | undefined)?.message ?? err);
+
+export class EditsStore {
+  private api: EditsApi;
+  private entries = new Map<string, Entry>();
+  private listeners = new Set<() => void>();
+  /** How many older versions each demo has, as far as it is known. */
+  private older = new Map<string, number>();
+  /** The last states are being collected (leave): nothing is started any more. */
+  private leaving = false;
+
+  constructor(api: EditsApi = typeof location === 'undefined' ? nowhere : httpEdits) {
+    this.api = api;
+  }
+
+  /** Called when saving starts or stops failing, and when there is a first older version. */
+  on(cb: () => void): () => void {
+    this.listeners.add(cb);
+    return () => { this.listeners.delete(cb); };
+  }
+
+  private emit(): void {
+    for (const cb of [...this.listeners]) {
+      try { cb(); } catch (err) { console.error('[edits] listener failed', err); }
+    }
+  }
+
+  // ------------------------------------------------------------ loading
+
+  /** The saved edits of a demo. Gives up early (as `failed`) when `signal` fires. */
+  async load(demo: DemoToLoad, signal: AbortSignal): Promise<Loaded> {
+    // what is written does not need to be remembered
+    for (const e of [...this.entries.values()]) if (e.key !== demo.key && !e.writing && !e.waiting && !e.others.length) this.entries.delete(e.key);
+    const e = this.entries.get(demo.key);
+    while (e?.writing) await e.writing;
+    // its last state could not be written: it is newer than anything on the disk
+    if (e?.waiting) return { kind: 'found', record: e.waiting.record, source: 'run', older: this.olderCount(demo.key) };
+    // (a damaged file is put aside by the first look: the next one does not see it any more)
+    const seen = { damaged: false };
+    const since = performance.now();
+    for (let i = 0; ; i++) {
+      try {
+        return await this.look(demo, seen);
+      } catch (err) {
+        console.warn('[edits] the saved edits could not be read', err);
+        if (i >= READ_AGAIN.length || signal.aborted || performance.now() - since > READ_LONGEST) return { kind: 'failed', reason: textOf(err), skippable: err instanceof OldStorageError };
+        await new Promise<void>((done) => {
+          const t = setTimeout(done, READ_AGAIN[i]);
+          signal.addEventListener('abort', () => { clearTimeout(t); done(); }, { once: true });
+        });
+      }
+    }
+  }
+
+  private async look(demo: DemoToLoad, seen: { damaged: boolean }): Promise<Loaded> {
+    const file = await this.api.load(demo.key);
+    if (file.state === 'found') {
+      this.older.set(demo.key, file.older);
+      const got = this.understand(file, file.instead ? 'older' : 'file');
+      return got.kind === 'found' && got.record.unread ? await this.lateLook(got, demo) : got;
+    }
+    seen.damaged ||= !!file.damaged;
+    /** What is found elsewhere stands in for a file that was damaged. */
+    const instead = (r: SavedProject): Pick<Extract<Loaded, { kind: 'found' }>, 'instead'> => (
+      seen.damaged ? { instead: { why: 'damaged', date: r.savedAt ?? null } } : {});
+    if (demo.id) {
+      const id = demo.id;
+      const long = (key: string): number => Number(key.split('-')[1]);
+      for (const key of (await this.api.shortKeys()).filter((k) => long(k) < id.size).sort((a, b) => long(b) - long(a))) {
+        if (!(await isStartOf(key, id))) continue;
+        const short = await this.api.load(key);
+        if (short.state !== 'found') continue;
+        const got = this.understand({ ...short, older: 0 }, 'short');
+        return got.kind === 'found' ? { ...instead(got.record), ...got, others: await this.allOlder(key) } : got;
+      }
+    }
+    const old = await findOldEdits(demo);
+    if (old?.kind === 'found') {
+      return { kind: 'found', record: old.best, source: 'before', older: 0, converted: old.converted, others: old.others, ...instead(old.best) };
+    }
+    if (old?.kind === 'newer') return { kind: 'newer', record: newerRecord(old.raw) };
+    if (old?.kind === 'broken') return { kind: 'broken', raw: old.raw, older: 0 };
+    return { kind: 'none', damaged: seen.damaged };
+  }
+
+  /** The old storage could not be read when this file was started: look again, and put what is in
+   *  there among the older versions. */
+  private async lateLook(got: Extract<Loaded, { kind: 'found' }>, demo: DemoToLoad): Promise<Loaded> {
+    try {
+      const old = await findOldEdits(demo);
+      const { unread: _, ...record } = got.record;
+      return { ...got, record, late: true, others: !old ? [] : old.kind === 'found' ? [old.best, ...old.others] : [old.raw] };
+    } catch {
+      return got; // still not: next time
+    }
+  }
+
+  private async allOlder(key: string): Promise<unknown[]> {
+    const out: unknown[] = [];
+    try {
+      for (const o of await this.api.listOlder(key)) out.push(await this.api.oneOlder(key, o.name));
+    } catch (err) { console.warn('[edits] the older versions of the shorter recording could not be read', err); }
+    return out;
+  }
+
+  /** A record from a file, whichever version made it. */
+  private understand(a: Extract<EditsAnswer, { state: 'found' }>, source: EditsSource): Loaded {
+    if ((recordVersion(a.record) ?? 0) > RECORD_VERSION) return { kind: 'newer', record: newerRecord(a.record) };
+    let record: SavedProject | null = null;
+    try { record = checkProject(a.record); } catch (err) { console.error('[edits] the saved edits could not be used', err); }
+    if (!record) return { kind: 'broken', raw: a.record, older: a.older };
+    return { kind: 'found', record, source, older: a.older, ...(a.instead ? { instead: a.instead } : {}) };
+  }
+
+  // ------------------------------------------------------------ older versions
+
+  olderCount(key: string): number { return this.older.get(key) ?? 0; }
+
+  async listOlder(key: string): Promise<OlderVersion[]> {
+    const list = await this.api.listOlder(key);
+    this.older.set(key, list.length);
+    return list;
+  }
+
+  oneOlder(key: string, name: string): Promise<unknown> { return this.api.oneOlder(key, name); }
+
+  // ------------------------------------------------------------ saving
+
+  private entry(key: string, file: string): Entry {
+    let e = this.entries.get(key);
+    if (!e) {
+      e = { key, file, latest: '', waiting: null, sending: null, others: [], base: '', writing: null, failures: 0, reason: '', timer: null };
+      this.entries.set(key, e);
+    }
+    e.file = file;
+    return e;
+  }
+
+  /** The version in the demo's file was read: it is from `savedAt` ('' for no file). */
+  seen(key: string, file: string, savedAt: string): void {
+    this.entry(key, file).base = savedAt;
+  }
+
+  /** The project shows `content`, and that is what the demo's file holds: nothing to write until it
+   *  changes. */
+  unchanged(key: string, file: string, content: SavedProject): void {
+    this.entry(key, file).latest = JSON.stringify(content);
+  }
+
+  /**
+   * Save a state of a demo's edits. Returns false when it is the one that was handed over or loaded
+   * last: then there is nothing to do. `facts` say which demo, when and by what.
+   */
+  save(key: string, file: string, content: SavedProject, facts: Pick<SavedProject, 'demo' | 'savedAt' | 'savedBy'>, opts: SaveOptions = {}): boolean {
+    const e = this.entry(key, file);
+    e.others.push(...opts.others ?? []);
+    const latest = JSON.stringify(content);
+    const changed = latest !== e.latest;
+    if (changed) {
+      e.latest = latest;
+      e.waiting = { record: { ...content, ...facts }, keep: !!opts.keep || !!e.waiting?.keep, keepNext: !!opts.keepNext };
+    }
+    if (!this.leaving) this.start(e);
+    return changed;
+  }
+
+  private start(e: Entry): void {
+    if (e.writing || (!e.waiting && !e.others.length)) return;
+    if (e.timer) { clearTimeout(e.timer); e.timer = null; }
+    e.writing = this.write(e).finally(() => {
+      e.writing = null;
+      // a state that was handed over while the last answer was on its way
+      if (!e.timer) this.start(e);
+    });
+  }
+
+  /** Write what is waiting until there is nothing left or a write fails. */
+  private async write(e: Entry): Promise<void> {
+    const had = this.olderCount(e.key);
+    while (e.waiting || e.others.length) {
+      const now = e.sending = e.waiting;
+      e.waiting = null;
+      try {
+        if (now) {
+          this.older.set(e.key, await this.api.save(e.key, this.request(e, now)));
+          e.base = now.record.savedAt ?? '';
+          e.sending = null;
+        }
+        while (e.others.length) {
+          try {
+            this.older.set(e.key, await this.api.addOlder(e.key, JSON.stringify(e.others[0])));
+          } catch (err) {
+            if (!isRefused(err)) throw err;
+            console.warn('[edits] an older version could not be kept', err);
+          }
+          e.others.shift();
+        }
+      } catch (err) {
+        this.putBack(e);
+        e.reason = textOf(err);
+        const pause = WRITE_AGAIN[Math.min(e.failures, WRITE_AGAIN.length - 1)];
+        e.failures++;
+        console.warn(`[edits] the edits of ${e.file} could not be saved, next try in ${pause} s`, err);
+        e.timer = setTimeout(() => { e.timer = null; this.start(e); }, pause * 1000);
+        this.emit();
+        return;
+      }
+    }
+    const failed = e.failures > 0;
+    e.failures = 0;
+    e.reason = '';
+    if (failed || (!had && this.olderCount(e.key))) this.emit();
+  }
+
+  /** The state that could not be written waits again, unless there is a newer one by now. */
+  private putBack(e: Entry): void {
+    const sent = e.sending, newer = e.waiting;
+    e.sending = null;
+    if (sent) e.waiting = newer ? { ...newer, keep: newer.keep || sent.keep } : sent;
+  }
+
+  private request(e: Entry, w: Write): SaveRequest {
+    return { body: JSON.stringify(w.record), keep: w.keep, keepNext: w.keepNext, base: e.base };
+  }
+
+  /** What is wrong with saving, the open demo's first; null when all is well. */
+  problem(openKey: string): SaveProblem | null {
+    const bad = [...this.entries.values()].filter((e) => e.failures > 0);
+    const e = bad.find((x) => x.key === openKey) ?? bad[0];
+    return e ? { key: e.key, file: e.file, reason: e.reason } : null;
+  }
+
+  /** Try to write now what could not be written. */
+  tryAgain(): void {
+    for (const e of this.entries.values()) this.start(e);
+  }
+
+  /** Write everything that is waiting now. Rejects, with a sentence, when an edit could not be written. */
+  async flush(): Promise<void> {
+    this.tryAgain();
+    const all = [...this.entries.values()];
+    for (const e of all) while (e.writing) await e.writing;
+    const bad = all.find((e) => e.waiting);
+    if (bad) throw new Error(bad.reason);
+  }
+
+  /** The page is going away: `last` hands over what is still to be saved, and everything that is not
+   *  written yet is sent without waiting for an answer. */
+  leave(last: () => void): void {
+    this.leaving = true;
+    try { last(); } finally { this.leaving = false; }
+    for (const e of this.entries.values()) {
+      const w = e.waiting ?? e.sending;
+      if (w) this.api.sendLast(e.key, this.request(e, w));
+    }
+  }
+}
+
+/** Saves the edits the project has waiting (set by the project). */
+let saveWaiting: (() => Promise<void>) | null = null;
+
+export function onFlushProjectSaves(fn: () => Promise<void>): void {
+  saveWaiting = fn;
+}
+
+/** Save what is waiting and wait until it is written, for example before the page is loaded again.
+ *  Rejects, with a sentence, when it could not be written. */
 export async function flushProjectSaves(): Promise<void> {
-  startWaitingSaves?.();
-  while (pending.size) await Promise.all([...pending]);
+  await saveWaiting?.();
 }

@@ -155,12 +155,12 @@ export class EditTools {
     const state = !this.app.timeline ? 'none' : !p.ready ? 'loading' : n ? 'movie' : 'empty';
     const picked = !!p.selectedItem();
     const length = fmtLength(p.movieLength());
-    const key = JSON.stringify([state, n, length, picked]);
+    const key = JSON.stringify([state, n, length, picked, p.waitText]);
     if (key === this.headKey) return;
     this.headKey = key;
     this.head.hidden = state === 'empty';
     this.head.textContent = state === 'none' ? 'No demo open.'
-      : state === 'loading' ? 'Looking for highlights...'
+      : state === 'loading' ? p.waitText
       : state === 'movie' ? `${n} clip${n === 1 ? '' : 's'} · ${length}` : '';
     const hint = state === 'empty' ? EMPTY_HINT : state === 'movie' && !picked ? PICK_HINT : '';
     this.hint.hidden = !hint;

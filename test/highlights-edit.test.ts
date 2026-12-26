@@ -4,12 +4,12 @@ import assert from 'node:assert/strict';
 import {
   addClip, addMarker, cameraKey, cloneEffect, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
   itemsOfClip, jobForClip, jobForItems, keyAt, makeEffect, MIN_KEY_GAP, moveEffect, moveItem, moveKey, newFov, newItem, newPath,
-  putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeItem, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect, splitItem,
-  trimClip, trimItem, validEffect, victimsOf,
+  piecesOf, putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeItem, removeKey, removeMarker, resetClip, resizeEffect,
+  shiftEffect, splitItem, takeOff, trimClip, trimItem, validEffect, victimsOf,
 } from '../src/highlights/edit.ts';
 import { evalPath } from '../src/clips/campath.ts';
 import { planJob } from '../src/clips/plan.ts';
-import { DEFAULT_OUTPUT, TRANSITION_SECONDS, type Highlight, type HighlightEffect } from '../src/highlights/types.ts';
+import { DEFAULT_OUTPUT, TRANSITION_SECONDS, type DraftItem, type Highlight, type HighlightEffect } from '../src/highlights/types.ts';
 
 let passed = 0;
 let failed = 0;
@@ -144,14 +144,41 @@ test('an edge that was saved to a thousandth is still the same edge', () => {
   const h = hl({ autoStart: 217.03709411621094, start: 217.03709411621094, end: 226.1300048828125, autoEnd: 226.1300048828125 });
   const [it] = addClip(m, h);
   [it.start, it.end] = [217.037, 226.13];
+  const waiting = [{ start: 217.037, end: 226.13, effects: [] }];
   trimClip(h, 218.5, 224, 0, 900);
-  assert.equal(followRoughCut(m, h, 217.03709411621094, 226.1300048828125), true);
+  assert.equal(followRoughCut(m, h, 217.03709411621094, 226.1300048828125, waiting), true);
   assert.deepEqual([it.start, it.end], [218.5, 224]);
+  assert.deepEqual([waiting[0].start, waiting[0].end], [218.5, 224], 'a piece that waits with the clip as well');
   // and two hundredths beside it is another edge
   it.start = 218.52;
   trimClip(h, 220, 224, 0, 900);
   followRoughCut(m, h, 218.5, 224);
   assert.equal(it.start, 218.52);
+});
+
+test('what is taken off waits whole and comes back whole, in any order', () => {
+  const m = emptyMovie();
+  const h = hl();
+  const [a] = addClip(m, h);
+  const b = splitItem(m, a.id, 100)!, c = splitItem(m, b.id, 103)!;
+  addClip(m, hl({ id: 'other' }));
+  b.effects.push(makeEffect('xray', h, 100, 102, null));
+  b.speed = { points: [{ id: 'p', time: 100, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: false };
+  b.transitionIn = 'fade';
+  addMarker(m, c.id, 104);
+  const whole = piecesOf(m, h.id);
+  assert.deepEqual(takeOff(m, h.id), whole, 'all at once');
+  for (const order of [[a, b, c], [c, b, a], [b, a, c], [b, c, a]]) {
+    addClip(m, h, whole, 0);
+    let waiting: DraftItem[] = [];
+    for (const it of order) waiting = takeOff(m, h.id, waiting, it.id);
+    assert.equal(inMovie(m, h.id), false);
+    assert.equal(m.markers.length, 0);
+    assert.deepEqual(waiting, whole);
+  }
+  // a piece that waits while others are on the timeline says what it came after
+  addClip(m, h, whole, 0);
+  assert.deepEqual(takeOff(m, h.id, [], b.id).map((p) => p.after), [a.id]);
 });
 
 test('new effects start with their settings; the camera picks the victim in range', () => {
@@ -224,6 +251,9 @@ test('a clip by itself is its rough cut raw, or the items of its edit', () => {
   assert.deepEqual(cut.clips.map((c) => c.speed), [line, undefined], 'a piece takes its speed line along');
   assert.notEqual(cut.clips[0].speed, line, 'as a copy');
   near(planJob(cut).duration, 4 + 2);
+  // between its own pieces it has the transitions it has in the movie; what came before it there does not count
+  const cuts = jobForClip(h, [{ start: 98, end: 100, effects: [], transitionIn: 'fade' }, { start: 100, end: 105, effects: [], transitionIn: 'whip' }], DEFAULT_OUTPUT, 'x.dem');
+  assert.deepEqual(cuts.clips.map((c) => c.transitionIn.type), ['cut', 'whip']);
 });
 
 // ------------------------------------------------------------------ keys

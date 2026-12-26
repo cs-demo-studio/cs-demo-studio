@@ -164,7 +164,7 @@ export class ExportPanel {
     const open = q.nowOpen();
     if (tl && p.ready && this.app.state.screen === 'export') this.checkEncoder();
     const key = JSON.stringify([
-      !!tl, p.ready, p.exporting, p.output, p.format, clip ? highlightName(clip) : null, !!this.app.audio,
+      !!tl, p.ready || p.waitText, p.exporting, p.output, p.format, clip ? highlightName(clip) : null, !!this.app.audio,
       count, movieLength, rows, parts.length, cuts, canExport,
       this.checked, this.support.size, open, q.running,
       q.entries.map((e) => [e.id, e.state, e.state === 'rendering' ? Math.round(e.progress * 100) : 0, e.note]),
@@ -175,7 +175,7 @@ export class ExportPanel {
     const keep = this.body.scrollTop;
     clearEl(this.body);
     this.head.hidden = !!tl && p.ready;
-    this.head.textContent = !tl ? 'No demo open.' : !p.ready ? 'Looking for highlights...' : '';
+    this.head.textContent = !tl ? 'No demo open.' : !p.ready ? p.waitText : '';
     if (!tl || !p.ready) {
       // the queue does not need the open demo: it can be looked at and run without one
       if (q.entries.length) this.body.append(this.queueGroup());

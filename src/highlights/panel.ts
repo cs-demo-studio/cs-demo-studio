@@ -1,6 +1,7 @@
 // The right column of the Clips screen: the "Clips" label, the thumbnails of the picked player's
-// clips (everybody's when no player is picked), then the picked clip (keep it for the movie, throw
-// it away, reset its trim, send it straight to Export) and the way on to the Edit screen.
+// clips (everybody's when no player is picked), what there is to say about the saved edits, then the
+// picked clip (keep it for the movie, throw it away, reset its trim, send it straight to Export) and
+// the way on to the Edit screen.
 import type { StudioApp } from '../app/app.ts';
 import { askChoice, clearEl, el, fmtLength, vgButton, vgCheck, vgGroup } from '../clips/dom.ts';
 import { nameOfSlot } from '../ui/players.ts';
@@ -55,14 +56,14 @@ export class ClipsPanel {
     const { list, hidden, discarded } = p.visible();
     const slot = p.player();
     const key = JSON.stringify([
-      !!tl, p.ready, p.message, slot, p.showHidden, p.showDiscarded, hidden, discarded, p.selected()?.id ?? null,
+      !!tl, p.ready || p.waitText, p.message, slot, p.showHidden, p.showDiscarded, hidden, discarded, p.selected()?.id ?? null,
       list.map((h) => [h.id, h.badges, Math.round(clipLength(h) * 10), p.kept(h.id), p.clipEdited(h.id), p.isDiscarded(h.id)]),
     ]);
     if (key === this.gridKey) return;
     this.gridKey = key;
 
     if (!tl) { this.head.textContent = 'No demo open.'; clearEl(this.grid); return; }
-    if (!p.ready) { this.head.textContent = 'Looking for highlights...'; clearEl(this.grid); return; }
+    if (!p.ready) { this.head.textContent = p.waitText; clearEl(this.grid); return; }
     const who = slot === null ? 'All players' : nameOfSlot(tl, slot, this.app.state.time);
     const shown = list.filter((h) => !p.isDiscarded(h.id)).length;
     this.head.replaceChildren(el('span', null, `${who}: ${shown} clip${shown === 1 ? '' : 's'}`));
@@ -129,7 +130,7 @@ export class ClipsPanel {
     const p = this.project, h = p.selected();
     const kept = new Set(p.items().map((it) => it.clipId)).size;
     const key = JSON.stringify([
-      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.convertedNow,
+      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes,
       h ? [h.id, h.start, h.end, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id)] : null,
     ]);
     if (key === this.toolsKey) return;
@@ -137,9 +138,7 @@ export class ClipsPanel {
     const keep = this.tools.scrollTop;
     clearEl(this.tools);
     if (!this.app.timeline || !p.ready) return;
-    if (p.convertedNow) {
-      this.tools.append(el('div.vg-label-dim.hl-hint', null, 'Edits made in an earlier version were converted. The old data is still on this PC.'));
-    }
+    for (const note of p.notes) this.tools.append(el('div.vg-label-dim.hl-hint', null, note));
     if (h) this.tools.append(this.clipGroup(h));
     else this.tools.append(el('div.vg-label-dim.hl-hint', null, 'Click a clip to play it. Set its start and end on the timeline, then keep it for the movie or throw it away.'));
     this.tools.append(this.movieGroup(kept));

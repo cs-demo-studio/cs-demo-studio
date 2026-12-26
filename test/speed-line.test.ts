@@ -7,13 +7,13 @@ import { planJob } from '../src/clips/plan.ts';
 import {
   demoAtSegments, easesBetween, isNormalSpeed, outAtSegments, outputLength, SPEED_MAX, SPEED_MIN, speedAt, speedKnots, speedSegments,
 } from '../src/clips/speed.ts';
-import { convertOldRecord, hasOldSpeed, speedLineOf, speedToLine, type OldSavedHighlights, type OldSpeedEffect } from '../src/highlights/convert.ts';
+import { convertOldRecord, speedLineOf, speedToLine, type OldSavedHighlights, type OldSpeedEffect } from '../src/highlights/convert.ts';
 import { addClip, emptyMovie, isEditedItem, jobForItems, splitItem, trimItem } from '../src/highlights/edit.ts';
 import {
   addPoint, checkSpeedLine, cloneSpeedLine, DEFAULT_EASE, easeRoom, hasSpeed, keepLength, movePoint, pointAt, removePoint, scalePoints,
   setPointEase, setPointSpeed, shiftSpeedLine, slowStretch, speedSummary, splitSpeedLine,
 } from '../src/highlights/speedline.ts';
-import { backupDbFor, checkProject, needsUpgrade } from '../src/highlights/store.ts';
+import { checkProject } from '../src/highlights/record.ts';
 import { DEFAULT_OUTPUT, type Highlight, type RenderClip, type SpeedLine, type SpeedPoint } from '../src/highlights/types.ts';
 
 let passed = 0;
@@ -621,12 +621,9 @@ test('a project saved by 1.3 gets its speed effects as speed lines, once; the re
     drafts: { c: [{ start: 300, end: 305, effects: [old(301, 302, 0.5, 0.1)] }] },
   };
   const before = JSON.stringify(raw);
-  assert.equal(needsUpgrade(raw), true);
-  assert.equal(backupDbFor(raw), 'kzds-projects-1.3');
-  assert.equal(hasOldSpeed(raw.movie.items[0].effects), true);
   const p = checkProject(raw)!;
-  assert.equal(JSON.stringify(raw), before, 'the record as 1.3 wrote it is not touched (it goes to the backup)');
-  assert.equal(p.version, 6);
+  assert.equal(JSON.stringify(raw), before, 'the record as 1.3 wrote it is not touched');
+  assert.equal(p.version, 7);
   const [first, second] = p.movie.items;
   assert.deepEqual(first.effects, [xray], 'the other effects stay as they are');
   assert.deepEqual(first.speed!.points.map((x) => [x.time, x.speed]), [[103, 1], [103.3, 0.25], [106.7, 0.25], [107, 1], [108, 1], [108, 2], [109, 2], [109, 1]]);
@@ -637,16 +634,8 @@ test('a project saved by 1.3 gets its speed effects as speed lines, once; the re
   assert.equal(p.drafts.c[0].effects.length, 0);
   assert.equal(p.drafts.c[0].speed!.points.length, 4);
   // saved again it is today's version: nothing left to convert, and reading it changes nothing
-  const saved = JSON.parse(JSON.stringify(p));
-  assert.equal(needsUpgrade(saved), false);
-  assert.equal(backupDbFor(saved), null);
-  assert.deepEqual(checkProject(saved), p);
-  // a 1.3 record without speed effects needs no backup; a 1.2 record goes to the 1.2 backup
-  assert.equal(needsUpgrade({ ...raw, movie: { items: [raw.movie.items[1]], markers: [] }, drafts: {} }), false);
-  const v2 = { ...raw, version: 2 };
-  assert.equal(needsUpgrade(v2), true);
-  assert.equal(backupDbFor(v2), 'kzds-projects-1.2');
-  assert.deepEqual(checkProject(v2)!.movie.items[0].speed, first.speed, 'a 1.2 record gets the same line');
+  assert.deepEqual(checkProject(JSON.parse(JSON.stringify(p))), p);
+  assert.deepEqual(checkProject({ ...raw, version: 2 })!.movie.items[0].speed, first.speed, 'a 1.2 record gets the same line');
   // an item that has a line already keeps it
   const kept = speedToLine({ start: 100, end: 110, effects: [xray], speed: { points: [pt(104, 0.5)], keepLength: true } });
   assert.deepEqual(kept.speed, { points: [pt(104, 0.5)], keepLength: true });
@@ -659,7 +648,7 @@ test('edits of 1.x with speed effects end up as speed lines, piece by piece', ()
     edits: { a: { start: 97, end: 106, cuts: [101], removed: [], effects: [old(99, 104, 0.5, 0.2)] } },
   };
   const p = convertOldRecord(record, [a], 0, 900);
-  assert.equal(p.version, 6);
+  assert.equal(p.version, 7);
   assert.deepEqual(p.movie.items.map((it) => [it.start, it.end, it.effects.length]), [[97, 101, 0], [101, 106, 0]]);
   const [first, second] = p.movie.items;
   // both pieces have the whole effect as their line, and play their part of it as long as before

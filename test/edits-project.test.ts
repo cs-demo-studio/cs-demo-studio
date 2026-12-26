@@ -1,0 +1,887 @@
+// Edits that cannot be lost: the real project with the real store and local server, over days, moved
+// files, failed reads and writes, and what 3.1 and older left in the browser storage.
+//   node test/edits-project.test.ts
+import assert from 'node:assert/strict';
+import { after, beforeEach, test } from 'node:test';
+import type { MapModel } from '../src/contract/modules.ts';
+import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
+import { makeSidecar } from '../src/highlights/demoexport.ts';
+import type { Project } from '../src/highlights/project.ts';
+import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
+import {
+  A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, start,
+  timeline, toDisk, wait, type Demo, type Program, type ProjectT,
+} from './edits-fixtures.ts';
+
+after(close);
+beforeEach(() => {
+  net.answer = null;
+  net.log.length = 0;
+  browser.clear();
+  Object.assign(browserFaults, { open: 0, read: 0, silent: false, writes: 0 });
+});
+
+const PATH = 'C:\\demos\\match.dem';
+const key = (d: Demo) => d.id!.key;
+const clipOf = (p: ProjectT, id: string) => p.byId(id)!;
+const range = (x: { start: number; end: number }) => [x.start, x.end];
+const itemsOf = (p: ProjectT, id: string) => p.items().filter((it) => it.clipId === id);
+const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
+const FULL = 'The disk is full.';
+/** Every write fails with this sentence (null: they work again). */
+const failWrites = (why: string | null) => { net.answer = why === null ? null : (m) => (m === 'PUT' ? why : null); };
+/** The version that the next save replaces is kept (by itself that happens once in ten minutes). */
+const keepReplaced = (p: ProjectT) => { (p as unknown as { demo: { keep: boolean } }).demo.keep = true; };
+async function until(what: () => boolean, ms = 3000): Promise<void> {
+  for (const t0 = Date.now(); !what();) { assert.ok(Date.now() - t0 < ms, `waited ${ms} ms for ${what}`); await wait(10); }
+}
+/** A project with edits of every kind on A, B and C; on the Edit screen. */
+async function workOn(x: Program): Promise<void> {
+  const { p } = x;
+  p.keep(B, true);
+  p.keep(A, true);
+  p.keep(C, true);
+  await editScreen(x);
+  p.seekItem(itemsOf(p, A)[0].id, 221);
+  assert.ok(p.splitAtPlayhead());
+  await wait();
+  const [one, two] = itemsOf(p, A);
+  p.setTransition(one.id, 'fade');
+  p.setTransition(two.id, 'whip');
+  p.seekItem(two.id, 223);
+  p.addMarkerAtPlayhead();
+  p.sel = { kind: 'item', id: two.id };
+  p.addEffect('xray');
+  p.addEffect('camera');
+  p.slowDown();
+  p.trimClip(clipOf(p, E), 638.5, 650);
+  p.discard(D);
+  p.commit();
+}
+
+// ---------------------------------------------------------------- trims follow
+
+test('a trim on the Clips screen reaches the movie also after the demo was opened again', async () => {
+  const demo = await newDemo();
+  const first = await start().open(demo);
+  first.keep(A, true);
+  const { p } = await nextDay(first, demo);
+  assert.deepEqual(range(clipOf(p, A)), range(p.items()[0]), 'clip and item hold the same numbers');
+  p.trimClip(clipOf(p, A), 215.5, 230);
+  assert.deepEqual(range(p.items()[0]), [215.5, 230]);
+  p.resetClip(clipOf(p, A));
+  assert.deepEqual(range(p.items()[0]), range(clipOf(p, A)));
+  p.exportClip(A);
+  assert.deepEqual(p.targetJob()!.clips.map((c) => [c.demoStart, c.demoEnd]), [range(clipOf(p, A))]);
+});
+
+test('and after an undo, and for records whose times were saved a little off', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  x.p.keep(B, true);
+  x.p.undo();
+  x.p.trimClip(clipOf(x.p, A), 215, 226.13);
+  assert.equal(x.p.items()[0].start, 215);
+  // 3.1 left the item where the search had put the clip, to the last digit
+  const old = await newDemo({ name: 'old.dem' });
+  inBrowser('kzds-projects', PATH, {
+    version: 6, fileName: 'old.dem', endTime: old.tl.info.endTime, trims: {}, manual: [], discarded: [], drafts: {},
+    movie: { items: [{ id: 'it-1', clipId: A, start: 217.03759411621094, end: 226.13, effects: [], transitionIn: 'cut' }], markers: [] },
+  });
+  const y = await start().open(old, { path: PATH });
+  y.trimClip(clipOf(y, A), 215, 230);
+  assert.deepEqual(range(y.items()[0]), [215, 230]);
+  assert.equal(y.clipEdited(A), false);
+  y.keep(A, false);
+  assert.equal(y.clipEdited(A), false, 'a raw clip leaves no edit behind when it is unticked');
+});
+
+test('an edit that waits with its clip follows a trim as well', async () => {
+  const demo = await newDemo();
+  const x = start();
+  const p = await x.open(demo);
+  p.keep(A, true);
+  await editScreen(x);
+  p.addEffect('xray');
+  p.keep(A, false);
+  p.trimClip(clipOf(p, A), 215, 228);
+  p.exportClip(A);
+  assert.deepEqual(p.targetJob()!.clips.map((c) => [c.demoStart, c.demoEnd]), [[215, 228]]);
+  p.keep(A, true);
+  assert.deepEqual(range(p.items()[0]), [215, 228]);
+  assert.equal(p.items()[0].effects.length, 1);
+});
+
+// ---------------------------------------------------------------- one demo, one set of edits
+
+test('everything comes back the next day, field by field', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo, { path: PATH });
+  await workOn(x);
+  const { p } = await nextDay(x.p, demo, { path: PATH });
+  assert.deepEqual(edits(p), edits(x.p));
+  assert.deepEqual(p.notes, []);
+  assert.equal(p.notice(), null);
+  const rec = onDisk(key(demo));
+  assert.equal(rec.version, 7);
+  assert.deepEqual({ ...rec.demo, seconds: Math.round(rec.demo.seconds) }, { file: 'match.dem', path: PATH, size: ID_BYTES + 1000, seconds: 900, game: 'cs16' });
+  assert.ok(Date.now() - Date.parse(rec.savedAt) < 60_000);
+});
+
+test('two demos with one file name keep their own edits', async () => {
+  const one = await newDemo(), two = await newDemo({ kills: KILLS.slice(3) });
+  const x = start();
+  await x.open(one);
+  x.p.keep(A, true);
+  x.p.keep(B, true);
+  await x.open(two);
+  assert.equal(x.p.items().length, 0);
+  x.p.keep(D, true);
+  await x.open(one);
+  assert.deepEqual(x.p.items().map((it) => it.clipId), [A, B]);
+  const { p } = await nextDay(x.p, two);
+  assert.deepEqual(p.items().map((it) => it.clipId), [D]);
+});
+
+test('a demo that was moved, renamed, dropped in or opened from the list is the same demo', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo, { path: PATH });
+  await workOn(x);
+  await x.p.flush();
+  const as = edits(x.p);
+  const renamed: Demo = { id: demo.id, tl: timeline({ name: 'ace on dust.dem' }) };
+  for (const [d, o] of [[demo, {}], [demo, { path: 'D:\\old demos\\match.dem' }], [demo, { path: PATH.toUpperCase() }], [renamed, { path: 'C:\\demos\\ace on dust.dem' }], [renamed, {}]] as const) {
+    assert.deepEqual(edits(await start().open(d, o)), as);
+  }
+  const y = await start().open(renamed, {});
+  y.keep(E, true);
+  await y.flush();
+  const rec = onDisk(key(demo));
+  assert.deepEqual([rec.fileName, rec.demo.file, rec.demo.path], ['ace on dust.dem', 'ace on dust.dem', PATH], 'a dropped file says no path: the last one stays');
+});
+
+test('a demo that is still being recorded keeps its edits while it grows', async () => {
+  const bytes = bytesOf(4711, 3 * ID_BYTES);
+  const at = async (length: number, end: number): Promise<Demo> => ({ tl: timeline({ end }), id: await demoIdOf(bytes.slice(0, length)) });
+  const first = await at(300_000, 260);
+  const x = start();
+  await x.open(first);
+  x.p.keep(A, true);
+  await editScreen(x);
+  x.p.addEffect('xray');
+  const second = await at(700_000, 440);
+  const y = await nextDay(x.p, second);
+  assert.deepEqual(y.p.items(), x.p.items());
+  y.p.keep(C, true);
+  assert.notEqual(key(first), key(second));
+  const whole = await at(3 * ID_BYTES, 900.1234);
+  const z = await nextDay(y.p, whole);
+  assert.deepEqual(z.p.items().map((it) => it.clipId), [A, C]);
+  assert.match(key(whole), /^[0-9a-f]{32}$/);
+  // it has its own file from then on
+  z.p.keep(A, false);
+  assert.deepEqual((await nextDay(z.p, whole)).p.items().map((it) => it.clipId), [C]);
+  assert.deepEqual(onDisk(key(first)).movie.items.length, 1);
+});
+
+test('a demo without bytes (a test page) is known by its name and length', async () => {
+  const demo: Demo = { tl: timeline({ name: 'mock.dem', end: 777 }), id: null };
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  assert.equal((await nextDay(x.p, demo)).p.items().length, 1);
+  assert.equal((await start().open({ tl: timeline({ name: 'mock.dem', end: 778 }), id: null })).items().length, 0);
+});
+
+// ---------------------------------------------------------------- clips that are not found again
+
+/** A wall between the players: the kill at 250.52 without a headshot counts only with the map. */
+const wall = { traceLine: (a: number[], b: number[]) => {
+  const f = (x: number) => (x - a[0]) / (b[0] - a[0]);
+  const hits = [f(501), f(506)].filter((x) => x > 0 && x < 1);
+  const at = hits.length ? Math.min(...hits) : 1;
+  return { fraction: at, endPos: [a[0] + (b[0] - a[0]) * at, a[1], a[2]], normal: null };
+} } as unknown as MapModel;
+
+test('a kept wallbang is still there when the map is missing, and nothing is lost by saving then', async () => {
+  const demo = await newDemo({ kills: KILLS.map((k) => (k.t === 250.52 ? { ...k, hs: false } : k)) });
+  const x = start();
+  const p = await x.open(demo, { map: wall });
+  const w = p.all().find((h) => h.badges.includes('Wallbang'))!;
+  assert.equal(w.id, B);
+  p.keep(A, true);
+  p.keep(B, true);
+  await editScreen(x);
+  p.sel = { kind: 'item', id: itemsOf(p, B)[0].id };
+  p.addEffect('xray');
+  const without = await nextDay(p, demo, { map: null });
+  assert.deepEqual(without.p.items(), p.items());
+  assert.deepEqual(clipOf(without.p, B), w, 'the clip as it was found');
+  assert.deepEqual(without.p.notes, ['1 clip with your edits was not found by this version of the program. It is kept as you left it.']);
+  without.p.keep(E, true);
+  const back = await nextDay(without.p, demo, { map: wall });
+  assert.deepEqual(back.p.items(), without.p.items());
+  assert.deepEqual(back.p.notes, []);
+});
+
+// ---------------------------------------------------------------- saving
+
+test('nothing is written until something changes', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.saveNow();
+  await wait(450);
+  assert.equal(puts(), 0);
+  assert.equal(onDisk(key(demo)), null);
+  x.p.keep(A, true);
+  await x.p.flush();
+  const y = await start().open(demo);
+  net.log.length = 0;
+  y.saveNow();
+  await y.flush();
+  assert.equal(puts(), 0, 'looking at saved edits does not write them again');
+});
+
+test('a save that fails is said on every screen, tried again, and the newest state is written', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.flush();
+  failWrites(FULL);
+  x.p.keep(B, true);
+  await assert.rejects(x.p.flush(), new RegExp(FULL));
+  assert.equal(x.p.notice()?.text, `Your edits are not being saved. ${FULL}`);
+  x.p.keep(C, true);
+  await wait(450);
+  assert.equal(onDisk(key(demo)).movie.items.length, 1);
+  assert.ok(x.p.notice(), 'it stays until a save has worked');
+  failWrites(null);
+  await until(() => !x.p.notice());
+  assert.deepEqual(onDisk(key(demo)).movie.items.map((it: { clipId: string }) => it.clipId), [A, B, C], 'by itself, with everything');
+  assert.equal(puts() >= 4, true);
+});
+
+test('"Try again" saves at once', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  failWrites('gone');
+  x.p.keep(A, true);
+  await assert.rejects(x.p.flush(), /does not answer/);
+  // two failures more: the next try would be seconds away
+  for (let i = 0; i < 2; i++) await x.p.flush().catch(() => {});
+  failWrites(null);
+  x.p.notice()!.actions[0].run();
+  await until(() => !x.p.notice(), 500);
+  assert.equal(onDisk(key(demo)).movie.items.length, 1);
+});
+
+test('edits that could not be saved survive opening another demo', async () => {
+  const one = await newDemo({ name: 'one.dem' }), two = await newDemo({ name: 'two.dem' });
+  const x = start();
+  await x.open(one);
+  x.p.keep(A, true);
+  await editScreen(x);
+  x.p.addEffect('xray');
+  failWrites(FULL);
+  x.p.keep(B, true);
+  await x.open(two);
+  await until(() => !!x.p.notice());
+  assert.equal(x.p.notice()!.text, `Your edits of one.dem are not being saved. ${FULL}`);
+  await x.open(one);
+  assert.deepEqual(x.p.items().map((it) => [it.clipId, it.effects.length]), [[A, 1], [B, 0]]);
+  failWrites(null);
+  await until(() => !x.p.notice());
+  assert.equal(onDisk(key(one)).movie.items.length, 2);
+  assert.equal(onDisk(key(two)), null);
+});
+
+test('a page that goes away sends its last edit', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.flush();
+  x.p.keep(B, true);
+  net.log.length = 0;
+  pagehide();
+  assert.equal(puts(), 1, 'once');
+  await until(() => onDisk(key(demo)).movie.items.length === 2);
+});
+
+// ---------------------------------------------------------------- reading
+
+test('edits that cannot be read for a moment are read a moment later', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.flush();
+  let fails = 2;
+  net.answer = (m, url) => (m === 'GET' && url.startsWith('/api/edits?') && fails-- > 0 ? 'Another program is using it.' : null);
+  const y = await start().open(demo);
+  assert.equal(y.items().length, 1);
+});
+
+test('an answer that is none (another program on the address) is not taken for "no edits"', async () => {
+  const demo = await newDemo();
+  net.answer = (m, url) => (m === 'GET' && url.startsWith('/api/edits?') ? { status: 200, text: '<html></html>' } : null);
+  const x = start();
+  x.app.show(demo);
+  await until(() => !!x.p.notice(), 4000);
+  assert.equal(x.p.ready, false);
+  assert.equal(x.p.notice()!.text, 'Your edits of this demo could not be read. The program does not answer. Close it and start it again.');
+});
+
+test('edits that cannot be read lock the clips, and nothing is written until they can be', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  x.p.keep(B, true);
+  await x.p.flush();
+  const before = onDisk(key(demo));
+  net.log.length = 0;
+  net.answer = (m) => (m === 'GET' ? 'Windows does not let the program read it.' : null);
+  const y = start();
+  y.app.show(demo, { sidecar: 'not one' });
+  await until(() => !!y.p.notice(), 4000);
+  assert.equal(y.p.ready, false);
+  assert.equal(y.p.notice()!.text, 'Your edits of this demo could not be read. Windows does not let the program read it.');
+  assert.deepEqual(y.p.notice()!.actions.map((a) => a.label), ['Try again']);
+  assert.equal(y.p.all().length, 0, 'no list to tick');
+  assert.equal(y.p.addManual(1, 9), null);
+  y.p.keep(A, true);
+  await y.p.flush();
+  assert.equal(puts(), 0);
+  net.answer = null;
+  y.p.notice()!.actions[0].run();
+  await until(() => y.p.ready);
+  assert.equal(y.p.notice(), null);
+  assert.equal(y.p.items().length, 2);
+  assert.deepEqual(y.p.notes, ['The edits file next to this demo could not be used.'], 'said once');
+  assert.deepEqual(onDisk(key(demo)), before);
+});
+
+test('edits made with a newer version are shown, and never written over', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  await workOn(x);
+  await x.p.flush();
+  const newer = { ...onDisk(key(demo)), version: 8, more: 'x' };
+  toDisk(key(demo), newer);
+  const y = await start().open(demo);
+  assert.deepEqual(edits(y), edits(x.p));
+  assert.equal(y.notice()!.text, 'These edits were made with a newer version of the program. They are shown as far as this version understands them, and nothing is saved.');
+  assert.equal(y.hasOlder(), false);
+  y.keep(E, true);
+  await y.flush();
+  assert.deepEqual(onDisk(key(demo)), newer);
+});
+
+test('saved edits that cannot be used stay, the clips come up, and the user can start without them', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.flush();
+  const broken = { ...onDisk(key(demo)), fileName: 5 };
+  toDisk(key(demo), broken);
+  const y = await start().open(demo);
+  assert.equal(y.all().length, 5);
+  assert.match(y.notice()!.text, /are damaged and could not be used/);
+  y.keep(B, true);
+  await y.flush();
+  assert.deepEqual(onDisk(key(demo)), broken, 'nothing is written over them');
+  y.notice()!.actions[0].run();
+  await y.flush();
+  assert.equal(y.notice(), null);
+  assert.deepEqual(onDisk(key(demo)).movie.items.map((it: { clipId: string }) => it.clipId), [B]);
+  assert.equal((await y.olderVersions()).list.length, 1, 'the damaged ones are an earlier version');
+});
+
+test('a mistake in the program while it reads the edits shows the clips and writes nothing', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.flush();
+  for (const [step, version, says] of [['putOn', 7, /are damaged and could not be used/], ['syncPreview', 7, /are damaged and could not be used/], ['putOn', 8, /newer version of the program/]] as const) {
+    const rec = { ...onDisk(key(demo)), version };
+    toDisk(key(demo), rec);
+    const y = start();
+    const p = y.p as unknown as Record<string, unknown>;
+    let fails = 1;
+    const real = p[step] as (...a: unknown[]) => unknown;
+    y.app.show(demo);
+    p[step] = (...a: unknown[]) => { if (fails-- > 0) throw new Error('made up'); return real.apply(y.p, a); };
+    await until(() => y.p.ready);
+    assert.equal(y.p.all().length, 5, step);
+    assert.match(y.p.notice()!.text, says);
+    y.p.keep(B, true);
+    await y.p.flush();
+    assert.deepEqual(onDisk(key(demo)), rec, 'the saved edits are as they were');
+  }
+});
+
+test('a damaged file: the newest earlier version is there, and the panel says from when', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.flush();
+  toDisk(key(demo), '{"version":7,"fileNa');
+  const none = await start().open(demo);
+  assert.deepEqual(none.notes, ['The saved edits of this demo were damaged and could not be read. There is no earlier version of them.']);
+  assert.equal(none.items().length, 0);
+  // with an earlier version
+  const other = await newDemo();
+  const z = start();
+  await z.open(other);
+  z.p.keep(A, true);
+  await z.p.flush();
+  await (await z.p.olderVersions()).use('2026-01-01-000000-000').catch(() => {});
+  keepReplaced(z.p);
+  z.p.keep(B, true);
+  await z.p.flush();
+  toDisk(key(other), '\0\0');
+  const back = await start().open(other);
+  assert.deepEqual(back.items().map((it) => it.clipId), [A]);
+  assert.match(back.notes[0], /^The saved edits of this demo were damaged\. These are the ones from \d{4}-\d\d-\d\d \d\d:\d\d\.$/);
+  await back.flush();
+  assert.equal(onDisk(key(other)).movie.items.length, 1, 'and it is the saved version again');
+});
+
+test('a damaged file of a recording that has grown: the edits from when it was short, and the panel says so', async () => {
+  const bytes = bytesOf(4712, 2 * ID_BYTES);
+  const short: Demo = { tl: timeline({ end: 260 }), id: await demoIdOf(bytes.slice(0, 400_000)) };
+  const x = start();
+  await x.open(short);
+  x.p.keep(A, true);
+  await x.p.flush();
+  const whole: Demo = { tl: timeline(), id: await demoIdOf(bytes) };
+  toDisk(key(whole), '{"version":7,');
+  // (the first look puts the damaged file aside and then fails: the note must not get lost)
+  let fails = 1;
+  net.answer = (_, url) => (url === '/api/edits/keys' && fails-- > 0 ? 'Another program is using it.' : null);
+  const y = await start().open(whole);
+  assert.deepEqual(y.items().map((it) => it.clipId), [A]);
+  assert.match(y.notes[0], /^The saved edits of this demo were damaged\. These are the ones from \d{4}-\d\d-\d\d \d\d:\d\d\.$/);
+});
+
+// ---------------------------------------------------------------- earlier versions
+
+test('an earlier version can be used again, as one undo step', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  await workOn(x);
+  const first = edits(x.p);
+  await x.p.flush();
+  keepReplaced(x.p);
+  assert.equal(x.p.hasOlder(), false);
+  for (const h of [A, B, C]) x.p.keep(h, false);
+  x.p.keep(E, true);
+  await x.p.flush();
+  assert.equal(x.p.hasOlder(), true);
+  const second = edits(x.p);
+  const { list, use } = await x.p.olderVersions();
+  assert.deepEqual(list.map((v) => [v.items, v.clips]), [[4, 3]]);
+  await use(list[0].name);
+  assert.deepEqual(edits(x.p), first);
+  await x.p.flush();
+  assert.equal(onDisk(key(demo)).movie.items.length, 4);
+  assert.equal((await x.p.olderVersions()).list.length, 2, 'what it replaced is an earlier version now');
+  x.p.undo();
+  assert.deepEqual(edits(x.p), second);
+  x.p.redo();
+  assert.deepEqual(edits((await nextDay(x.p, demo)).p), first);
+  await assert.rejects(use('2020-01-01-000000-000'), /not there any more/);
+});
+
+test('what was changed a moment before an earlier version is used is kept as well', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  const y = await nextDay(x.p, demo);
+  keepReplaced(y.p);
+  y.p.keep(B, true);
+  await y.p.flush();
+  const { list, use } = await y.p.olderVersions();
+  assert.deepEqual(list.map((v) => v.items), [1]);
+  y.p.keep(C, true); // (saved by itself in 400 ms only)
+  await use(list[0].name);
+  await y.p.flush();
+  assert.deepEqual((await y.p.olderVersions()).list.map((v) => v.items).sort(), [1, 3]);
+});
+
+// ---------------------------------------------------------------- taking clips off the movie
+
+/** The items of a clip without what is allowed to change (nothing but their place in the movie). */
+const look = (p: ProjectT, id: string) => itemsOf(p, id).map((it) => ({ ...it, markers: p.movie().markers.filter((m) => m.itemId === it.id) }));
+
+for (const [how, off] of [
+  ['unticking', (p) => p.keep(A, false)],
+  ['throwing away and bringing back', (p) => { p.discard(A); p.discard(A, false); }],
+] as [string, (p: Project) => void][]) {
+  test(`${how} keeps every piece of an edit; ticking the clip brings all of it back`, async () => {
+    const demo = await newDemo();
+    const x = start();
+    await x.open(demo);
+    await workOn(x);
+    // three pieces, in an order of the user's own
+    x.p.seekItem(itemsOf(x.p, A)[1].id, 225);
+    assert.ok(x.p.splitAtPlayhead());
+    await wait();
+    x.p.moveItem(itemsOf(x.p, A)[2].id, 0);
+    const before = look(x.p, A);
+    assert.equal(before.length, 3);
+    assert.ok(before.some((it) => it.markers.length) && before.some((it) => it.transitionIn === 'whip') && before.some((it) => it.speed) && before.some((it) => it.effects.length > 1));
+    off(x.p);
+    assert.equal(x.p.kept(A), false);
+    assert.equal(x.p.clipEdited(A), true);
+    assert.equal(x.p.movie().markers.length, 0);
+    const y = await nextDay(x.p, demo);
+    y.p.keep(A, true);
+    assert.deepEqual(look(y.p, A), before);
+  });
+}
+
+test('a clip whose edit waits is listed also when its player was mostly out of view', async () => {
+  const demo = await newDemo();
+  const seen = demo.tl.playerAt;
+  demo.tl.playerAt = (slot, t) => { const s = seen(slot, t); return s && { ...s, present: slot !== 1 }; };
+  const x = start();
+  await x.open(demo);
+  const listed = () => x.p.visible().list.some((h) => h.id === A);
+  assert.equal(listed(), false);
+  x.p.keep(A, true);
+  await editScreen(x);
+  x.p.addEffect('xray');
+  x.p.keep(A, false);
+  assert.equal(listed(), true);
+});
+
+test('one clip by itself is exported with the transitions between its own pieces', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  await workOn(x);
+  x.p.exportClip(A);
+  await wait();
+  const types = () => x.p.targetJob()!.clips.map((c) => c.transitionIn.type);
+  assert.deepEqual(types(), ['cut', 'whip']);
+  x.p.keep(A, false);
+  x.p.exportClip(A);
+  assert.deepEqual(types(), ['cut', 'whip'], 'also while it waits');
+});
+
+// ---------------------------------------------------------------- the edits next to a demo file
+
+const clip: Highlight = {
+  id: 'auto:1:9:multi:1220.04', kind: 'multi', badges: ['2K'], slot: 1, playerName: 'p1', round: 9, liveRound: 8, autoStart: 217.037, autoEnd: 226.13, start: 217.037, end: 226.13, coverage: 1,
+  kills: [{ time: 220.037, victim: 6, weapon: 'ak47', headshot: false, tags: [] }, { time: 224.13, victim: 7, weapon: 'ak47', headshot: false, tags: [] }],
+};
+const beside = (effects: HighlightEffect[]) => JSON.parse(JSON.stringify(
+  makeSidecar({ clip, items: [{ start: 217.037, end: 226.13, effects }] }, 'source.dem', { start: 217.037, end: 226.13, hasCuts: false }, 0))) as unknown;
+const IMPORTED = `manual:import:${clip.id}`;
+
+test('the edits from a .studio.json are saved right away, and no clip is listed twice', async () => {
+  const demo = await newDemo();
+  const sidecar = beside([xray('x', 219, 222)]);
+  const x = start();
+  await x.open(demo, { sidecar });
+  assert.deepEqual([x.p.all().length, x.p.byId(A), x.p.selected()?.id], [5, null, IMPORTED]);
+  await x.p.flush();
+  // later only the demo is opened
+  const y = await start().open(demo);
+  assert.deepEqual([y.all().length, y.byId(A), y.clipEdited(IMPORTED)], [5, null, true]);
+  y.keep(B, true);
+  y.undo();
+  assert.equal(y.all().length, 5, 'also after an undo');
+  const z = await start().open(demo, { sidecar });
+  assert.equal(z.all().length, 5);
+  assert.equal(z.sidecarOffer, null, 'the same file is not asked about');
+});
+
+test('an imported clip that was removed stays removed, and the found one is listed again', async () => {
+  const demo = await newDemo();
+  const sidecar = beside([xray('x', 219, 222)]);
+  const x = start();
+  await x.open(demo, { sidecar });
+  x.p.removeManual(IMPORTED);
+  assert.ok(x.p.byId(A));
+  const y = await nextDay(x.p, demo, { sidecar });
+  assert.deepEqual(edits(y.p), edits(x.p));
+  assert.equal(y.p.byId(IMPORTED), null);
+});
+
+test('other edits in the file next to the demo are offered, and can be used or left', async () => {
+  const demo = await newDemo();
+  const mine = await start().open(demo);
+  mine.keep(A, true);
+  mine.keep(B, true);
+  await mine.flush();
+  const sidecar = beside([xray('x', 219, 222), xray('x2', 223, 224)]);
+  const x = start();
+  await x.open(demo, { sidecar });
+  assert.ok(x.p.sidecarOffer, 'said on the Clips panel');
+  assert.deepEqual(x.p.items().map((it) => it.clipId), [A, B], 'the saved edits win until the user says otherwise');
+  const before = edits(x.p);
+  x.p.useSidecar();
+  assert.equal(x.p.sidecarOffer, null);
+  assert.deepEqual(x.p.items().map((it) => [it.clipId, it.effects.length]), [[IMPORTED, 2], [B, 0]]);
+  assert.equal(x.p.byId(A), null);
+  const y = await nextDay(x.p, demo, { sidecar });
+  assert.deepEqual([y.p.items().length, y.p.sidecarOffer], [2, null]);
+  x.p.undo();
+  assert.deepEqual(edits(x.p), before);
+  // or left alone, for good
+  const z = await nextDay(x.p, demo, { sidecar });
+  assert.ok(z.p.sidecarOffer);
+  z.p.keepMine();
+  assert.equal(z.p.canUndo(), false);
+  const last = await nextDay(z.p, demo, { sidecar });
+  assert.deepEqual([last.p.sidecarOffer, last.p.items().length], [null, 2]);
+  assert.ok((await nextDay(last.p, demo, { sidecar: beside([]) })).p.sidecarOffer, 'a newer file is offered again');
+});
+
+test('a file next to the demo that 3.1 had read is not offered as something else', async () => {
+  const demo = await newDemo();
+  const x = start();
+  const sidecar = beside([xray('x', 219, 222)]);
+  await x.open(demo, { sidecar });
+  x.p.keep(B, true);
+  await x.p.flush();
+  const { sidecar: _, clips: _c, ...rest } = onDisk(key(demo));
+  const old = await newDemo({ name: 'cut.dem' });
+  inBrowser('kzds-projects', PATH, { ...rest, version: 6, fileName: 'cut.dem' });
+  const y = await start().open(old, { path: PATH, sidecar });
+  assert.deepEqual([y.sidecarOffer, y.items().length, y.all().length, y.byId(A)], [null, 1, 5, null]);
+});
+
+test('a bad value in a .studio.json costs one effect, never the clip list', async () => {
+  const bad = beside([{ id: 'c', type: 'camera', mode: 'pov', slot: 1, start: 219, end: 222 }, xray('x', 219, 222)]) as { items: { effects: { keys?: unknown }[] }[] };
+  bad.items[0].effects[0].keys = [null];
+  const p = await start().open(await newDemo(), { sidecar: bad });
+  p.keep(IMPORTED, true);
+  assert.deepEqual(p.items()[0].effects.map((e) => e.id), ['c', 'x']);
+  for (const sidecar of [{ format: 'x' }, 5, 'x', { ...(beside([]) as object), clip: { start: 1, end: 5, slot: 1, kills: [null], badges: 5 } }]) {
+    const q = await start().open(await newDemo(), { sidecar });
+    assert.ok(q.all().length >= 5, JSON.stringify(sidecar).slice(0, 80));
+    q.keep(B, true);
+    await q.flush();
+    assert.equal(q.notice(), null);
+  }
+});
+
+// ---------------------------------------------------------------- what 3.1 and older left
+
+/** A record as 3.1 saved it, with `n` kept clips. */
+function v6(demo: Demo, n: number, over: object = {}) {
+  const at = [[A, 217.0371, 226.1301], [B, 247.52, 252.52], [C, 418.77, 426.01], [D, 427.3, 432.3]] as const;
+  return {
+    version: 6, fileName: demo.tl.info.fileName, endTime: demo.tl.info.endTime, trims: {}, manual: [], discarded: [], drafts: {},
+    movie: { items: at.slice(0, n).map(([clipId, from, to], i) => ({ id: `it-${i + 1}`, clipId, start: from, end: to, effects: [xray(`x${i}`, from + 1, from + 2)], transitionIn: 'cut' })), markers: [] }, ...over,
+  };
+}
+const kept = (p: ProjectT) => p.items().length;
+
+test('the edits of 3.1 are found under the path, in other letter case, under the bare name, after a move and after a rename', async () => {
+  const other = await newDemo({ end: 333 });
+  for (const [stored, name, path] of [
+    [PATH, 'match.dem', PATH], ['c:/DEMOS/Match.dem', 'match.dem', PATH], ['match.dem', 'match.dem', PATH], ['D:\\elsewhere\\match.dem', 'match.dem', PATH], [PATH, 'match.dem', undefined],
+    ['D:\\elsewhere\\other name.dem', 'match.dem', PATH],
+  ] as [string, string, string | undefined][]) {
+    browser.clear();
+    const demo = await newDemo({ name });
+    inBrowser('kzds-projects', stored, v6(demo, 3, { fileName: stored.replace(/^.*[\\/]/, '') }));
+    // records of other demos lie next to it
+    inBrowser('kzds-projects', 'E:\\x\\third.dem', v6(other, 2, { fileName: 'third.dem' }));
+    inBrowser('kzds-projects', stored === 'match.dem' ? 'E:\\match.dem' : 'match.dem', v6(other, 1, { fileName: 'match.dem' }));
+    const x = start();
+    await x.open(demo, { path });
+    assert.equal(kept(x.p), 3, stored);
+    await x.p.flush();
+    assert.equal(onDisk(key(demo)).movie.items.length, 3, 'written as a file right away');
+    browser.clear();
+    assert.equal(kept(await start().open(demo, { path })), 3);
+  }
+  assert.equal(browserFaults.writes, 0);
+});
+
+test('the browser storage is never changed, and what 3.1 keeps there stays as it is', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 2));
+  const before = JSON.stringify([...browser].map(([n, m]) => [n, [...m]]));
+  const x = start();
+  await x.open(demo, { path: PATH });
+  await workOn(x);
+  const y = await nextDay(x.p, demo, { path: PATH });
+  assert.deepEqual(edits(y.p), edits(x.p));
+  assert.equal(JSON.stringify([...browser].map(([n, m]) => [n, [...m]])), before);
+  assert.equal(browserFaults.writes, 0);
+});
+
+test('the record of another demo under the same name or path is not taken', async () => {
+  const demo = await newDemo({ kills: KILLS.map((k) => ({ ...k, t: k.t + 11 })) }), other = await newDemo({ end: 880 });
+  inBrowser('kzds-projects', 'match.dem', v6(other, 3));
+  inBrowser('kzds-projects', PATH, v6(other, 3));
+  assert.equal(kept(await start().open(demo, { path: PATH })), 0);
+  assert.equal(kept(await start().open(demo)), 0);
+  // of the same length too: its kills are others
+  const like = await newDemo({ kills: KILLS.map((k) => ({ ...k, t: k.t - 9 })) });
+  browser.clear();
+  inBrowser('kzds-projects', 'match.dem', v6(like, 3));
+  inBrowser('kzds-projects', 'D:\\elsewhere\\match.dem', v6(like, 3));
+  assert.equal(kept(await start().open(like, { path: PATH })), 0);
+  assert.equal(kept(await start().open(like)), 0);
+  // exactly as long as a demo of another name, but none of its kills
+  const same = await newDemo({ name: 'cut.dem', kills: [{ t: 100, by: 4, dies: 9, hs: true }] });
+  assert.equal(kept(await start().open(same)), 0);
+});
+
+test('a demo that 3.1 saw while it was being recorded gets its edits when the kills are the same', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 2, { endTime: 300 }));
+  assert.equal(kept(await start().open(demo, { path: PATH })), 2);
+  const again = await newDemo({ kills: KILLS.map((k) => ({ ...k, t: k.t + 7 })) });
+  assert.equal(kept(await start().open(again, { path: PATH })), 0, 'another recording under the same name');
+});
+
+test('several records of one demo: the one with the most work is used, the others are earlier versions', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 1));
+  inBrowser('kzds-projects', 'match.dem', v6(demo, 4));
+  inBrowser('kzds-projects', 'D:\\copy\\match.dem', v6(demo, 2));
+  inBrowser('kzds-projects', 'D:\\copy2\\match.dem', v6(demo, 2));
+  const x = start();
+  await x.open(demo, { path: PATH });
+  assert.equal(kept(x.p), 4);
+  await x.p.flush();
+  const { list, use } = await x.p.olderVersions();
+  assert.deepEqual(list.map((v) => [v.date, v.items]).sort(), [[null, 1], [null, 2]].sort(), 'each once');
+  await use(list.find((v) => v.items === 2)!.name);
+  assert.equal(kept(x.p), 2);
+});
+
+test('an earlier version that the server refuses does not stop the saving', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 3));
+  inBrowser('kzds-projects', 'match.dem', v6(demo, 1));
+  net.answer = (m) => (m === 'POST' ? { status: 413, text: '{"error":"The edits of this demo are too large to be saved."}' } : null);
+  const x = start();
+  await x.open(demo, { path: PATH });
+  await x.p.flush();
+  assert.equal(x.p.notice(), null);
+  assert.equal(net.log.filter((l) => l.startsWith('POST')).length, 1, 'asked once');
+  assert.equal(onDisk(key(demo)).movie.items.length, 3);
+});
+
+test('the state 3.1 left is kept as an earlier version before the first change', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 2));
+  const x = start();
+  await x.open(demo, { path: PATH });
+  await x.p.flush();
+  assert.equal(x.p.hasOlder(), false);
+  // (also when it was looked at again before)
+  await x.open(await newDemo());
+  await x.open(demo, { path: PATH });
+  x.p.keep(A, false);
+  await x.p.flush();
+  x.p.keep(B, false);
+  await x.p.flush();
+  assert.deepEqual((await x.p.olderVersions()).list.map((v) => v.items), [2]);
+});
+
+test('edits of 1.x are converted once, with the ones on highlights that are not found any more', async () => {
+  const demo = await newDemo();
+  const effects = [xray('x', 219, 221)];
+  inBrowser('kzds-highlights', PATH, {
+    version: 1, fileName: 'match.dem', endTime: demo.tl.info.endTime, manual: [], transitions: { [`${A}>auto:9:3:special:660.50`]: 'fade' }, checked: [A, 'auto:9:3:special:660.50'],
+    edits: { [A]: { start: 216, end: 226, cuts: [220], removed: [], effects }, 'auto:5:3:special:620.00': { start: 618, end: 621, cuts: [], removed: [], effects: [xray('y', 619, 620)] } },
+  });
+  const x = start();
+  await x.open(demo, { path: PATH });
+  assert.deepEqual(x.p.items().map((it) => [it.clipId, it.start, it.end, it.transitionIn]), [[A, 216, 220, 'cut'], [A, 220, 226, 'cut'], ['auto:9:3:special:660.50', 657.5, 662.5, 'fade']]);
+  assert.equal(x.p.clipEdited('auto:5:3:special:620.00'), true);
+  assert.equal(x.p.notes.length, 2);
+  assert.match(x.p.notes[1], /were converted/);
+  for (const it of x.p.items()) x.p.removeItem(it.id);
+  const y = await nextDay(x.p, demo, { path: PATH });
+  assert.equal(kept(y.p), 0, 'not converted again');
+  assert.deepEqual(y.p.notes.length, 1);
+});
+
+test('a newer record in the browser storage is shown and nothing is saved', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, { ...v6(demo, 2), version: 8 });
+  const p = await start().open(demo, { path: PATH });
+  assert.equal(kept(p), 2);
+  p.keep(C, true);
+  await p.flush();
+  assert.match(p.notice()!.text, /newer version/);
+  assert.equal(onDisk(key(demo)), null);
+});
+
+test('a browser storage that cannot be read is not taken for an empty one', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 3));
+  browserFaults.open = 1;
+  browserFaults.read = 1;
+  assert.equal(kept(await start().open(demo, { path: PATH })), 3, 'for a moment');
+  // for good: the user can go on, and it is looked at again the next time
+  const other = await newDemo();
+  browserFaults.open = 1e9;
+  const x = start();
+  x.app.show(other, { path: PATH });
+  await until(() => !!x.p.notice(), 4000);
+  assert.equal(x.p.ready, false);
+  assert.match(x.p.notice()!.text, /^Your edits of this demo could not be read\. .*disk full/);
+  assert.deepEqual(x.p.notice()!.actions.map((a) => a.label), ['Try again', 'Go on without them']);
+  await x.p.flush();
+  assert.equal(onDisk(key(other)), null);
+  x.p.notice()!.actions[1].run();
+  assert.ok(x.p.ready);
+  assert.equal(x.p.notice(), null);
+  x.p.keep(E, true);
+  const y = await nextDay(x.p, other, { path: PATH });
+  assert.deepEqual([kept(y.p), y.p.notes, onDisk(key(other)).unread], [1, [], true]);
+  browserFaults.open = 0;
+  const z = await nextDay(y.p, other, { path: PATH });
+  assert.deepEqual(z.p.items().map((it) => it.clipId), [E], 'the edits made since are the ones shown');
+  assert.deepEqual(z.p.notes, ['Edits from before version 3.2 were found. They are under "Earlier versions...".']);
+  await z.p.flush();
+  assert.deepEqual([(await z.p.olderVersions()).list.map((v) => v.items), onDisk(key(other)).unread], [[3], undefined]);
+  assert.deepEqual((await nextDay(z.p, other, { path: PATH })).p.notes, []);
+});
+
+test('a browser storage that never answers does not keep the clips away for good', async () => {
+  const demo = await newDemo();
+  inBrowser('kzds-projects', PATH, v6(demo, 3));
+  browserFaults.silent = true;
+  // (its eight seconds pass at once here)
+  const real = globalThis.setTimeout;
+  globalThis.setTimeout = ((fn: () => void, ms = 0, ...a: []) => real(fn, ms === 8000 ? 20 : ms, ...a)) as typeof setTimeout;
+  const x = start();
+  try {
+    x.app.show(demo, { path: PATH });
+    await until(() => !!x.p.notice(), 4000);
+  } finally { globalThis.setTimeout = real; }
+  assert.deepEqual(x.p.notice()!.actions.map((a) => a.label), ['Try again', 'Go on without them']);
+  browserFaults.silent = false;
+  x.p.notice()!.actions[0].run();
+  await until(() => x.p.ready);
+  assert.equal(kept(x.p), 3);
+});
+
+test('the local server has nothing left to do at the end', async () => { await editsSettled(); });

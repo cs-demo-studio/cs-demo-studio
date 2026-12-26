@@ -1,6 +1,7 @@
-// Edits as plain data changes. On a clip: its rough cut (start and end). On the movie: add and
-// remove clips, split, trim, delete and reorder items, effects, transitions and markers. And
-// turning the movie (or one clip) into a render job for the preview and the export.
+// Edits as plain data changes. On a clip: its rough cut (start and end). On the movie: add clips and
+// take them off again (their edits wait with them), split, trim, delete and reorder items, effects,
+// transitions and markers. And turning the movie (or one clip) into a render job for the preview
+// and the export.
 // The speed line of an item has its own file (./speedline.ts).
 // Pure functions (no DOM), so the tests run them in Node.
 import type { DemoTimeline, Vec3 } from '../contract/types.ts';
@@ -137,18 +138,86 @@ export function isEditedItem(it: MovieItem): boolean {
 
 /**
  * Put a clip on the timeline at `index` (the end by default): one raw item over its rough cut, or
- * the items of `draft` (the edit it brought along). Returns the new items.
+ * the pieces that waited with it (`draft`), with their transitions and markers. Returns the new
+ * items.
  */
-export function addClip(movie: Movie, h: Highlight, draft?: DraftItem[] | null, index?: number): MovieItem[] {
-  const made: MovieItem[] = draft?.length
-    ? draft.map((d) => ({
-      id: newId('it-'), clipId: h.id, start: d.start, end: d.end, effects: d.effects.map(cloneEffect),
-      ...(d.speed ? { speed: cloneSpeedLine(d.speed) } : {}), transitionIn: 'cut' as StitchTransition,
-    }))
-    : [newItem(h)];
+export function addClip(movie: Movie, h: Highlight, draft?: readonly DraftItem[] | null, index?: number): MovieItem[] {
+  const ids = new Set([...movie.items, ...movie.markers].map((x) => x.id));
+  const idOf = (was: string | undefined, prefix: string): string => {
+    const id = was && !ids.has(was) ? was : newId(prefix);
+    ids.add(id);
+    return id;
+  };
+  const made: MovieItem[] = [];
+  for (const d of draft ?? []) {
+    const it: MovieItem = {
+      id: idOf(d.id, 'it-'), clipId: h.id, start: d.start, end: d.end, effects: d.effects.map(cloneEffect),
+      ...(d.speed ? { speed: cloneSpeedLine(d.speed) } : {}), transitionIn: d.transitionIn ?? 'cut',
+    };
+    for (const m of d.markers ?? []) movie.markers.push({ id: idOf(m.id, 'mk-'), itemId: it.id, time: m.time });
+    made.push(it);
+  }
+  if (!made.length) made.push(newItem(h));
   const at = index === undefined ? movie.items.length : Math.max(0, Math.min(movie.items.length, index));
   movie.items.splice(at, 0, ...made);
   return made;
+}
+
+/** The pieces of a clip on the timeline as they would wait with it (copies). */
+export function piecesOf(movie: Movie, clipId: string): DraftItem[] {
+  return itemsOfClip(movie, clipId).map((it) => waitingPiece(movie, it));
+}
+
+/** An item with everything it has, as a piece that waits with its clip. */
+function waitingPiece(movie: Movie, it: MovieItem): DraftItem {
+  const markers = movie.markers.filter((m) => m.itemId === it.id).map(({ id, time }) => ({ id, time }));
+  return {
+    id: it.id, start: it.start, end: it.end, effects: it.effects.map(cloneEffect),
+    ...(it.speed ? { speed: cloneSpeedLine(it.speed) } : {}),
+    ...(it.transitionIn !== 'cut' ? { transitionIn: it.transitionIn } : {}),
+    ...(markers.length ? { markers } : {}),
+  };
+}
+
+/**
+ * Take a clip off the timeline, or with `itemId` only that piece of it; the rest closes up. Nothing
+ * of the edit is lost: the return value is every piece that waits with the clip now, in the order
+ * the pieces had on the timeline. `waiting` are the ones that waited already.
+ */
+export function takeOff(movie: Movie, clipId: string, waiting: readonly DraftItem[] = [], itemId?: string): DraftItem[] {
+  const on = itemsOfClip(movie, clipId);
+  const off = new Set(on.filter((it) => itemId === undefined || it.id === itemId));
+  const order: { id: string; start: number; piece: DraftItem | null }[] = on.map((it) => (
+    { id: it.id, start: it.start, piece: off.has(it) ? waitingPiece(movie, it) : null }));
+  // each piece that waits already goes behind the one it came after
+  let last = -1;
+  for (const w of waiting) {
+    let at = last;
+    if (w.after === '') at = -1;
+    else if (on.length) {
+      at = order.findIndex((o) => o.id === w.after);
+      // the piece it came after is gone: by its time
+      if (at < 0) at = order.findLastIndex((o) => o.start <= w.start);
+    }
+    last = at + 1;
+    order.splice(last, 0, { id: w.id ?? newId('it-'), start: w.start, piece: w });
+  }
+  movie.items = movie.items.filter((it) => !off.has(it));
+  const gone = new Set([...off].map((it) => it.id));
+  movie.markers = movie.markers.filter((m) => !gone.has(m.itemId));
+  const some = on.length > off.size;
+  return order.flatMap(({ id, piece }, i) => {
+    if (!piece) return [];
+    const { after: _, ...rest } = piece;
+    return [{ ...rest, id, ...(some ? { after: order[i - 1]?.id ?? '' } : {}) }];
+  });
+}
+
+/** Waiting pieces that say nothing a raw clip over the rough cut [start, end] would not. */
+export function isRawDraft(items: readonly DraftItem[], cut: { start: number; end: number }): boolean {
+  const [p] = items;
+  return items.length === 1 && !p.effects.length && !p.speed && (p.transitionIn ?? 'cut') === 'cut' && !p.markers?.length
+    && sameTime(p.start, cut.start) && sameTime(p.end, cut.end);
 }
 
 /** Take every item of a clip off the timeline. Returns how many went. */
@@ -215,20 +284,18 @@ export function moveItem(movie: Movie, from: number, to: number): boolean {
 
 /**
  * A clip's rough cut changed on the Clips screen from [oldStart, oldEnd]: item edges that sat on
- * the old edge follow it, so a clip that was not cut further stays whole.
+ * the old edge follow it, so a clip that was not cut further stays whole. The pieces that wait with
+ * the clip follow in the same way.
  */
-export function followRoughCut(movie: Movie, h: Highlight, oldStart: number, oldEnd: number): boolean {
+export function followRoughCut(movie: Movie, h: Highlight, oldStart: number, oldEnd: number, waiting: readonly DraftItem[] = []): boolean {
   let changed = false;
-  for (const it of movie.items) {
-    if (it.clipId !== h.id) continue;
-    if (sameTime(it.start, oldStart) && h.start !== it.start) {
-      it.start = round3(Math.min(h.start, it.end - MIN_PIECE));
-      changed = true;
-    }
-    if (sameTime(it.end, oldEnd) && h.end !== it.end) {
-      it.end = round3(Math.max(h.end, it.start + MIN_PIECE));
-      changed = true;
-    }
+  for (const it of [...itemsOfClip(movie, h.id), ...waiting]) {
+    const { start, end } = it;
+    const atStart = sameTime(start, oldStart), atEnd = sameTime(end, oldEnd);
+    // both edges: the whole range goes along, also to a place it did not touch before
+    if (atStart) it.start = atEnd ? h.start : round3(Math.min(h.start, end - MIN_PIECE));
+    if (atEnd) it.end = atStart ? h.end : round3(Math.max(h.end, start + MIN_PIECE));
+    changed ||= it.start !== start || it.end !== end;
   }
   return changed;
 }
@@ -807,13 +874,14 @@ export function jobForItems(items: MovieItem[], clipOf: (clipId: string) => High
   return { name, demoPath, clips, output: { ...output } };
 }
 
-/** The render job of one clip by itself: its rough cut raw, or the items of its edit. */
-export function jobForClip(h: Highlight, items: DraftItem[] | null, output: RenderJob['output'], demoPath: string): RenderJob {
-  const parts = items?.length ? items : [{ start: h.start, end: h.end, effects: [] }];
+/** The render job of one clip by itself: its rough cut raw, or the pieces of its edit with the
+ *  transitions between them (the first one has nothing before it to come in from). */
+export function jobForClip(h: Highlight, items: readonly DraftItem[] | null, output: RenderJob['output'], demoPath: string): RenderJob {
+  const parts: readonly DraftItem[] = items?.length ? items : [{ start: h.start, end: h.end, effects: [] }];
   return {
     name: highlightName(h),
     demoPath,
-    clips: parts.map((p, i) => renderClipOf({ id: `${h.id}#${i}`, ...p }, h, 'cut')),
+    clips: parts.map((p, i) => renderClipOf({ ...p, id: `${h.id}#${i}` }, h, i > 0 ? p.transitionIn ?? 'cut' : 'cut')),
     output: { ...output },
   };
 }

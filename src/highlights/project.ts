@@ -13,25 +13,34 @@ import type { MoveWorld } from '../clips/moves.ts';
 import { readOutput } from '../clips/output.ts';
 import { planJob, type JobPlan, type LayerSpec, type PlannedPiece } from '../clips/plan.ts';
 import { outputLength } from '../clips/speed.ts';
+import { desktop } from '../app/desktop.ts';
+import { nameKey, textChecksum, type DemoId } from '../core/demoid.ts';
 import { angleVectors } from '../core/goldsrc.ts';
-import { convertOldRecord } from './convert.ts';
+import { formatDate } from '../ui/dom.ts';
 import { detectHighlights } from './detect.ts';
-import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart, type DemoSidecar } from './demoexport.ts';
+import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
 import {
-  addClip, addMarker, cameraBehind, cameraKey, cloneEffect, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
-  isEditedItem, isFocus, isKeyed, isPath, itemsOfClip, jobForClip, jobForItems, keyAt, keysOf, makeEffect, makeMove, manualHighlight, MIN_PIECE,
-  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, putCameraKey, putFocusKey, putFovKey, readEffect, removeClip, removeEffect, removeItem,
-  removeKey, removeMarker, resetClip, round3, sameTime, splitItem, trimClip, trimItem, type CameraMoveKind, type CameraPose, type FocusAimValues,
+  addClip, addMarker, cameraBehind, cameraKey, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
+  isEditedItem, isFocus, isKeyed, isPath, isRawDraft, itemsOfClip, jobForClip, jobForItems, keyAt, keysOf, makeEffect, makeMove, manualHighlight, MIN_PIECE,
+  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, piecesOf, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeItem, removeKey,
+  removeMarker, resetClip, round3, splitItem, takeOff, trimClip, trimItem, type CameraMoveKind, type CameraPose, type FocusAimValues,
 } from './edit.ts';
+import type { OlderVersion } from './editsapi.ts';
 import {
-  addPoint, checkSpeedLine, cloneSpeedLine, emptyLine, keepLength, pointAt, removePoint, scalePoints, slowStretch, SLOW_FACTOR,
+  checkProject, dropRest, emptyState, importClip, isImported, projectIsEmpty, readProject, recordVersion, RECORD_VERSION, relistTwins,
+  sortHighlights, writeProject, type ProjectState, type SavedDemo, type SavedProject,
+} from './record.ts';
+import {
+  addPoint, cloneSpeedLine, emptyLine, keepLength, pointAt, removePoint, scalePoints, slowStretch, SLOW_FACTOR,
 } from './speedline.ts';
-import { flushProjectSaves, loadOldRecord, loadProject, onFlushProjectSaves, saveProject, type SavedProject } from './store.ts';
+import { EditsStore, onFlushProjectSaves, type Loaded, type SaveOptions } from './store.ts';
 import {
-  DEFAULT_OUTPUT, TRANSITION_ORDER,
+  DEFAULT_OUTPUT,
   type CameraKey, type DraftItem, type EffectKey, type EffectOf, type EffectType, type FocusKey, type FovKey, type Highlight, type HighlightEffect,
   type KeyedEffect, type Movie, type MovieItem, type MovieMarker, type RenderJob, type SpeedLine, type SpeedPoint, type StitchTransition,
 } from './types.ts';
+
+export { sortHighlights };
 
 /** Clips where the player was in the demo less than this share of the time are hidden until the
  *  user asks for them (client recordings lose players outside the recorder's view). */
@@ -88,21 +97,40 @@ export interface TimelineMark {
   label: string;
 }
 
-interface DemoState {
+/** Something about the saved edits that every screen has to show, and what can be done about it. */
+export interface EditsNotice {
+  text: string;
+  actions: { label: string; title: string; run: () => void }[];
+}
+
+/** The edits next to the open demo (<name>.studio.json), with the checksum of the file. */
+interface Sidecar { part: DemoPart; checksum: string }
+
+interface DemoState extends ProjectState {
+  /** What its edits are saved under (src/core/demoid.ts); '' until it is known. */
   key: string;
+  id: DemoId | null;
   fileName: string;
+  /** Its path in the demo list, or the file name of a demo that was dropped into the window. */
+  path: string;
   endTime: number;
+  /** For the saved record. */
+  facts: SavedDemo;
   /** The highlights as detection found them (never changed). */
   detected: Highlight[];
-  /** Every clip: the detected ones with their rough cuts, and the ones added by hand. */
-  all: Highlight[];
-  discarded: string[];
-  movie: Movie;
-  drafts: Record<string, DraftItem[]>;
-  /** The saved record came from 1.x. */
-  convertedFrom?: 1;
-  /** Detection and the saved record are both in. */
+  /** Detection and the saved edits are both in. */
   ready: boolean;
+  /** The saved edits could not be read. The clips stay locked, and nothing is written, until they can
+   *  be. `skippable`: it is the storage of versions before 3.2. */
+  failed: { reason: string; skippable: boolean } | null;
+  /** Nothing is saved: the edits were made with a newer version of the program, or something in
+   *  them cannot be used (`raw` when they are not in the demo's file yet). */
+  locked: { why: 'newer' } | { why: 'broken'; raw: unknown } | null;
+  /** Keep the version in the demo's file when it is replaced next: the user is about to replace all
+   *  of it. */
+  keep: boolean;
+  /** Ends the reading of its saved edits. */
+  stop: AbortController;
 }
 
 const BOMB_LABEL: Record<string, string> = { planted: 'Bomb planted', defused: 'Bomb defused', exploded: 'Bomb exploded' };
@@ -146,8 +174,10 @@ export class Project {
 
   /** A message for the Clips panel (detection failed...). */
   message = '';
-  /** The edits of this demo were made in 1.x and were converted when it was opened just now. */
-  convertedNow = false;
+  /** What there is to say about the edits of this demo since it was opened, for the Clips panel. */
+  notes: string[] = [];
+  /** The file next to the demo holds other edits than the ones saved here (useSidecar, keepMine). */
+  sidecarOffer: Sidecar | null = null;
 
   /** The open demo and its map as the orbit and follow cameras read them. */
   private world: MoveWorld;
@@ -156,8 +186,8 @@ export class Project {
   private sourceKey = '';
   private screen: Screen;
   private listeners = new Set<() => void>();
+  private store: EditsStore;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
-  private lastSaved = '';
   private rebuildQueued = false;
   /** The movie's job and plan; dropped on every change. */
   private planCache: { plan: JobPlan | null; job: RenderJob | null } | null = null;
@@ -169,8 +199,9 @@ export class Project {
   private committed = '';
   private commitTimer: ReturnType<typeof setTimeout> | null = null;
 
-  constructor(app: StudioApp) {
+  constructor(app: StudioApp, store = new EditsStore()) {
     this.app = app;
+    this.store = store;
     this.world = appMoveWorld(app);
     this.screen = app.state.screen;
     app.on('timeline', () => this.openDemo());
@@ -183,8 +214,9 @@ export class Project {
       // the view went back to the demo ("Back to the demo"): leave the clip
       if (this.source && app.frameSource !== this.source) this.dropPreview();
     });
-    onFlushProjectSaves(() => this.saveNow());
-    addEventListener('pagehide', () => this.saveNow());
+    store.on(() => this.emit());
+    onFlushProjectSaves(() => this.flush());
+    addEventListener('pagehide', () => store.leave(() => this.saveNow()));
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.saveNow(); });
     this.openDemo();
   }
@@ -206,6 +238,7 @@ export class Project {
 
   private openDemo(): void {
     this.saveNow();
+    this.demo?.stop.abort();
     this.dropPreview(false);
     this.selectedId = null;
     this.sel = null;
@@ -218,19 +251,21 @@ export class Project {
     this.app.flyPreview = false;
     this.target = { kind: 'movie' };
     this.message = '';
-    this.convertedNow = false;
+    this.notes = [];
+    this.sidecarOffer = null;
     this.undoStack = [];
     this.redoStack = [];
     this.planCache = null;
     const tl = this.app.timeline;
     if (!tl) { this.demo = null; this.emit(); return; }
-    const key = this.app.state.demoPath ?? tl.info.fileName;
+    const id = this.app.demoId ?? null, fileName = tl.info.fileName, path = this.app.state.demoPath ?? fileName;
     const d: DemoState = {
-      key, fileName: tl.info.fileName, endTime: tl.info.endTime, detected: [], all: [], discarded: [],
-      movie: { items: [], markers: [] }, drafts: {}, ready: false,
+      ...emptyState([]), key: '', id, fileName, path, endTime: tl.info.endTime, detected: [], ready: false, failed: null, locked: null, keep: false,
+      facts: { file: fileName, path: this.app.demoFile ? '' : path, size: id?.size ?? 0, seconds: tl.info.endTime - tl.info.startTime, game: 'cs16' },
+      stop: new AbortController(),
     };
     // a demo file export opened with its .studio.json next to it
-    const sidecar = readSidecar(this.app.demoSidecar);
+    const beside = this.app.demoSidecar;
     this.demo = d;
     this.emit();
     // detection takes a moment on a long demo: let the window draw first
@@ -242,140 +277,271 @@ export class Project {
         console.error('[project] detection failed', err);
         this.message = `Highlights could not be found: ${(err as Error)?.message ?? err}`;
       }
-      d.all = d.detected.map(cloneClip);
-      const same = (r: { fileName: string; endTime: number } | null): boolean => !!r && r.fileName === d.fileName && Math.abs(r.endTime - d.endTime) <= 0.5;
-      void (async () => {
-        const loaded = await loadProject(key);
-        const saved = loaded?.project ?? null;
-        const old = same(saved) ? null : await loadOldRecord(key);
-        if (this.demo !== d || this.app.timeline !== tl) return;
-        let imported: Highlight | null = null;
-        let convertedNow = false;
-        // a project of an earlier version that was brought up to date: saved right away
-        let upgradedNow = false;
-        // edits saved for this demo win; the sidecar only fills a demo opened for the first time
-        if (saved && same(saved)) {
-          this.applyRecord(tl, d, saved);
-          upgradedNow = !!loaded?.upgraded;
-          if (upgradedNow) console.info(`[project] the project of an earlier version was brought up to date for ${d.fileName}`);
-        } else if (old && same(old)) {
-          this.applyRecord(tl, d, convertOldRecord(old, d.detected, tl.info.startTime, tl.info.endTime));
-          convertedNow = true;
-          console.info(`[project] edits made in an earlier version were converted for ${d.fileName}`);
-        } else if (sidecar) imported = this.importSidecar(tl, d, sidecar);
-        d.ready = true;
-        this.planCache = null;
-        this.lastSaved = convertedNow || upgradedNow ? '' : this.fingerprint();
-        this.committed = this.fingerprint();
-        this.convertedNow = convertedNow;
-        if (convertedNow || upgradedNow) this.saveNow();
-        if (imported) {
-          this.queueSave();
-          if (this.screen === 'clips') this.select(imported.id, false);
-        }
-        this.syncPreview();
-        this.emit();
-      })();
+      void this.load(d, tl, beside);
     }, 30);
   }
 
-  /** Put a saved project on the freshly detected clips (values checked, bad ones dropped). */
-  private applyRecord(tl: DemoTimeline, d: DemoState, saved: SavedProject): void {
-    const min = tl.info.startTime, max = tl.info.endTime;
-    const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
-    d.all = d.detected.map(cloneClip);
-    for (const h of d.all) {
-      const t = saved.trims[h.id];
-      if (t && fin(t.start) && fin(t.end) && t.end > t.start) trimClip(h, t.start, t.end, min, max);
+  /** Get the saved edits of the demo and put them on its clips. */
+  private async load(d: DemoState, tl: DemoTimeline, beside: unknown): Promise<void> {
+    d.failed = null;
+    this.emit();
+    let got: Loaded;
+    let sidecar: Sidecar | 'useless' | null = null;
+    try {
+      d.key ||= d.id?.key ?? await nameKey(d.fileName, d.endTime);
+      sidecar = await this.readBeside(tl, beside);
+      got = await this.store.load({ key: d.key, id: d.id, path: d.path, fileName: d.fileName, tl, detected: d.detected }, d.stop.signal);
+    } catch (err) {
+      console.error('[project] the saved edits could not be read', err);
+      got = { kind: 'failed', reason: '', skippable: false };
     }
-    for (const m of saved.manual) {
-      if (!m || typeof m.id !== 'string' || !fin(m.autoStart) || !fin(m.autoEnd) || !fin(m.slot) || !Array.isArray(m.kills)) continue;
-      if (d.all.some((h) => h.id === m.id)) continue;
-      const h: Highlight = {
-        id: m.id, kind: 'manual', badges: Array.isArray(m.badges) ? m.badges.map(String) : ['Manual'], slot: m.slot, playerName: String(m.playerName ?? ''),
-        round: fin(m.round) ? m.round : 0, liveRound: fin(m.liveRound) ? m.liveRound : 0,
-        kills: m.kills.filter((k) => k && fin(k.time)).map((k) => ({ ...k, tags: Array.isArray(k.tags) ? [...k.tags] : [] })),
-        autoStart: m.autoStart, autoEnd: m.autoEnd, start: m.autoStart, end: m.autoEnd, coverage: fin(m.coverage) ? m.coverage : 1,
-      };
-      if (fin(m.start) && fin(m.end) && m.end > m.start) trimClip(h, m.start, m.end, min, max);
-      d.all.push(h);
+    if (this.demo !== d || this.app.timeline !== tl) return;
+    this.notes = sidecar === 'useless' ? ['The edits file next to this demo could not be used.'] : [];
+    const usable = sidecar === 'useless' ? null : sidecar;
+    if (got.kind === 'failed') {
+      d.failed = { reason: got.reason, skippable: got.skippable };
+      this.reload = () => { if (this.demo === d && d.failed) void this.load(d, tl, beside); };
+      this.goOn = () => { if (this.demo === d && d.failed) this.start(d, tl, { kind: 'none', damaged: false }, usable, true); };
+      this.emit();
+      return;
     }
-    sortHighlights(d.all);
-    const ids = new Set(d.all.map((h) => h.id));
-    d.discarded = saved.discarded.filter((id) => ids.has(id));
-
-    const okRange = (p: { start: number; end: number }): boolean => fin(p?.start) && fin(p?.end) && Math.min(max, p.end) - Math.max(min, p.start) >= MIN_PIECE / 2;
-    const effectsOf = (p: { effects?: HighlightEffect[] }): HighlightEffect[] => (
-      (Array.isArray(p.effects) ? p.effects : []).map(readEffect).filter((e): e is HighlightEffect => !!e));
-    const speedOf = (p: { speed?: SpeedLine }): { speed?: SpeedLine } => {
-      const speed = checkSpeedLine(p.speed);
-      return speed ? { speed } : {};
-    };
-    const seen = new Set<string>();
-    d.movie = { items: [], markers: [] };
-    for (const it of saved.movie.items) {
-      if (!it || typeof it.id !== 'string' || seen.has(it.id) || !ids.has(it.clipId) || !okRange(it)) continue;
-      seen.add(it.id);
-      d.movie.items.push({
-        id: it.id, clipId: it.clipId, start: round3(Math.max(min, it.start)), end: round3(Math.min(max, it.end)), effects: effectsOf(it),
-        ...speedOf(it), transitionIn: TRANSITION_ORDER.includes(it.transitionIn) ? it.transitionIn : 'cut',
-      });
+    try {
+      this.start(d, tl, got, usable);
+    } catch (err) {
+      // a mistake in here must not take the clips away, and must not write over what is saved
+      console.error('[project] the saved edits could not be put on the clips', err);
+      Object.assign(d, emptyState(d.detected));
+      d.locked ??= { why: 'broken', raw: got.kind === 'found' && got.source !== 'file' ? got.record : null };
+      d.ready = true;
+      this.planCache = null;
+      this.emit();
     }
-    for (const m of saved.movie.markers) {
-      if (!m || typeof m.id !== 'string' || !seen.has(m.itemId) || !fin(m.time)) continue;
-      d.movie.markers.push({ id: m.id, itemId: m.itemId, time: m.time });
-    }
-    d.drafts = {};
-    for (const [id, list] of Object.entries(saved.drafts)) {
-      if (!ids.has(id) || !Array.isArray(list) || inMovie(d.movie, id)) continue;
-      const items = list.filter(okRange).map((p) => ({ start: round3(Math.max(min, p.start)), end: round3(Math.min(max, p.end)), effects: effectsOf(p), ...speedOf(p) }));
-      if (items.length) d.drafts[id] = items;
-    }
-    d.convertedFrom = saved.convertedFrom;
-    this.planCache = null;
   }
 
-  /** Add the clip a sidecar describes, in place of the detected one with the same kills. */
-  private importSidecar(tl: DemoTimeline, d: DemoState, s: DemoSidecar): Highlight {
-    const part = partFromSidecar(s, tl.info.startTime, tl.info.endTime);
-    const h = part.clip;
-    const same = (x: Highlight) => x.kind !== 'manual' && x.slot === h.slot && x.kills.length > 0
-      && x.kills.some((k) => h.kills.some((m) => Math.abs(m.time - k.time) < 0.05));
-    d.all = d.all.filter((x) => !same(x));
-    d.all.push(h);
-    sortHighlights(d.all);
-    if (!isRawDraft(part.items, h)) d.drafts[h.id] = part.items;
-    console.info(`[project] edits restored from the sidecar of ${s.sourceDemo}`);
-    return h;
+  /** The clip in the .studio.json next to the demo: null without such a file, 'useless' when there is
+   *  one that cannot be used. */
+  private async readBeside(tl: DemoTimeline, json: unknown): Promise<Sidecar | 'useless' | null> {
+    if (json === null || json === undefined) return null;
+    try {
+      const s = readSidecar(json);
+      if (s) return { part: partFromSidecar(s, tl.info.startTime, tl.info.endTime), checksum: await textChecksum(JSON.stringify(json)) };
+    } catch (err) { console.error('[project] the edits file next to the demo could not be used', err); }
+    return 'useless';
+  }
+
+  /** The saved edits are in (or there are none): put them on the clips and unlock the list. Edits that
+   *  could not be used are not written over. */
+  private start(d: DemoState, tl: DemoTimeline, got: Exclude<Loaded, { kind: 'failed' }>, sidecar: Sidecar | null, unread = false): void {
+    if (got.kind === 'broken') d.locked = { why: 'broken', raw: got.raw };
+    if (got.kind === 'newer') d.locked = { why: 'newer' };
+    if (got.kind === 'found' || got.kind === 'newer') {
+      try {
+        const { kept, hidden } = this.putOn(d, tl, got.record);
+        if (kept === 1) this.notes.push('1 clip with your edits was not found by this version of the program. It is kept as you left it.');
+        else if (kept) this.notes.push(`${kept} clips with your edits were not found by this version of the program. They are kept as you left them.`);
+        if (hidden === 1) this.notes.push('1 clip with your edits has no place in this demo. It is not shown, but it stays saved.');
+        else if (hidden) this.notes.push(`${hidden} clips with your edits have no place in this demo. They are not shown, but they stay saved.`);
+        if (!d.facts.path && got.record.demo?.path) d.facts.path = String(got.record.demo.path);
+      } catch (err) {
+        console.error('[project] the saved edits could not be used', err);
+        d.locked ??= { why: 'broken', raw: got.kind === 'found' && got.source !== 'file' ? got.record : null };
+        Object.assign(d, emptyState(d.detected));
+      }
+    } else Object.assign(d, emptyState(d.detected));
+    if (unread) d.unread = true;
+
+    /** The state on the clips is not in the demo's file yet. */
+    let write = false;
+    if (got.kind === 'found' && !d.locked) {
+      write = got.source !== 'file' || !!got.late;
+      const from = got.instead?.date ? formatDate(Date.parse(got.instead.date)) : 'before version 3.2';
+      if (got.instead) this.notes.push(`${got.instead.why === 'damaged' ? 'The saved edits of this demo were damaged.' : 'The file with the edits of this demo is gone.'} These are the ones from ${from}.`);
+      if (got.converted) this.notes.push('Edits made in an earlier version were converted. The old data is still on this PC.');
+      if (got.late && got.others?.length) this.notes.push('Edits from before version 3.2 were found. They are under "Earlier versions...".');
+    } else if (got.kind === 'none' && got.damaged) {
+      this.notes.push('The saved edits of this demo were damaged and could not be read. There is no earlier version of them.');
+    }
+
+    let imported: Highlight | null = null;
+    if (sidecar && !d.locked && d.sidecar?.checksum !== sidecar.checksum) {
+      // edits saved for this demo win; the file only fills a demo that has none
+      if (projectIsEmpty(this.record(d))) {
+        try {
+          imported = importClip(d, sidecar.part, sidecar.checksum);
+          write = true;
+          console.info('[project] edits restored from the file next to the demo');
+        } catch (err) {
+          console.error('[project] the edits file next to the demo could not be used', err);
+          Object.assign(d, emptyState(d.detected));
+          this.notes.push('The edits file next to this demo could not be used.');
+        }
+      } else if (this.sameEdits(d, sidecar.part)) d.sidecar = { checksum: sidecar.checksum, replaces: d.sidecar?.replaces ?? [] };
+      else this.sidecarOffer = sidecar;
+    }
+
+    d.failed = null;
+    d.ready = true;
+    this.planCache = null;
+    this.committed = this.fingerprint();
+    if (got.kind === 'found' && got.source === 'file') this.store.seen(d.key, d.fileName, got.record.savedAt ?? '');
+    if (write) {
+      // what came from elsewhere is kept when the first change replaces it; `others` are more edits
+      // that were found for this demo
+      const elsewhere = !!imported || (got.kind === 'found' && (got.source === 'before' || got.source === 'short'));
+      this.saveNow({ keepNext: elsewhere, others: got.kind === 'found' ? got.others : [] });
+    } else if (!d.locked) this.store.unchanged(d.key, d.fileName, this.record(d));
+    if (imported && this.screen === 'clips') this.select(imported.id, false);
+    this.syncPreview();
+    this.emit();
+  }
+
+  /** The demo's edits hold the clip of the file next to it with the same edit (3.1 and older did not
+   *  note that they had read the file). */
+  private sameEdits(d: DemoState, part: DemoPart): boolean {
+    const h = this.byId(part.clip.id);
+    if (!h) return false;
+    const plain = (list: readonly DraftItem[]): string => JSON.stringify(list.map(({ start, end, effects, speed }) => [start, end, effects, speed ?? null]));
+    const mine = inMovie(d.movie, h.id) ? piecesOf(d.movie, h.id) : d.drafts[h.id] ?? rawPart(h).items;
+    return plain(mine) === plain(part.items);
+  }
+
+  /** Put a saved project on the clips found in the demo. Nothing changes when it cannot be used. */
+  private putOn(d: DemoState, tl: DemoTimeline, saved: SavedProject): { kept: number; hidden: number } {
+    const r = readProject(saved, d.detected, tl);
+    delete d.convertedFrom;
+    delete d.sidecar;
+    delete d.unread;
+    Object.assign(d, r.state);
+    this.planCache = null;
+    return r;
+  }
+
+  // ------------------------------------------------------------ what there is to say about the saved edits
+
+  /** Try to read the saved edits again, and go on without them (both set while that failed). */
+  private reload: () => void = () => {};
+  private goOn: () => void = () => {};
+
+  /** What every screen has to show about the saved edits; null when all is well. */
+  notice(): EditsNotice | null {
+    const d = this.demo;
+    if (d?.failed) {
+      return {
+        text: `Your edits of this demo could not be read. ${d.failed.reason}`.trim(),
+        actions: [
+          { label: 'Try again', title: 'Read the saved edits again', run: () => this.reload() },
+          ...(d.failed.skippable ? [{
+            label: 'Go on without them', run: () => this.goOn(),
+            title: 'Show the clips without the edits that versions before 3.2 saved. They are looked for again the next time this demo is opened.',
+          }] : []),
+        ],
+      };
+    }
+    const bad = this.store.problem(d?.key ?? '');
+    if (bad) {
+      return {
+        text: `Your edits ${bad.key === d?.key ? '' : `of ${bad.file} `}are not being saved. ${bad.reason}`,
+        actions: [{ label: 'Try again', title: 'Save them now. It is also tried again by itself.', run: () => this.store.tryAgain() }],
+      };
+    }
+    if (d?.locked?.why === 'newer') {
+      return { text: 'These edits were made with a newer version of the program. They are shown as far as this version understands them, and nothing is saved.', actions: [] };
+    }
+    if (d?.locked) {
+      return {
+        text: 'The saved edits of this demo are damaged and could not be used. They stay as they are, and nothing is saved for this demo.',
+        actions: [{ label: 'Start without them', title: 'Start this demo without edits. The damaged ones are kept as an earlier version.', run: () => this.startWithout() }],
+      };
+    }
+    return null;
+  }
+
+  /** What the panels show in place of the clips until `ready`. */
+  get waitText(): string {
+    return this.demo?.failed ? 'The clips are shown as soon as your edits have been read.' : 'Looking for highlights...';
+  }
+
+  /** Give up saved edits that cannot be used: they go to the older versions, and saving is on again. */
+  private startWithout(): void {
+    const d = this.demo;
+    if (!d?.ready || d.locked?.why !== 'broken' || this.exporting) return;
+    const raw = d.locked.raw;
+    d.locked = null;
+    d.keep = true;
+    this.saveNow({ others: raw ? [raw] : [] });
+    this.emit();
+  }
+
+  // ------------------------------------------------------------ earlier versions, and the file next to the demo
+
+  /** There are older versions of this demo's edits to go back to. */
+  hasOlder(): boolean {
+    const d = this.demo;
+    return !!d?.ready && d.locked?.why !== 'newer' && this.store.olderCount(d.key) > 0;
+  }
+
+  /** The older versions of the open demo's edits, the newest first, and how to go back to one. Both
+   *  reject with a sentence. */
+  async olderVersions(): Promise<{ list: OlderVersion[]; use: (name: string) => Promise<void> }> {
+    const d = this.demo;
+    return d ? { list: await this.store.listOlder(d.key), use: (name) => this.useOlder(d, name) } : { list: [], use: async () => {} };
+  }
+
+  /** Put an older version in the place of the edits: one undo step, saved as usual (the version it
+   *  replaces is kept). */
+  private async useOlder(d: DemoState, name: string): Promise<void> {
+    const tl = this.app.timeline;
+    if (this.demo !== d || !d.ready || !tl || d.locked?.why === 'newer' || this.exporting) return;
+    // the last change is written first: what is replaced is kept as it is now
+    await this.flush().catch(() => {});
+    const raw = await this.store.oneOlder(d.key, name);
+    if (this.demo !== d || this.app.timeline !== tl || this.exporting) return;
+    if ((recordVersion(raw) ?? 0) > RECORD_VERSION) throw new Error('This earlier version was made with a newer version of the program.');
+    this.commit();
+    let saved: SavedProject | null = null;
+    try {
+      saved = checkProject(raw);
+      if (saved) this.putOn(d, tl, saved);
+    } catch (err) { console.error('[project] an older version could not be used', err); saved = null; }
+    if (!saved) throw new Error('This earlier version is damaged and cannot be used.');
+    const damaged = d.locked?.why === 'broken' ? d.locked.raw : null;
+    d.locked = null;
+    d.keep = true;
+    this.afterReplace();
+    this.commit();
+    this.saveNow({ others: damaged ? [damaged] : [] });
+  }
+
+  /** Take the edits of the file next to the demo: its clip replaces what is here for the same clip. */
+  useSidecar(): void {
+    const d = this.demo, s = this.sidecarOffer;
+    if (!d?.ready || !s || this.exporting) return;
+    this.commit();
+    const h = importClip(d, s.part, s.checksum);
+    this.sidecarOffer = null;
+    d.keep = true;
+    this.afterReplace();
+    this.commit();
+    if (this.screen === 'clips') this.select(h.id, false);
+  }
+
+  /** Keep the edits as they are; the file next to the demo is not offered again until it changes. */
+  keepMine(): void {
+    const d = this.demo, s = this.sidecarOffer;
+    if (!d?.ready || !s) return;
+    this.commit();
+    d.sidecar = { checksum: s.checksum, replaces: d.sidecar?.replaces ?? [] };
+    this.sidecarOffer = null;
+    // nothing to undo
+    this.committed = this.fingerprint();
+    this.queueSave();
+    this.emit();
   }
 
   // ------------------------------------------------------------ saving and undo
 
   private record(d: DemoState): SavedProject {
-    const trims: SavedProject['trims'] = {};
-    const manual: Highlight[] = [];
-    for (const h of d.all) {
-      if (h.kind === 'manual') manual.push({ ...h, badges: [...h.badges], kills: h.kills.map((k) => ({ ...k, tags: [...k.tags] })) });
-      else if (h.start !== h.autoStart || h.end !== h.autoEnd) trims[h.id] = { start: h.start, end: h.end };
-    }
-    const speedOf = (p: { speed?: SpeedLine }): { speed?: SpeedLine } => (p.speed ? { speed: cloneSpeedLine(p.speed) } : {});
-    const draft = (p: DraftItem): DraftItem => ({ start: p.start, end: p.end, effects: p.effects.map(cloneEffect), ...speedOf(p) });
-    return {
-      version: 6,
-      fileName: d.fileName,
-      endTime: d.endTime,
-      trims,
-      manual,
-      discarded: [...d.discarded],
-      movie: {
-        items: d.movie.items.map((it) => ({
-          id: it.id, clipId: it.clipId, start: it.start, end: it.end, effects: it.effects.map(cloneEffect), ...speedOf(it), transitionIn: it.transitionIn,
-        })),
-        markers: d.movie.markers.map((m) => ({ ...m })),
-      },
-      drafts: Object.fromEntries(Object.entries(d.drafts).map(([id, list]) => [id, list.map(draft)])),
-      ...(d.convertedFrom ? { convertedFrom: d.convertedFrom } : {}),
-    };
+    return writeProject(d, d.detected, d.fileName, d.endTime);
   }
 
   private fingerprint(): string {
@@ -383,15 +549,13 @@ export class Project {
     return d ? JSON.stringify(this.record(d)) : '';
   }
 
-  saveNow(): void {
+  /** Hand the edits to the store, which writes them when they changed. */
+  saveNow(opts: Pick<SaveOptions, 'keepNext' | 'others'> = {}): void {
     if (this.saveTimer) { clearTimeout(this.saveTimer); this.saveTimer = null; }
     const d = this.demo;
-    if (!d || !d.ready) return;
-    const rec = this.record(d);
-    const fp = JSON.stringify(rec);
-    if (fp === this.lastSaved) return;
-    this.lastSaved = fp;
-    void saveProject(d.key, rec);
+    if (!d || !d.ready || d.locked) return;
+    const facts = { demo: d.facts, savedAt: new Date().toISOString(), savedBy: programVersion() };
+    if (this.store.save(d.key, d.fileName, this.record(d), facts, { ...opts, keep: d.keep })) d.keep = false;
   }
 
   private queueSave(): void {
@@ -399,7 +563,11 @@ export class Project {
     this.saveTimer = setTimeout(() => this.saveNow(), 400);
   }
 
-  flush(): Promise<void> { return flushProjectSaves(); }
+  /** Save now and wait until it is written. Rejects, with a sentence, when it could not be. */
+  async flush(): Promise<void> {
+    this.saveNow();
+    await this.store.flush();
+  }
 
   /**
    * Close the undo step: everything changed since the last commit is undone together. Called by
@@ -441,18 +609,23 @@ export class Project {
   private restoreSnapshot(json: string): void {
     const d = this.demo, tl = this.app.timeline;
     if (!d || !tl) return;
-    this.applyRecord(tl, d, JSON.parse(json) as SavedProject);
+    this.putOn(d, tl, JSON.parse(json) as SavedProject);
     this.committed = this.fingerprint();
-    // drop picks of things that are gone
+    this.afterReplace();
+  }
+
+  /** The whole project was replaced: drop picks of things that are gone, save and redraw. */
+  private afterReplace(): void {
     if (this.selectedId && !this.byId(this.selectedId)) this.selectedId = null;
     if (this.sel?.kind === 'item' && !this.item(this.sel.id)) this.sel = null;
     if (this.sel?.kind === 'effect' && !this.item(this.sel.item)?.effects.some((e) => e.id === (this.sel as { id: string }).id)) this.sel = null;
     if (this.sel?.kind === 'key' && !this.selectedKey()) this.sel = null;
     if (this.sel?.kind === 'speed' && !this.selectedSpeedPoint()) this.sel = null;
-    if (this.sel?.kind === 'marker' && !d.movie.markers.some((m) => m.id === (this.sel as { id: string }).id)) this.sel = null;
+    if (this.sel?.kind === 'marker' && !this.movie().markers.some((m) => m.id === (this.sel as { id: string }).id)) this.sel = null;
     this.speedNote = null;
     if (this.target.kind === 'clip' && !this.byId(this.target.id)) this.target = { kind: 'movie' };
     this.range = { a: null, b: null };
+    this.planCache = null;
     this.queueSave();
     this.syncPreview();
     this.emit();
@@ -492,15 +665,15 @@ export class Project {
 
   /**
    * Clips shown for the picked player (or everybody), by round then time. The ones with low
-   * coverage only when showHidden (`hidden` counts the others), the thrown away ones only when
-   * showDiscarded (`discarded` counts them all).
+   * coverage only when showHidden (`hidden` counts the others) or when an edit is on them, the thrown
+   * away ones only when showDiscarded (`discarded` counts them all).
    */
   visible(): { list: Highlight[]; hidden: number; discarded: number } {
     const slot = this.player();
     const mine = this.all().filter((h) => slot === null || h.slot === slot);
     const thrown = mine.filter((h) => this.isDiscarded(h.id));
     const rest = mine.filter((h) => !this.isDiscarded(h.id));
-    const shown = rest.filter((h) => this.showHidden || h.kind === 'manual' || h.coverage >= MIN_SHOWN_COVERAGE || h.id === this.selectedId || this.kept(h.id));
+    const shown = rest.filter((h) => this.showHidden || h.kind === 'manual' || h.coverage >= MIN_SHOWN_COVERAGE || h.id === this.selectedId || this.kept(h.id) || this.clipEdited(h.id));
     const list = this.showDiscarded ? mine.filter((h) => shown.includes(h) || thrown.includes(h)) : shown;
     return { list, hidden: rest.length - shown.length, discarded: thrown.length };
   }
@@ -532,7 +705,7 @@ export class Project {
     const a = h.start, b = h.end;
     trimClip(h, start, end, min, max);
     if (h.start === a && h.end === b) return;
-    followRoughCut(d.movie, h, a, b);
+    followRoughCut(d.movie, h, a, b, d.drafts[h.id]);
     this.touch();
   }
 
@@ -542,7 +715,7 @@ export class Project {
     if (!d || (h.start === h.autoStart && h.end === h.autoEnd)) return;
     const a = h.start, b = h.end;
     resetClip(h);
-    followRoughCut(d.movie, h, a, b);
+    followRoughCut(d.movie, h, a, b, d.drafts[h.id]);
     this.touch();
     this.commit();
   }
@@ -550,7 +723,7 @@ export class Project {
   /** The marked range as a new clip of the watched player; picks it. */
   addManual(a: number, b: number): Highlight | null {
     const tl = this.app.timeline, d = this.demo;
-    if (!tl || !d) return null;
+    if (!tl || !d?.ready) return null;
     if (Math.abs(b - a) < MIN_PIECE) return null;
     const slot = this.app.state.watched || this.player() || tl.players[0]?.slot || 0;
     const h = manualHighlight(tl, slot, a, b);
@@ -574,6 +747,9 @@ export class Project {
     d.discarded = d.discarded.filter((x) => x !== id);
     removeClip(d.movie, id);
     delete d.drafts[id];
+    dropRest(d, id);
+    // the clip that the search found for the same kills is listed again
+    if (isImported(h)) relistTwins(d, h, d.detected);
     this.fixPicks();
     this.touch();
     this.commit();
@@ -584,7 +760,7 @@ export class Project {
   /** The clip is on the movie timeline. */
   kept(id: string): boolean { return !!this.demo && inMovie(this.demo.movie, id); }
 
-  /** The clip has an edit: on the timeline (cut up, effects, a transition) or waiting with it. */
+  /** The clip has an edit: on the timeline (cut up, effects, a transition) or pieces waiting with it. */
   clipEdited(id: string): boolean {
     const d = this.demo;
     if (!d) return false;
@@ -593,7 +769,8 @@ export class Project {
     return items.length > 1 || items.some(isEditedItem);
   }
 
-  /** Keep a clip (put it at the end of the movie) or take it off the movie again. */
+  /** Keep a clip (put it at the end of the movie, with the edit that waits with it) or take it off the
+   *  movie again. */
   keep(id: string, on?: boolean): void {
     const d = this.demo, h = this.byId(id);
     if (!d || !h) return;
@@ -602,21 +779,26 @@ export class Project {
     if (want === has) return;
     if (want) {
       d.discarded = d.discarded.filter((x) => x !== id);
-      addClip(d.movie, h, d.drafts[id]);
-      delete d.drafts[id];
-    } else this.takeOff(d, h);
+      this.putOnTimeline(d, h);
+    } else this.takeOffTimeline(d, id);
     this.fixPicks();
     this.touch();
     this.commit();
   }
 
-  /** Take a clip's items off the timeline; an edit on them waits with the clip. */
-  private takeOff(d: DemoState, h: Highlight): void {
-    const items = itemsOfClip(d.movie, h.id).map((it): DraftItem => (
-      { start: it.start, end: it.end, effects: it.effects.map(cloneEffect), ...(it.speed ? { speed: cloneSpeedLine(it.speed) } : {}) }));
-    if (!items.length) return;
-    if (!isRawDraft(items, h)) d.drafts[h.id] = items;
-    removeClip(d.movie, h.id);
+  private putOnTimeline(d: DemoState, h: Highlight): void {
+    addClip(d.movie, h, d.drafts[h.id]);
+    delete d.drafts[h.id];
+  }
+
+  /** Take a clip off the timeline. Its edit waits with the clip: every piece with its effects, speed,
+   *  transition and markers. */
+  private takeOffTimeline(d: DemoState, clipId: string): void {
+    const left = takeOff(d.movie, clipId, d.drafts[clipId]);
+    const h = this.byId(clipId);
+    // a raw clip leaves nothing behind
+    if (!left.length || (h && !inMovie(d.movie, clipId) && isRawDraft(left, h))) delete d.drafts[clipId];
+    else d.drafts[clipId] = left;
   }
 
   /** Keep every shown clip from `fromId` to `toId` (shift-click). */
@@ -629,8 +811,7 @@ export class Project {
     for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
       const h = list[i];
       if (inMovie(d.movie, h.id) || this.isDiscarded(h.id)) continue;
-      addClip(d.movie, h, d.drafts[h.id]);
-      delete d.drafts[h.id];
+      this.putOnTimeline(d, h);
     }
     this.touch();
     this.commit();
@@ -642,7 +823,7 @@ export class Project {
     if (!d || !h || on === d.discarded.includes(id)) return;
     if (on) {
       d.discarded.push(id);
-      this.takeOff(d, h);
+      this.takeOffTimeline(d, id);
       if (this.selectedId === id && !this.showDiscarded) this.selectedId = null;
     } else d.discarded = d.discarded.filter((x) => x !== id);
     this.fixPicks();
@@ -762,6 +943,9 @@ export class Project {
     if (!d || !at) return false;
     const second = splitItem(d.movie, at.item.id, at.demo);
     if (!second) return false;
+    // an end that lies past the end of this demo went along with the second half
+    const end = d.edges.get(at.item.id)?.end;
+    if (end) d.edges.set(second.id, { end });
     this.sel = { kind: 'item', id: second.id };
     this.touch();
     this.commit();
@@ -1351,10 +1535,10 @@ export class Project {
     if (a !== null && b !== null && Math.abs(b - a) > 0.05) {
       const lo = Math.min(a, b), hi = Math.max(a, b);
       for (const p of plan.pieces) {
-        const from = Math.max(lo, p.outStart), to = Math.min(hi, p.outEnd);
+        const outA = Math.max(lo, p.outStart), outB = Math.min(hi, p.outEnd);
         const item = this.item(p.clip.id);
-        if (!item || to - from < 0.02) continue;
-        const start = p.demoAt(from - p.outStart), end = p.demoAt(to - p.outStart);
+        if (!item || outB - outA < 0.02) continue;
+        const start = p.demoAt(outA - p.outStart), end = p.demoAt(outB - p.outStart);
         if (end - start < MIN_PIECE / 2) continue;
         const edit = this.speedEditStart(item.id);
         let slow = '';
@@ -1476,9 +1660,7 @@ export class Project {
   private clipItems(h: Highlight): DraftItem[] | null {
     const d = this.demo;
     if (!d) return null;
-    const on = itemsOfClip(d.movie, h.id);
-    if (on.length) return on.map((it) => ({ start: it.start, end: it.end, effects: it.effects, ...(it.speed ? { speed: it.speed } : {}) }));
-    return d.drafts[h.id] ?? null;
+    return inMovie(d.movie, h.id) ? piecesOf(d.movie, h.id) : d.drafts[h.id] ?? null;
   }
 
   /** The render job of what the Export screen exports (null when there is nothing). */
@@ -1640,18 +1822,9 @@ export class Project {
 
 const EMPTY_MOVIE: Movie = { items: [], markers: [] };
 
-function cloneClip(h: Highlight): Highlight {
-  return { ...h, badges: [...h.badges], kills: h.kills.map((k) => ({ ...k, tags: [...k.tags] })) };
-}
-
-/** Items that say nothing a raw clip over the rough cut would not. */
-function isRawDraft(items: DraftItem[], h: Highlight): boolean {
-  return items.length === 1 && !items[0].effects.length && !items[0].speed && sameTime(items[0].start, h.start) && sameTime(items[0].end, h.end);
-}
-
-/** By round, then the time the clip was found at (so a trim does not move it in the list), then player. */
-export function sortHighlights(list: Highlight[]): void {
-  list.sort((a, b) => (a.round || 1e9) - (b.round || 1e9) || a.autoStart - b.autoStart || a.slot - b.slot);
+/** The version of the installed program ('' in a plain browser). */
+function programVersion(): string {
+  return typeof window === 'undefined' ? '' : desktop()?.version ?? '';
 }
 
 function loadFormat(): ExportFormat {
