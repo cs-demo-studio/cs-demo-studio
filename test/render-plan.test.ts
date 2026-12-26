@@ -618,5 +618,19 @@ test('audio plan: the listener is the camera in use', () => {
   assert.deepEqual(buildAudioPlan(j, plan, null).segments[0].listenerAt(1), { origin: [0, 0, 0], angles: [0, 0, 0], slot: null });
 });
 
+test('audio plan: the sound does not depend on what was drawn last before it was mixed', () => {
+  // the recorder's view trails by a step, as the game's does
+  const tl = fakeTimeline() as DemoTimeline & { viewStep: number };
+  tl.recorderViewAt = (t: number) => ({ origin: [t, tl.viewStep, 0], angles: [0, 0, 0], viewEntity: 1 }) as unknown as ReturnType<NonNullable<DemoTimeline['recorderViewAt']>>;
+  const j = job([clip({ slot: 1, speed: { points: [{ id: 's', time: 100, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: false } })]);
+  j.output.fps = 50;
+  const ap = buildAudioPlan(j, planJob(j), tl);
+  for (const left of [0, 1 / 60, 0.25]) {
+    tl.viewStep = left;
+    assert.equal(ap.segments[0].listenerAt(1).origin[1], 0.5 / 50, 'one picture of the video, at the speed of the clip');
+    assert.equal(tl.viewStep, left, 'and the view goes on as it was');
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

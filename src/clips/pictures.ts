@@ -47,7 +47,10 @@ const DONE_MS = 60_000;
 /** How often the card may go away without the video getting any further. */
 const MAX_TRIES = 3;
 /** An encoder can say that it failed a moment before the page hears that the card is gone. */
-const NEWS_MS = 1_000;
+export const NEWS_MS = 1_000;
+/** The graphics card's encoder went down with the graphics process twice in a row before it had given this
+ *  many pictures: then it is what takes the card away, and the third time would be the last one. */
+const EARLY = 120;
 
 interface Drawn { index: number; frame: VideoFrame; mark: WebGLSync | null; done: boolean }
 
@@ -108,7 +111,7 @@ export async function encodePictures(o: PicturesOptions): Promise<number> {
   };
 
   let encoder = await newEncoder(0);
-  let best = 0, tries = 0, before = 0;
+  let best = 0, tries = 0, before = 0, early = 0;
   try {
     for (;;) {
       try {
@@ -134,6 +137,8 @@ export async function encodePictures(o: PicturesOptions): Promise<number> {
         await card.back(o.signal);
         next = from;
         if (card.restarted || encoder.error) {
+          early = encoder.outputs < EARLY ? early + 1 : 0;
+          if (encoder.hardware && early > 1) throw new EncoderError('The video encoder failed: the graphics card restarted under it twice');
           if (!encoder.inOrder) throw new StartOver();
           next = encoder.first + encoder.outputs;
           before += encoder.outputs;

@@ -244,6 +244,8 @@ class VideoEncoderStand extends Emitter {
   configure(config: VideoEncoderConfig) {
     this.config = config;
     this.state = 'configured';
+    // (without a graphics process it is dead from the start)
+    if (!card.flat) this.mute = true;
     this.stream = encoding.otherStream ? 1 : 0;
     if (exporting()) encoding.made.push(this.own = { hardware: this.hardware, pictures: [] });
   }

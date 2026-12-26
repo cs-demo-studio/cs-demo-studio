@@ -18,6 +18,8 @@ const BACK_MS = 20_000;
 const CANVAS_MS = 5_000, SETTLE_MS = 200;
 
 export const CARD_GONE_MESSAGE = 'The graphics card stopped working during the export. The video was not made. Try again; if it happens again, a driver update may help.';
+/** It was away before the export began (after the third restart within an hour Chromium does without it). */
+export const CARD_AWAY_MESSAGE = 'The graphics card does not answer, so the video cannot be made. Close the program and open it again; if that does not help, a driver update may.';
 
 /** The view went away while a picture was made: the picture is worth nothing. */
 export class CardLost extends Error {
@@ -40,6 +42,8 @@ export class Card {
   private flat: () => boolean;
   private backMs: number;
   private away = false;
+  /** It was there at some moment of this export. */
+  private seen = false;
   private listening = new AbortController();
   private gl: WebGL2RenderingContext | null | undefined;
 
@@ -59,6 +63,7 @@ export class Card {
   get gone(): boolean {
     if (this.flat()) this.away = this.restarted = true;
     if (this.real.lost) this.away = true;
+    if (!this.away) this.seen = true;
     return this.away;
   }
 
@@ -70,6 +75,7 @@ export class Card {
 
   /** Waits until pictures can be drawn again. Throws the sentence for the person when they cannot. */
   async back(signal: AbortSignal | undefined): Promise<void> {
+    const never = (): Error => new Error(this.seen ? CARD_GONE_MESSAGE : CARD_AWAY_MESSAGE);
     let left = this.backMs;
     const all = new Patience(this.backMs + CANVAS_MS);
     while (this.gone) {
@@ -77,12 +83,12 @@ export class Card {
         const { value: there, awake, clock } = await timed(untilAborted(this.real.restored(left), signal));
         left -= awake;
         // (when the PC slept meanwhile, the time was up before anything could have come back)
-        if (!there && (clock - awake < 1_000 || left <= 0)) throw new Error(CARD_GONE_MESSAGE);
+        if (!there && (clock - awake < 1_000 || left <= 0)) throw never();
       }
       // the canvases of the page have their own time, and other parts paint theirs again
       await untilAborted(pause(this.flat() ? 50 : SETTLE_MS), signal);
       if (!this.real.lost && !this.flat()) this.away = false;
-      else if (all.over(0)) throw new Error(CARD_GONE_MESSAGE);
+      else if (all.over(0)) throw never();
     }
   }
 

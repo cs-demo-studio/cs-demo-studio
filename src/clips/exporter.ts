@@ -27,14 +27,14 @@ import type { AppContext, AudioRenderPlan, ServerApiClient } from '../contract/m
 import type { RenderJob } from '../highlights/types.ts';
 import { encodeWav } from '../audio/wav.ts';
 import { buildAudioPlan } from './audioplan.ts';
-import { Card, CardLost } from './card.ts';
+import { Card, CARD_GONE_MESSAGE, CardLost } from './card.ts';
 import { createJobSource, type JobSource } from './compositor.ts';
 import { AAC_BITRATE, videoTimescale } from './mp4/codec.ts';
 import { Mp4Muxer, estimateMoovBytes, type Mp4Summary } from './mp4/mux.ts';
 import { UploadSink } from './mp4/upload.ts';
-import { EncoderError, H264Encoder, aacSupported, encodeAacLimited, leaveHardware, pickH264, type EncodedAudio, type H264Choice } from './mp4/webcodecs.ts';
+import { EncoderError, H264Encoder, aacSupported, encodeAacLimited, forgetEncoders, leaveHardware, pickH264, type EncodedAudio, type H264Choice } from './mp4/webcodecs.ts';
 import { expectedBytes, roomText } from './output.ts';
-import { encodePictures, StartOver } from './pictures.ts';
+import { encodePictures, NEWS_MS, StartOver } from './pictures.ts';
 import { planJob } from './plan.ts';
 import { abortError, pause, throwIfAborted, turn, untilAborted } from './wait.ts';
 
@@ -75,6 +75,7 @@ export const PROCESSOR_NOTE = 'The graphics card stopped encoding, so the proces
 /** Under the progress of that second try. */
 const PROCESSOR_LINE = 'The graphics card stopped encoding. Starting again with the processor.';
 const AGAIN_LINE = 'The graphics card restarted, and the video starts again from the beginning.';
+const WAITING = 'Waiting for the graphics card...';
 const NO_ENCODER_MESSAGE = 'This PC has no video encoder the program can use, so the video cannot be made. Start the program again; if that does not help, a driver update for the graphics card may.';
 const NO_FFMPEG_MESSAGE = 'ffmpeg could not be started, so the video cannot be made.';
 const TRY_AGAIN = 'Try again; if it happens again, a driver update may help.';
@@ -88,6 +89,8 @@ const CANCEL_MS = 5_000;
 const NAME_MS = 2_000;
 /** Tries at one video: the first, one after the graphics card restarted, one with the processor. */
 const MAX_ATTEMPTS = 3;
+/** How often the graphics card may go away while an encoder is looked for. */
+const PICK_ROUNDS = 4;
 
 /** A file name the server can use on Windows (no reserved characters). */
 export function exportFileName(job: RenderJob): string {
@@ -95,6 +98,7 @@ export function exportFileName(job: RenderJob): string {
   return base.slice(0, 120) || 'highlights';
 }
 
+/** What the pictures of a job are drawn with and on. */
 interface Studio {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D;
@@ -103,11 +107,11 @@ interface Studio {
   dispose(): void;
 }
 
-/** What the pictures of a job are drawn with and on. */
-function openStudio(job: RenderJob, app: AppContext, width: number, height: number, backMs?: number): Studio {
+function openStudio(job: RenderJob, app: AppContext, backMs?: number): Studio {
   const canvas = document.createElement('canvas');
-  canvas.width = width;
-  canvas.height = height;
+  // 4:2:0 H.264 needs even sizes
+  canvas.width = job.output.width & ~1;
+  canvas.height = job.output.height & ~1;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('2D canvas is not available');
   const card = new Card(app.viewer, canvas, { flat: () => ctx.isContextLost?.() === true || source.lost, backMs });
@@ -188,41 +192,65 @@ async function exportWithBestMethod(
   if (!(seconds > 0)) throw new Error('There is nothing to export: every clip is empty.');
   onProgress(0, 'Looking into the video folder');
   await checkRoom(job, seconds, app.api, signal, extras);
+  const studio = openStudio(job, app, extras.waits?.backMs);
+  try {
+    return await exportInStudio(studio, job, app, onProgress, signal, extras);
+  } finally {
+    studio.dispose();
+  }
+}
+
+async function exportInStudio(
+  studio: Studio,
+  job: RenderJob,
+  app: AppContext,
+  onProgress: (fraction: number, label: string) => void,
+  signal: AbortSignal | undefined,
+  extras: ExportExtras,
+): Promise<ExportResult> {
+  const { card } = studio, { width, height } = studio.canvas;
   const api = fileApi(app.api);
   const forced = forcedMethod();
   let noH264 = false;
   if (api && forced !== 'ffmpeg') {
-    onProgress(0, 'Starting the encoder');
-    const pick = () => untilAborted(pickH264(evenSize(job).width, evenSize(job).height, job.output.fps, job.output.crf, forced !== 'software'), signal);
-    const choice = await pick();
+    const pick: PickEncoder = async (say) => {
+      for (let round = 1; ; round++) {
+        if (round > PICK_ROUNDS) throw new Error(CARD_GONE_MESSAGE);
+        if (card.gone) {
+          say(WAITING);
+          await card.back(signal);
+        }
+        say('Starting the encoder');
+        const choice = await untilAborted(pickH264(width, height, job.output.fps, job.output.crf, forced !== 'software'), signal);
+        // (what an encoder did in its try while the graphics card went away says nothing)
+        if (!card.gone && (choice || !(await card.goes(NEWS_MS)))) return choice;
+        forgetEncoders();
+      }
+    };
+    const choice = await pick((label) => onProgress(0, label));
     const aacOk = !app.audio || (forced !== 'noaac' && await untilAborted(aacSupported(AUDIO_RATE, 2), signal));
-    if (choice && aacOk) return exportInPage(job, app, api, choice, pick, onProgress, signal, extras, true);
+    if (choice && aacOk) return exportInPage(studio, job, app, api, choice, pick, onProgress, signal, extras, true);
     const ffmpeg = await untilAborted(serverFfmpeg(app.api), signal);
     if (choice) {
       // H.264 but no AAC: ffmpeg keeps the sound, but only use it when the server has one
       if (ffmpeg === true) {
         console.warn('[clips] no AAC encoder in this page: exporting through ffmpeg on the server');
-        return exportWithFfmpeg(job, app, onProgress, signal, extras);
+        return exportWithFfmpeg(studio, job, app, onProgress, signal, extras);
       }
       console.warn('[clips] no AAC encoder in this page and no ffmpeg: exporting the video without sound');
-      return exportInPage(job, app, api, choice, pick, onProgress, signal, extras, false);
+      return exportInPage(studio, job, app, api, choice, pick, onProgress, signal, extras, false);
     }
     noH264 = true;
     if (ffmpeg === false) throw new Error(await whyNoEncoder(job.output, signal));
     console.warn('[clips] no H.264 encoder in this page: exporting through ffmpeg on the server');
   }
   try {
-    return await exportWithFfmpeg(job, app, onProgress, signal, extras);
+    return await exportWithFfmpeg(studio, job, app, onProgress, signal, extras);
   } catch (err) {
     // the server reports a missing ffmpeg when the first frame arrives
     if (/ffmpeg could not start|ENOENT/i.test(String((err as Error)?.message ?? err))) throw new Error(noH264 ? await whyNoEncoder(job.output, signal) : NO_FFMPEG_MESSAGE);
     throw err;
   }
-}
-
-/** 4:2:0 H.264 needs even sizes. */
-function evenSize(job: RenderJob): { width: number; height: number } {
-  return { width: job.output.width & ~1, height: job.output.height & ~1 };
 }
 
 /** No encoder takes this format: is it the format, or is there no encoder at all? */
@@ -385,6 +413,9 @@ async function openFile(api: FileApi, name: string, info: string, signal: AbortS
   };
 }
 
+/** Finds out which encoder to use, with a graphics card that is there; `say` shows what it is at. */
+type PickEncoder = (say: (label: string) => void) => Promise<H264Choice | null>;
+
 /** One try at a video. */
 interface Attempt {
   choice: H264Choice;
@@ -393,12 +424,12 @@ interface Attempt {
 }
 
 async function exportInPage(
+  { canvas, ctx, card, source }: Studio,
   job: RenderJob,
   app: AppContext,
   api: FileApi,
   firstChoice: H264Choice,
-  /** Asks again for the encoder to use. */
-  pick: () => Promise<H264Choice | null>,
+  pick: PickEncoder,
   onProgress: (fraction: number, label: string) => void,
   signal: AbortSignal | undefined,
   extras: ExportExtras,
@@ -407,9 +438,7 @@ async function exportInPage(
 ): Promise<ExportResult> {
   const tl = app.timeline!;
   const { fps } = job.output;
-  const { width, height } = firstChoice.config;
-  const studio = openStudio(job, app, width, height, extras.waits?.backMs);
-  const { canvas, ctx, card, source } = studio;
+  const { width, height } = canvas;
   const t0 = performance.now();
   const frames = Math.max(1, Math.round(source.duration * fps));
   // The sound gets the share of the bar its time is expected to take (from earlier exports).
@@ -487,7 +516,7 @@ async function exportInPage(
         const rate = n / Math.max(1e-3, (now - loopStart) / 1000);
         say(p0 + (p1 - p0) * (n / frames), `Frame ${n} of ${frames} · ${rate.toFixed(1)} frames/s · ${formatEta((frames - n) / rate)} left`);
       },
-      waiting: () => say(p0 + (p1 - p0) * (doneBefore / frames), 'Waiting for the graphics card...'),
+      waiting: () => say(p0 + (p1 - p0) * (doneBefore / frames), WAITING),
     });
     if (outputs !== frames) console.warn(`[clips] the video encoder gave ${outputs} frames for ${frames}`);
     const videoSeconds = (performance.now() - loopStart) / 1000;
@@ -502,52 +531,44 @@ async function exportInPage(
   let attempt: Attempt = { choice: firstChoice, audio: null, say: onProgress };
   /** Whether another try can help, and with what. */
   const another = async (err: unknown): Promise<Attempt | null> => {
-    if (err instanceof StartOver) {
-      const choice = await pick();
-      return choice && { ...attempt, choice, say: (f, label) => onProgress(f, `${label}\n${AGAIN_LINE}`) };
-    }
-    if (!(err instanceof EncoderError) || !attempt.choice.hardware) return null;
-    leaveHardware();
-    const choice = await pick();
-    if (!choice) return null;
-    notes.push(PROCESSOR_NOTE);
-    return { ...attempt, choice, say: (f, label) => onProgress(f, `${label}\n${PROCESSOR_LINE}`) };
+    const over = err instanceof StartOver;
+    if (!over && !(err instanceof EncoderError && attempt.choice.hardware)) return null;
+    if (!over) leaveHardware();
+    const say = (f: number, label: string): void => onProgress(f, `${label}\n${over ? AGAIN_LINE : PROCESSOR_LINE}`);
+    const choice = await pick((label) => say(p0, label));
+    if (choice && !over) notes.push(PROCESSOR_NOTE);
+    return choice && { ...attempt, choice, say };
   };
 
-  try {
-    for (let tries = 1; ; tries++) {
-      const { choice } = attempt;
-      const file = await openFile(api, exportFileName(job), `${width}x${height} ${fps} fps, ${frames} frames, ${choice.label}${app.audio && withSound ? `, AAC ${AAC_BITRATE / 1000} kbit/s` : ', no sound'}`, signal);
-      let written: Awaited<ReturnType<typeof write>>, done: { file: string; note?: string };
-      try {
-        if (app.audio && withSound) attempt.audio ??= await makeSound();
-        else if (!app.audio) console.warn('[clips] no audio module: exporting the video without sound');
-        const { say } = attempt;
-        written = await write(attempt, file.sink);
-        const slow = setTimeout(() => say(0.99, 'The video is complete. Waiting for another program to let go of it...'), NAME_MS);
-        try { done = await file.finish(); } finally { clearTimeout(slow); }
-      } catch (err) {
-        await file.drop();
-        throwIfAborted(signal);
-        const next = tries < MAX_ATTEMPTS ? await another(err) : null;
-        if (!next) throw err instanceof EncoderError ? new Error(`${sentence(err)} ${TRY_AGAIN}`) : err;
-        console.warn(`[clips] the video could not be made with ${choice.label}: ${(err as Error).message}. Starting again with ${next.choice.label}`);
-        attempt = next;
-        attempt.say(p0, 'Starting again');
-        continue;
-      }
-      // the video is there: nothing from here on may turn it into a failure
-      const { audio } = attempt, { summary, videoSeconds } = written;
-      const rate = frames / videoSeconds;
-      console.info(`[clips] ${done.file}: ${frames} frames ${width}x${height} @ ${fps}, ${choice.label}, ${audio ? `sound ${audio.channels} ch (encoder delay ${audio.priming})` : 'no sound'}, ${(summary.bytes / 1e6).toFixed(1)} MB in ${file.sink.requests} requests, moov ${summary.moovBytes} bytes at the ${summary.moovAtStart ? 'start' : 'end'}, ${rate.toFixed(1)} frames/s`);
-      rememberCosts({ mixPerSecond: mixSeconds !== undefined ? mixSeconds / source.duration : undefined, framePerMpx: videoSeconds / (frames * ((width * height) / 1e6)) });
-      if (done.note) notes.unshift(done.note);
-      notes.push(...missing(app, withSound));
-      onProgress(1, `Done: ${frames} frames at ${rate.toFixed(1)} frames/s`);
-      return { file: done.file, frames, seconds: (performance.now() - t0) / 1000, fps: rate, sound: !!audio, encoder: choice.label, note: notes.join('\n') || undefined };
+  for (let tries = 1; ; tries++) {
+    const { choice } = attempt;
+    const file = await openFile(api, exportFileName(job), `${width}x${height} ${fps} fps, ${frames} frames, ${choice.label}${app.audio && withSound ? `, AAC ${AAC_BITRATE / 1000} kbit/s` : ', no sound'}`, signal);
+    let written: Awaited<ReturnType<typeof write>>, done: { file: string; note?: string };
+    try {
+      if (app.audio && withSound) attempt.audio ??= await makeSound();
+      else if (!app.audio) console.warn('[clips] no audio module: exporting the video without sound');
+      const { say } = attempt;
+      written = await write(attempt, file.sink);
+      const slow = setTimeout(() => say(0.99, 'The video is complete. Waiting for another program to let go of it...'), NAME_MS);
+      try { done = await file.finish(); } finally { clearTimeout(slow); }
+    } catch (err) {
+      await file.drop();
+      throwIfAborted(signal);
+      const next = tries < MAX_ATTEMPTS ? await another(err) : null;
+      if (!next) throw err instanceof EncoderError ? new Error(`${sentence(err)} ${TRY_AGAIN}`) : err;
+      console.warn(`[clips] the video could not be made with ${choice.label}: ${(err as Error).message}. Starting again with ${next.choice.label}`);
+      attempt = next;
+      continue;
     }
-  } finally {
-    studio.dispose();
+    // the video is there: nothing from here on may turn it into a failure
+    const { audio } = attempt, { summary, videoSeconds } = written;
+    const rate = frames / videoSeconds;
+    console.info(`[clips] ${done.file}: ${frames} frames ${width}x${height} @ ${fps}, ${choice.label}, ${audio ? `sound ${audio.channels} ch (encoder delay ${audio.priming})` : 'no sound'}, ${(summary.bytes / 1e6).toFixed(1)} MB in ${file.sink.requests} requests, moov ${summary.moovBytes} bytes at the ${summary.moovAtStart ? 'start' : 'end'}, ${rate.toFixed(1)} frames/s`);
+    rememberCosts({ mixPerSecond: mixSeconds !== undefined ? mixSeconds / source.duration : undefined, framePerMpx: videoSeconds / (frames * ((width * height) / 1e6)) });
+    if (done.note) notes.unshift(done.note);
+    notes.push(...missing(app, withSound));
+    onProgress(1, `Done: ${frames} frames at ${rate.toFixed(1)} frames/s`);
+    return { file: done.file, frames, seconds: (performance.now() - t0) / 1000, fps: rate, sound: !!audio, encoder: choice.label, note: notes.join('\n') || undefined };
   }
 }
 
@@ -581,6 +602,7 @@ function canvasToBlob(c: HTMLCanvasElement, type: string, quality: number): Prom
 /** Sends the frames as JPEG to the local server (ffmpeg encodes H.264 there), renders the sound
  *  track offline and sends it as WAV, then asks the server to finish the MP4. */
 async function exportWithFfmpeg(
+  { canvas, ctx, card, source }: Studio,
   job: RenderJob,
   app: AppContext,
   onProgress: (fraction: number, label: string) => void,
@@ -588,19 +610,11 @@ async function exportWithFfmpeg(
   extras: ExportExtras,
 ): Promise<ExportResult> {
   const tl = app.timeline!;
-  const { width, height, fps, crf } = job.output;
-  const studio = openStudio(job, app, width, height, extras.waits?.backMs);
-  const { canvas, ctx, card, source } = studio;
+  const { fps, crf } = job.output, { width, height } = canvas;
   const frames = Math.max(1, Math.round(source.duration * fps));
 
   onProgress(0, 'Starting ffmpeg');
-  let id: string;
-  try {
-    ({ id } = await app.api.exportBegin({ name: exportFileName(job), width, height, fps, frameFormat: 'jpeg', crf }));
-  } catch (err) {
-    studio.dispose();
-    throw err;
-  }
+  const { id } = await app.api.exportBegin({ name: exportFileName(job), width, height, fps, frameFormat: 'jpeg', crf });
   let finished = false;
   const t0 = performance.now();
   // the sound is mixed after the frames; it gets the share of the bar its time is expected to take
@@ -618,7 +632,7 @@ async function exportWithFfmpeg(
           await turn();
         } catch (err) { if (!(err instanceof CardLost)) throw err; }
         if (!card.gone) return;
-        onProgress(framesEnd * (n / frames), 'Waiting for the graphics card...');
+        onProgress(framesEnd * (n / frames), WAITING);
         await card.back(signal);
       }
     };
@@ -668,7 +682,6 @@ async function exportWithFfmpeg(
     onProgress(1, `Done: ${frames} frames at ${(frames / videoSeconds).toFixed(1)} frames/s`);
     return { file, frames, seconds, fps: frames / videoSeconds, sound, encoder: 'ffmpeg', note: [note, ...missing(app)].filter(Boolean).join('\n') || undefined };
   } finally {
-    studio.dispose();
     if (!finished) {
       try { await app.api.exportCancel(id); } catch (err) { console.warn('[clips] export cancel failed', err); }
     }

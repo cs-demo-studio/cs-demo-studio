@@ -58,6 +58,8 @@ const MAX_INSIDE = 300;
 const STALL_MS = 30_000, TRY_MS = 8_000;
 /** Between two looks at an encoder that is waited for. */
 const LOOK_MS = 50;
+/** The page hears that the graphics card went away about a millisecond after its encoder has said so. */
+const NEWS_MS = 50;
 
 const PROFILE_NAMES: Record<AvcProfile, string> = { high: 'High', main: 'Main', baseline: 'Constrained Baseline' };
 
@@ -121,8 +123,18 @@ const found = new Map<string, { answer: Promise<Found>; until: number }>();
 const UNSURE_MS = 120_000;
 let era = 0;
 
-const OUT_KEY = 'kzds.hardwareEncoderOut';
-let hardwareOut = ((): boolean => { try { return sessionStorage.getItem(OUT_KEY) === '1'; } catch { return false; } })();
+/** Kept for as long as the window is open, so both also hold when the page is loaded anew: the graphics
+ *  card's encoder is out; how many of its tries took the graphics card down. */
+const OUT_KEY = 'kzds.hardwareEncoderOut', CRASHES_KEY = 'kzds.hardwareEncoderCrashes';
+const kept = new Map<string, string>();
+function keep(key: string, value: string): void {
+  kept.set(key, value);
+  try { sessionStorage.setItem(key, value); } catch { /* storage off */ }
+}
+function recall(key: string): string | null {
+  try { return sessionStorage.getItem(key); } catch { return kept.get(key) ?? null; }
+}
+const hardwareIsOut = (): boolean => recall(OUT_KEY) === '1';
 
 /** Moves when what was found out before does not count any more. */
 export function encoderEra(): number { return era; }
@@ -133,20 +145,18 @@ export function forgetEncoders(): void {
   era++;
 }
 
-/** The graphics card's encoder failed in the middle of a video. It is not used again until the program is
- *  started again (also when the page is only loaded anew). */
+/** The graphics card's encoder failed in the middle of a video, or takes the card down with it. It is not
+ *  used again until the program is started again. */
 export function leaveHardware(): void {
-  hardwareOut = true;
-  try { sessionStorage.setItem(OUT_KEY, '1'); } catch { /* storage off */ }
+  keep(OUT_KEY, '1');
   forgetEncoders();
 }
 
 function findOut(width: number, height: number, fps: number, crf: number, allowHardware: boolean): Promise<Found> {
-  const hardware = allowHardware && !hardwareOut;
-  const key = `${width}x${height}@${fps}/${crf}/${hardware ? 'hw' : 'sw'}`;
+  const key = `${width}x${height}@${fps}/${crf}/${allowHardware ? 'hw' : 'sw'}`;
   const known = found.get(key);
   if (known && performance.now() < known.until) return known.answer;
-  const answer = findH264(width, height, fps, crf, hardware).catch((err: unknown): Found => { console.warn('[export] H.264 check failed', err); return { choice: null, unsure: true }; });
+  const answer = findH264(width, height, fps, crf, allowHardware).catch((err: unknown): Found => { console.warn('[export] H.264 check failed', err); return { choice: null, unsure: true }; });
   const entry = { answer, until: Infinity };
   found.set(key, entry);
   void answer.then((f) => {
@@ -183,6 +193,7 @@ async function findAtBitrate(width: number, height: number, fps: number, bitrate
   for (const profile of ['high', 'main', 'baseline'] as const) {
     const level = avcLevel(width, height, fps, bitrate, profile);
     for (const hardware of allowHardware ? [true, false] : [false]) {
+      if (hardware && hardwareIsOut()) continue;
       const config: VideoEncoderConfig = {
         codec: avcCodecString(profile, level),
         width, height, bitrate, framerate: fps,
@@ -212,7 +223,8 @@ async function findAtBitrate(width: number, height: number, fps: number, bitrate
       if (!hardware && fps > SOFTWARE_HONEST_FPS) {
         // the software encoder spends more than it is asked to at this frame rate: ask for less
         const over = await softwareOverspend(fps);
-        if (over > 1) config.bitrate = Math.round(bitrate / over);
+        if (over === null) unsure = true;
+        else if (over > 1) config.bitrate = Math.round(bitrate / over);
       }
       return { choice: { config, profile, hardware, level, label: `${name}, ${(bitrate / 1e6).toFixed(1)} Mbit/s` }, unsure };
     }
@@ -248,14 +260,40 @@ function noiseTiles(strength: number): OffscreenCanvas[] {
   return tiles;
 }
 
-/** Throws when the graphics card went away under a canvas: what was measured with it means nothing. */
-function stillThere(...canvases: ({ getContext(id: '2d'): unknown } | null)[]): void {
-  for (const c of canvases) if ((c?.getContext('2d') as { isContextLost?(): boolean } | null)?.isContextLost?.()) throw new Error('the graphics card restarted');
+type Flat = Pick<OffscreenCanvas, 'getContext'> | HTMLCanvasElement;
+
+/** The graphics card went away in the middle of a try: that ends the search, for what is found out meanwhile
+ *  means nothing. */
+class CutOff extends Error {
+  constructor() { super('the graphics card restarted'); }
+}
+
+/** Throws when the graphics card went away under a canvas. */
+function stillThere(...canvases: Flat[]): void {
+  for (const c of canvases) if ((c.getContext('2d') as OffscreenCanvasRenderingContext2D | null)?.isContextLost?.()) throw new CutOff();
+}
+
+/** A try has failed: throws CutOff when it was the graphics card that went away. The card's own encoder says
+ *  that it failed a moment before the page hears of that. And it may be what takes the card down: the second
+ *  time is enough then, for after the third one there is no 3D view until the program is started again. */
+async function cutOff(err: unknown, hardware: boolean, canvas: Flat): Promise<void> {
+  for (let looks = 0; !(err instanceof CutOff); looks++) {
+    if (!hardware || looks > 2) return;
+    if (looks) await pause(NEWS_MS / 2);
+    try { stillThere(canvas); } catch (e) { err = e; }
+  }
+  if (hardware) {
+    const crashes = Number(recall(CRASHES_KEY)) + 1;
+    keep(CRASHES_KEY, String(crashes));
+    if (crashes >= 2) leaveHardware();
+  }
+  throw err;
 }
 
 /**
  * Bits per second an encoder gives for `seconds` of pictures made of the tiles in a new order
- * every frame, the key frame at the start left out; null when it fails or frames are missing.
+ * every frame, the key frame at the start left out; null when it fails or frames are missing. Throws
+ * CutOff.
  */
 async function deliveredRate(config: VideoEncoderConfig, tiles: OffscreenCanvas[], seconds: number): Promise<number | null> {
   if (typeof OffscreenCanvas !== 'function') return null;
@@ -285,7 +323,8 @@ async function deliveredRate(config: VideoEncoderConfig, tiles: OffscreenCanvas[
     await flushed(enc, () => count, TRY_MS, check);
     check();
     return count < frames ? null : ((bytes - first) * 8 * fps) / (frames - 1);
-  } catch {
+  } catch (e) {
+    await cutOff(e, config.hardwareAcceleration === 'prefer-hardware', canvas);
     return null;
   } finally {
     if (enc.state !== 'closed') enc.close();
@@ -298,12 +337,12 @@ const overspends = new Map<number, Promise<number>>();
 
 /**
  * How many times the bit rate asked for the software encoder spends at a frame rate: 1 when it
- * keeps to the rate. Measured once per frame rate on a 640 x 360 picture of faint noise, which
+ * keeps to the rate, null when that could not be measured this time. Measured once per frame rate on a 640 x 360 picture of faint noise, which
  * takes whatever rate it is given (about a quarter of a second). Chromium's encoder shares the
  * bits out as if there were at most 60 frames a second, which makes this 2 at 120 fps and 4 at
  * 240 fps; an encoder without that limit measures 1 and is left alone.
  */
-export async function softwareOverspend(fps: number): Promise<number> {
+export async function softwareOverspend(fps: number): Promise<number | null> {
   let p = overspends.get(fps);
   if (!p) {
     p = measureOverspend(fps);
@@ -311,7 +350,7 @@ export async function softwareOverspend(fps: number): Promise<number> {
     // a try that went wrong is made again the next time
     p.catch(() => { overspends.delete(fps); });
   }
-  return p.catch(() => 1);
+  return p.catch((err: unknown) => { if (err instanceof CutOff) throw err; return null; });
 }
 
 async function measureOverspend(fps: number): Promise<number> {
@@ -336,7 +375,7 @@ async function measureOverspend(fps: number): Promise<number> {
 }
 
 /** Encodes one black frame: some drivers report a configuration as supported and then fail. Returns
- *  an error message, or null when a key frame with an avcC came out. */
+ *  an error message, or null when a key frame with an avcC came out. Throws CutOff. */
 async function probe(config: VideoEncoderConfig): Promise<string | null> {
   const canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(config.width, config.height) : Object.assign(document.createElement('canvas'), { width: config.width, height: config.height });
   const g = canvas.getContext('2d') as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
@@ -360,6 +399,7 @@ async function probe(config: VideoEncoderConfig): Promise<string | null> {
     if (!gotConfig) return 'no decoder configuration (avcC) in the output';
     return null;
   } catch (e) {
+    await cutOff(e, config.hardwareAcceleration === 'prefer-hardware', canvas);
     return error ?? errorOf(e).message;
   } finally {
     if (enc.state !== 'closed') enc.close();
@@ -396,6 +436,7 @@ export interface EncoderOptions {
  *  encoder queue is full so memory stays flat. Samples come out in decode order in track units. */
 export class H264Encoder {
   readonly first: number;
+  readonly hardware: boolean;
   private enc: VideoEncoder;
   private fps: number;
   private timescale: number;
@@ -415,6 +456,7 @@ export class H264Encoder {
 
   constructor(choice: H264Choice, fps: number, timescale: number, onSample: VideoSampleHandler, opts: EncoderOptions = {}) {
     this.first = opts.first ?? 0;
+    this.hardware = choice.hardware;
     this.check = opts.check ?? (() => {});
     this.stallMs = opts.stallMs ?? STALL_MS;
     this.fps = fps;
