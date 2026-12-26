@@ -342,6 +342,287 @@ test('a request that breaks off changes nothing and holds nothing up', async () 
   assert.deepEqual(onDisk(), rec(4));
 });
 
+// ---------------------------------------------------------------- before much of the work is taken away
+
+interface Work { version: number; savedAt: string; movie: { items: Item[]; markers: unknown[] }; manual: object[]; trims: object; drafts: object; discarded: string[] }
+interface Item { id: string; clipId: string; start: number; end: number; effects: object[]; transitionIn: string }
+/** A person at work: the clock goes on by `minutes`, then `change` is saved. */
+function worker() {
+  let at = Date.UTC(2026, 11, 26, 18), id = 0;
+  const now: Work = { version: 7, savedAt: '', movie: { items: [], markers: [] }, manual: [], trims: {}, drafts: {}, discarded: [] };
+  const item = (clipId: string, over: Partial<Item> = {}): Item => ({ id: `it-${++id}`, clipId, start: 10, end: 20, effects: [], transitionIn: 'cut', ...over });
+  const save = async (minutes: number, change: (w: Work) => void, code = 200, extra = ''): Promise<Answer> => {
+    at += Math.round(minutes * 60_000);
+    change(now);
+    now.savedAt = new Date(at).toISOString();
+    const real = Date.now;
+    Date.now = () => at;
+    try {
+      const r = await put(now, extra);
+      assert.equal(r.status, code, JSON.stringify(r.body));
+      return r;
+    } finally { Date.now = real; }
+  };
+  return {
+    now, item, save,
+    add: (minutes: number, ...clips: string[]) => save(minutes, (w) => { w.movie.items.push(...clips.map((c) => item(c))); }),
+    take: (minutes: number, ...clips: string[]) => save(minutes, (w) => { w.movie.items = w.movie.items.filter((it) => !clips.includes(it.clipId)); }),
+  };
+}
+/** The clips in the movie of every earlier version, the oldest first. */
+const movies = () => older().map((f) => (JSON.parse(readFileSync(path.join(EDITS_DIR, 'older', key, f), 'utf8')) as Work).movie.items.map((it) => it?.clipId).join(''));
+/** The program is closed and started again: a server that knows nothing of what was done before. */
+let started = 0;
+async function startAgain(): Promise<void> {
+  const { editsRoutes } = await import(`../server/edits.ts?start=${++started}`) as typeof import('../server/edits.ts');
+  const mine = key;
+  server.removeAllListeners('request');
+  server.on('request', (req, res) => {
+    const u = new URL(req.url ?? '/', 'http://x');
+    void (u.searchParams.get('key') === mine ? editsRoutes(req, res, u) : handleApi(req, res));
+  });
+}
+
+test('clips kept for nine minutes and then all taken off: the full movie is an earlier version', async () => {
+  const w = worker();
+  await w.add(0, 'a');
+  await w.add(3, 'b');
+  await w.add(3, 'c');
+  assert.deepEqual(movies(), []);
+  await w.take(3, 'a', 'b', 'c');
+  assert.deepEqual(movies(), ['abc']);
+  // he goes on with other clips: the empty movie in between is not worth a version
+  await w.add(3, 'd');
+  await w.add(8, 'e');
+  assert.deepEqual(movies(), ['abc'], 'three minutes after the last one that was kept');
+});
+
+test('the same when they go one by one, in one version and not in one for each clip', async () => {
+  for (const all of ['ab', 'abc', 'abcdefghij', 'abcdefghijklmnopqrstuvwxyz']) {
+    key = (++n).toString(16).padStart(32, '0');
+    const w = worker();
+    for (const c of all) await w.add(0.1, c);
+    for (const c of all) await w.take(0.1, c);
+    assert.deepEqual(movies(), [all]);
+    assert.deepEqual(onDisk().movie.items, []);
+  }
+});
+
+test('a clip that was trimmed or added while the others went is not lost either, and there are two versions at most', async () => {
+  const w = worker();
+  for (const c of 'abcdefgh') await w.add(0.1, c);
+  for (const c of 'abcde') await w.take(0.1, c);
+  assert.deepEqual(movies(), ['abcdefgh']);
+  await w.save(0.1, (x) => { x.movie.items[0].start = 12; x.movie.items.push(w.item('x')); });
+  for (const c of 'fghx') await w.take(0.1, c);
+  assert.deepEqual(movies(), ['abcdefgh', 'fghx']);
+});
+
+test('across the ten minutes, and when the last clips go much later, it is still the fullest state that is kept', async () => {
+  const w = worker();
+  for (const c of 'abcdefghij') await w.add(0.5, c);
+  // the ordinary version of these ten minutes has six of the ten
+  for (const c of 'abcde') await w.take(1.2, c);
+  assert.deepEqual(movies(), ['efghij']);
+  for (const c of 'fghij') await w.take(7, c);
+  assert.ok(movies().includes('abcdefghij'));
+  assert.ok(movies().length <= 4, `${movies()}`);
+});
+
+test('ordinary editing makes no versions of its own: clips come and go, effects are tried out', async () => {
+  const w = worker();
+  for (const c of 'abcd') await w.add(0.1, c);
+  for (let i = 0; i < 40; i++) {
+    await w.add(0.02, 'x', ...i % 3 ? [] : ['y']);
+    await w.take(0.02, 'x', 'y');
+    if (i % 4 === 0) { await w.take(0.02, 'b'); await w.add(0.02, 'b'); }
+    await w.save(0.02, (x) => { x.movie.items[0].effects.push({ id: 'e', type: 'xray' }, { id: 'o', type: 'camera', keys: [{ id: 'k' }, { id: 'l' }] }); });
+    await w.save(0.02, (x) => { x.movie.items[0].effects = []; });
+    await w.save(0.02, (x) => { x.trims = { a: { start: 1, end: 2 } }; });
+    await w.save(0.02, (x) => { x.trims = {}; });
+  }
+  assert.deepEqual(movies(), []);
+});
+
+test('trying clips out one after the other in an empty movie does not fill the earlier versions', async () => {
+  const w = worker();
+  for (let i = 0; i < 60; i++) {
+    await w.add(0.05, `<${i}>`, ...i % 2 ? [`<${i}b>`] : []);
+    await w.take(0.05, `<${i}>`, `<${i}b>`);
+  }
+  assert.ok(movies().length <= 6, `${movies()}`);
+  // the same clips again and again are one state
+  for (let i = 0; i < 60; i++) {
+    await w.add(0.05, '<59>', '<59b>');
+    await w.take(0.05, '<59>', '<59b>');
+  }
+  assert.ok(movies().length <= 7);
+  // and a real movie that is emptied after that is kept all the same
+  for (const c of 'abcdef') await w.add(0.05, c);
+  await w.take(0.05, ...'abcdef');
+  assert.equal(movies().at(-1), 'abcdef');
+});
+
+test('nor do cuts and camera paths that are tried out in a small one', async () => {
+  const w = worker(), pieces = (n: number, i: number) => Array.from({ length: n }, (_, k) => w.item('a', { start: 10 + k + i / 100, end: 11 + k + i / 100 }));
+  await w.add(0, 'a');
+  for (let i = 0; i < 30; i++) {
+    for (const k of [2, 3, 4, 5, 1]) await w.save(0.05, (x) => { x.movie.items = pieces(k, i); });
+    await w.save(0.05, (x) => { x.movie.items = [w.item('a', { effects: [{ id: 'p', type: 'camera', keys: Array.from({ length: 20 }, (_, k) => ({ id: `${k}`, time: k + i })) }] })]; });
+    await w.save(0.05, (x) => { x.movie.items = [w.item('a')]; });
+  }
+  assert.ok(movies().length <= 11, `${movies().length} in ten minutes and a half`);
+});
+
+test('a movie that is made and emptied several times is there each time', async () => {
+  const w = worker();
+  for (const all of ['abcde', 'fghij', 'klmno', 'pqrst', 'uvwxy']) {
+    for (const c of all) await w.add(0.1, c);
+    for (const c of all) await w.take(0.1, c);
+  }
+  assert.deepEqual(movies(), ['abcde', 'fghij', 'klmno', 'pqrst', 'uvwxy']);
+});
+
+test('clips added, trimmed and edited count like the ones in the movie', async () => {
+  const kinds: [string, (x: Work, n: number) => void][] = [
+    ['added by hand', (x, i) => { x.manual = Array.from({ length: i }, (_, k) => ({ id: `m${k}`, start: k, end: k + 5 })); }],
+    ['trimmed', (x, i) => { x.trims = Object.fromEntries(Array.from({ length: i }, (_, k) => [`t${k}`, { start: k, end: k + 5 }])); }],
+    ['with an edit that waits', (x, i) => { x.drafts = Object.fromEntries(Array.from({ length: i }, (_, k) => [`d${k}`, [{ start: k, end: k + 5, effects: [] }]])); }],
+    ['with an effect', (x, i) => { x.movie.items.forEach((it, k) => { it.effects = k < i ? [{ id: 'e', type: 'xray' }] : []; }); }],
+  ];
+  for (const [what, set] of kinds) {
+    key = (++n).toString(16).padStart(32, '0');
+    const w = worker();
+    for (const c of 'abcdef') await w.add(0.1, c);
+    for (const i of [1, 2, 3, 4, 5, 6, 5, 4, 3]) await w.save(0.1, (x) => set(x, i));
+    assert.equal(older().length, 0, what);
+    for (const i of [2, 1, 0]) await w.save(0.1, (x) => set(x, i));
+    assert.equal(older().length, 1, what);
+    const kept = JSON.parse(readFileSync(path.join(EDITS_DIR, 'older', key, older()[0]), 'utf8')) as Work;
+    assert.equal([kept.manual.length, Object.keys(kept.trims).length, Object.keys(kept.drafts).length, kept.movie.items.filter((it) => it.effects.length).length].reduce((a, b) => a + b), 6, what);
+  }
+});
+
+test('one clip with a long edit that is made raw again', async () => {
+  const w = worker(), key_ = (i: number) => ({ id: `k${i}`, time: i, origin: [i, 0, 0] });
+  await w.add(0, 'a', 'b');
+  for (let i = 1; i <= 12; i++) await w.save(0.2, (x) => { x.movie.items[0].effects = [{ id: 'path', type: 'camera', mode: 'path', keys: Array.from({ length: i }, (_, k) => key_(k)) }]; });
+  assert.deepEqual(movies(), []);
+  await w.save(0.2, (x) => { x.movie.items[0].effects = []; });
+  assert.deepEqual(movies(), ['ab']);
+  assert.equal((JSON.parse(readFileSync(path.join(EDITS_DIR, 'older', key, older()[0]), 'utf8')) as { movie: { items: { effects: { keys: unknown[] }[] }[] } }).movie.items[0].effects[0].keys.length, 12);
+});
+
+test('clips that go while the work on another one grows are not lost', async () => {
+  const w = worker();
+  for (const c of 'abcdefghij') await w.add(0.1, c);
+  for (const [i, c] of [...'bcdefgh'].entries()) {
+    await w.save(0.1, (x) => { x.movie.items[0].effects = [{ id: 'path', type: 'camera', keys: Array.from({ length: 5 * (i + 1) }, (_, k) => ({ id: `${k}` })) }]; });
+    await w.take(0.1, c);
+  }
+  assert.ok(movies().some((m) => m.length === 10));
+  assert.ok(movies().length <= 2);
+});
+
+test('an edit that only moves to wait with its clip is not taken away, the movie is', async () => {
+  const w = worker();
+  for (const c of 'abcdef') await w.add(0.1, c);
+  await w.save(0.1, (x) => { for (const it of x.movie.items) it.effects = [{ id: it.id, type: 'xray' }]; });
+  await w.save(0.1, (x) => { x.drafts = Object.fromEntries(x.movie.items.map(({ clipId, transitionIn: _, ...it }) => [clipId, [it]])); x.movie.items = []; });
+  assert.deepEqual(movies(), ['abcdef']);
+  // ticked again and taken off again: the same work
+  for (let i = 0; i < 5; i++) {
+    const { drafts } = structuredClone(w.now);
+    await w.save(0.1, (x) => { x.movie.items = Object.entries(drafts).map(([clipId, [it]]) => ({ ...it as Item, clipId, transitionIn: 'cut' })); x.drafts = {}; });
+    await w.save(0.1, (x) => { x.drafts = drafts; x.movie.items = []; });
+  }
+  assert.deepEqual(movies(), ['abcdef']);
+});
+
+test('the program is closed in between: what is in the file then counts as the fullest', async () => {
+  const w = worker();
+  for (const c of 'abcdefgh') await w.add(0.1, c);
+  for (const c of 'ab') await w.take(0.1, c);
+  assert.deepEqual(movies(), []);
+  await startAgain();
+  for (const c of 'cdefgh') await w.take(0.1, c);
+  assert.deepEqual(movies(), ['cdefgh']);
+  // and nothing was made of an empty movie at the next start
+  await startAgain();
+  await w.add(1, 'x');
+  await w.add(1, 'y');
+  assert.deepEqual(movies(), ['cdefgh']);
+});
+
+test('no room for the fullest state: it is not given up for the little that is left', async () => {
+  const w = worker();
+  for (const c of 'abcdef') await w.add(0.1, c);
+  const full = onDisk();
+  // the copy cannot be made
+  const olderOnly = (_: number, f: string) => f.includes(`${path.sep}older${path.sep}`);
+  const r = await failing('open', 'ENOSPC', olderOnly, () => w.save(0.1, (x) => { x.movie.items = []; }, 500));
+  assert.equal(r.body.error, `The disk is full. There is no room left for ${EDITS_DIR}.`);
+  assert.deepEqual(onDisk(), full);
+  // the copy takes the last room
+  await failing('open', 'ENOSPC', (_, f) => !f.includes(`${path.sep}older${path.sep}`), () => w.save(0.1, () => {}, 500));
+  assert.deepEqual([onDisk(), movies()], [full, ['abcdef']]);
+  // room again
+  await w.save(0.1, () => {});
+  assert.deepEqual([onDisk().movie.items, movies()], [[], ['abcdef']]);
+  // also when it is the first change of a run, which would keep that version anyway
+  key = (++n).toString(16).padStart(32, '0');
+  const v = worker();
+  for (const c of 'abcdef') await v.add(0.1, c);
+  await startAgain();
+  await failing('open', 'ENOSPC', (_, f) => !f.includes(`${path.sep}older${path.sep}`), () => v.save(0.1, (x) => { x.movie.items = []; }, 500));
+  assert.deepEqual([onDisk().movie.items.length, movies()], [6, ['abcdef']]);
+  // a clip less is saved without the copy, and the copy is made up for when the others go
+  key = (++n).toString(16).padStart(32, '0');
+  const u = worker();
+  for (const c of 'abcdef') await u.add(0.1, c);
+  await startAgain();
+  await failing('open', 'EACCES', olderOnly, () => u.take(0.1, 'f'));
+  assert.deepEqual([onDisk().movie.items.length, movies()], [5, []]);
+  await u.take(0.1, ...'abcde');
+  assert.equal(movies()[0], 'abcdef');
+});
+
+test('a state that is kept late stays, although twenty newer ones are there', async () => {
+  const w = worker();
+  for (const c of 'abcdefghij') await w.add(0.1, c);
+  await w.take(0.1, 'a');
+  // nine clips for hours, with a version every ten minutes
+  for (let i = 0; i < OLDER_KEPT + 2; i++) await w.save(10.1, (x) => { x.movie.items[0].start = i; });
+  assert.equal(movies().length, OLDER_KEPT);
+  for (const c of 'bcdefg') await w.take(0.1, c);
+  assert.ok(movies().includes('abcdefghij'));
+});
+
+test('an earlier version that another program holds for a moment is not deleted to make room', async () => {
+  const w = worker();
+  await w.add(0, 'a');
+  await send('POST', { version: 6, fileName: 'match.dem', movie: { items: [{ clipId: 'z' }] } }, '', '/older');
+  const found = older()[0];
+  // (it was found long ago)
+  const long = '2026-01-01-000000-000.json';
+  await fs.promises.rename(path.join(EDITS_DIR, 'older', key, found), path.join(EDITS_DIR, 'older', key, long));
+  await failing('readFile', 'EBUSY', (_, f) => f.endsWith(long), async () => {
+    for (let i = 0; i < OLDER_KEPT + 3; i++) await w.save(11, (x) => { x.movie.items[0].start = i; });
+  });
+  assert.equal(older()[0], long);
+  assert.equal(older().length, OLDER_KEPT + 1);
+});
+
+test('junk in a record is counted as nothing', async () => {
+  const w = worker();
+  for (const c of 'abcd') await w.add(0.1, c);
+  const junk = { movie: { items: [null, 5, { clipId: 7 }], markers: 'x' }, manual: [null, 'x'], trims: [1], drafts: { a: null, b: [null, 5, { effects: 'x', speed: { points: 4 } }] }, discarded: {} };
+  await w.save(0.1, (x) => { Object.assign(x, junk); });
+  await w.save(0.1, (x) => { Object.assign(x, { movie: 5, manual: 'x', trims: null, drafts: 7 }); });
+  await w.save(0.1, (x) => { Object.assign(x, { movie: { items: [] } }); });
+  assert.equal(movies().includes('abcd'), true);
+});
+
 test('many saves at once leave the last one whole', async () => {
   await Promise.all(Array.from({ length: 12 }, (_, i) => put(rec(i + 1))));
   await editsSettled();
