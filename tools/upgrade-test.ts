@@ -431,7 +431,8 @@ async function withInstallers(oldSetup: string, newSetup: string): Promise<void>
   server.close();
   await seen(newExe);
   await closeByName(newExe);
-  const wrong = readFileSync(log, 'utf8').split('\n').filter((l) => /\bERROR\b/.test(l) && !/ResizeObserver loop|hud\.txt not found/.test(l));
+  // (it asks the real GitHub for the next version, whose answer says nothing about this upgrade)
+  const wrong = readFileSync(log, 'utf8').split('\n').filter((l) => /\bERROR\b/.test(l) && !/ResizeObserver loop|hud\.txt not found|\[updates\]/.test(l));
   assert.deepEqual(wrong, [], 'errors in the log of the first start');
   step(`the updater installed ${APP_NAME} ${version} and started it`);
 
