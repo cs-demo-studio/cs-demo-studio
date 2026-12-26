@@ -49,6 +49,9 @@ const AUTOMATION_STEP = 1 / 50;
 const NODE_WINDOW = 1;
 /** Export: the stop before a window comes this early (suspend times snap to 128-sample blocks). */
 const NODE_LEAD = 0.05;
+/** All sounds of a demo together: hours of them, and half a gigabyte in memory. Real demos have some minutes;
+ *  the server's own sounds come from whoever runs it. */
+const MAX_SAMPLES = 128 * 1024 * 1024;
 
 interface Graph { master: GainNode; merger: ChannelMergerNode; limiter: DynamicsCompressorNode }
 
@@ -149,6 +152,8 @@ export class GameAudio implements GameAudioApi {
   events: PlannedSound[];
   private times: Float64Array;
   private buffers = new Map<string, AudioBuffer | null>();
+  /** Samples in them together, and in what is on its way there. */
+  private samples = 0;
   private loopStarts = new Map<string, number>();
   private sentences: Map<string, string[]> | null = null;
   /** Sentences made up for spk commands of several words (their name -> sound files). */
@@ -352,8 +357,7 @@ export class GameAudio implements GameAudioApi {
       else {
         const pcm = await this.readPcm(name);
         if (pcm) {
-          buf = new AudioBuffer({ length: Math.max(1, pcm.data.length), numberOfChannels: 1, sampleRate: pcm.sampleRate });
-          buf.copyToChannel(pcm.data, 0);
+          buf = this.bufferOf(pcm.data, pcm.sampleRate);
           if (pcm.loopStart !== null) this.loopStarts.set(name, pcm.loopStart / pcm.sampleRate);
         }
       }
@@ -366,25 +370,21 @@ export class GameAudio implements GameAudioApi {
     return buf;
   }
 
+  private bufferOf(data: Float32Array<ArrayBuffer>, sampleRate: number): AudioBuffer {
+    const buf = new AudioBuffer({ length: Math.max(1, data.length), numberOfChannels: 1, sampleRate });
+    buf.copyToChannel(data, 0);
+    return buf;
+  }
+
+  /** A sound as the game reads it: plain PCM or nothing. (A browser would play more, but a small packed file
+   *  can hold hours of silence, and all of it would lie in memory.) */
   private async readPcm(name: string) {
     const bytes = await this.fs.read(`sound/${name}`);
-    if (!bytes) return null;
-    let pcm: ReturnType<typeof decodeWav> = null;
-    try { pcm = decodeWav(bytes); } catch { /* damaged: the browser may still make something of it */ }
-    if (pcm && pcm.sampleRate >= 3000 && pcm.sampleRate <= 384000) return pcm;
-    // not plain PCM (or an odd rate): let the browser decode it
-    try {
-      const ctx = new OfflineAudioContext(1, 1, 44100);
-      const ab = await ctx.decodeAudioData(bytes.slice().buffer);
-      const data = new Float32Array(ab.length);
-      for (let c = 0; c < ab.numberOfChannels; c++) {
-        const d = ab.getChannelData(c);
-        for (let i = 0; i < d.length; i++) data[i] += d[i] / ab.numberOfChannels;
-      }
-      return { sampleRate: ab.sampleRate, data, loopStart: null };
-    } catch {
-      return null;
-    }
+    const pcm = bytes && decodeWav(bytes, MAX_SAMPLES - this.samples);
+    if (!pcm || pcm.sampleRate < 3000 || pcm.sampleRate > 384000) return null;
+    // (at once: several are read at the same time)
+    this.samples += pcm.data.length;
+    return pcm;
   }
 
   /** "!MRAD_GO" or "!12" (sentence number): the sentence's words joined into one buffer. */
@@ -396,24 +396,25 @@ export class GameAudio implements GameAudioApi {
     if (!words) return null;
     const parts = (await Promise.all(words.map((w) => this.readPcm(w)))).filter((p) => !!p);
     if (!parts.length) return null;
-    const rate = parts[0].sampleRate;
-    const chunks = parts.map((p) => {
+    const rate = parts[0].sampleRate, lengths = parts.map((p) => Math.round(p.data.length * rate / p.sampleRate));
+    const len = lengths.reduce((a, n) => a + n, 0);
+    // (the words by themselves are not kept)
+    this.samples -= parts.reduce((a, p) => a + p.data.length, 0);
+    if (len > MAX_SAMPLES - this.samples) return null;
+    this.samples += len;
+    const chunks = parts.map((p, k) => {
       if (p.sampleRate === rate) return p.data;
-      const n = Math.round(p.data.length * rate / p.sampleRate);
-      const o = new Float32Array(n);
+      const n = lengths[k], o = new Float32Array(n);
       for (let i = 0; i < n; i++) {
         const x = i * p.sampleRate / rate, i0 = Math.floor(x), f = x - i0;
         o[i] = (p.data[i0] ?? 0) * (1 - f) + (p.data[i0 + 1] ?? 0) * f;
       }
       return o;
     });
-    const len = chunks.reduce((a, c) => a + c.length, 0);
     const data = new Float32Array(len);
     let off = 0;
     for (const c of chunks) { data.set(c, off); off += c.length; }
-    const buf = new AudioBuffer({ length: Math.max(1, len), numberOfChannels: 1, sampleRate: rate });
-    buf.copyToChannel(data, 0);
-    return buf;
+    return this.bufferOf(data, rate);
   }
 
   // ------------------------------------------------------------------ spatialisation

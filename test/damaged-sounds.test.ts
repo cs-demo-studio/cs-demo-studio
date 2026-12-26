@@ -15,7 +15,8 @@ g.AudioBuffer = class {
   copyToChannel(d: Float32Array) { this.data.set(d); }
   getChannelData() { return this.data; }
 };
-g.OfflineAudioContext = class { async decodeAudioData() { throw new Error('the browser cannot read it either'); } };
+let asked = 0;
+g.OfflineAudioContext = class { async decodeAudioData() { asked++; throw new Error('nobody should ask the browser'); } };
 
 const { decodeWav } = await import('../src/audio/wav.ts');
 const { GameAudio } = await import('../src/audio/gameaudio.ts');
@@ -113,6 +114,35 @@ for (const [name, { bytes, plays }] of Object.entries(ODD)) {
     assert.deepEqual(await openWith(bytes), { steps: true, jingle: plays !== null });
   });
 }
+
+test('a file that only looks like a sound of the game is not unpacked by the browser', async () => {
+  // a few KB of FLAC or MP3 in a WAV can hold an hour of silence
+  for (const format of [0x55, 0xf1ac, 0xff, 7, 0xfffe]) {
+    const b = good.slice();
+    new DataView(b.buffer).setUint16(20, format, true);
+    assert.equal(decodeWav(b), null, format.toString(16));
+    assert.deepEqual(await openWith(b), { steps: true, jingle: false });
+  }
+  assert.equal(asked, 0);
+});
+
+test('there is an end to the memory that the sounds of one demo take', async () => {
+  assert.equal(decodeWav(good, 399), null);
+  assert.equal(decodeWav(good, 400)!.data.length, 400);
+  const RealBuffer = g.AudioBuffer;
+  let made = 0;
+  // (the samples themselves are not needed, and would take the memory this is about)
+  g.AudioBuffer = class { length: number; sampleRate: number; constructor(o: { length: number; sampleRate: number }) { made += this.length = o.length; this.sampleRate = o.sampleRate; } copyToChannel() {} };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const large = wav({ bits: 8, samples: new Array(1_000_000).fill(0) });
+    const tl = { ...mockTimeline(), sounds: Array.from({ length: 200 }, (_, i) => event(i, `custom/${i}.wav`)) };
+    const audio = new GameAudio({ async read(p: string) { return p.endsWith('.wav') ? large : null; }, async readText() { return null; } } as never, tl as never);
+    await audio.preload();
+  } finally { g.AudioBuffer = RealBuffer; console.warn = warn; }
+  assert.ok(made > 100e6 && made <= 128 * 1024 * 1024, `${made}`);
+});
 
 test('one sound that cannot even be fetched: the others play', async () => {
   assert.deepEqual(await openWith('cannot be fetched'), { steps: true, jingle: false });

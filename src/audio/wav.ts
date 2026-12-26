@@ -12,8 +12,11 @@ export interface PcmSound {
 /** More channels than this are a damaged header. */
 const MAX_CHANNELS = 8;
 
-/** Parse a RIFF/WAVE PCM file. Returns null for anything that is not uncompressed PCM. */
-export function decodeWav(bytes: Uint8Array): PcmSound | null {
+/**
+ * Parse a RIFF/WAVE PCM file. Returns null for anything that is not uncompressed PCM, which the game does not
+ * play either, and for more than `maxSamples`.
+ */
+export function decodeWav(bytes: Uint8Array, maxSamples = Infinity): PcmSound | null {
   if (bytes.length < 12) return null;
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const tag = (o: number) => String.fromCharCode(bytes[o], bytes[o + 1], bytes[o + 2], bytes[o + 3]);
@@ -47,6 +50,7 @@ export function decodeWav(bytes: Uint8Array): PcmSound | null {
   // some tools write wrong; the game does not look at it either.
   const frame = bytesPer * fmt.channels;
   const n = Math.floor(dataLen / frame);
+  if (n > maxSamples) return null;
   const data = new Float32Array(n);
   for (let i = 0; i < n; i++) {
     let sum = 0;
