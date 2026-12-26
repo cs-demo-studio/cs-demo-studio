@@ -115,7 +115,10 @@ export function activeExportCount(): number { return sessions.size + fileSession
  *  its name within a few seconds, or at the next start. Returns how many were stopped. */
 export async function cancelAllExports(): Promise<number> {
   const all = [...sessions.values()], files = [...fileSessions.values()].filter((s) => !s.closing);
-  const late = setTimeout(() => { for (const s of [...sessions.values(), ...fileSessions.values()]) s.hurry.abort(); }, LEAVING_MS);
+  const late = setTimeout(() => {
+    for (const s of [...sessions.values(), ...fileSessions.values()]) s.hurry.abort();
+    for (const h of saving) h.abort();
+  }, LEAVING_MS);
   try {
     await Promise.all([
       ...all.map((s) => cancelSession(s, 'cancel')),
@@ -706,6 +709,9 @@ async function saveFile(req: IncomingMessage, res: ServerResponse, url: URL, out
   sendJson(res, 200, { file });
 }
 
+/** One for every demo file that is being saved: fired when its last rename has to come to an end. */
+const saving = new Set<AbortController>();
+
 /** Writes a file under a .part name and renames it when it is complete, so what has the right name is
  *  a whole file. Answers its path. */
 async function saveWhole(dir: string, name: string, ext: string, body: Buffer): Promise<string> {
@@ -716,7 +722,9 @@ async function saveWhole(dir: string, name: string, ext: string, body: Buffer): 
   try { await fh.writeFile(body); } catch (err) { error = err; }
   try { await fh.close(); } catch (err) { error ??= err; }
   if (!error) {
-    const named = await giveName(partPath, finalPath, marker);
+    const hurry = new AbortController();
+    saving.add(hurry);
+    const named = await giveName(partPath, finalPath, marker, { hurry: hurry.signal }).finally(() => { saving.delete(hurry); });
     if (named.file !== null) return named.file;
     error = named.error;
   }

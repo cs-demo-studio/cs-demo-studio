@@ -501,6 +501,14 @@ test('the program waits for a demo file that is being written', async () => {
   await quit;
   assert.equal((await saving).status, 200);
   assert.deepEqual(inFolder(), ['round 4.dem']);
+  // but not for ever, when another program does not let go of it
+  broken(heldFile(() => true));
+  const held = save('round 5');
+  await until(() => inFolder().length === 2);
+  const t = performance.now();
+  await server.cancelAllExports();
+  assert.ok(performance.now() - t < 6_000, `${performance.now() - t} ms`);
+  assert.deepEqual((await held).json, { file: at('round 5.dem') });
 });
 
 // ------------------------------------------------------------------ the old way, through ffmpeg
