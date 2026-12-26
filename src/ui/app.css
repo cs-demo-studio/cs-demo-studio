@@ -56,6 +56,8 @@
 .studio-files-note { background: none; border: 0; font: inherit; cursor: pointer; padding-top: 0; padding-bottom: 0; }
 .studio-files-note:hover { text-decoration: underline; }
 .studio-files-note.is-quiet { color: var(--DimBaseText); }
+.studio-download { display: inline-flex; align-items: center; gap: 6px; color: var(--DimBaseText); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.studio-download > .vg-button { flex: none; min-width: 0; }
 .sf-body { display: flex; flex-direction: column; gap: 4px; padding: 6px 0 2px; }
 .sf-line { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sf-head { padding-top: 4px; }
@@ -322,12 +324,14 @@
 .loading-row { display: flex; gap: 8px; align-items: center; }
 .loading-row > .vg-progress { flex: 1 1 auto; }
 .loading-step { padding-top: 6px; font-size: 12px; }
+.loading-skip { margin-top: 4px; }
 .loading-warnings { font-size: 12px; color: var(--DimBaseText); line-height: 16px; padding-top: 4px; }
 
 .settings-body { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 2px; }
 .settings-field .vg-field { align-items: flex-start; }
 .settings-field .vg-field > label { padding-top: 3px; width: 100px; }
 .settings-note { color: var(--BrightControlText); padding-bottom: 2px; }
+.settings-dirs-note { padding-left: 108px; font-size: 12px; }
 .settings-status { min-height: 16px; font-size: 12px; }
 .settings-status.is-error { color: var(--BrightControlText); }
 

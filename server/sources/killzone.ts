@@ -40,6 +40,7 @@ export const KZ_SITES: KzSite[] = [
   { id: 'nyc', name: 'kill-zone nyc pugs', url: 'https://nyc.kill-zone.net/stats/' },
 ];
 
+import { readJsonFile, writeJsonFile } from '../files.ts';
 import { DATA_DIR, DEFAULT_DOWNLOAD_DIR } from '../paths.ts';
 
 const INDEX_FILE = path.join(DATA_DIR, 'killzone-downloads.json');
@@ -56,14 +57,19 @@ export function kzDownloadDir() { return downloadDir; }
 type DownloadIndex = Record<string, string>; // "nyc/12" -> absolute .dem path
 
 async function readIndex(): Promise<DownloadIndex> {
-  try {
-    const idx = JSON.parse(await fsp.readFile(INDEX_FILE, 'utf8')) as unknown;
-    return idx && typeof idx === 'object' && !Array.isArray(idx) ? idx as DownloadIndex : {};
-  } catch { return {}; }
+  const r = await readJsonFile(INDEX_FILE);
+  return r.kind === 'found' && !Array.isArray(r.value) ? r.value as DownloadIndex : {};
 }
-async function writeIndex(idx: DownloadIndex) {
-  await fsp.mkdir(path.dirname(INDEX_FILE), { recursive: true });
-  await fsp.writeFile(INDEX_FILE, JSON.stringify(idx, null, 2));
+/** Notes where a demo was saved. One after the other: two downloads can end at the same moment. */
+let indexTurn: Promise<unknown> = Promise.resolve();
+function noteDownload(key: string, file: string): Promise<void> {
+  const mine = indexTurn.then(async () => {
+    const idx = await readIndex();
+    idx[key] = file;
+    await writeJsonFile(INDEX_FILE, idx);
+  });
+  indexTurn = mine.catch(() => { /* the caller hears of it */ });
+  return mine;
 }
 async function existing(file: unknown): Promise<string | null> {
   if (typeof file !== 'string' || !file.toLowerCase().endsWith('.dem')) return null;
@@ -491,9 +497,8 @@ async function runDownload(job: KzJob, run: Run) {
     } else {
       throw new KzError('kill-zone.net sent something that is neither a zip file nor a demo.');
     }
-    const idx2 = await readIndex();
-    idx2[`${job.site}/${job.match}`] = demFile;
-    await writeIndex(idx2);
+    // (the demo is there either way: without the note the list offers it for download again)
+    await noteDownload(`${job.site}/${job.match}`, demFile).catch((err: unknown) => console.warn(`[kz] could not note the download: ${(err as Error)?.message ?? err}`));
     job.file = demFile;
     job.state = 'done';
   } catch (err) {

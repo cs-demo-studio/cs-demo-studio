@@ -40,6 +40,8 @@ export class MainWindow {
   private titleNote: HTMLElement;
   /** "3 server files missing" after it; a click opens the list. */
   private filesNote: HTMLButtonElement;
+  /** A kill-zone download that goes on, or has ended, while the Open Demo window is closed. */
+  private download: HTMLElement;
   private dropHint: HTMLElement;
 
   constructor(app: StudioApp, actions: MainWindowActions) {
@@ -74,6 +76,7 @@ export class MainWindow {
     this.titleNote = h('span.studio-title-note', { hidden: true });
     this.filesNote = h('button.studio-title-note.studio-files-note', { type: 'button', hidden: true, title: 'Show the list' });
     this.filesNote.addEventListener('click', () => { if (app.serverFiles) openServerFiles(app.serverFiles); });
+    this.download = h('span.studio-title-note.is-quiet.studio-download', { hidden: true });
     this.dropHint = h('div.drop-hint', { hidden: true }, h('div.vg-frame', null, h('div.vg-frame-title', null, 'Open Demo'), h('div.vg-frame-body', null, 'Drop the .dem file to open it.')));
 
     this.el = h('div.studio',
@@ -85,6 +88,7 @@ export class MainWindow {
         this.title,
         this.titleNote,
         this.filesNote,
+        this.download,
         h('span.transport-spacer'),
         transport.extras,
         button('Settings...', () => actions.openSettings(), { title: 'Game folder, demo folders, video folder' }),
@@ -105,6 +109,15 @@ export class MainWindow {
     app.on('state', () => this.updateScreen());
     this.updateTitle();
     this.updateScreen();
+  }
+
+  /** The line about a download in the top bar; null takes it away. With `open` it has a button for
+   *  the demo that arrived, and one to leave it. */
+  showDownload(line: string | null, open?: () => void): void {
+    this.download.hidden = line === null;
+    this.download.replaceChildren(line ?? '');
+    if (open) this.download.append(button('Open it', open, { title: 'Open this demo in place of the open one' }));
+    if (line !== null && !/^(Downloading|Unpacking)/.test(line)) this.download.append(button('x', () => this.showDownload(null), { title: 'Close this line' }));
   }
 
   /** Show the panels of the screen on show and mark its button. */

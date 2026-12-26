@@ -20,6 +20,11 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
+/** "Not there right now: D:\demos" for the line under the demo folders. */
+export function missingText(dirs: string[]): string {
+  return dirs.length ? `Not there right now: ${dirs.join(', ')}` : '';
+}
+
 /** The dialog being opened or shown; a second call (double-click) gets the same one. */
 let current: Promise<void> | null = null;
 
@@ -83,12 +88,14 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
       input.value = append && input.value.trim() ? input.value.trimEnd() + '\n' + picked : picked;
     }, { cls: 'settings-browse' });
   };
+  const notThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingDemoDirs?.length }, missingText(cfg.missingDemoDirs ?? []));
   const field = (label: string, ctl: HTMLInputElement | HTMLTextAreaElement, append = false) => h('div.settings-field', null,
     h('div.vg-field', null, h('label.vg-label', null, label), ctl, browse(ctl, append)));
   dlg.body.insertBefore(h('div.settings-body', null,
     opts.note ? h('div.vg-label.settings-note', null, opts.note) : null,
     field('Game folder', game),
     field('Demo folders', demos, true),
+    notThere,
     field('Download folder', dl),
     field('Video folder', out),
     h('div.settings-files', null, fetchFiles.el, fetched, removeFetched),
@@ -116,6 +123,9 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
       const saved = await api.saveConfig(patch);
       close();
       opts.onSaved?.(saved, !samePath(saved.gameDir, cfg.gameDir));
+      // a folder that was just added and is not there may also be a typing mistake
+      const gone = (saved.missingDemoDirs ?? []).filter((dir) => !cfg.demoDirs.some((x) => samePath(x, dir)));
+      if (gone.length) void messageBox('Settings', `${missingText(gone)}\n\n${gone.length > 1 ? 'They stay' : 'It stays'} in the list, and the demos show up as soon as the folder is there.`);
     } catch (err) {
       setText(status, errorText(err));
       status.className = 'vg-label settings-status is-error';

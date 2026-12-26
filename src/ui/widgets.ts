@@ -223,16 +223,20 @@ export class Tabs {
     this.strip.append(button);
     this.el.append(panel);
     this.tabs.push({ button, panel, onShow });
-    this.show(this.active === idx ? idx : this.active);
+    this.paint();
     return idx;
   }
+  /** Show a tab (a click on it does the same) and tell it so. */
   show(idx: number): void {
     this.active = idx;
-    this.tabs.forEach((t, i) => {
-      toggleClass(t.button, 'is-active', i === idx);
-      t.panel.hidden = i !== idx;
-    });
+    this.paint();
     this.tabs[idx]?.onShow?.();
+  }
+  private paint(): void {
+    this.tabs.forEach((t, i) => {
+      toggleClass(t.button, 'is-active', i === this.active);
+      t.panel.hidden = i !== this.active;
+    });
   }
 }
 

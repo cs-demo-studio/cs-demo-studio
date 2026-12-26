@@ -293,6 +293,10 @@ export interface StudioConfig {
   /** In answers from /api/config only (never saved): false when no Counter-Strike 1.6 was found
    *  in gameDir, which is then only a guess. */
   gameFound?: boolean;
+  /** In answers only: demo folders that are not there right now (a drive that is not connected). */
+  missingDemoDirs?: string[];
+  /** In answers only: something the person should be told about the settings, once. */
+  note?: string;
 }
 export interface ExportBegin { name: string; width: number; height: number; fps: number; frameFormat: 'jpeg' | 'png'; crf?: number }
 /** File export: the page makes the MP4 itself; `name` without extension, `info` one line for the server log. */

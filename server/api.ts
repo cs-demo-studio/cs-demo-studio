@@ -10,6 +10,7 @@ import path from 'node:path';
 import { handleExportRoutes, isNetworkPath } from './export.ts';
 import { DATA_DIR, DEFAULT_OUTPUT_DIR, DEFAULT_DOWNLOAD_DIR } from './paths.ts';
 import { detectGameDir, findGameDirs, isGameDir } from './gamedir.ts';
+import { plainFileError, readJsonFile, writeJsonFile } from './files.ts';
 import { downloadedDemoFiles, killzoneRoutes, setKzDownloadDir } from './sources/killzone.ts';
 import { contentFile, contentRoutes } from './content.ts';
 
@@ -27,6 +28,9 @@ const DEFAULT_GAME_DIR = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Hal
 export const SEARCH_DIRS = ['cstrike', 'cstrike_downloads', 'valve', 'valve_downloads'];
 
 let configCache: StudioConfig | null = null;
+let configLoading: Promise<StudioConfig> | null = null;
+/** What the person should be told about the settings, '' for nothing. Gone once they are saved. */
+let configNote = '';
 
 class ApiError extends Error {
   status: number;
@@ -35,8 +39,25 @@ class ApiError extends Error {
 
 export async function loadConfig(): Promise<StudioConfig> {
   if (configCache) return configCache;
-  let saved: Partial<StudioConfig> = {};
-  try { saved = JSON.parse(await fsp.readFile(CONFIG_FILE, 'utf8')); } catch { /* first run */ }
+  // the first requests of a page come together: read the file once
+  configLoading ??= readConfig().finally(() => { configLoading = null; });
+  return configLoading;
+}
+
+/** The settings file. `lost`: there was one, but nothing in it could be used. */
+async function readSettings(): Promise<{ saved: Partial<StudioConfig>; lost: boolean }> {
+  for (let tries = 0; ; tries++) {
+    const r = await readJsonFile(CONFIG_FILE);
+    if (r.kind === 'found' && !Array.isArray(r.value)) return { saved: r.value as Partial<StudioConfig>, lost: false };
+    if (r.kind === 'none') return { saved: {}, lost: false };
+    // another program may have the file open for a moment
+    if (r.kind === 'failed' && tries < 5) { await new Promise((done) => setTimeout(done, 200)); continue; }
+    return { saved: {}, lost: true };
+  }
+}
+
+async function readConfig(): Promise<StudioConfig> {
+  const { saved, lost } = await readSettings();
   let gameDir = process.env.CS16_DIR || saved.gameDir || '';
   if (!gameDir || !(await isGameDir(gameDir))) gameDir = (await detectGameDir()) || gameDir || DEFAULT_GAME_DIR;
   configCache = {
@@ -44,9 +65,15 @@ export async function loadConfig(): Promise<StudioConfig> {
     demoDirs: Array.isArray(saved.demoDirs) ? saved.demoDirs.filter((d) => typeof d === 'string') : [],
     outputDir: saved.outputDir || DEFAULT_OUTPUT_DIR,
     downloadDir: saved.downloadDir || DEFAULT_DOWNLOAD_DIR,
-    fetchServerFiles: saved.fetchServerFiles !== false,
+    // the person may have switched it off: after losing the settings it waits until they looked
+    fetchServerFiles: !lost && saved.fetchServerFiles !== false,
   };
   setKzDownloadDir(configCache.downloadDir);
+  if (lost) {
+    configNote = 'Your settings could not be read and were reset. Please look at them once. Getting missing server files is switched off until you switch it on again.';
+    console.warn(`[settings] ${CONFIG_FILE} could not be read; the settings were reset`);
+    await writeJsonFile(CONFIG_FILE, configCache).catch((err: unknown) => console.warn(`[settings] could not be written: ${(err as Error)?.message ?? err}`));
+  }
   return configCache;
 }
 
@@ -54,37 +81,73 @@ async function isDir(p: string): Promise<boolean> {
   try { return (await fsp.stat(p)).isDirectory(); } catch { return false; }
 }
 
-/** Checks a settings change; throws ApiError(400) with a message for the Settings dialog. */
-async function validateConfig(c: StudioConfig): Promise<void> {
+/** Windows paths: case, slash direction and a slash at the end do not matter. */
+const samePath = (a: string, b: string): boolean => {
+  const plain = (p: string) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  return plain(a) === plain(b);
+};
+
+/** Checks what a settings change changes; throws ApiError(400) with a message for the Settings
+ *  dialog. What stays as it was is not looked at: a game that was never found or a demo folder on a
+ *  disk that is not connected must not keep the person from changing something else. */
+async function checkChange(c: StudioConfig, cur: StudioConfig): Promise<void> {
+  const newDirs = c.demoDirs.filter((d) => !cur.demoDirs.some((x) => samePath(x, d)));
+  const changed: [string, string][] = newDirs.map((d) => ['demo folder', d]);
+  if (!samePath(c.gameDir, cur.gameDir)) changed.push(['game folder', c.gameDir]);
+  if (!samePath(c.downloadDir, cur.downloadDir)) changed.push(['download folder', c.downloadDir]);
+  if (!samePath(c.outputDir, cur.outputDir)) changed.push(['video folder', c.outputDir]);
   // checked first: looking at \\server\share makes Windows contact that computer
-  for (const [what, p] of [['game folder', c.gameDir], ['download folder', c.downloadDir], ['video folder', c.outputDir], ...c.demoDirs.map((d) => ['demo folder', d])]) {
-    if (p && isNetworkPath(p)) throw new ApiError(400, `The ${what} ${p} is on another computer. Use a folder on this PC or a mapped drive letter.`);
+  for (const [what, p] of changed) if (p && isNetworkPath(p)) throw new ApiError(400, `The ${what} ${p} is on another computer. Use a folder on this PC or a mapped drive letter.`);
+  for (const [what, p] of changed) {
+    if (!p || !path.isAbsolute(p)) throw new ApiError(400, `The ${what} must be a full path, for example ${EXAMPLE[what] ?? 'D:\\demos'}`);
   }
-  if (!c.gameDir || !path.isAbsolute(c.gameDir)) throw new ApiError(400, 'The game folder must be a full path, e.g. C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life');
-  if (!(await isDir(path.join(c.gameDir, 'cstrike')))) throw new ApiError(400, `There is no cstrike folder in ${c.gameDir}. Choose the Half-Life folder that contains cstrike and valve.`);
-  for (const d of c.demoDirs) {
-    if (!path.isAbsolute(d)) throw new ApiError(400, `Demo folder "${d}" must be a full path.`);
-    if (!(await isDir(d))) throw new ApiError(400, `Demo folder ${d} does not exist.`);
+  if (!samePath(c.gameDir, cur.gameDir) && !(await isDir(path.join(c.gameDir, 'cstrike')))) {
+    throw new ApiError(400, `There is no cstrike folder in ${c.gameDir}. Choose the Half-Life folder that contains cstrike and valve.`);
   }
-  if (!c.downloadDir || !path.isAbsolute(c.downloadDir)) throw new ApiError(400, 'The download folder must be a full path.');
-  if (!c.outputDir || !path.isAbsolute(c.outputDir)) throw new ApiError(400, 'The video folder must be a full path, e.g. C:\\Users\\you\\Videos\\CS 1.6 Highlights');
+}
+const EXAMPLE: Record<string, string> = {
+  'game folder': 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life',
+  'video folder': 'C:\\Users\\you\\Videos',
+  'download folder': 'C:\\Users\\you\\Downloads',
+};
+
+/** The Half-Life folder when the cstrike folder inside it was picked. */
+async function gameFolderOf(dir: string): Promise<string> {
+  if (!/[\\/]cstrike[\\/]*$/i.test(dir) || await isDir(path.join(dir, 'cstrike'))) return dir;
+  const up = path.dirname(dir.replace(/[\\/]+$/, ''));
+  return await isDir(path.join(up, 'cstrike')) ? up : dir;
 }
 
 export async function saveConfig(next: Partial<StudioConfig>): Promise<StudioConfig> {
   const cur = await loadConfig();
   const merged: StudioConfig = {
-    gameDir: typeof next.gameDir === 'string' ? next.gameDir.trim() : cur.gameDir,
+    gameDir: typeof next.gameDir === 'string' ? await gameFolderOf(next.gameDir.trim()) : cur.gameDir,
     demoDirs: Array.isArray(next.demoDirs) ? next.demoDirs.filter((d) => typeof d === 'string').map((d) => d.trim()).filter(Boolean) : cur.demoDirs,
     outputDir: typeof next.outputDir === 'string' ? next.outputDir.trim() : cur.outputDir,
     downloadDir: typeof next.downloadDir === 'string' && next.downloadDir.trim() ? next.downloadDir.trim() : cur.downloadDir,
     fetchServerFiles: typeof next.fetchServerFiles === 'boolean' ? next.fetchServerFiles : cur.fetchServerFiles,
   };
-  await validateConfig(merged);
+  await checkChange(merged, cur);
+  // written first: what the program uses and what it finds at the next start are the same
+  try { await writeJsonFile(CONFIG_FILE, merged); } catch (err) { throw new ApiError(500, `The settings were not saved. ${plainFileError(err, 'the program\'s data folder')}`); }
   configCache = merged;
+  configNote = '';
   setKzDownloadDir(merged.downloadDir);
-  await fsp.mkdir(path.dirname(CONFIG_FILE), { recursive: true });
-  await fsp.writeFile(CONFIG_FILE, JSON.stringify(configCache, null, 2));
   return configCache;
+}
+
+/** What /api/config answers: the settings and what the Settings dialog says about them. */
+async function configAnswer(cfg: StudioConfig): Promise<StudioConfig & { gameFound: boolean; missingDemoDirs: string[]; note?: string }> {
+  // a drive that is not connected can take Windows long to answer for: that is "not there" too
+  const soon = (d: string) => Promise.race([isDir(d), new Promise<boolean>((r) => { setTimeout(() => r(false), 1_500).unref(); })]);
+  const there = await Promise.all(cfg.demoDirs.map(soon));
+  return {
+    ...cfg,
+    // false when no Counter-Strike 1.6 was found (gameDir is then only a guess)
+    gameFound: await isGameDir(cfg.gameDir),
+    missingDemoDirs: cfg.demoDirs.filter((_, i) => !there[i]),
+    ...(configNote ? { note: configNote } : {}),
+  };
 }
 
 /** Relative game path -> absolute file, searching cstrike, cstrike_downloads, valve, valve_downloads,
@@ -284,8 +347,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
           sendJson(res, 405, { error: '/api/config takes GET or PUT' });
           return true;
         }
-        // gameFound: false when no Counter-Strike 1.6 was found (gameDir is then only a guess)
-        sendJson(res, 200, { ...cfg, gameFound: await isGameDir(cfg.gameDir) });
+        sendJson(res, 200, await configAnswer(cfg));
         return true;
       }
       case '/api/hello':

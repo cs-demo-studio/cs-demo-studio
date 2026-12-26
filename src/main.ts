@@ -3,7 +3,7 @@
 import './ui/vgui.css';
 import './ui/app.css';
 import { HttpGameFS } from './core/gamefs.ts';
-import type { ViewerApi } from './contract/modules.ts';
+import type { StudioConfig, ViewerApi } from './contract/modules.ts';
 import { HttpServerApi } from './app/api.ts';
 import { StudioApp } from './app/app.ts';
 import { openDemo } from './app/loaddemo.ts';
@@ -45,11 +45,16 @@ async function boot(): Promise<void> {
   app.problems.viewer = viewerProblem;
   (window as unknown as { studio: StudioApp }).studio = app;
 
+  // the open demo waits while another one is being chosen
+  let wasPlaying = false;
   const browser: DemoBrowser = new DemoBrowser({
     api,
     onOpen: (d) => void openDemo(app, { kind: 'server', entry: d }),
     onFile: (f, sidecar) => void openDemo(app, { kind: 'file', file: f, sidecar }),
     onSettings: () => settings(),
+    onShown: () => { wasPlaying = app.state.playing; app.pause(); },
+    onClosed: (chosen) => { if (wasPlaying && !chosen) app.play(); wasPlaying = false; },
+    onDownload: (line, open) => win.showDownload(line, open),
   });
   const settings = () => void openSettings(api, {
     onSaved: (_cfg, gameChanged) => {
@@ -64,7 +69,7 @@ async function boot(): Promise<void> {
   const win = new MainWindow(app, {
     openBrowser: () => void browser.show(),
     openSettings: settings,
-    openFile: (f, sidecar) => { browser.close(); void openDemo(app, { kind: 'file', file: f, sidecar }); },
+    openFile: (f, sidecar) => { browser.close(true); void openDemo(app, { kind: 'file', file: f, sidecar }); },
   });
   root.replaceChildren(win.el);
   app.start();
@@ -98,8 +103,13 @@ async function boot(): Promise<void> {
       win.hosts.clipsPanel.replaceChildren(h('div.module-error', null, `Clips and editing are not available.\n\n${errorText(err)}`));
     });
 
+  const cfg = await api.config().catch((err: unknown) => {
+    console.warn('[studio] /api/config could not be read; looking for the game files instead', err);
+    return null;
+  });
+  if (cfg?.note) await messageBox('Settings', cfg.note);
   // no game files (first run on a PC where the game folder was not found): ask for the folder first
-  if (!(await gameFilesFound(api, fs))) {
+  if (!(await gameFilesFound(cfg, fs))) {
     await openSettings(api, {
       note: 'Counter-Strike 1.6 was not found. Choose the Half-Life folder.',
       onSaved: (_cfg, gameChanged) => { if (gameChanged) location.reload(); },
@@ -122,13 +132,8 @@ async function boot(): Promise<void> {
 
 /** Whether the game folder in the settings has Counter-Strike 1.6. The server says so in /api/config
  *  (gameFound); a server without that field is asked for two game files instead. */
-async function gameFilesFound(api: HttpServerApi, fs: HttpGameFS): Promise<boolean> {
-  try {
-    const cfg = await api.config();
-    if (typeof cfg.gameFound === 'boolean') return cfg.gameFound;
-  } catch (err) {
-    console.warn('[studio] /api/config could not be read; looking for the game files instead', err);
-  }
+async function gameFilesFound(cfg: StudioConfig | null, fs: HttpGameFS): Promise<boolean> {
+  if (typeof cfg?.gameFound === 'boolean') return cfg.gameFound;
   const found = await Promise.all(['liblist.gam', 'sprites/hud.txt'].map((p) => fs.read(p).then((b) => !!b, () => false)));
   return found.some(Boolean);
 }
