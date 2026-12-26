@@ -18,7 +18,8 @@ their HLTV demos for you.
 
 ## What it does
 
-- **Plays any CS 1.6 demo in 3D.** Your own `.dem` recordings and HLTV demos (GoldSrc protocol 48),
+- **Plays your demos in 3D.** Your own `.dem` recordings and HLTV demos from Counter-Strike 1.6 since
+  October 2008 (GoldSrc protocol 48),
   drawn on the real map from your game files: players and their animations, weapons, grenades,
   smoke, flashes, bullet holes, blood and the CS 1.6 HUD (health, money, ammo, kill feed, radar,
   scoreboard). Watch in first person, with a chase camera or with a free camera. X-ray shows
@@ -45,6 +46,8 @@ their HLTV demos for you.
   depth of field with focus on a player or a distance and keyed focus pulls,
   and pick a transition between clips. **Export**
   makes the video. Edits are saved per demo, can be undone, and are only rendered when you export.
+- **Keeps your work.** Edits belong to the demo itself, so you can move or rename it. The last 20
+  earlier versions are kept, and when something cannot be saved the program says so and keeps trying.
 
 ## What you need
 
@@ -54,7 +57,8 @@ their HLTV demos for you.
   and you can set it in Settings if it isn't.
 - A server's own maps, models and sounds are read from the game's downloads folder when you have
   played there. When you have not, the program fetches them from the download address in the demo
-  and lists what it could not get ("Get missing server files" in Settings turns this off).
+  and lists what it could not get ("Get missing server files" in Settings turns this off). A server
+  that is gone costs a few seconds, and "Open without them" skips the wait.
 
 ## Install
 
@@ -66,16 +70,34 @@ Download the latest version from the
   repository's Releases for a new version while its start-up splash plays. If there is one, it asks
   whether to update now or later; Settings can update any time.
 - **Portable**: `CS-Demo-Studio-<version>-portable.zip`. Unzip anywhere and run
-  `CS Demo Studio.exe`. It does not update itself; download new versions from the Releases
-  page.
+  `CS Demo Studio.exe`. It tells you when there is a new version, and you download it yourself.
 
-**Windows SmartScreen:** the builds are not code-signed yet, so the first time you run them Windows
-may show "Windows protected your PC". Click **More info**, then **Run anyway**. If you would rather
-not trust a prebuilt file, [build it from source](#build-from-source).
+It was called Kill-Zone Demo Studio up to version 3.1. An older version updates itself to this one,
+with all settings and edits.
 
-**Code signing policy:** free code signing provided by [SignPath.io](https://about.signpath.io),
-certificate by [SignPath Foundation](https://signpath.org). What gets signed, who approves it and
-the privacy policy are in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md).
+**Windows SmartScreen:** the program has no code signing certificate, so Windows does not know who made
+it. The first time you run it Windows may show "Windows protected your PC". Click **More info**, then
+**Run anyway**. If you would rather not trust a prebuilt file, [build it from source](#build-from-source).
+
+### Check the file
+
+GitHub shows a SHA-256 next to every file on the Releases page. Windows works out the one of the file you
+have (in PowerShell, in the folder of the download):
+
+```powershell
+Get-FileHash .\CS-Demo-Studio-Setup-3.2.0.exe
+```
+
+When both are the same, you have the file that is on GitHub. From version 3.2.0 on you can also check
+that it was built by GitHub from the source code in this repository. That needs GitHub's command line
+tool, [gh](https://cli.github.com/):
+
+```powershell
+gh attestation verify .\CS-Demo-Studio-Setup-3.2.0.exe --repo dungeonmasterx69420/kill-zone-studio
+```
+
+Updates are checked by the program itself: it only takes a new version that carries the maker's
+signature.
 
 ## How to use it
 
@@ -149,11 +171,13 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 
 ### Where files go
 
-- Settings: `%APPDATA%\CS Demo Studio`
+- Settings and edits: `%APPDATA%\CS Demo Studio` (edits are one file per demo in its `edits` folder,
+  with the earlier versions next to them)
 - Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings)
 - Demos downloaded from kill-zone.net: `Downloads\CS Demo Studio` (changeable in Settings)
-- Rough cuts and the movie: saved inside the program, per demo. Edits made in a version before 1.2
-  are converted the first time the demo is opened; the old data stays on the PC
+
+If you had version 3.1 or older, these folders keep the name Kill-Zone Demo Studio, with everything in
+them. Edits made with an older version are taken over the first time a demo is opened.
 
 ### Privacy
 
@@ -161,16 +185,19 @@ The program does not collect or send anything about you, your demos or your vide
 these network requests only:
 
 - the **kill-zone.net** tab of Open Demo reads the public match list from nyc.kill-zone.net when the
-  tab is shown, and downloads a match's demo when you ask for it;
+  tab is shown, and downloads a match's demo when you ask for it. The program starts with the tab you
+  used last, and the first time with your own demos;
 - opening a demo fetches the server files that are in none of your game folders (maps, models,
   sounds and sprites only) from the download address that server gave its players, which is
   written in the demo. The request is the one the game itself makes for such a file (it names
   the file and says "Half-Life"), with nothing about you in it. "Get missing server files" in Settings turns it off;
-- the installed version checks this repository's GitHub Releases for updates (the portable version
-  does not).
+- it asks this repository's GitHub Releases for a new version when it starts and every four hours. An
+  update is only downloaded when you say so.
 
 Everything else, including exporting clips, works without a connection, and so does opening a demo
-whose files are all on your PC.
+whose files are all on your PC. "Report a problem..." in Settings shows a text with the version, your
+Windows, the graphics card and the last lines of the program's log. It is only sent when you paste it
+somewhere yourself.
 
 ## Build from source
 
@@ -203,17 +230,17 @@ More about how it works is in [docs/DESIGN.md](docs/DESIGN.md), and how releases
 
 **Does it start the game or touch my game files?**
 No. It only reads maps, models, sprites, sounds and settings from your Counter-Strike 1.6 folder.
-It never starts the game and never writes into the game folder. Server files it fetches go into
-its own data folder.
+It never starts the game, loads nothing into it and never writes into the game folder. Server files it
+fetches go into its own data folder.
 
 **Why do I need Counter-Strike 1.6 installed?**
 The game's maps, models, sounds and HUD graphics belong to Valve and cannot be shipped with this
 program. It uses the copies on your PC instead.
 
 **Which demos work?**
-Counter-Strike 1.6 demos with network protocol 48 (the Steam version): your own recordings and HLTV
-demos. In your own recordings, other players only appear while the server sent them to you, so the
-program says when a player is "not in this demo right now" instead of guessing.
+Counter-Strike 1.6 demos since the update of October 2008 (network protocol 48): your own recordings and
+HLTV demos. Older ones do not open yet. In your own recordings, other players only appear while the server
+sent them to you, so the program says when a player is "not in this demo right now" instead of guessing.
 
 **Does it upload my demos or videos anywhere?**
 No. Nothing is uploaded; there is no account. Downloads from kill-zone.net only go one way, onto your
@@ -224,8 +251,8 @@ No. The kill-zone.net tab reads the public match list of the stats site, and the
 downloads. You can ignore the tab entirely and only open your own demos.
 
 **Windows says "Windows protected your PC". Is it safe?**
-The builds are not code-signed, which is what triggers that message. Click **More info**, then
-**Run anyway**. You can also check the source and build it yourself.
+The program has no code signing certificate, which is what triggers that message. Click **More info**,
+then **Run anyway**. You can [check the file](#check-the-file) first, or build it yourself from source.
 
 **Do I need ffmpeg?**
 No. Videos are encoded inside the program with its built-in H.264 encoder (WebCodecs). ffmpeg is

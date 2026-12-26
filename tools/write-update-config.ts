@@ -6,6 +6,7 @@
 // Run by npm run dist:program, after electron-builder.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { startedItself } from './started.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 
@@ -33,4 +34,4 @@ function main() {
   console.log(`wrote ${path.relative(ROOT, out)}`);
 }
 
-if (import.meta.filename === path.resolve(process.argv[1] ?? '')) main();
+if (startedItself(import.meta.filename)) main();

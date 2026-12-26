@@ -2,8 +2,8 @@
 
 ## Supported versions
 
-Only the latest release gets security fixes. The installed version updates itself; portable copies
-need to be replaced by hand.
+Only the latest release gets security fixes. The installed version offers new versions by itself; a
+portable copy says that there is one and has to be replaced by hand.
 
 ## Reporting a vulnerability
 
@@ -20,10 +20,17 @@ ask not to be named.
 Things that are in scope:
 
 - the local server the program runs on 127.0.0.1 (for example a web page that can reach it);
-- parsing of demo files and game files (crashes are bugs; code execution or file access outside the
-  folders the program uses is a vulnerability);
-- the update mechanism of the installed version;
+- parsing of demo files, edits files and game files (crashes are bugs; code execution or file access
+  outside the folders the program uses is a vulnerability);
+- the files a demo makes the program fetch: the download address is written in the demo, which may come
+  from a stranger. Only maps, models, sounds, sprites and pictures are fetched, only from hosts on the
+  internet and never from your own network, and they only go into the program's own folder;
+- the update mechanism: updates come from this repository's Releases and must carry the owner's signature
+  (from version 3.2.0 on);
 - the kill-zone.net match list and demo downloads (for example a crafted zip or page).
 
-The builds are not code-signed yet. Only download them from this repository's Releases page, or
-build them yourself from source.
+## Is the download the real one?
+
+The files have no code signing certificate, so Windows cannot tell you who made them. Only download them
+from this repository's Releases page. The [README](README.md#check-the-file) shows how to check a file, or
+build the program yourself from source.

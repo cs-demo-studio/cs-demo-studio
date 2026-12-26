@@ -6,10 +6,10 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Reporting a bug
 
 Open an [issue](https://github.com/dungeonmasterx69420/kill-zone-studio/issues/new/choose) with the
-bug report template. The most useful reports say:
+bug report template. In the program, Settings has "Report a problem...": it shows the version, your
+Windows, the graphics card and the last lines of the log, to read and to copy into the report. The most
+useful reports also say:
 
-- the program version (Settings shows it) and whether it is the installer or the portable zip;
-- your Windows version;
 - what you did, what you expected and what happened instead;
 - for a demo that does not open or plays wrong: the map, whether it is your own recording or an HLTV
   demo, and if you can, a link to the demo file.
@@ -24,8 +24,9 @@ the easiest to take in.
 
 ## Working on the code
 
-You need [Node.js](https://nodejs.org/) 22.18 or newer (24 recommended), Git, and for running the
-program with real demos, Counter-Strike 1.6 installed.
+You need [Node.js](https://nodejs.org/) 22.18 or newer (24 recommended) and Git. To see maps and players
+you need Counter-Strike 1.6 installed; the tests need neither the game nor a demo. For a demo to try
+things with, `node test/made-up-demo.ts match.dem` writes a whole made-up match.
 
 ```powershell
 git clone https://github.com/dungeonmasterx69420/kill-zone-studio.git

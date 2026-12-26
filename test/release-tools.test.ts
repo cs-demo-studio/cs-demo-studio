@@ -1,6 +1,7 @@
 // The owner's tools for signed releases (tools/update-key.ts, tools/publish-release.ts) with a
 // made-up GitHub and Git, and what the Release workflow may do.  node test/release-tools.test.ts
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { after, test } from 'node:test';
 import { createHash, createPrivateKey, generateKeyPairSync } from 'node:crypto';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -205,6 +206,18 @@ test('the command line', () => {
   assert.deepEqual(readArgs(['--dry-run', '--key', 'k.pem', 'v3.3.0'], {}), { version: '3.3.0', keyFile: 'k.pem', dryRun: true });
   assert.deepEqual(readArgs(['3.3.0'], { KZDS_UPDATE_KEY: 'e.pem' }), { version: '3.3.0', keyFile: 'e.pem', dryRun: false });
   for (const bad of [[], ['3.3.0'], ['3.3.0', '--key'], ['3.3.0', '--key', 'k', '--dryrun'], ['3.3.0', '3.4.0', '--key', 'k']]) assert.throws(() => readArgs(bad, {}), /usage/);
+});
+
+test('started through a linked folder, the tools say what is missing instead of doing nothing', () => {
+  const link = path.join(folder(), 'linked');
+  symlinkSync(ROOT, link, 'junction');
+  try {
+    for (const tool of ['update-key.ts', 'publish-release.ts']) {
+      const r = spawnSync(process.execPath, [path.join(link, 'tools', tool)], { encoding: 'utf8' });
+      assert.match(r.stderr, /usage: node tools\//, tool);
+      assert.equal(r.status, 1, tool);
+    }
+  } finally { rmSync(link, { force: true }); } // the link, not what it leads to
 });
 
 // ------------------------------------------------------------------ the workflow

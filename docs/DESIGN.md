@@ -6,12 +6,13 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
 
 ## What it does
 
-- Open Demo dialog with two tabs: "On this PC" lists the demos in `cstrike`, the download folder,
-  any extra folders, the video folder and earlier kill-zone downloads (newest first); "Browse..."
-  or drag and drop opens a `.dem` from anywhere. "kill-zone.net" lists the matches of
-  https://nyc.kill-zone.net/stats/ and downloads a match's HLTV demo (a zip, unpacked into the
-  download folder) before opening it. These requests and the update check of the installed program
-  are the only network traffic.
+- Open Demo dialog with two tabs, the one used last first (at the very first start "On this PC"):
+  "On this PC" lists the demos in `cstrike`, the download folder, any extra folders, the video
+  folder and earlier kill-zone downloads (newest first); "Browse..." or drag and drop opens a `.dem`
+  from anywhere. "kill-zone.net" lists the matches of https://nyc.kill-zone.net/stats/ and downloads
+  a match's HLTV demo (a zip, unpacked into the download folder) before opening it.
+- Network traffic: that tab, and only once it is opened; the missing server files of a demo ("A
+  server's own files"); the update check of the built program ("Updates and releases"). Nothing else.
 - Parses the whole demo once (Web Worker, progress bar), then plays it with random access.
 - 3D view: the map (BSP + WAD textures + lightmaps + sky), players (studio models with CS
   animations, held weapons), first-person weapon, grenades/bomb/doors, smoke clouds, explosions,
@@ -54,19 +55,9 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
     frame rate, blur quality and the export.
   - Data (`types.ts`): a `Highlight` is a clip with its rough cut; a `MovieItem` is a continuous
     demo range of one clip on the timeline with its effects, its speed line and the transition
-    into it; splitting an item makes two. Edits are data, changed by the pure functions of `edit.ts`, saved per demo
-    in IndexedDB (`store.ts`, database "kzds-projects") and only rendered at export. Every change
-    can be undone (`Project.undo`). Edits saved by 1.x (database "kzds-highlights", the edit on
-    the highlight) are converted when the demo is opened (`convert.ts`) and the old database is
-    never written, so it stays as a backup. Records are version 6 since 1.6 (an item can have
-    motion blur and focus effects). Projects saved by 1.2 (record version 2) had zoom effects and
-    still free cameras, and those of 1.2 and 1.3 (record version 3) had speed effects in place of
-    the speed line; they are brought up to date when read. A project saved by 1.4 (record version
-    4) or 1.5 (record version 5) is read as it is. Each is saved at once as version 6, so it
-    happens once, and the record as the old version wrote it is copied first to the database
-    "kzds-projects-1.2" (a version 2 record), "kzds-projects-1.3" (a version 3 record),
-    "kzds-projects-1.4" (a version 4 record) or "kzds-projects-1.5" (a version 5 record), which the
-    program never reads.
+    into it; splitting an item makes two. Edits are data, changed by the pure functions of `edit.ts`,
+    saved as one file per demo (see "Saved edits") and only rendered at export. Every change can be
+    undone (`Project.undo`).
 - Export to MP4 (H.264 + AAC) in the page: `src/clips/plan.ts` turns a render job (the movie's items)
   into output frames, `src/clips/compositor.ts` draws them (also the
   preview in the main view), WebCodecs encodes, `src/clips/mp4/` writes the MP4 and streams it to
@@ -96,9 +87,9 @@ Two kinds of demos:
   It runs the local API on 127.0.0.1 at a free port and shows the page at the fixed address
   http://kzds.localhost/, whose requests it passes to that server (`protocol.handle`), so the
   page's localStorage (kept per address) survives restarts. `electron/preload.cjs` gives the page
-  `window.kzds` (folder pickers, version, updates; `src/ui/updates.ts`). Updates come from GitHub
-  Releases through electron-updater (the installer only; the portable zip does not update
-  itself); see `docs/RELEASING.md`.
+  `window.kzds` (`src/app/desktop.ts`: folder pickers, version, updates, closing, work under way,
+  the text of a problem report). See "Closing, the log and problem reports" and "Updates and
+  releases".
 - Without the installer: `server/main.ts` serves the built app on http://127.0.0.1:27080 and opens
   it in an Edge app window (`msedge --app=...`); `CS Demo Studio.cmd` starts it. During development
   `npm run dev` (Vite on http://127.0.0.1:5173) mounts the same API.
@@ -108,6 +99,10 @@ Two kinds of demos:
   `KZDS_VIDEOS_DIR` and `KZDS_DOWNLOADS_DIR` (Windows' real Videos and Downloads folders) before it
   loads the server; videos go to `Videos\CS Demo Studio`, downloads to
   `Downloads\CS Demo Studio`.
+- The name (`src/core/product.ts`): up to version 3.1 the program had another one. A folder with the
+  old name in any of these three places stays in use (`server/names.ts`), and nothing is moved. These
+  names were kept because data and updates hang on them: the app id, the page's address, the database
+  names, the `kzds` and `studio.` keys and the format of the edits file next to a demo.
 
 ```
 src/contract/   shared types and module interfaces
@@ -120,14 +115,23 @@ src/app/, src/ui/, index.html, src/main.ts   app shell and the CS 1.6 style UI
   src/app/kzapi.ts        client of the kill-zone routes
 server/         the local API
   server/api.ts           routes, settings, demo list, request checks
+  server/content.ts       fetches a server's own files
+  server/edits.ts         /api/edits: the saved edits and their earlier versions
   server/env.ts           loads .env when running from source
   server/export.ts        /api/export/* and /api/reveal
+  server/files.ts         writing small files safely, plain words for file errors
   server/gamedir.ts       finds the Half-Life folder (Steam registry and libraries, common folders;
                           real folder case, drive letter kept, \\server\share skipped)
-  server/paths.ts         data, video and download folders
+  server/names.ts, server/paths.ts   data, video and download folders
   server/sources/killzone.ts   kill-zone.net match list and demo downloads
   server/main.ts          the program without the installer (Edge app window)
-electron/       installed program: main.ts, updatetext.ts, preload.cjs
+electron/       installed program
+  main.ts                 windows, messages from the page, the local server
+  closing.ts, busy.ts     saving before the end; work under way (awake, taskbar, questions)
+  updates.ts, updatecheck.ts, updatekeys.ts, updatetext.ts, installnote.ts   updates
+  log.ts, report.ts       logs/studio.log and the text of a problem report
+  smoke.ts                the launch check of a build
+  preload.cjs, splash/    what the pages get of the program; the start screen
 src/hud/, src/audio/    CS 1.6 HUD and game sound
 src/highlights/ highlight detection, the project (clips, movie, undo, saving), the Clips screen
 src/edit/       the Edit screen: movie timeline and tools
@@ -139,7 +143,8 @@ src/clips/      render and export engine
   src/clips/blur.ts       motion blur and depth of field: the pictures a frame is averaged from
   src/clips/focus.ts      depth of field: the focus at a demo time, the lens
   src/clips/mp4/          MP4 writer, WebCodecs encoders, upload to /api/export/file/*
-tools/          node scripts (parse-demo.ts, detect-highlights.ts, map checks, make-icon.py)
+tools/          node scripts (parse-demo.ts, detect-highlights.ts, map checks, make-icon.py), the launch
+                check and the upgrade test, the owner's release tools
 test/           unit tests (*.test.ts, run with npm test) and browser test pages (served by Vite at /test/...)
 ```
 
@@ -853,6 +858,125 @@ himself, full volume, never cut. The text after `spk` is a sentence: a `!NAME` o
 words of sound files without `.wav`, each in the folder of the last word that named one. `mp3`
 commands are left out.
 
+Waiting for them. Most servers of old demos are gone, so the first two requests feel the way: an
+address that says nothing for 5 seconds (or refuses, or has no such name) is given up, with all its
+files, and left alone for 30 minutes. An address that answers may be as slow as it likes; only 20
+seconds without a byte end a file, and four silent requests in a row end the job. "Open without them"
+in the loading window opens the demo with what is there. "Try again" in the list of server files asks
+once more, also an address that was given up, and then offers to open the demo again.
+
+Limits besides the ones above: 1200 requests for one demo, redirects included, and three other hosts
+that redirects may lead to; no ports below 1024 but 80 and 443. The folder is kept under 4 GB: above it
+the files that were used longest ago go first, never those of the job that is running (`used` in
+`server-files.json`). A full disk ends the job with that reason. Half files are deleted when a job ends,
+when the program quits (`stopAllContentJobs`) and at the next start.
+
+Damaged files. A map or a model comes from strangers too. `src/formats/bsp.ts` (`treeEnds`: a tree
+that runs in a circle) and `src/formats/mdl.ts` (`checkList`: counts and places outside the file or
+beyond any real model) refuse what would hang the program. The demo then opens without the map, or with
+the stock model.
+
+## Saved edits
+
+A demo is known by what is in it, not by its name or place (`src/core/demoid.ts`): SHA-256 over its
+first 1 MiB, the first 32 hex digits. The place of the segment directory (header bytes 540 to 543, which
+is the end of the file) is part of it, because demo files cut from the same start are otherwise equal.
+The game leaves these bytes 0 while it records, so an unfinished recording has a key without them, and
+below 1 MiB it is hashed whole and its key is `<hash>-<length>`. A recording therefore gets another key
+when it passes 1 MiB and when it ends: `recordingKey(id)` is the one it had while it was recorded, and
+`isStartOf(key, id)` tells whether a key is one the demo had earlier. `loaddemo.ts` takes the key before
+the worker gets the bytes (`StudioApp.demoId`).
+
+The files (`server/edits.ts`): `<data>/edits/<key>.json`, and the last 20 earlier versions in
+`<data>/edits/older/<key>/<date>.json`. A replaced version is kept before the first change of a run, then
+at most every ten minutes, when the page asks for it, and when the file is not the one the page saw last.
+Versions from before 3.2 have no date and are never pushed out. A damaged file is put aside as
+`<key>.damaged.json` and the newest earlier version takes its place. Work on one demo's files is done one
+after the other.
+
+The record (`src/highlights/record.ts`, version 7) holds the clips thrown away, trimmed and added, the
+movie, the waiting pieces, the whole found clips that have an edit (so an edit never loses its clip), what
+is known of the demo, and when and by which version it was saved. `readProject` and `writeProject` are pure
+functions; loading, saving and undo all go through them. A clip id in a record stands for, in this order:
+the found clip with that id, a found clip of the same player with all its kills, the copy in the record, a
+clip made from the times of the edits. What still has no place, for example in a shorter copy of the demo,
+is written back unchanged. A damaged effect or key costs only itself.
+
+Loading (`src/highlights/store.ts`): what this run could not write yet, the demo's file or its newest
+earlier version, the file from while it was being recorded, the browser storage of 3.1 and older. The
+answer is one of found, none, newer, broken and failed. "Could not read" is never taken for "nothing
+there": the clips stay locked and "Try again" shows. A record of a newer version is shown and never
+written over.
+
+Saving: 400 ms after a change, one write per demo at a time, the newest state first. It counts as saved
+only when the server has answered. A write that fails is tried again after 1, 2, 5, 10 and then every 30
+seconds, also when another demo is open by then, and `src/highlights/notice.ts` says so and why in a line
+on every screen. The program closes only after the last save (see the next chapter); in a plain browser
+the last state is sent when the page goes away.
+
+Taking a clip off the movie. A clip that leaves in one go (its tick, thrown away) comes back exactly as it
+was: a piece that was cut out while others stayed is marked with `after` and stays out. A clip whose last
+piece was taken off by itself comes back whole. "Start over" makes it raw again.
+
+Browser storage of older versions (`src/highlights/oldstorage.ts`: "kzds-projects" up to 3.1, with a copy
+per version that changed the format, and "kzds-highlights" of 1.x) is only read, so an older version still
+finds its own edits. 3.1 kept edits under the path or the bare file name, so one demo can have several
+sets: the one under the path it is opened from is used, else the one with the most work, and the others
+become earlier versions. `convert.ts` brings records of versions 2 and 3 (zoom and speed effects, still
+free cameras) up to date.
+
+An edits file next to a demo (`<name>.studio.json`, "Export formats" below) is offered when there are
+edits already. A clip out of it stands for the found clip of the same moment, which is then not listed a
+second time.
+
+## Closing, the log and problem reports
+
+Closing (`electron/closing.ts`): while something is being made the person is asked first; then the page
+saves (`window.kzds.onBeforeClose`, 3 seconds at most); a save that fails is said, with "Keep the program
+open" and "Close anyway"; then the window goes, and only then the work is stopped (exports, downloads,
+fetches of server files, writes that have begun; 10 seconds at most). The window goes first because a page
+that is still there would take the end of its export for a failure. When Windows shuts down the page is
+told to save and nothing is held up. Messages that come up on the way out are held back and shown only when
+the program stays open after all.
+
+Work under way (`setBusy` in `src/app/desktop.ts`, `electron/busy.ts`): Windows stays awake, the taskbar
+button shows the progress and flashes at the end, and closing asks.
+
+A window always comes. The start screen is taken away 8 seconds after the page of the program was ready
+unless a question or a download is really on it, at once when the program is started a second time, and
+after 15 seconds when the page is not ready either; the program's window is then shown as it is. A page
+that cannot be loaded, or has crashed, is said and can be loaded again.
+
+The log (`electron/log.ts`): `<data>/logs/studio.log` and, before it, `studio.old.log`, at most 1 MB each.
+Everything the program and its page write to the console is in it. Lines that repeat are counted. The
+Windows user name is taken out of every path before a line is written. "Report a problem..." in Settings
+shows version, Windows, graphics card and the last lines, to be read and copied; nothing is sent.
+
+Small files that must not get lost go through `server/files.ts`: written under another name and renamed
+(`renameWithRetry` waits for a virus scanner that holds the file), read with one of four answers (found,
+none, damaged, failed), a damaged one put aside as `<name>.damaged.json`. `plainFileError` turns a file
+error into a sentence. A damaged settings file is said once, and fetching from servers stays off until the
+settings were saved again. Saving settings checks only what was changed, so a folder on a drive that is
+not there does not keep the others from being saved.
+
+## Updates and releases
+
+The installed program checks GitHub Releases at the start and every four hours (electron-updater). The
+portable copy checks too and only offers the download page. Nothing is downloaded before the person says
+so, on the start screen or in Settings, and a download can be left ("OPEN THE PROGRAM, FINISH LATER").
+
+`latest.yml` names the installer with its size and SHA-512. `latest.yml.sig` is its signature: one line,
+base64 of the 64 bytes of an Ed25519 signature over the exact bytes of `latest.yml`. The public keys are in
+`electron/updatekeys.ts`. `updatecheck.ts` fetches both files itself, checks the signature and compares
+every value the updater is going to use; the downloaded installer is hashed once more right before it is
+started. A version without a valid signature is not offered, and Settings says so. With an empty list of
+keys nothing is checked. A copy only knows the keys it was built with, so a new key has to come in a
+release that is signed with an old one.
+
+Installing: save, hide the window, check the file; when it is good, close the window, stop the work, write
+`<data>/installing.json`, start the installer. When the next start is still the old version, it says once
+that the update was not installed. How a release is made is in [RELEASING.md](RELEASING.md).
+
 ## Module interfaces (see src/contract/modules.ts for the exact types)
 
 - **A demo**: `parseDemo(bytes, opts) -> TimelineData`, `createTimeline(data) -> DemoTimeline`,
@@ -882,8 +1006,13 @@ commands are left out.
 | GET | `/api/file?path=maps/de_dust2.bsp` | | game file bytes (the game folders, then the fetched server files) or 404; with `&optional=1` a missing file gives 204 with no body (`GameFS.readTextIfExists`, for the player's `.cfg` files) |
 | GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier kill-zone downloads) |
 | GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
-| GET | `/api/config` | | `StudioConfig` plus `gameFound` |
-| PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus `gameFound`; 400 with a message for the Settings dialog |
+| GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now) and once a `note` when the settings file was damaged |
+| PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog |
+| GET | `/api/edits?key=` | | the saved edits of a demo: found (`record`, `older`: how many earlier versions, `instead`: an earlier one stands in) or none |
+| PUT | `/api/edits?key=[&keep=1][&keepnext=1][&base=]` | JSON record | `{ older }`; `keep` keeps the replaced version, `keepnext` the next one, `base` is the version the page saw last; 409 when the file is of a newer version |
+| GET | `/api/edits/older?key=[&name=]` | | the list of earlier versions (`name`, `date` and how much is in each), or one of them |
+| POST | `/api/edits/older?key=` | JSON record | adds an earlier version |
+| GET | `/api/edits/keys` | | the keys of short recordings that have not ended (below 1 MiB) |
 | GET | `/api/gamedirs` | | Half-Life folders found on this PC, best first |
 | POST | `/api/hello?id=` / `/api/bye?id=` | | 204; the page is open / closed (`server/main.ts` quits 10 s after the last one) |
 | POST | `/api/export/file/begin` | JSON `ExportFileBegin` | `{ id, file }`; creates `<file>.part` in the video folder |
@@ -899,7 +1028,7 @@ commands are left out.
 | GET | `/api/export/ffmpeg` | | `{ available }`: whether the server can start ffmpeg (asked once per server run) |
 | POST | `/api/reveal?path=` | | opens Explorer with the file selected (`&dry=1` returns the command) |
 | POST | `/api/content/check` | JSON `{ files: string[] }` (game paths) | `{ missing: string[], fetchAllowed }`: the paths no search folder has |
-| POST | `/api/content/fetch` | JSON `{ address, files: [{ path, name }] }` | `ContentJob`; fetches the missing files from the demo's download address (422 with a sentence when the address is refused, 409 when the setting is off) |
+| POST | `/api/content/fetch` | JSON `{ address, files: [{ path, name }], again? }` | `ContentJob`; fetches the missing files from the demo's download address (422 with a sentence when the address is refused, 409 when the setting is off); `again` also asks an address that was given up |
 | GET | `/api/content/job?id=` | | `ContentJob`: `state`, `done` of `total`, `fetched`, `failed` with a short reason each |
 | POST | `/api/content/cancel?id=` | | 204; stops the job |
 | GET / DELETE | `/api/content/cache` | | `{ files, bytes }` of the folder of fetched files; DELETE empties it (409 while a job runs) |
@@ -912,8 +1041,8 @@ commands are left out.
 Request rules: only the app's own pages may call the API. Requests with `Origin: null`, an Origin
 other than the server's own address (or the installed program's page address), or
 `Sec-Fetch-Site` other than `same-origin` / `none` get 403; requests from programs without those
-headers (tests, tools) are allowed. `PUT /api/config`, the two export `begin` routes,
-`/api/kz/download` and `/api/kz/cancel` take `Content-Type: application/json` only (415 otherwise). Network paths
+headers (tests, tools) are allowed. `PUT /api/config`, `PUT /api/edits`, `POST /api/edits/older`, the two export
+`begin` routes, `/api/kz/download` and `/api/kz/cancel` take `Content-Type: application/json` only (415 otherwise). Network paths
 (`\\server\share`) are refused in settings and in `/api/reveal`. Unfinished exports: a quitting
 program deletes their `.part` files, and markers in `<data>/tmp` let the next start delete what a
 crash left behind.
@@ -1016,8 +1145,15 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
 
 ## Testing
 
-- `npm test` runs every unit test in `test/*.test.ts` with plain Node (no game files needed).
+- `npm test` runs every unit test in `test/*.test.ts` with plain Node (no game files needed), up to
+  four files at a time; a file that takes longer than 120 seconds is stopped and named.
   `npm run typecheck` checks all TypeScript.
+- `test/made-up-demo.ts` builds a demo in memory with the program's own writers: a whole match with
+  names, kills, plants, a restart after the warm-up and a change of sides when asked. `node
+  test/made-up-demo.ts <file.dem>` writes one, so the program can be tried without a demo of one's own.
+  `test/open-demo.test.ts` opens it as a player's recording and as an HLTV demo, whole and damaged.
+- `test/fake/` runs `electron/main.ts` itself in plain Node, with stand-ins for Electron and the updater
+  library, the real preload scripts and the start screen's own page.
 - `npm run dev` starts Vite on http://127.0.0.1:5173 with the local API; the browser test pages
   `test/*.html` are served at http://127.0.0.1:5173/test/<page>.html. `test/ui.html`,
   `test/ui-kz.html` (Open Demo with a made-up kill-zone site; nothing reaches the network) and
@@ -1027,11 +1163,21 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
 - Some tests also check the installed game when it is there (for example
   `node test/viewer.bullets.test.ts --maps` with de_dust2), and `node test/demo-writer.test.ts`
   trims the demos it finds; they skip what is missing.
-- Installed program without a window: with `KZDS_SMOKE=1` it loads the page hidden, prints one
-  `KZDS_SMOKE {json}` line and quits; with `KZDS_SMOKE=hold` it prints
-  `KZDS_SMOKE_READY <server url>?mute=1 page=http://kzds.localhost/?mute=1` and keeps running for a
-  test that drives the page over `--remote-debugging-port`. Each run gets its own throwaway settings
-  folder (`KZDS_SMOKE_DIR`, or `%TEMP%\kzds-smoke-<pid>`), several runs may go at once, updates are
-  off, kill-zone.net is not contacted (empty match list) and no message box is shown. Requests from the test process go straight to the server url.
-  CI runs this on every build.
+- The launch check of a build: `.\tools\smoke-windows.ps1 -Exe <program> -Version <version>` (CI runs it on
+  the program folder and on the installed program). It writes a made-up demo into a folder of its own and
+  starts the program with `KZDS_SMOKE=1`: hidden, with throwaway settings, no updates, no kill-zone.net and
+  no message box. The program (`electron/smoke.ts`) waits for its windows, opens the demo from the list,
+  waits for the first picture, ticks a clip, loads the page again and looks whether the tick is still there,
+  prints one `KZDS_SMOKE {json}` line and quits. `tools/smoke-report.ps1` decides: every `console.error` and
+  every warning that starts with the name of a part refuses the build, apart from game files that are not
+  there. `StudioApp.problems` is what the check listens to, so a part that does not work has to note it
+  there.
+- `KZDS_SMOKE=hold` starts the program hidden in the same way and keeps it running for a test that drives
+  the page over `--remote-debugging-port`; it prints `KZDS_SMOKE_READY <server url>?mute=1
+  page=http://kzds.localhost/?mute=1`. The settings are in `KZDS_SMOKE_DIR`, or `%TEMP%\kzds-smoke-<pid>`;
+  several runs may go at once. Requests from the test process go straight to the server url.
+- The upgrade test: `node tools/upgrade-test.ts --old <3.1.0 portable program> --new <program>` lets the
+  published 3.1.0 make one edit of every kind, opens the same data with this version and compares
+  everything, both hidden on a folder of their own. CI also installs the real 3.1.0 on a machine of GitHub
+  and lets its updater install the new version.
 - Tests must not start the game or play sound: audio tests render offline and inspect the numbers.
