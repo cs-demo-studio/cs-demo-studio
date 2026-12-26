@@ -6,8 +6,10 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { restartForUpdate } from '../src/app/restart.ts';
 import { releaseFile, releasePage, REPO_URL, REPORT_PAGE } from '../src/core/links.ts';
+import type { UpdateStatus } from '../src/app/desktop.ts';
 import { openDemoFacts } from '../src/ui/report.ts';
-import { statusText } from '../src/ui/updates.ts';
+import { markNewVersion, statusText, updateSection } from '../src/ui/updates.ts';
+import { SmallElement, smallPage } from './small-dom.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const read = (f: string) => readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n');
@@ -48,6 +50,45 @@ test('edits that cannot be saved, or not in time: the program is asked, and asks
   const q = page({ save: () => new Promise(() => {}) });
   assert.equal(await restartForUpdate(q, 40), 'too slow');
   assert.deepEqual(q.log, ['save', 'install']);
+});
+
+test('the buttons in Settings fit the state of the update, and do what they say', async (t) => {
+  smallPage();
+  const did: string[] = [], tell: ((s: UpdateStatus) => void)[] = [];
+  Object.assign(globalThis, { kzds: {
+    version: '3.2.0', getUpdateStatus: async () => ({ state: 'idle', current: '3.2.0' }), onUpdate: (cb: (typeof tell)[number]) => { tell.push(cb); return () => {}; },
+    checkForUpdates: async () => { did.push('check'); }, downloadUpdate: () => { did.push('download'); }, installUpdate: () => { did.push('install'); }, openExternal: (url: string) => { did.push(url); },
+  } });
+  t.after(() => { delete (globalThis as { kzds?: unknown }).kzds; });
+  const settings = new SmallElement('button');
+  settings.textContent = 'Settings...';
+  markNewVersion(settings as unknown as HTMLButtonElement);
+  const el = updateSection() as unknown as SmallElement;
+  await wait(1);
+  const shown = () => el.querySelectorAll('button').filter((b) => !b.hidden && !b.disabled && b.textContent !== 'Report a problem...').map((b) => b.textContent);
+  const NEW = 'Settings (update)', page = releasePage('3.3.0');
+  const cases: [Partial<UpdateStatus> & { state: UpdateStatus['state'] }, string[], string][] = [
+    [{ state: 'idle' }, ['Check for updates'], 'Settings...'],
+    [{ state: 'checking' }, [], 'Settings...'],
+    [{ state: 'none' }, ['Check for updates'], 'Settings...'],
+    [{ state: 'available', version: '3.3.0' }, ['Check for updates', 'What is new', 'Download update'], NEW],
+    [{ state: 'available', version: '3.3.0', portable: true }, ['Check for updates', 'Open the download page'], NEW],
+    [{ state: 'downloading', version: '3.3.0', percent: 5 }, ['What is new'], NEW],
+    [{ state: 'ready', version: '3.3.0' }, ['Check for updates', 'What is new', 'Restart and update'], NEW],
+    [{ state: 'unsigned', version: '3.3.0' }, ['Check for updates'], 'Settings...'],
+    [{ state: 'error', error: 'no net' }, ['Check for updates'], 'Settings...'],
+  ];
+  for (const [s, buttons, label] of cases) {
+    for (const cb of tell) cb({ current: '3.2.0', ...s });
+    assert.deepEqual([shown(), settings.textContent], [buttons, label], JSON.stringify(s));
+    for (const [name, does] of [['Check for updates', 'check'], ['Download update', 'download'], ['What is new', page], ['Open the download page', page], ['Restart and update', 'install']]) {
+      if (!buttons.includes(name)) continue;
+      did.length = 0;
+      el.querySelectorAll('button').find((b) => b.textContent === name)!.click();
+      for (let i = 0; i < 200 && !did.length; i++) await wait(10);
+      assert.deepEqual(did, [does], name);
+    }
+  }
 });
 
 test('every state of an update has a sentence that says what to do', () => {
