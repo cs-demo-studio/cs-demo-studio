@@ -23,6 +23,7 @@ import { failedInstall, removeInstallNote, settleTime, writeInstallNote } from '
 import { logConsole, StudioLog } from './log.ts';
 import { MadeUpUpdate } from './madeupupdate.ts';
 import { graphicsLines, programLines, REPORT_LINES, reportText, userNameFilter } from './report.ts';
+import { smallFiles } from './updatecheck.ts';
 import { UPDATE_KEYS } from './updatekeys.ts';
 import { Updates, type UpdaterLibrary } from './updates.ts';
 
@@ -373,19 +374,12 @@ function logUpdate(level: 'info' | 'warn' | 'error', msg: unknown) {
   if (UPDATE_MODE !== 'off') appendFile(UPDATE_LOG, `${new Date().toISOString()} ${level} ${text}\n`, () => {});
 }
 
-/** A small file from GitHub (latest.yml and its signature). */
-async function getSmallFile(url: string): Promise<{ status: number; body: Uint8Array }> {
-  const r = await net.fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(20_000) });
-  if (Number(r.headers.get('content-length') ?? 0) > 100_000) throw new Error(`${url} is too large`);
-  return { status: r.status, body: new Uint8Array(await r.arrayBuffer()) };
-}
-
 const updates = new Updates({
   library: SPLASH_TEST ? new MadeUpUpdate() : autoUpdater as unknown as UpdaterLibrary,
   mode: UPDATE_MODE,
   current: app.getVersion(),
   keys: SPLASH_TEST ? [] : UPDATE_KEYS,
-  get: getSmallFile,
+  get: smallFiles((url, init) => net.fetch(url, init)),
   address: releaseFile,
   changed: (s) => {
     win?.webContents.send('kzds:update', s);

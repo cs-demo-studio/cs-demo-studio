@@ -29,7 +29,7 @@ export function updateProblem(err: unknown): UpdateProblem {
   const msg = String(e?.message ?? err);
   // network errors first: they can also arrive inside the wrapped releases/latest error
   if (OFFLINE.test(msg)) return { state: 'error', text: 'no internet connection.' };
-  if (/net::ERR_|timed out/.test(msg)) return NO_ANSWER;
+  if (/net::ERR_|timed out|due to timeout/.test(msg)) return NO_ANSWER;
   // a releases repo without any release: its releases.atom has no <entry>, and GitHubProvider
   // throws ERR_XML_MISSED_ELEMENT "No published versions on GitHub"
   if (e?.code === 'ERR_XML_MISSED_ELEMENT' || e?.code === 'ERR_UPDATER_NO_PUBLISHED_VERSIONS' || /No published versions on GitHub/.test(msg)) return NONE;

@@ -26,6 +26,28 @@ export interface FoundUpdate {
 /** GET of a small file. Throws when there is no answer. */
 export type Get = (url: string) => Promise<{ status: number; body: Uint8Array }>;
 
+/** Far more than latest.yml or its signature ever has. */
+const SMALL_FILE = 100_000;
+
+/** GET with `fetch` (in the program Electron's net.fetch, which knows the proxy of the PC). */
+export function smallFiles(fetchFile: (url: string, init: RequestInit) => Promise<Response>, limitMs = 20_000): Get {
+  return async (url) => {
+    const r = await fetchFile(url, { cache: 'no-store', signal: AbortSignal.timeout(limitMs) });
+    if (r.status !== 200) {
+      void r.body?.cancel().catch(() => {}); // GitHub's "not found" is a whole web page
+      return { status: r.status, body: new Uint8Array() };
+    }
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    for await (const part of (r.body ?? []) as AsyncIterable<Uint8Array>) {
+      size += part.length;
+      if (size > SMALL_FILE) throw new Error(`${url} is too large`);
+      parts.push(part);
+    }
+    return { status: r.status, body: Buffer.concat(parts) };
+  };
+}
+
 export type Verdict =
   | { kind: 'signed'; file: SignedFile }
   /** There is a new version, but not one the maker signed. `why` is for the log. */

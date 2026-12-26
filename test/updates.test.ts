@@ -9,7 +9,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { checkRelease, difference, hashFile, installerOf, MISSING_WAITS_MS, readLatest, signatureIsGood, type Verdict } from '../electron/updatecheck.ts';
+import { checkRelease, difference, hashFile, installerOf, MISSING_WAITS_MS, readLatest, signatureIsGood, smallFiles, type Verdict } from '../electron/updatecheck.ts';
 import { UPDATE_KEYS } from '../electron/updatekeys.ts';
 import { Updates, type UpdateParts, type UpdaterLibrary } from '../electron/updates.ts';
 import { downloadProblem, signatureProblem, updateProblem } from '../electron/updatetext.ts';
@@ -142,6 +142,21 @@ test('no connection, a server error or a missing latest.yml is a failed check an
   }
   // signed by the maker, but this version cannot read it
   assert.equal((await judge({ 'v3.3.0/latest.yml': 'a: b\n', 'v3.3.0/latest.yml.sig': signed('a: b\n') })).kind, 'failed');
+});
+
+test('fetching the two files: nothing large, nothing endless, and "not found" is what it is', async () => {
+  const at = (r: () => Response) => smallFiles(async () => r())('https://x/latest.yml');
+  assert.deepEqual(await at(() => new Response('version: 1')), { status: 200, body: Buffer.from('version: 1') });
+  assert.deepEqual(await at(() => new Response(null)), { status: 200, body: Buffer.alloc(0) });
+  // GitHub's page for a missing file has 225 KB
+  assert.deepEqual(await at(() => new Response('x'.repeat(225_815), { status: 404 })), { status: 404, body: new Uint8Array() });
+  let sent = 0;
+  const endless = () => new Response(new ReadableStream({ pull(c) { sent++; c.enqueue(new Uint8Array(50_000)); } }));
+  await assert.rejects(at(endless), /too large/);
+  assert.ok(sent < 10);
+  const slow = smallFiles((_url, init) => new Promise((_r, reject) => { init.signal!.addEventListener('abort', () => reject(init.signal!.reason)); }), 30);
+  const err = await slow('https://x/latest.yml').catch((e: unknown) => e);
+  assert.equal(signatureProblem(err), 'GitHub did not answer. The program tries again later.');
 });
 
 test('latest.yml is read the way electron-builder writes it', () => {
