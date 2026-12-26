@@ -5,8 +5,8 @@ import assert from 'node:assert/strict';
 import type { DemoPart } from '../src/highlights/demoexport.ts';
 import type { Highlight, RenderJob } from '../src/highlights/types.ts';
 import {
-  blockedReason, countState, demoIsOpen, entryMakes, fileNameOf, makeEntry, moveEntry, nextToRender, patchEntry, QUEUE_VERSION, removeEntry, requeue,
-  restoreQueue, runSummary, saveQueue, stateText, withoutDone,
+  blockedReason, countState, demoIsOpen, entryMakes, fileNameOf, isNewerQueue, makeEntry, moveEntry, nextToRender, patchEntry, QUEUE_VERSION, removeEntry,
+  requeue, restoreQueue, runSummary, saveQueue, stateText, unreadEntries, withoutDone,
   type OpenDemo, type QueueEntry, type QueueRequest,
 } from '../src/export/queue.ts';
 
@@ -262,6 +262,32 @@ test('a saved queue that is damaged, or of another version, is read safely', () 
   // output settings are checked like the saved settings: bad ones get defaults, good ones stay
   assert.deepEqual(g.job!.output, { width: 1920, height: 1080, fps: 60, crf: 18, hud: 'feed' });
   assert.equal(back[2].state, 'waiting');
+});
+
+test('entries of 3.1.0 know neither their demo nor the boxes of the window, and come back as they are', () => {
+  const { demoKey, ...old } = list(1)[0];
+  assert.equal(demoKey, '');
+  const [back] = restoreQueue({ version: QUEUE_VERSION, entries: [old] });
+  assert.deepEqual(back, { ...old, demoKey: '' });
+  assert.ok(!('show' in back.job!));
+});
+
+test('what a later entry knows more is read back, and a damaged part of it is left out', () => {
+  const show = { showRadar: false, showScoreboard: true, showWhiteout: true };
+  const e = makeEntry(video({ demoKey: 'abc', job: { ...job(), show } }), 'q')!;
+  assert.deepEqual(restoreQueue(JSON.parse(JSON.stringify(saveQueue([e])))), [e]);
+  const [back] = restoreQueue({ version: QUEUE_VERSION, entries: [{ ...e, demoKey: 5, job: { ...e.job, show: { showRadar: 'no' } } }] });
+  assert.equal(back.demoKey, '');
+  assert.ok(!('show' in back.job!));
+});
+
+test('what cannot be read is kept behind the queue; a queue of a later version is known as one', () => {
+  const [a, b] = list(2), odd = { id: 'odd', format: 'gif' };
+  const raw = { version: QUEUE_VERSION, entries: [odd, a, null, b, b] };
+  const back = restoreQueue(raw), rest = unreadEntries(raw, back);
+  assert.deepEqual([ids(back), rest], ['q0 q1', [odd]]);
+  assert.deepEqual(saveQueue([b], rest).entries.map((e) => e.id), ['q1', 'odd']);
+  assert.deepEqual([isNewerQueue({ version: QUEUE_VERSION + 1 }), isNewerQueue(raw), isNewerQueue(null), isNewerQueue('x')], [true, false, false, false]);
 });
 
 test('file names from paths', () => {

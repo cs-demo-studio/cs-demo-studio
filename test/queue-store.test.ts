@@ -145,6 +145,14 @@ test('a write that fails is said and tried again; the newest list is the one tha
   await later(20_000);
   assert.deepEqual([names(), store.problem], [['b'], '']);
   assert.equal(said.length, 2, 'said once, and taken back once');
+  // the newer one may have come while the write that failed was under way
+  disk.slow = 50;
+  disk.puts = 1;
+  store.save([entry('old')]);
+  await later(20);
+  store.save([entry('new')]);
+  await later(20_000);
+  assert.deepEqual(names(), ['new']);
   // and a connection that is gone is opened anew
   disk.puts = 1;
   disk.opens = 2;

@@ -144,7 +144,7 @@ export class QueueStore {
   }
 
   private write(): void {
-    if (this.state !== 'open' || this.writing) return;
+    if (this.writing) return;
     if (this.timer) { clearTimeout(this.timer); this.timer = null; }
     this.writing = this.writeAll().finally(() => {
       this.writing = null;

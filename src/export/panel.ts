@@ -45,6 +45,7 @@ const EMPTY_NOTE = 'The movie is empty. Keep clips on the Clips screen, or send 
 const NO_SOUND_NOTE = 'The sounds of this demo could not be loaded: videos are exported without sound.';
 const CHECKING_NOTE = 'Checking what this PC\'s video encoder can do...';
 const REFUSED_NOTE = 'Greyed out sizes and frame rates are more than this PC\'s video encoder or graphics card can do.';
+const GAPS_NOTE = 'Some sizes and frame rates could not be checked. They are checked again when you come back to this screen.';
 const SIZE_TITLE = 'How long the video will be and about how large its file. A lower quality or a smaller size makes it smaller.';
 /** A format whose try went wrong is tried again after a pause, a few times. */
 const ENCODER_ROUNDS = 4, ENCODER_PAUSE_MS = 3_000;
@@ -147,11 +148,9 @@ export class ExportPanel {
     }
     this.checked = left ? 'gaps' : 'done';
     // settings from another PC, or an encoder that changed: move to the nearest format that works
-    const now = this.project.output;
-    const near = nearestOffered(this.support, now);
-    if (near.width !== now.width || near.height !== now.height || near.fps !== now.fps) {
-      this.project.setOutput({ width: near.width, height: near.height, fps: near.fps });
-    }
+    // (not away from one that has not answered)
+    const now = this.project.output, near = nearestOffered(this.support, now);
+    if (near !== now) this.project.setOutput({ width: near.width, height: near.height, fps: near.fps });
     this.render();
   }
 
@@ -173,9 +172,13 @@ export class ExportPanel {
     return Math.max(width, height) <= this.maxSide;
   }
 
-  /** A size at a frame rate cannot be picked: the encoder refused it, or has not answered yet. */
+  /** The check is over, with or without gaps. */
+  private get over(): boolean { return this.checked === 'done' || this.checked === 'gaps'; }
+
+  /** A size at a frame rate cannot be picked: the encoder refused it, or has not answered yet. When there is
+   *  nothing it takes, all can be picked, and the export says why it cannot be made. */
   private off(width: number, height: number, fps: number): boolean {
-    if (this.checked === 'done' && nothingOffered(this.support)) return false;
+    if (this.over && ![...this.support.values()].includes(true)) return false;
     return this.support.get(supportKey(width, height, fps)) !== true;
   }
 
@@ -256,7 +259,7 @@ export class ExportPanel {
         (v) => {
           const [width, height] = v.split('x').map(Number);
           // keep the frame rate when the new size has it, else the nearest one it has
-          const near = this.checked === 'done' || this.checked === 'gaps' ? nearestOffered(this.support, { width, height, fps: o.fps }) : { width, height, fps: o.fps };
+          const near = this.over ? nearestOffered(this.support, { width, height, fps: o.fps }) : { width, height, fps: o.fps };
           p.setOutput(near.width === width && near.height === height ? near : { width, height });
         });
       const view = isVertical(o) ? pick(
@@ -271,7 +274,7 @@ export class ExportPanel {
       const hud = pick(HUD_MODES.map((m): [HudMode, string] => [m.id, m.label]), o.hud ?? 'edit', (v) => p.setOutput({ hud: v }), HUD_TITLE);
       const blur = pick(BLUR_QUALITY, String(clampSamples(o.samples)), (v) => p.setOutput({ samples: Number(v) }), BLUR_TITLE);
       for (const s of [size, view, fps, quality, hud, blur]) if (s) s.disabled = p.exporting;
-      const refused = (this.checked === 'done' || this.checked === 'gaps') && !nothingOffered(this.support) && [...this.support.values()].some((ok) => !ok);
+      const refused = this.over && !nothingOffered(this.support) && [...this.support.values()].includes(false);
       fields.push(
         this.field('Size', size),
         view ? this.field('View', view) : null,
@@ -280,6 +283,7 @@ export class ExportPanel {
         this.field('HUD', hud),
         this.field('Blur quality', blur),
         this.checked === 'busy' ? note(CHECKING_NOTE) : refused ? note(REFUSED_NOTE) : null,
+        this.checked === 'gaps' ? note(GAPS_NOTE) : null,
         this.app.audio ? null : note(NO_SOUND_NOTE));
     } else {
       fields.push(
