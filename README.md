@@ -192,9 +192,9 @@ them. Edits made with an older version are taken over the first time a demo is o
 The program does not collect or send anything about you, your demos or your videos. It makes
 these network requests only:
 
-- the **kill-zone.net** tab of Open Demo reads the public match list from nyc.kill-zone.net when the
-  tab is shown, and downloads a match's demo when you ask for it. The program starts with the tab you
-  used last, and the first time with your own demos;
+- the **kill-zone.net** tab of Open Demo reads the public match list from nyc.kill-zone.net when you
+  click the tab or open the window on it, and downloads a match's demo when you ask for it. When the
+  program starts, it does not ask kill-zone.net for anything by itself;
 - opening a demo fetches the server files that are in none of your game folders (maps with their
   textures and sky pictures, models, sounds and sprites, nothing else) from the download address that
   server gave its players. The address is written in the demo, and it is asked without a question. The

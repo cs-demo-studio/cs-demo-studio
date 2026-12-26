@@ -13,7 +13,9 @@ All notable changes to this project are listed here. The format is based on
   them. Shortcuts of your own go on working. If the program was pinned to your taskbar, pin it once more to
   get the new name and picture there too.
 - Open Demo starts with your own demos and then remembers the tab you used last. kill-zone.net is only
-  contacted when its tab is shown.
+  contacted after a click, never by itself when the program starts.
+- A download from kill-zone.net that ends after you closed the window no longer replaces the demo you are
+  watching. Every download has its own line with "Stop", and "Open it" when it is done.
 - Edits belong to the demo itself, not to its name or place. Move it, rename it, drop it in or open it from
   the list: the edits are there. Two different demos with the same name no longer erase each other's edits,
   and a demo that you opened while the game was still recording it keeps its edits. Copies of the same demo
@@ -45,7 +47,9 @@ All notable changes to this project are listed here. The format is based on
 - When edits cannot be saved, a line on every screen says so and why, and the program keeps trying until it
   works. Before, nobody was told and the edits were lost.
 - While a demo waits for the files of its server, "Open without them" opens it at once. "Try again" in the
-  list of missing files asks the server once more.
+  list of missing files asks the server once more and waits longer for it, and "Open the demo again" shows
+  what has come.
+- Files fetched from servers take 4 GB at most. The ones used longest ago go first.
 - An update download on the start screen can be left with "OPEN THE PROGRAM, FINISH LATER".
 - Updates carry the maker's signature. A new version without it is not offered or installed.
 - "Report a problem..." in Settings shows the version, your Windows, the graphics card and the last lines of
@@ -74,14 +78,22 @@ Your edits:
 
 Opening demos:
 
-- A demo whose server is gone waited 20 seconds for every four missing files. Now it waits about five seconds,
-  once, and for the next half hour other demos of that server do not wait at all.
+- A demo whose server is gone waited 20 seconds for every four missing files, at every opening. Now it waits
+  about five seconds, and for the next half hour less than two.
+- Servers that hand out one file at a time, or hang up for a file they do not have, give far more of their
+  files. Many were missing.
 - A full disk or a file held by another program while server files are fetched no longer stops the program.
-- Damaged map and model files no longer freeze the program.
-- Settings can be saved while a demo folder is not there, for example on a drive that is not connected. If the
-  settings file is damaged, the program says so once instead of losing them silently.
-- Picking another demo pauses the one that is open. A download from kill-zone.net that ends after you closed
-  the window is offered in the top bar and no longer replaces the demo you are watching.
+  Two demos that fetch the same file at once no longer spoil it.
+- Damaged map, model, sprite and sky files, or ones made to do harm, no longer freeze the program or take all
+  the memory. A fetched one is deleted, so that "Try again" gets a good one. A damaged map in your game folder
+  is named, with what to do.
+- Settings can be saved while a demo folder or the game is not there, for example on a drive that is not
+  connected, and a game folder on such a drive stays the chosen one. If the settings file is damaged, the
+  program says so once instead of losing them silently. If another program has it open, the program says that
+  and lets you try again.
+- Picking another demo pauses the one that is open, and it goes on when you cancel. Dropping several demos, or
+  demos during an export, no longer leaves a pile of windows.
+- When a demo was moved or deleted meanwhile, the program says so in plain words.
 
 Watching and editing:
 

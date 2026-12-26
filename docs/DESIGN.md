@@ -11,8 +11,9 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   folder and earlier kill-zone downloads (newest first); "Browse..." or drag and drop opens a `.dem`
   from anywhere. "kill-zone.net" lists the matches of https://nyc.kill-zone.net/stats/ and downloads
   a match's HLTV demo (a zip, unpacked into the download folder) before opening it.
-- Network traffic: that tab, and only once it is opened; the missing server files of a demo ("A
-  server's own files"); the update check of the built program ("Updates and releases"). Nothing else.
+- Network traffic: that tab, and only after a click (at a start it waits for one, also when it is the tab
+  used last); the missing server files of a demo ("A server's own files"); the update check of the built
+  program ("Updates and releases"). Nothing else.
 - Parses the whole demo once (Web Worker, progress bar), then plays it with random access.
 - 3D view: the map (BSP + WAD textures + lightmaps + sky), players (studio models with CS
   animations, held weapons), first-person weapon, grenades/bomb/doors, smoke clouds, explosions,
@@ -882,7 +883,7 @@ The local server (`server/content.ts`) saves fetched files in `<data>/server-fil
 (lower case) and `/api/file` searches that folder after cstrike, cstrike_downloads, valve and
 valve_downloads. It is one folder for every server, like the game's own cstrike_downloads: the
 first file saved under a path is the one used. `<data>/server-files.json` records where each file
-came from. Nothing is written into the game folders.
+came from and when a demo last asked for it. Nothing is written into the game folders.
 
 The address comes out of a file from somewhere else, so it is not trusted:
 
@@ -893,8 +894,9 @@ The address comes out of a file from somewhere else, so it is not trusted:
 - A file is asked for under the exact name the server wrote (its case matters on a file host) and
   saved under the lower case game path, which must be the same path. The path has to be of a
   fetchable kind and stay inside the folder (no `..`, drive letters or reserved names).
-- 64 MB a file and 512 MB a demo at most, 4 files at a time, written as `<file>.part` and renamed
-  after the check of its first bytes.
+- 64 MB a file and 512 MB a demo at most, 4 files at a time.
+- A file is written as `<file>.<process id>-<number>.part`, so two fetches never write into each other,
+  and takes its name when its first bytes are right and its size is the announced one.
 - The request is made the way the game makes it when a player joins: `User-Agent: Half-Life` and
   `Cache-Control: no-cache` (`GAME_REQUEST_HEADERS`, read from the engine's hw.dll), because file
   hosts of game servers are set up for that client. Nothing about the PC, the demo or the player
@@ -916,24 +918,40 @@ himself, full volume, never cut. The text after `spk` is a sentence: a `!NAME` o
 words of sound files without `.wav`, each in the folder of the last word that named one. `mp3`
 commands are left out.
 
-Waiting for them. Most servers of old demos are gone, so the first two requests feel the way: an
-address that says nothing for 5 seconds (or refuses, or has no such name) is given up, with all its
-files, and left alone for 30 minutes. An address that answers may be as slow as it likes; only 20
-seconds without a byte end a file, and four silent requests in a row end the job. "Open without them"
-in the loading window opens the demo with what is there. "Try again" in the list of server files asks
-once more, also an address that was given up, and then offers to open the demo again.
+Waiting for them (class `Asking`). Most servers of old demos are gone, and those that are left have
+odd habits. Only silence counts, never slowness:
 
-Limits besides the ones above: 1200 requests for one demo, redirects included, and three other hosts
-that redirects may lead to; no ports below 1024 but 80 and 443. The folder is kept under 4 GB: above it
-the files that were used longest ago go first, never those of the job that is running (`used` in
-`server-files.json`). A full disk ends the job with that reason. Half files are deleted when a job ends and
-when the program quits (`stopAllContentJobs`); those of a crash before the next fetch, or when Settings
-is opened.
+- An address without any answer yet gets 5 seconds. One that has answered gets 20 seconds without a byte,
+  and so does a file that has begun. "Not found", a redirect and a closed connection are answers. The first
+  lines of a file are none, only the whole file is. What is arriving is never stopped, except by Cancel, by
+  the limits above and by a full disk.
+- Two requests feel the way, four go out once a file begins to arrive, and the rest when it is known that
+  the address answers. Maps come first. A request that the host ignored or closed while it was sending
+  another file is made again at the end, one after the other: some hosts take one connection at a time.
+  Four silent requests since the last whole file end the job.
+- An address that cost at least a second and sent nothing is remembered for 30 minutes. The next opening
+  asks it for one file, another one than before, and waits 1.5 seconds, so a server that is back is found
+  again.
+- "Open without them" in the loading window opens the demo with what is there. "Try again" in the list of
+  server files waits 20 seconds, and "Open the demo again" shows what has come since
+  (`ServerFilesReport.late`).
 
-Damaged files. A map or a model comes from strangers too. `src/formats/bsp.ts` (`treeEnds`: a tree
-that runs in a circle) and `src/formats/mdl.ts` (`checkList`: counts and places outside the file or
-beyond any real model) refuse what would hang the program. The demo then opens without the map, or with
+Damaged files. Maps, models and sprites come from strangers too, so reading one has to end, and soon. A
+real file uses every part of itself once. The readers check that no node is reached twice and no two lists
+share a place (`isTree` and the sums in `bsp.ts`, class `Reads` in `mdl.ts`), next to limits far above
+anything real (also in `spr.ts`, `tga.ts`, the light maps, the sky and the texture files; a number in
+brackets next to a limit is the most found in 252 maps, 2160 models and 933 sprites). Whoever finds a file
+that was read and cannot be used calls `noteDamaged` (`src/core/damaged.ts`). Opening a demo collects the
+notes after the map and after the models: a fetched file is deleted and listed as missing, so "Try again"
+gets a good one, and a file of a game folder stays and is named. The demo opens without the map, or with
 the stock model.
+
+Limits besides the ones above: 1200 requests for one demo, redirects included; three other hosts that
+redirects may lead to; 4 KB or one second of a page that is no file; no ports below 1024 but 80 and 443.
+The folder is kept under 4 GB: above it the files used longest ago are deleted until it is at 90 percent
+(`used` in `server-files.json`), but none that the demo being opened uses (the page sends them all as
+`keep`). A full disk ends the job with that reason. Half files are deleted when a job ends and when the
+program quits (`stopAllContentJobs`); those of a crash before the next fetch, or when Settings is opened.
 
 ## Saved edits
 
@@ -1019,9 +1037,17 @@ and copied; nothing is sent.
 Small files that must not get lost go through `server/files.ts`: written under another name and renamed
 (`renameWithRetry` waits for a virus scanner that holds the file), read with one of four answers (found,
 none, damaged, failed), a damaged one put aside as `<name>.damaged.json`. `plainFileError` turns a file
-error into a sentence. A damaged settings file is said until the settings are saved again, and fetching from
-servers stays off until the person ticks its box. Saving settings checks only what was changed, so a folder
-on a drive that is not there does not keep the others from being saved.
+error into a sentence. A list with one entry per thing (the downloaded demos, the fetched files) is an
+`EntryFile`: it is changed entry by entry, and while it cannot be read or written the changes wait, count
+already, and are written later.
+
+`settings.json` holds only what the person chose, and fields the program does not know stay in it. What is
+chosen and what is in use are kept apart: a game folder on a drive that is not connected stays the chosen
+one while another one is used, and Settings says so. Saving reads the file again first, checks only what was
+changed and writes only that. A file that another program has open is waited for 3 seconds. After that the
+program goes on with its own folders, fetches nothing from servers, says so and looks again; it never writes
+over a file it could not read. A damaged one is said until the settings are saved again, and fetching from
+servers stays off until the person ticks its box.
 
 ## Updates and releases
 
@@ -1076,8 +1102,8 @@ name of the program (a hard link).
 | GET | `/api/file?path=maps/de_dust2.bsp` | | game file bytes (the game folders, then the fetched server files) or 404; with `&optional=1` a missing file gives 204 with no body (`GameFS.readTextIfExists`, for the player's `.cfg` files) |
 | GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier kill-zone downloads) |
 | GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
-| GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now) and, when the settings file was damaged, a `note` until the settings are saved |
-| PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog |
+| GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now), `missingGameDir` (the chosen game folder while it is not there), `unread` (another program has the file open, these are not the person's settings) and, when the settings file was damaged, a `note` until the settings are saved |
+| PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog, 503 while another program has the file open |
 | GET | `/api/edits?key=` | | the saved edits of a demo: found (`record`, `older`: how many earlier versions, `instead`: an earlier one stands in) or none |
 | PUT | `/api/edits?key=[&keep=1][&keepnext=1][&base=]` | JSON record | `{ older }`; `keep` keeps the replaced version, `keepnext` the next one, `base` is the version the page saw last; 409 when the file is of a newer version |
 | GET | `/api/edits/older?key=[&name=]` | | the list of earlier versions (`name`, `date` and how much is in each), or one of them |
@@ -1098,9 +1124,10 @@ name of the program (a hard link).
 | GET | `/api/export/ffmpeg` | | `{ available }`: whether the server can start ffmpeg (asked once per server run) |
 | POST | `/api/reveal?path=` | | opens Explorer with the file selected (`&dry=1` returns the command) |
 | POST | `/api/content/check` | JSON `{ files: string[] }` (game paths) | `{ missing: string[], fetchAllowed }`: the paths no search folder has |
-| POST | `/api/content/fetch` | JSON `{ address, files: [{ path, name }], again? }` | `ContentJob`; fetches the missing files from the demo's download address (422 with a sentence when the address is refused, 409 when the setting is off); `again` also asks an address that was given up |
+| POST | `/api/content/fetch` | JSON `{ address, files: [{ path, name }], keep?, again? }` | `ContentJob`; fetches the missing files from the demo's download address (422 with a sentence when the address is refused, 409 when the setting is off); `keep`: every file the demo uses, none of them is deleted to make room; `again` waits longer for an address that was silent |
 | GET | `/api/content/job?id=` | | `ContentJob`: `state`, `done` of `total`, `fetched`, `failed` with a short reason each |
 | POST | `/api/content/cancel?id=` | | 204; stops the job |
+| POST | `/api/content/damaged` | JSON `{ files: string[] }` (game paths) | `{ gone }`: the fetched ones among them, which are deleted; files of a game folder stay |
 | GET / DELETE | `/api/content/cache` | | `{ files, bytes }` of the folder of fetched files; DELETE empties it (409 while a job runs) |
 | GET | `/api/kz/sites` | | `KzSite[]` |
 | GET | `/api/kz/matches?site=nyc[&refresh=1]` | | `KzMatch[]` (read from the site's stats page, cached 60 s; `localFile` when downloaded) |
@@ -1228,7 +1255,11 @@ the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do 
 - `test/fake/` runs `electron/main.ts` itself in plain Node, with stand-ins for Electron and the updater
   library, the real preload scripts and the start screen's own page.
 - `test/view-stand.ts` plays the main loop with a made-up screen, clock, view and mixer;
-  `test/paint-stand.ts` has small canvases that really paint, and `test/small-dom.ts` a small page.
+  `test/paint-stand.ts` has small canvases that really paint, and `test/small-dom.ts` a small page, on
+  which `test/open-demo-window.test.ts` and `test/settings-window.test.ts` run the real windows.
+- `test/loading-demo.test.ts` opens demos with stand-ins for the parser, the map, the sound and the server.
+  `test/server-files.test.ts` has made-up file servers with habits of all kinds; `test/damaged-files.test.ts`
+  has files that would take for ever or all the memory.
 - `npm run dev` starts Vite on http://127.0.0.1:5173 with the local API; the browser test pages
   `test/*.html` are served at http://127.0.0.1:5173/test/<page>.html. `test/ui.html`,
   `test/ui-kz.html` (Open Demo with a made-up kill-zone site; nothing reaches the network) and
