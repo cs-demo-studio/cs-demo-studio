@@ -156,6 +156,19 @@ test('an edge that was saved to a thousandth is still the same edge', () => {
   assert.equal(it.start, 218.52);
 });
 
+test('an item that covers the whole clip goes along to a place it did not touch before', () => {
+  const m = emptyMovie();
+  const h = hl();
+  const [it] = addClip(m, h);
+  const { start, end } = h;
+  trimClip(h, end + 5, end + 9, 0, 900);
+  followRoughCut(m, h, start, end);
+  assert.deepEqual([it.start, it.end], [end + 5, end + 9]);
+  trimClip(h, start - 9, start - 5, 0, 900);
+  followRoughCut(m, h, end + 5, end + 9);
+  assert.deepEqual([it.start, it.end], [start - 9, start - 5]);
+});
+
 test('what is taken off waits whole and comes back whole, in any order', () => {
   const m = emptyMovie();
   const h = hl();

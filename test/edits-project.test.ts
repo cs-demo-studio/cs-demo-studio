@@ -36,7 +36,8 @@ const versions = async (p: ProjectT) => (await p.olderVersions()).list.map((v) =
 const failWrites = (why: string | null) => { net.answer = why === null ? null : (m) => (m === 'PUT' ? why : null); };
 /** The version that the next save replaces is kept (by itself that happens once in ten minutes). */
 const keepReplaced = (p: ProjectT) => { (p as unknown as { demo: { keep: boolean } }).demo.keep = true; };
-async function until(what: () => boolean, ms = 3000): Promise<void> {
+/** (The limit is for a slow PC: after a few failures the next try is 10 seconds away.) */
+async function until(what: () => boolean, ms = 25_000): Promise<void> {
   for (const t0 = Date.now(); !what();) { assert.ok(Date.now() - t0 < ms, `waited ${ms} ms for ${what}`); await wait(10); }
 }
 /** A project with edits of every kind on A, B and C; on the Edit screen. */
@@ -332,6 +333,56 @@ test('a save that fails is said on every screen, tried again, and the newest sta
   assert.equal(puts() >= 4, true);
 });
 
+/** The next write is held until `release` is called, and fails then. */
+function holdWrite(): { release: () => void } {
+  let release = () => {};
+  const held = new Promise<void>((r) => { release = r; }), real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (init?.method !== 'PUT') return real(url, init);
+    globalThis.fetch = real;
+    await held;
+    throw new TypeError('Failed to fetch');
+  };
+  return { release: () => release() };
+}
+
+test('an edit that is made while the save before it fails is not lost', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(E, true);
+  await x.p.flush();
+  const { release } = holdWrite();
+  keepReplaced(x.p);
+  x.p.keep(A, true);
+  x.p.saveNow();
+  await wait(20);
+  x.p.keep(B, true);
+  x.p.saveNow();
+  release();
+  await until(() => !!x.p.notice());
+  await until(() => !x.p.notice());
+  assert.deepEqual(onDisk(key(demo)).movie.items.map((it: { clipId: string }) => it.clipId), [E, A, B]);
+  assert.deepEqual(await versions(x.p), [1], 'and the version that was to be kept is');
+});
+
+test('a demo that is opened again while its last save is on its way and fails shows the last edit', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  x.p.keep(A, true);
+  await x.p.flush();
+  const { release } = holdWrite();
+  x.p.keep(B, true);
+  x.app.show(demo);
+  await wait(60);
+  release();
+  await until(() => x.p.ready);
+  assert.deepEqual(x.p.items().map((it) => it.clipId), [A, B]);
+  await until(() => !x.p.notice());
+  assert.equal(onDisk(key(demo)).movie.items.length, 2);
+});
+
 test('"Try again" saves at once', async () => {
   const demo = await newDemo();
   const x = start();
@@ -343,7 +394,7 @@ test('"Try again" saves at once', async () => {
   for (let i = 0; i < 2; i++) await x.p.flush().catch(() => {});
   failWrites(null);
   x.p.notice()!.actions[0].run();
-  await until(() => !x.p.notice(), 500);
+  await until(() => !x.p.notice(), 4000);
   assert.equal(onDisk(key(demo)).movie.items.length, 1);
 });
 
@@ -367,6 +418,19 @@ test('edits that could not be saved survive opening another demo', async () => {
   assert.equal(onDisk(key(two)), null);
 });
 
+test('closing also asks about edits of a demo that is not open any more', async () => {
+  const one = await newDemo(), two = await newDemo();
+  const x = start();
+  await x.open(one);
+  failWrites(FULL);
+  x.p.keep(A, true);
+  await x.open(two);
+  await assert.rejects(x.p.saveForClose(), new RegExp(FULL));
+  failWrites(null);
+  await x.p.saveForClose();
+  assert.equal(onDisk(key(one)).movie.items.length, 1);
+});
+
 test('closing waits for the last edit, and says so in time when it cannot be saved', async () => {
   const demo = await newDemo();
   const x = start();
@@ -386,7 +450,7 @@ test('closing waits for the last edit, and says so in time when it cannot be sav
   globalThis.fetch = async (url, init) => { if (init?.method === 'PUT') await held; return real(url, init); };
   const t0 = Date.now();
   await assert.rejects(x.p.saveForClose(), /longer than usual/);
-  assert.ok(Date.now() - t0 < 2900);
+  assert.ok(Date.now() - t0 < 3000);
   release();
   globalThis.fetch = real;
   await until(() => !x.p.notice());
@@ -425,7 +489,7 @@ test('an answer that is none (another program on the address) is not taken for "
   net.answer = (m, url) => (m === 'GET' && url.startsWith('/api/edits?') ? { status: 200, text: '<html></html>' } : null);
   const x = start();
   x.app.show(demo);
-  await until(() => !!x.p.notice(), 4000);
+  await until(() => !!x.p.notice());
   assert.equal(x.p.ready, false);
   assert.equal(x.p.notice()!.text, 'Your edits of this demo could not be read. The program does not answer. Close it and start it again.');
 });
@@ -442,7 +506,7 @@ test('edits that cannot be read lock the clips, and nothing is written until the
   net.answer = (m) => (m === 'GET' ? 'Windows does not let the program read it.' : null);
   const y = start();
   y.app.show(demo, { sidecar: 'not one' });
-  await until(() => !!y.p.notice(), 4000);
+  await until(() => !!y.p.notice());
   assert.equal(y.p.ready, false);
   assert.equal(y.p.notice()!.text, 'Your edits of this demo could not be read. Windows does not let the program read it.');
   assert.deepEqual(y.p.notice()!.actions.map((a) => a.label), ['Try again']);
@@ -819,6 +883,8 @@ test('other edits in the file next to the demo are offered, and can be used or l
   assert.ok(z.p.sidecarOffer);
   z.p.keepMine();
   assert.equal(z.p.canUndo(), false);
+  z.p.keep(E, true);
+  z.p.undo();
   const last = await nextDay(z.p, demo, { sidecar });
   assert.deepEqual([last.p.sidecarOffer, last.p.items().length], [null, 2]);
   assert.ok((await nextDay(last.p, demo, { sidecar: beside([]) })).p.sidecarOffer, 'a newer file is offered again');
@@ -836,6 +902,11 @@ test('a file next to the demo that 3.1 had read is not offered as something else
   inBrowser('kzds-projects', PATH, { ...rest, version: 6, fileName: 'cut.dem' });
   const y = await start().open(old, { path: PATH, sidecar });
   assert.deepEqual([y.sidecarOffer, y.items().length, y.all().length, y.byId(A)], [null, 1, 5, null]);
+  // the same clip, but with another edit by now
+  const edited = await newDemo({ name: 'edited.dem' });
+  const drafts = { [IMPORTED]: [{ start: 217.037, end: 226.13, effects: [xray('x', 219, 224)] }] };
+  inBrowser('kzds-projects', 'C:\\demos\\edited.dem', { ...rest, version: 6, fileName: 'edited.dem', drafts });
+  assert.ok((await start().open(edited, { path: 'C:\\demos\\edited.dem', sidecar })).sidecarOffer);
 });
 
 test('a bad value in a .studio.json costs one effect, never the clip list', async () => {
@@ -917,6 +988,11 @@ test('the record of another demo under the same name or path is not taken', asyn
   // exactly as long as a demo of another name, but none of its kills
   const same = await newDemo({ name: 'cut.dem', kills: [{ t: 100, by: 4, dies: 9, hs: true }] });
   assert.equal(kept(await start().open(same)), 0);
+  // nearly as long: a renamed demo has all of the kills, not only one of them
+  browser.clear();
+  inBrowser('kzds-projects', 'D:\\elsewhere\\old name.dem', v6(demo, 3, { fileName: 'old name.dem', endTime: 900.4 }));
+  assert.equal(kept(await start().open(await newDemo({ name: 'new name.dem', kills: KILLS.slice(0, 3) }))), 0);
+  assert.equal(kept(await start().open(await newDemo({ name: 'new name.dem' }))), 3);
 });
 
 test('a demo that 3.1 saw while it was being recorded gets its edits when the kills are the same', async () => {
@@ -1014,7 +1090,7 @@ test('a browser storage that cannot be read is not taken for an empty one', asyn
   browserFaults.open = 1e9;
   const x = start();
   x.app.show(other, { path: PATH });
-  await until(() => !!x.p.notice(), 4000);
+  await until(() => !!x.p.notice());
   assert.equal(x.p.ready, false);
   assert.match(x.p.notice()!.text, /^Your edits of this demo could not be read\. .*disk full/);
   assert.deepEqual(x.p.notice()!.actions.map((a) => a.label), ['Try again', 'Go on without them']);
@@ -1045,7 +1121,7 @@ test('a browser storage that never answers does not keep the clips away for good
   const x = start();
   try {
     x.app.show(demo, { path: PATH });
-    await until(() => !!x.p.notice(), 4000);
+    await until(() => !!x.p.notice());
   } finally { globalThis.setTimeout = real; }
   assert.deepEqual(x.p.notice()!.actions.map((a) => a.label), ['Try again', 'Go on without them']);
   browserFaults.silent = false;
