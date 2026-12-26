@@ -330,6 +330,11 @@
 .settings-note { color: var(--BrightControlText); padding-bottom: 2px; }
 .settings-status { min-height: 16px; font-size: 12px; }
 .settings-status.is-error { color: var(--BrightControlText); }
+.settings-updates > .vg-label-dim { min-height: 16px; line-height: 16px; }
+.settings-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding-top: 6px; }
+.settings-buttons.is-apart { justify-content: space-between; }
+.report-body { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 2px; line-height: 16px; }
+textarea.report-text { height: 320px; font: 12px/16px Consolas, "Courier New", monospace; white-space: pre; overflow: auto; }
 
 .drop-hint { position: fixed; inset: 0; z-index: 300; display: flex; align-items: center; justify-content: center; pointer-events: none; }
 .drop-hint .vg-frame { width: 280px; }

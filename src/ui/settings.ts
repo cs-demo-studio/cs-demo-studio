@@ -1,16 +1,19 @@
 // Settings dialog: game folder, extra demo folders, download and video folders, whether missing
-// server files are fetched (saved via /api/config), plus the program version and update check when
-// running as the installed program.
+// server files are fetched (saved via /api/config), plus the program version, the update check and
+// "Report a problem..." when running as the installed program.
 import type { ServerApiClient, StudioConfig } from '../contract/modules.ts';
 import { errorText, formatBytes, h, setText } from './dom.ts';
 import { button, checkBox, Dialog, messageBox } from './widgets.ts';
 import { clearContent, contentUsage } from '../app/serverfiles.ts';
 import { desktop } from '../app/desktop.ts';
+import { openReport } from './report.ts';
 import { updateSection } from './updates.ts';
 
 export interface SettingsOptions {
   /** One line at the top of the dialog, e.g. that the game was not found. */
   note?: string;
+  /** Lines for a problem report about what is open right now. */
+  facts?: () => string[];
   onSaved?: (cfg: StudioConfig, gameDirChanged: boolean) => void;
 }
 
@@ -56,6 +59,9 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   const splash = d ? checkBox('Show the splash at start', true, () => {},
     'The camcorder screen when the program starts. It also checks for a new version and asks whether to install it.') : null;
   if (d && splash) void d.getSplash().then((on) => { splash.checked = on; }, () => {});
+  const report = d ? button('Report a problem...', () => void openReport(d, [
+    ...opts.facts?.() ?? [], `Counter-Strike 1.6: ${cfg.gameFound === false ? 'not found' : 'found'}`,
+  ]), { title: 'Shows the version, this PC and the last lines of the log, to copy into a report. Nothing is sent by itself.' }) : null;
   const removeFetched = button('Delete fetched files', async () => {
     removeFetched.disabled = true;
     try { await clearContent(); } catch (err) { setText(status, errorText(err)); status.className = 'vg-label settings-status is-error'; }
@@ -92,7 +98,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     field('Download folder', dl),
     field('Video folder', out),
     h('div.settings-files', null, fetchFiles.el, fetched, removeFetched),
-    updateSection(splash?.el),
+    updateSection(h('div.settings-buttons.is-apart', null, splash?.el, report)),
     status,
   ), dlg.buttons);
   game.value = cfg.gameDir;

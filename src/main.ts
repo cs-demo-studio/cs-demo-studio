@@ -13,6 +13,7 @@ import { DemoBrowser } from './ui/demobrowser.ts';
 import { errorText, h } from './ui/dom.ts';
 import { loadMarlett, menuBackground } from './ui/gameres.ts';
 import { MainWindow } from './ui/mainwindow.ts';
+import { openDemoFacts } from './ui/report.ts';
 import { openSettings } from './ui/settings.ts';
 import { messageBox } from './ui/widgets.ts';
 
@@ -52,6 +53,7 @@ async function boot(): Promise<void> {
     onSettings: () => settings(),
   });
   const settings = () => void openSettings(api, {
+    facts: () => openDemoFacts(app),
     onSaved: (_cfg, gameChanged) => {
       if (browser.isOpen) void browser.refresh();
       if (gameChanged) {
@@ -102,6 +104,7 @@ async function boot(): Promise<void> {
   if (!(await gameFilesFound(api, fs))) {
     await openSettings(api, {
       note: 'Counter-Strike 1.6 was not found. Choose the Half-Life folder.',
+      facts: () => openDemoFacts(app),
       onSaved: (_cfg, gameChanged) => { if (gameChanged) location.reload(); },
     });
   }

@@ -42,6 +42,12 @@ body:
       label: Demo
       description: Map, own recording or HLTV demo, and a link to the demo file if you can share it.
   - type: textarea
+    id: report
+    attributes:
+      label: Report from the program
+      description: 'In the program: Settings, "Report a problem...", Copy. Then paste it here. It has the version, your Windows, the graphics card and the last lines of the log. Please read it before you send it: names of demos and videos can be in it.'
+      render: text
+  - type: textarea
     id: logs
     attributes:
       label: Error messages or screenshots
