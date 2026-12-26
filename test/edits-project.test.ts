@@ -631,6 +631,37 @@ test('one clip by itself is exported with the transitions between its own pieces
   assert.deepEqual(types(), ['cut', 'whip'], 'also while it waits');
 });
 
+// ---------------------------------------------------------------- the picked range
+
+test('after "Slow the range" the range is still on the moments that were picked', async () => {
+  const demo = await newDemo();
+  const x = start();
+  await x.open(demo);
+  const { p } = x;
+  p.keep(A, true);
+  p.keep(C, true);
+  await editScreen(x);
+  const [a, c] = p.items();
+  const covers = () => p.items().flatMap((it) => it.effects.map((e) => [e.start, e.end]));
+  // inside one clip, picked from the right to the left
+  p.range = { a: 4, b: 2 };
+  assert.ok(p.slowDown());
+  await wait();
+  assert.ok(p.range.a! > p.range.b!);
+  p.addEffect('blur');
+  assert.deepEqual(covers(), [[219.037, 221.037]]);
+  p.undo();
+  p.undo();
+  // over two clips with a crossfade between them
+  p.setTransition(c.id, 'fade');
+  await wait();
+  p.range = { a: p.outOf(a.id, 223), b: p.outOf(c.id, 421) };
+  assert.ok(p.slowDown());
+  await wait();
+  p.addEffect('xray');
+  assert.deepEqual(covers(), [[223, a.end], [c.start, 421]]);
+});
+
 // ---------------------------------------------------------------- the edits next to a demo file
 
 const clip: Highlight = {

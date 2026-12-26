@@ -1560,8 +1560,11 @@ export class Project {
     const plan = this.moviePlan();
     if (!plan || this.exporting) return false;
     let first: { item: string; point: string } | null = null;
+    /** The two ends of the picked range, as moments of the demo. */
+    let from: { item: string; demo: number } | null = null, to: { item: string; demo: number } | null = null;
     const { a, b } = this.range;
-    if (a !== null && b !== null && Math.abs(b - a) > 0.05) {
+    const ranged = a !== null && b !== null && Math.abs(b - a) > 0.05;
+    if (ranged) {
       const lo = Math.min(a, b), hi = Math.max(a, b);
       for (const p of plan.pieces) {
         const outA = Math.max(lo, p.outStart), outB = Math.min(hi, p.outEnd);
@@ -1569,6 +1572,8 @@ export class Project {
         if (!item || outB - outA < 0.02) continue;
         const start = p.demoAt(outA - p.outStart), end = p.demoAt(outB - p.outStart);
         if (end - start < MIN_PIECE / 2) continue;
+        from ??= { item: item.id, demo: start };
+        to = { item: item.id, demo: end };
         const edit = this.speedEditStart(item.id);
         let slow = '';
         if (edit && this.speedEditStep(edit, (line) => {
@@ -1589,6 +1594,11 @@ export class Project {
       })) first = { item: item.id, point: whole };
     }
     if (!first) return false;
+    // the slowed part is longer on screen: the range stays on the moments that were picked
+    if (ranged && from && to) {
+      const lo = this.outOf(from.item, from.demo), hi = this.outOf(to.item, to.demo);
+      this.range = a <= b ? { a: lo, b: hi } : { a: hi, b: lo };
+    }
     this.sel = { kind: 'speed', ...first };
     this.commit();
     this.emit();
