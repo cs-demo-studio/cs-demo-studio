@@ -100,8 +100,9 @@ function startProgram(exe: string, env: Record<string, string>, data?: string): 
 const ended = (p: ChildProcess): Promise<void> => new Promise((r) => { if (p.exitCode !== null || p.signalCode !== null) r(); else p.once('exit', () => r()); });
 
 /** Closes the window as a person does and waits for the end of the program. */
-async function closeProgram(p: ChildProcess, page: Page): Promise<void> {
-  void page.run('window.close()').catch(() => { /* gone with its answer */ });
+/** `last`: what is still done in the page in the very moment before. */
+async function closeProgram(p: ChildProcess, page: Page, last = ''): Promise<void> {
+  void page.run(`${last}window.close()`).catch(() => { /* gone with its answer */ });
   const ok = await Promise.race([ended(p).then(() => true), sleep(30_000).then(() => false)]);
   page.leave();
   if (!ok) { p.kill(); throw new Error('the program did not end within 30 seconds after its window was closed'); }
@@ -249,12 +250,12 @@ async function onOneFolder(old: string, now: string): Promise<void> {
     writeFileSync(path.join(downloads, OLD_APP_NAME, `${OTHER}.dem`), makeDemo({ seconds: 90, rounds: 3, kills: [
       { time: 9, killer: 2, victim: 7, headshot: true }, { time: 12, killer: 2, victim: 8 }, { time: 40, killer: 6, victim: 1, headshot: true }, { time: 70, killer: 3, victim: 9, headshot: true },
     ] }).bytes);
-    const session = async <T>(exe: string, work: (page: Page) => Promise<T>): Promise<T> => {
+    const session = async <T>(exe: string, work: (page: Page) => Promise<T>, last?: string): Promise<T> => {
       const p = startProgram(exe, env, data);
       running.push(p);
       const page = await Page.find(PAGE, 60);
       const r = await work(page);
-      await closeProgram(p, page);
+      await closeProgram(p, page, last);
       return r;
     };
     /** The clips in the movie of the open demo. */
@@ -293,7 +294,11 @@ async function onOneFolder(old: string, now: string): Promise<void> {
       return there;
     });
     assert.notDeepEqual(changed.movie, before.movie);
-    await session(now, async (page) => sameWork(await look(page), changed, 'new version, second start'));
+    // the last change, an undo, comes right before the window is closed: only the closing itself saves it
+    await session(now, async (page) => {
+      sameWork(await look(page), changed, 'new version, second start');
+      await page.run('(() => { const P = studioProject; P.keep(P.items()[0].clipId, false); P.commit(); return P.flush(); })()');
+    }, 'studioProject.undo(); ');
     step('new version: its own changes are there after another start');
     assert.ok(readdirSync(path.join(data, 'edits')).some((f) => f.endsWith('.json')), 'the edits are in files');
 
@@ -317,7 +322,7 @@ async function onOneFolder(old: string, now: string): Promise<void> {
       assert.deepEqual(await withOther(page), otherThere, 'new version again: the newer work on the other demo is on the screen');
       assert.notDeepEqual(otherThere, otherBefore);
     });
-    step('new version again: it tells of the work that was done in the old one, and shows it where it did nothing itself');
+    step('new version again: the change from right before it was closed is there; it tells of the work that was done in the old one, and shows it where it did nothing itself');
   } finally {
     for (const p of running) if (p.exitCode === null) p.kill();
     await sleep(500);
@@ -445,6 +450,13 @@ async function withInstallers(oldSetup: string, newSetup: string): Promise<void>
   await seen(newExe);
   await closeProgram(p, page);
   step('new version: everything is there');
+
+  // somebody goes back with the setup of the old version, and comes again with the one of the new
+  execFileSync(oldSetup, ['/S'], { env: asOnAnyPC() });
+  assert.deepEqual(installed(), first, 'back in the old version, with icons that start it');
+  execFileSync(newSetup, ['/S'], { env: asOnAnyPC() });
+  assert.deepEqual(installed(), after, 'and in the new one again');
+  step(`back to ${OLD_APP_NAME} with its own setup, and forward again`);
 
   execFileSync(path.join(folder, `Uninstall ${APP_NAME}.exe`), ['/S'], { env: asOnAnyPC() });
   // (the uninstaller goes on in a copy of itself)

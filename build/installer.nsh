@@ -16,6 +16,11 @@
     ${ifNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
       System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\${APP_EXECUTABLE_FILENAME}", w "$INSTDIR\${OLD_PRODUCT_NAME}.exe", p 0)'
     ${endIf}
+    ; (this one can, whatever customInstall left there for the setup of version 3.1)
+    ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts
+    ${if} $0 == "false"
+      WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts "true"
+    ${endIf}
     ; After UPDATE NOW version 3.1 waits to be stopped. The script looks for the program by its folder with
     ; PowerShell, which finds nothing when there is an apostrophe in the user's name.
     ${if} ${isUpdated}
@@ -47,6 +52,9 @@
   ${if} $hadOldName == "true"
     Delete "$INSTDIR\${OLD_PRODUCT_NAME}.exe"
     System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\${OLD_PRODUCT_NAME}.exe", w "$appExe", p 0)'
+    ; Somebody may go back to version 3.1 with its own setup. It would find that second name, keep the icons, and
+    ; they would lead to a file that it takes away. Told that there is nothing to keep, it makes new ones.
+    WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts "false"
   ${endIf}
   ClearErrors
 !macroend
