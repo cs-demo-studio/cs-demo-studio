@@ -752,7 +752,9 @@ and need nothing for a tall shape.
 `queuestore.ts` keeps it in IndexedDB (database "kzds-export-queue", one record
 `{ version: 1, entries }`, which 3.1 reads and writes too). Nothing is written before a read has worked, a
 write that fails is tried again, and the Export screen says so meanwhile. The queue of a later version is
-never written over, and entries that cannot be read stay in the record.
+never written over, and entries that cannot be read stay in the record. A page that goes away breaks off what
+it is writing, so the window waits for the queue before it closes, as it does for the edits, and asks when an
+export that is not done would be lost (`saveForClose`).
 
 - "Add to queue" makes a `QueueEntry` of what the Export screen shows: the render job of a video,
   or the parts of a demo file export, copied whole. The copy holds every clip, edit and setting, and the
@@ -761,6 +763,7 @@ never written over, and entries that cannot be read stay in the record.
   entries of 3.1 and older).
 - States: waiting, rendering (with its progress), done (with the file), failed (with the reason),
   cancelled. An entry that was rendering when the program closed is read back as waiting.
+- With something in the queue the Export screen can be opened without a demo (`app.exportsWait`).
 - "Render all" renders the waiting entries under one progress dialog. A failed entry is marked and
   the next one starts. Cancel stops the entry that is rendering and leaves the rest waiting; while a demo
   loads it ends the run with that entry waiting.
@@ -1208,7 +1211,7 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
 | GET | `/api/file?path=maps/de_dust2.bsp` | | game file bytes (the game folders, then the fetched server files) or 404; with `&optional=1` a missing file gives 204 with no body (`GameFS.readTextIfExists`, for the player's `.cfg` files) |
 | GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier kill-zone downloads) |
 | GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
-| GET | `/api/demo/sidecar?path=<full path or name>` | | the `.studio.json` next to such a demo; 204 when there is none, 422 when it is no JSON |
+| GET | `/api/demo/sidecar?path=<full path or name>` | | the `.studio.json` next to such a demo; 204 when there is none, 422 when it is no JSON or larger than 4 MB |
 | GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now), `missingGameDir` (the chosen game folder while it is not there), `unread` (another program has the file open, these are not the person's settings) and, when the settings file was damaged, a `note` until the settings are saved |
 | PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog, 503 while another program has the file open |
 | GET | `/api/edits?key=` | | the saved edits of a demo: found (`record`, `older`: how many earlier versions, `instead`: an earlier one stands in) or none |

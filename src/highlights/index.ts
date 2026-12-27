@@ -43,8 +43,9 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
   const queue = new ExportQueue(app, project);
   hosts.exportPanel.replaceChildren(new ExportPanel(app, project, queue).el);
   mountEditsNotice(hosts.editsNotice, project);
-  // the window waits for the last edits before it closes, and asks when they cannot be saved
+  // the window waits for the last edits and the queue before it closes, and asks when they cannot be saved
   desktop()?.onBeforeClose?.(() => project.saveForClose());
+  desktop()?.onBeforeClose?.(() => queue.saveForClose());
   // window.studioQueue next to window.studioProject, for poking at it from the devtools console
   (window as unknown as { studioQueue: unknown }).studioQueue = queue;
 

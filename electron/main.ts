@@ -321,12 +321,12 @@ async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at 
       },
       save: async () => {
         const saved = await pageSave.ask();
-        if (saved.kind !== 'saved') console.warn('[close] the edits were not saved:', saved.kind === 'failed' ? saved.reason : saved.kind);
+        if (saved.kind !== 'saved') console.warn('[close] not everything was saved:', saved.kind === 'failed' ? saved.reason : saved.kind);
         return saved;
       },
       confirmUnsaved: async (reason) => SMOKE || await askToLeave({
-        type: 'warning', message: 'Your last edits could not be saved.',
-        detail: `${reason ? `${reason}\n\n` : ''}If you close the program now, your last changes are lost.`,
+        type: 'warning', message: 'Your last changes could not be saved.',
+        detail: `${reason ? `${reason}\n\n` : ''}If you close the program now, they are lost.`,
         buttons: ['Keep the program open', 'Close anyway'], defaultId: 0, cancelId: 0,
       }) === 1,
       confirmStuck: async () => SMOKE || await askToLeave({

@@ -126,7 +126,7 @@ export class MainWindow {
       toggleClass(this.el, `screen-${s}`, s === now);
       const b = this.screenButtons.get(s)!;
       toggleClass(b, 'is-active', s === now);
-      b.disabled = !this.app.timeline && s !== 'clips';
+      b.disabled = !this.app.timeline && s !== 'clips' && !(s === 'export' && this.app.exportsWait);
     }
   }
 

@@ -135,6 +135,9 @@ export class StudioApp implements AppContext {
   /** The open demo's server files that are missing or were fetched while it opened (the "Server
    *  files" window). Set before the 'timeline' event. */
   serverFiles: ServerFilesReport | null = null;
+  /** There is something in the render queue (src/export/queuerun.ts), so the Export screen has something to
+   *  show without a demo too. A change is a 'state' event. */
+  exportsWait = false;
   frameTime = 0;
   /** Held Tab: draw the scoreboard. */
   scoreboardHeld = false;
@@ -418,8 +421,8 @@ export class StudioApp implements AppContext {
   // ---------------------------------------------------------------- main loop
 
   /**
-   * The loop runs with the screen (requestAnimationFrame), but no faster than "Pictures per second" in
-   * Settings. Every step lets time go on, draws the view when there is something new to see, feeds the
+   * The loop runs with the screen (requestAnimationFrame), at about "Pictures per second" in Settings
+   * (Pace). Every step lets time go on, draws the view when there is something new to see, feeds the
    * sound and tells the panels ('tick').
    *
    * A minimised window is asked for one picture a second or none. That is how it is noticed here (the

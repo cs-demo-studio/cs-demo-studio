@@ -249,8 +249,8 @@ test('edits that could not be saved are asked about, every time', () => program(
   await until(() => p.e.boxes.length === 1);
   await wait(50);
   assert.deepEqual(p.e.boxes[0], {
-    message: 'Your last edits could not be saved.',
-    detail: 'The disk is full. There is no room left for your edits.\n\nIf you close the program now, your last changes are lost.',
+    message: 'Your last changes could not be saved.',
+    detail: 'The disk is full. There is no room left for your edits.\n\nIf you close the program now, they are lost.',
     buttons: ['Keep the program open', 'Close anyway'], on: 'main',
   });
   assert.equal(p.e.app.ended, false);
@@ -259,7 +259,7 @@ test('edits that could not be saved are asked about, every time', () => program(
   p.main()!.close();
   await until(() => p.e.app.ended);
   assert.equal(tries, 2);
-  await until(() => /warning: \[close\] the edits were not saved: The disk is full/.test(p.log()));
+  await until(() => /warning: \[close\] not everything was saved: The disk is full/.test(p.log()));
 }));
 
 test('that nothing was saved is said also when nobody can say why', async () => {
@@ -268,7 +268,7 @@ test('that nothing was saved is said also when nobody can say why', async () => 
     p.page.kzds.onBeforeClose(() => Promise.reject(reason));
     p.main()!.close();
     await until(() => p.e.boxes.length === 1, 2500); // and not only after the wait for a page that hangs
-    assert.equal(p.e.boxes[0].detail, 'If you close the program now, your last changes are lost.');
+    assert.equal(p.e.boxes[0].detail, 'If you close the program now, they are lost.');
   });
 });
 

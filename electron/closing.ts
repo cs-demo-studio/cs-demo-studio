@@ -20,7 +20,7 @@ export interface LeaveParts {
   /** "An export is still running": true to stop it and go on. */
   confirmStop(what: Busy['what']): Promise<boolean>;
   save(): Promise<Saved>;
-  /** "Your last edits could not be saved": true to go on without them. */
+  /** "Your last changes could not be saved": true to go on without them. */
   confirmUnsaved(reason: string): Promise<boolean>;
   /** "The program does not answer": true to close it without its last edits. */
   confirmStuck(): Promise<boolean>;

@@ -205,3 +205,58 @@ test('without a browser storage the queue lives as long as the window', async ()
     assert.equal(store.problem, '');
   } finally { g.indexedDB = real; }
 });
+
+// ---------------------------------------------------------------- before the window closes
+
+const done = (id: string): QueueEntry => ({ ...entry(id), state: 'done', file: `C:\\videos\\${id}.mp4` });
+const LOST = /^Error: The export queue could not be saved\.$/;
+
+test('before the window closes the newest list is written, also when the storage is slow', async () => {
+  const { store } = open();
+  await clock.run(store.ready);
+  await clock.run(store.saveForClose());
+  disk.slow = 700;
+  store.save([entry('a')]);
+  await later(10);
+  store.save([entry('a'), entry('b')]);
+  await clock.run(store.saveForClose());
+  assert.deepEqual(names(), ['a', 'b']);
+});
+
+test('an export that is lined up and cannot be saved is told of before the window closes, one that is done is not', async () => {
+  const { store } = open();
+  await clock.run(store.ready);
+  // it is tried once more at that moment
+  disk.puts = 2;
+  store.save([entry('a')]);
+  await later(100);
+  await assert.rejects(clock.run(store.saveForClose()), LOST);
+  await clock.run(store.saveForClose());
+  assert.deepEqual(names(), ['a']);
+  // and a storage that does not answer is not waited for longer than the window waits
+  disk.slow = 60_000;
+  const t0 = clock.now;
+  store.save([entry('a'), entry('b')]);
+  await assert.rejects(clock.run(store.saveForClose()), LOST);
+  assert.ok(clock.now - t0 < 3_000, `${clock.now - t0} ms`);
+  store.save([done('a'), done('b')]);
+  await clock.run(store.saveForClose());
+});
+
+test('the same while the saved queue cannot be read, and when it is one of a later version', async () => {
+  disk.record = saved('old');
+  disk.gets = 7;
+  const { store } = open();
+  await clock.run(store.ready);
+  await clock.run(store.saveForClose());
+  store.save([entry('new')]);
+  await assert.rejects(clock.run(store.saveForClose()), LOST);
+  await later(60_000);
+  await clock.run(store.saveForClose());
+  disk.record = { version: 2, entries: [] };
+  const later_ = open().store;
+  await clock.run(later_.ready);
+  await clock.run(later_.saveForClose());
+  later_.save([entry('a')]);
+  await assert.rejects(clock.run(later_.saveForClose()), LOST);
+});

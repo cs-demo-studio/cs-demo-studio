@@ -104,6 +104,8 @@ Opening demos:
 - "Show the splash at start" is saved with the rest of the settings. It was saved also when a folder was refused
   and you left with Cancel.
 - A match from kill-zone.net is no longer lost when a virus scanner looks at the new demo at the wrong moment.
+- "Download and open" did nothing when another download had just opened its demo. The question about a clip you
+  added goes away when you open another demo.
 - Picking another demo pauses the one that is open, and it goes on when you cancel. Dropping several demos, or
   demos during an export, no longer leaves a pile of windows.
 - When a demo was moved or deleted meanwhile, the program says so in plain words. When you drop a folder, it
@@ -174,6 +176,9 @@ Exports:
 
 Render queue:
 
+- An export that you add to the queue right before you close the program is there at the next start. It could be
+  missing, without a word. If the queue cannot be saved, the program asks before it closes.
+- The queue can be looked at and rendered before a demo is open. The Export button was grey until then.
 - Cancel while a demo loads stops the queue, and the export stays in line. Before, it was marked as failed and
   the next demo began to load.
 - A demo that you drop into the window while demo files are cut has to wait, as it does during a video. Before,

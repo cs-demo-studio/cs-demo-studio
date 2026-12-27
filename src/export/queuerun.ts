@@ -67,6 +67,8 @@ export class ExportQueue {
   }
 
   private emit(): void {
+    const some = this.entries.length > 0;
+    if (this.app.exportsWait !== some) { this.app.exportsWait = some; this.app.emit('state'); }
     for (const cb of [...this.listeners]) {
       try { cb(); } catch (err) { console.error('[queue] listener failed', err); }
     }
@@ -74,6 +76,9 @@ export class ExportQueue {
 
   /** What is wrong with keeping the queue, as a sentence; '' when all is well. */
   problem(): string { return this.store.problem; }
+
+  /** The window is about to close: see QueueStore.saveForClose. */
+  saveForClose(): Promise<void> { return this.store.saveForClose(); }
 
   /** Replace the list, tell the screen, and save it (`save` false for a change of progress only). */
   private set(list: QueueEntry[], save = true): void {

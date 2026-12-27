@@ -6,6 +6,9 @@
 // nothing is written before that, or the next change would replace a queue that is still there. A queue
 // that a later version has saved is never written over at all. A write that fails is tried again too.
 // Meanwhile `problem` says what is wrong (the Export screen shows it).
+//
+// A page that goes away breaks off what it is writing. So the window waits for the queue before it closes
+// (saveForClose), and asks when work that is lined up would be lost.
 import { isNewerQueue, restoreQueue, saveQueue, unreadEntries, type QueueEntry } from './queue.ts';
 
 const DB_NAME = 'kzds-export-queue';
@@ -20,6 +23,8 @@ const after = (pauses: number[], tries: number): number => pauses[Math.min(tries
 const READY_MS = 3_000;
 /** A storage that never answers must not keep the queue waiting for good. */
 const ANSWER_MS = 8_000;
+/** So long the window waits for the queue before it closes (electron/closing.ts waits 3 seconds for the page). */
+const CLOSE_MS = 2_500;
 
 const NOT_READ = 'The saved queue could not be read. It is tried again; until then changes are not saved.';
 const NOT_SAVED = 'The queue is not being saved. It is tried again; until it works, changes are lost when you close the program.';
@@ -79,8 +84,10 @@ export class QueueStore {
   private state: 'reading' | 'open' | 'closed' = 'reading';
   /** Entries in the storage that this version cannot read. */
   private rest: unknown[] = [];
-  /** The newest list that is not written yet. */
+  /** The newest list, until it is written. */
   private waiting: QueueEntry[] | null = null;
+  /** The newest list while nothing can be written (the saved queue was not read yet, or is a later version's). */
+  private refused: QueueEntry[] = [];
   private writing: Promise<void> | null = null;
   private failures = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -125,6 +132,7 @@ export class QueueStore {
     }
     this.rest = unreadEntries(raw, saved);
     this.state = 'open';
+    this.refused = []; // (`got` saves it with the others)
     this.say('');
     this.got(saved);
     return true;
@@ -133,7 +141,7 @@ export class QueueStore {
   /** Keeps this list; the newest one is the one that stays. Before the saved queue was read there is
    *  nothing to keep: the list does not have its entries. */
   save(list: QueueEntry[]): void {
-    if (this.state !== 'open') return;
+    if (this.state !== 'open') { this.refused = list; return; }
     this.waiting = list;
     this.write();
   }
@@ -141,6 +149,16 @@ export class QueueStore {
   /** Resolves when nothing is being written any more. */
   async settled(): Promise<void> {
     while (this.writing) await this.writing;
+  }
+
+  /** Before the window closes: resolves when the newest list is written, rejects with the reason when an
+   *  export that is not done would be gone at the next start. */
+  async saveForClose(): Promise<void> {
+    if (this.waiting) this.write();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<void>((resolve) => { timer = setTimeout(resolve, CLOSE_MS); });
+    try { await Promise.race([this.settled(), late]); } finally { clearTimeout(timer); }
+    if ((this.waiting ?? this.refused).some((e) => e.state !== 'done')) throw new Error('The export queue could not be saved.');
   }
 
   private write(): void {
@@ -154,18 +172,17 @@ export class QueueStore {
   }
 
   private async writeAll(): Promise<void> {
-    while (this.waiting) {
-      const list = this.waiting;
-      this.waiting = null;
+    for (let list = this.waiting; list; list = this.waiting) {
       try {
         await once('readwrite', (s) => s.put(saveQueue(list, this.rest), KEY));
       } catch (err) {
         console.warn('[queue] the render queue could not be saved', err);
-        this.waiting ??= list;
         this.say(NOT_SAVED);
         this.timer = setTimeout(() => { this.timer = null; this.write(); }, after(WRITE_AGAIN, this.failures++));
         return;
       }
+      // (a newer one may have come meanwhile)
+      if (this.waiting === list) this.waiting = null;
       this.failures = 0;
       this.say('');
     }
