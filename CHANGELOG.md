@@ -4,7 +4,7 @@ All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.3.0] - 2026-12-27
 
 ### Changed
 
@@ -65,8 +65,8 @@ All notable changes to this project are listed here. The format is based on
   ends where the recording did.
 - A clip could begin or end right at a kill of the player that came after the round, in the freeze time or just
   before a clutch. These have their seconds too.
-- Glock shots sound like glock shots. Every other one had the sound of a whole burst, also when nobody fired one.
-  A burst now sounds as in the game.
+- Glock shots sound like glock shots. About half of them had the sound of a whole burst, also when nobody
+  fired one. A burst now sounds as in the game.
 - Guns are as loud from afar as in the game: the Scout is much quieter, the Galil and the SG552 carry a little
   further, the USP with a silencer less far. The Deagle and the SG552 no longer play a second sound that the
   game has a file for but never uses.
@@ -752,6 +752,7 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
+[3.3.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.3.0
 [3.2.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.2.0
 [3.1.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.1.0
 [3.0.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.0.0
