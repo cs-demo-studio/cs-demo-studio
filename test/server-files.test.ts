@@ -830,6 +830,32 @@ test('the page: a fetched file is not kept by the browser, and one that is gone 
   assert.equal(await there(), true);
 });
 
+test('the page keeps the files that were asked for last, up to a limit, and reads the others again', async (t) => {
+  const sizes: Record<string, number> = { 'maps/a.bsp': 40, 'maps/b.bsp': 40, 'halflife.wad': 50, 'big.wad': 500 }, asked: string[] = [];
+  const s = await serve(t, (q, r) => {
+    const f = new URL(q.url!, 'http://x').searchParams.get('path')!;
+    asked.push(f);
+    if (f in sizes) r.end(Buffer.alloc(sizes[f])); else r.writeHead(404).end();
+  });
+  const files = new HttpGameFS(new URL(s.url).origin, 100);
+  /** The length of what comes, and whether it was asked for anew. */
+  const read = async (f: string) => { const n = asked.length, b = await files.read(f); await wait(1); return [b?.length ?? null, asked.length > n]; };
+  assert.deepEqual([await read('maps/a.bsp'), await read('halflife.wad'), await read('Maps\\a.bsp')], [[40, true], [50, true], [40, false]]);
+  // too many now: the one that nobody has asked for since goes
+  assert.deepEqual([await read('maps/b.bsp'), await read('maps/a.bsp'), await read('halflife.wad')], [[40, true], [40, false], [50, true]]);
+  assert.deepEqual([await read('maps/a.bsp'), await read('maps/b.bsp')], [[40, false], [40, true]]);
+  // one that is not there is not asked for again before that is wanted, and two at once are one request
+  assert.deepEqual([await read('gone.mdl'), await read('gone.mdl')], [[null, true], [null, false]]);
+  sizes['gone.mdl'] = 3;
+  await files.forgetMissing(['maps/b.bsp']);
+  assert.deepEqual([await read('gone.mdl'), await read('maps/b.bsp')], [[3, true], [40, true]]);
+  await files.forgetMissing(['maps/a.bsp']);
+  const n = asked.length, [one, two] = await Promise.all([files.read('maps/a.bsp'), files.read('/MAPS\\a.bsp')]);
+  assert.deepEqual([one === two, asked.length - n], [true, 1]);
+  // one that is larger than all that is kept
+  assert.deepEqual([await read('big.wad'), await read('big.wad'), await read('maps/a.bsp'), await read('big.wad')], [[500, true], [500, false], [40, true], [500, true]]);
+});
+
 test('stopping waits until the half files are gone', async (t) => {
   const s = await serve(t, (_req, res) => { res.writeHead(200); res.write(Buffer.concat([MODEL, Buffer.alloc(5_000)])); /* never ends */ });
   const parts = () => fs.readdirSync(content.CONTENT_DIR, { recursive: true }).filter((f) => String(f).endsWith('.part')).length;

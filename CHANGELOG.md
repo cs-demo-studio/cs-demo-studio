@@ -136,7 +136,8 @@ Watching and editing:
   without spaces no longer run over the edge of a window.
 - A paused frame with motion blur or focus could miss a weapon or a player whose file arrived a moment late.
 - When a camera move or a focus was worked out in a demo, that demo and its map stayed in memory after you
-  opened the next one.
+  opened the next one. The files of maps you opened earlier stayed until you closed the program; now the ones
+  used longest ago go.
 
 Exports:
 

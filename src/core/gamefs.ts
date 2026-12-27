@@ -4,7 +4,7 @@
 // The server searches cstrike, cstrike_downloads, valve, valve_downloads in that order.
 
 export interface GameFS {
-  /** File bytes, or null when no search folder has it. Results are cached. */
+  /** File bytes, or null when no search folder has it. The files that were asked for last are kept. */
   read(path: string): Promise<Uint8Array | null>;
   /** File as latin1 text (game text files are not UTF-8), or null. */
   readText(path: string): Promise<string | null>;
@@ -31,11 +31,21 @@ export function noticeFiles(fs: GameFS, arrived: () => void): GameFS {
   return out;
 }
 
+/** Bytes of files that are kept: what a map needs (its own files and the game's textures, about 50 MB) and
+ *  something of the maps before it. */
+const KEEP_BYTES = 96 * 1024 * 1024;
+
+interface Kept { file: Promise<Uint8Array | null>; /** 0 while it is read, and for one that is not there. */ bytes: number }
+
 export class HttpGameFS implements GameFS {
-  private cache = new Map<string, Promise<Uint8Array | null>>();
+  /** By path, the one that was asked for last at the end. */
+  private cache = new Map<string, Kept>();
+  private bytes = 0;
   private base: string;
-  constructor(base = '') {
+  private keep: number;
+  constructor(base = '', keep = KEEP_BYTES) {
     this.base = base;
+    this.keep = keep;
   }
 
   read(path: string): Promise<Uint8Array | null> {
@@ -53,29 +63,49 @@ export class HttpGameFS implements GameFS {
   }
 
   async forgetMissing(also: string[] = []): Promise<void> {
-    for (const p of also) this.cache.delete(normalizeGamePath(p));
-    await Promise.all([...this.cache].map(async ([key, p]) => {
-      if ((await p) === null && this.cache.get(key) === p) this.cache.delete(key);
+    for (const p of also) this.drop(normalizeGamePath(p));
+    await Promise.all([...this.cache].map(async ([key, k]) => {
+      if ((await k.file) === null && this.cache.get(key) === k) this.drop(key);
     }));
+  }
+
+  private drop(key: string): void {
+    this.bytes -= this.cache.get(key)?.bytes ?? 0;
+    this.cache.delete(key);
+  }
+
+  /** A file is in. When there are too many now, those that were asked for longest ago go; they are read again when
+   *  somebody needs them. */
+  private arrived(key: string, k: Kept, file: Uint8Array | null): void {
+    if (!file || this.cache.get(key) !== k) return;
+    k.bytes = file.length;
+    this.bytes += k.bytes;
+    for (const [old, o] of this.cache) {
+      if (this.bytes <= this.keep) break;
+      if (o.bytes && o !== k) this.drop(old);
+    }
   }
 
   /** optional: GET /api/file with optional=1 (204 when missing). Same cache either way, since the
    *  answer is the same: the bytes, or null. */
   private load(path: string, optional: boolean): Promise<Uint8Array | null> {
-    const key = normalizeGamePath(path);
-    let p = this.cache.get(key);
-    if (!p) {
-      p = fetch(`${this.base}/api/file?path=${encodeURIComponent(key)}${optional ? '&optional=1' : ''}`).then(async (r) => {
+    const key = normalizeGamePath(path), there = this.cache.get(key);
+    const k: Kept = there ?? {
+      file: fetch(`${this.base}/api/file?path=${encodeURIComponent(key)}${optional ? '&optional=1' : ''}`).then(async (r) => {
         if (!r.ok || r.status === 204) {
           // read the (empty or short) answer to its end: an unread one shows as cancelled in DevTools
           await r.arrayBuffer().catch(() => {});
           return null;
         }
         return new Uint8Array(await r.arrayBuffer());
-      }, () => null);
-      this.cache.set(key, p);
-    }
-    return p;
+      }, () => null),
+      bytes: 0,
+    };
+    // (to the end)
+    this.cache.delete(key);
+    this.cache.set(key, k);
+    if (!there) void k.file.then((file) => this.arrived(key, k, file), () => {});
+    return k.file;
   }
 }
 
