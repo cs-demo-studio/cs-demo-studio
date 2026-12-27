@@ -295,7 +295,7 @@ only used, when it is installed, as a fallback on PCs where that encoder is not 
 
 **Is this made by or affiliated with Valve?**
 No. Counter-Strike and Half-Life are trademarks of Valve Corporation. This project is not affiliated
-with or endorsed by Valve.
+with or endorsed by Valve. The bald man in the icon comes from a photo that belongs to Valve.
 
 ## Contributing
 
@@ -304,5 +304,5 @@ and the [Code of Conduct](CODE_OF_CONDUCT.md). Security problems: see [SECURITY.
 
 ## License
 
-[MIT](LICENSE). Third-party software included in the builds is listed in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[MIT](LICENSE), except for the photo of the man in the program icon, which is Valve's. Third-party
+software included in the builds is listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

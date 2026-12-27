@@ -34,6 +34,8 @@ All notable changes to this project are listed here. The format is based on
   3 after the last one (it was 3 and 2), and longer while the player is still shooting, being hit or dying. When
   he is killed soon after, the clip ends before that, as long as it still has 2 seconds after the kill.
   Clips that are in a movie already stay as they are; "Reset trim" gives them the new length.
+- A new icon: Valve's bald man, with a film reel on the back of his head instead of the valve. He is on the
+  start screen too.
 
 ### Added
 
