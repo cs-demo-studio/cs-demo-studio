@@ -459,6 +459,14 @@ async function withInstallers(oldSetup: string, newSetup: string): Promise<void>
   assert.deepEqual(installed(), after, 'and in the new one again');
   step(`back to ${OLD_APP_NAME} with its own setup, and forward again`);
 
+  // the second name and the icon on the desktop are deleted: the next update does not bring the icon back
+  rmSync(oldExe);
+  powershell(`Remove-Item -LiteralPath (Join-Path ([Environment]::GetFolderPath('Desktop')) '${APP_NAME}.lnk')`);
+  execFileSync(newSetup, ['/S'], { env: asOnAnyPC() });
+  assert.deepEqual(installed(), { ...after, links: after.links.filter((l) => l.place !== 'Desktop') }, 'the icons are kept as they are');
+  for (const f of own) assert.ok(existsSync(f), `${f} is still there`);
+  step('the next update leaves icons and pins alone');
+
   execFileSync(path.join(folder, `Uninstall ${APP_NAME}.exe`), ['/S'], { env: asOnAnyPC() });
   // (the uninstaller goes on in a copy of itself)
   await until('the end of the uninstaller', 60, () => !existsSync(newExe) && installed().programs.length === 0);

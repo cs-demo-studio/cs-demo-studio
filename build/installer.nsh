@@ -8,6 +8,12 @@
 
 ; the folder is known, nothing has been changed yet
 !macro customInit
+  ; This setup can keep icons and pins, whatever customInstall left here for the setup of version 3.1, and also
+  ; when somebody has deleted the second name since.
+  ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts
+  ${if} $0 == "false"
+    WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts "true"
+  ${endIf}
   Var /GLOBAL hadOldName
   StrCpy $hadOldName "false"
   ${if} ${FileExists} "$INSTDIR\${OLD_PRODUCT_NAME}.exe"
@@ -15,11 +21,6 @@
     ; Icons and pins are kept when the program file is there under its present name: give it that name.
     ${ifNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
       System::Call 'kernel32::CreateHardLinkW(w "$INSTDIR\${APP_EXECUTABLE_FILENAME}", w "$INSTDIR\${OLD_PRODUCT_NAME}.exe", p 0)'
-    ${endIf}
-    ; (this one can, whatever customInstall left there for the setup of version 3.1)
-    ReadRegStr $0 SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts
-    ${if} $0 == "false"
-      WriteRegStr SHELL_CONTEXT "${INSTALL_REGISTRY_KEY}" KeepShortcuts "true"
     ${endIf}
     ; After UPDATE NOW version 3.1 waits to be stopped. The script looks for the program by its folder with
     ; PowerShell, which finds nothing when there is an apostrophe in the user's name.
