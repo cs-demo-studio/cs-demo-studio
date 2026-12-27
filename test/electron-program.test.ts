@@ -339,6 +339,23 @@ test('quitting in the middle of an export: the window goes first, so its page ne
   assert.equal(existsSync(video.part), false);
 }));
 
+test('a minimised window that is closed from the taskbar comes back for the question', () => program({}, async (p) => {
+  await open(p);
+  p.page.kzds.setBusy({ what: 'export', progress: 0.5 });
+  const main = p.main()!;
+  main.minimized = true;
+  p.e.answers.push('Keep exporting');
+  main.close();
+  await until(() => p.e.boxes.length === 1);
+  await wait(50);
+  assert.deepEqual([p.e.boxes[0].message, p.e.boxes[0].on, main.minimized, p.e.app.ended], ['An export is still running.', 'main', false, false]);
+  // and it is asked again the next time
+  p.e.answers.push('Quit');
+  main.close();
+  await until(() => p.e.app.ended);
+  assert.equal(p.e.boxes.length, 2);
+}));
+
 test('a page that crashed: the video it was making is given up at once, and the question can be seen', () => program({}, async (p) => {
   await open(p);
   const video = await exportFile(p);

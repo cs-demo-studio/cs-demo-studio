@@ -295,6 +295,13 @@ const STOP_TEXT: Record<Busy['what'], { message: string; quit: string; update: s
   },
 };
 
+/** A question before the window goes. A minimised one, closed from the taskbar, comes back for it: by itself the
+ *  question could end up behind the window, which would not close and not say why. */
+function askToLeave(o: MessageBoxOptions): Promise<number> {
+  if (win && !win.isDestroyed() && win.isMinimized()) win.restore();
+  return ask(o);
+}
+
 /** What has to happen before the window may go (electron/closing.ts). `stay`: it stays open. The
  *  window goes before its work is stopped: a page that is still there takes the end of its export for
  *  a failure, and the queue keeps that. */
@@ -307,7 +314,7 @@ async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at 
       working: () => busy.now?.what ?? (runningExports() ? 'export' : null),
       confirmStop: async (what) => {
         const t = STOP_TEXT[what];
-        return SMOKE || await ask({
+        return SMOKE || await askToLeave({
           type: 'question', message: t.message, detail: t[action],
           buttons: [t.stay, action === 'update' ? 'Restart and update' : 'Quit'], defaultId: 0, cancelId: 0,
         }) === 1;
@@ -317,12 +324,12 @@ async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at 
         if (saved.kind !== 'saved') console.warn('[close] the edits were not saved:', saved.kind === 'failed' ? saved.reason : saved.kind);
         return saved;
       },
-      confirmUnsaved: async (reason) => SMOKE || await ask({
+      confirmUnsaved: async (reason) => SMOKE || await askToLeave({
         type: 'warning', message: 'Your last edits could not be saved.',
         detail: `${reason ? `${reason}\n\n` : ''}If you close the program now, your last changes are lost.`,
         buttons: ['Keep the program open', 'Close anyway'], defaultId: 0, cancelId: 0,
       }) === 1,
-      confirmStuck: async () => SMOKE || await ask({
+      confirmStuck: async () => SMOKE || await askToLeave({
         type: 'warning', message: 'The program does not answer right now.',
         detail: 'Your last changes may not be saved yet. Wait a moment and close it again. If you close it now, they are lost.',
         buttons: ['Wait', 'Close anyway'], defaultId: 0, cancelId: 0,
