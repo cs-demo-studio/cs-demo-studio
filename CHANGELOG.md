@@ -51,6 +51,14 @@ All notable changes to this project are listed here. The format is based on
 - The whole panel works from the keyboard: Tab, the arrows, Enter and Delete. Ctrl with an arrow moves a clip
   or the start of a camera.
 
+### Fixed
+
+- Glock shots sound like glock shots. Every other one had the sound of a whole burst, also when nobody fired one.
+  A burst now sounds as in the game.
+- Guns are as loud from afar as in the game: the Scout is much quieter, the Galil and the SG552 carry a little
+  further, the USP with a silencer less far. The Deagle and the SG552 no longer play a second sound that the
+  game has a file for but never uses.
+
 ## [3.2.0] - 2026-12-27
 
 ### Changed

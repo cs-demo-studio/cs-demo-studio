@@ -4,7 +4,7 @@
 //   node test/own-sounds.test.ts
 import assert from 'node:assert/strict';
 import type { DemoTimeline, PovState, RecorderHud, WeaponMenuData } from '../src/contract/types.ts';
-import { CHAN_AUTO, CHAN_STATIC, CHAN_WEAPON, loopPhase, silences, type PlannedSound } from '../src/audio/catalog.ts';
+import { CHAN_AUTO, CHAN_STATIC, CHAN_WEAPON, fireSamples, fireSound, loopPhase, silences, type PlannedSound } from '../src/audio/catalog.ts';
 import { commandSounds, radioSounds, spokenWords, viewModelNames, viewModelSounds, weaponMenuSounds, type AnimSequence } from '../src/audio/ownsounds.ts';
 import { listenerFor } from '../src/clips/audioplan.ts';
 import { DemoParser, type GameMsg } from '../src/demo/parser.ts';
@@ -320,3 +320,17 @@ test('command sounds: heard by the recorder at full volume, never cut, a sentenc
 
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);
+
+test('every shot of a gun has the sound the game plays for it', () => {
+  const all = (weapon: string, silenced: boolean | null = null) => Array.from({ length: 400 }, (_, i) => fireSound(weapon, 100 + i * 0.137, 1 + (i % 10), silenced)!);
+  const files = (weapon: string, silenced?: boolean) => [...new Set(all(weapon, silenced ?? null).map((s) => s.sample.slice(8, -4)))].sort();
+  // glock18-1.wav is a burst of three in one file: the game plays the single shot for each bullet, in a burst too
+  assert.deepEqual(files('glock18'), ['glock18-2']);
+  for (const [weapon, file] of [['ak47', 'ak47-1'], ['deagle', 'deagle-1'], ['mp5navy', 'mp5-1'], ['m249', 'm249-1'], ['sg552', 'sg552-1'], ['tmp', 'tmp-1']]) assert.deepEqual(files(weapon), [file]);
+  assert.deepEqual([files('famas'), files('galil'), files('m4a1', false), files('m4a1', true)], [['famas-1', 'famas-2'], ['galil-1', 'galil-2'], ['m4a1_unsil-1', 'm4a1_unsil-2'], ['m4a1-1']]);
+  assert.ok(!fireSamples(['glock18', 'famas', 'deagle']).some((f) => /glock18-1|burst|deagle-2/.test(f)), 'and nothing else is loaded for it');
+  const pitches = (weapon: string, silenced: boolean | null = null) => { const p = all(weapon, silenced).map((s) => s.pitch); return [Math.min(...p), Math.max(...p)]; };
+  assert.deepEqual([pitches('glock18'), pitches('usp', false), pitches('usp', true)], [[94, 109], [87, 105], [94, 109]]);
+  // how far a shot carries: a Scout is as quiet as a TMP, an AWP is heard furthest
+  assert.deepEqual(['awp', 'ak47', 'galil', 'glock18', 'scout', 'tmp', 'usp'].map((w) => fireSound(w, 1, 1, true)!.attenuation), [0.28, 0.4, 0.4, 0.8, 1.6, 1.6, 2]);
+});

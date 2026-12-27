@@ -952,6 +952,12 @@ the one before it. The drops: the sent size plus two rolls of 1 to 8 of them, fr
 1 to 2 seconds. A drop loses all its speed where it touches the world: it stays on a floor and
 falls straight down from a wall. Both sprites face the camera without roll.
 
+Fire sounds (`src/audio/catalog.ts`): the file, the attenuation and the pitch of each gun are read from the event
+code of the game's client.dll. A gun can have more files than it plays: glock18-1.wav is a whole burst, and the
+game plays glock18-2.wav for each bullet, in a burst too. (The bullets of a burst are up to 0.03 s apart in a demo,
+and each cuts the one before off, so a burst is hardly longer than a shot. The recorded sound of the game says the
+same.)
+
 Client-made sounds (`src/audio/worldsounds.ts`, added to the sound list while preloading): the
 material sound of every bullet that lands (`EV_HLDM_PlayTextureSound`: concrete uses
 `player/pl_step1-2`, wood `debris/wood1-3`, ...) and a ricochet for every second one on average,

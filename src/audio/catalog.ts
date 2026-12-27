@@ -50,38 +50,38 @@ export function loopPhase(into: number, loopStart: number, duration: number): nu
   return span > 1e-4 ? loopStart + ((into - loopStart) % span) : loopStart;
 }
 
-interface FireSound { samples: string[]; attenuation: number; volume?: number }
+interface FireSound { samples: string[]; attenuation: number; pitch?: [number, number] }
 
-// Event script name -> fire sound. Samples are the ones the client's event code plays; the
-// attenuation values are estimates ordered like the game (loud rifles and the AWP carry further,
-// suppressed weapons fade fastest); the demo does not record them.
+// Event script name -> fire sound: the files, the attenuation and the pitch that the event code of the game's own
+// client.dll plays. A weapon has more files than that (glock18-1.wav is a whole burst, deagle-2.wav another shot):
+// the game loads them and never plays them. A burst is one event for each bullet, up to a few hundredths of a second apart.
 const FIRE: Record<string, FireSound> = {
-  ak47: { samples: ['weapons/ak47-1.wav', 'weapons/ak47-2.wav'], attenuation: 0.4 },
+  ak47: { samples: ['weapons/ak47-1.wav'], attenuation: 0.4 },
   aug: { samples: ['weapons/aug-1.wav'], attenuation: 0.48 },
   awp: { samples: ['weapons/awp1.wav'], attenuation: 0.28 },
-  deagle: { samples: ['weapons/deagle-1.wav', 'weapons/deagle-2.wav'], attenuation: 0.6 },
+  deagle: { samples: ['weapons/deagle-1.wav'], attenuation: 0.6 },
   elite_left: { samples: ['weapons/elite_fire.wav'], attenuation: 0.8 },
   elite_right: { samples: ['weapons/elite_fire.wav'], attenuation: 0.8 },
   famas: { samples: ['weapons/famas-1.wav', 'weapons/famas-2.wav'], attenuation: 0.48 },
   fiveseven: { samples: ['weapons/fiveseven-1.wav'], attenuation: 0.8 },
   g3sg1: { samples: ['weapons/g3sg1-1.wav'], attenuation: 0.4 },
-  galil: { samples: ['weapons/galil-1.wav', 'weapons/galil-2.wav'], attenuation: 0.48 },
-  glock18: { samples: ['weapons/glock18-1.wav', 'weapons/glock18-2.wav'], attenuation: 0.8 },
-  m249: { samples: ['weapons/m249-1.wav', 'weapons/m249-2.wav'], attenuation: 0.52 },
+  galil: { samples: ['weapons/galil-1.wav', 'weapons/galil-2.wav'], attenuation: 0.4 },
+  glock18: { samples: ['weapons/glock18-2.wav'], attenuation: 0.8 },
+  m249: { samples: ['weapons/m249-1.wav'], attenuation: 0.52 },
   m3: { samples: ['weapons/m3-1.wav'], attenuation: 0.48 },
-  m4a1: { samples: ['weapons/m4a1-1.wav'], attenuation: 1.4 },                   // silenced
+  m4a1: { samples: ['weapons/m4a1-1.wav'], attenuation: 1.4 },   // silenced
   m4a1_unsil: { samples: ['weapons/m4a1_unsil-1.wav', 'weapons/m4a1_unsil-2.wav'], attenuation: 0.52 },
   mac10: { samples: ['weapons/mac10-1.wav'], attenuation: 0.72 },
-  mp5n: { samples: ['weapons/mp5-1.wav', 'weapons/mp5-2.wav'], attenuation: 0.64 },
+  mp5n: { samples: ['weapons/mp5-1.wav'], attenuation: 0.64 },
   p228: { samples: ['weapons/p228-1.wav'], attenuation: 0.8 },
   p90: { samples: ['weapons/p90-1.wav'], attenuation: 0.64 },
-  scout: { samples: ['weapons/scout_fire-1.wav'], attenuation: 0.48 },
+  scout: { samples: ['weapons/scout_fire-1.wav'], attenuation: 1.6 },
   sg550: { samples: ['weapons/sg550-1.wav'], attenuation: 0.4 },
-  sg552: { samples: ['weapons/sg552-1.wav', 'weapons/sg552-2.wav'], attenuation: 0.48 },
-  tmp: { samples: ['weapons/tmp-1.wav', 'weapons/tmp-2.wav'], attenuation: 1.6 },
+  sg552: { samples: ['weapons/sg552-1.wav'], attenuation: 0.4 },
+  tmp: { samples: ['weapons/tmp-1.wav'], attenuation: 1.6 },
   ump45: { samples: ['weapons/ump45-1.wav'], attenuation: 0.64 },
-  usp: { samples: ['weapons/usp1.wav', 'weapons/usp2.wav'], attenuation: 1.6 },   // silenced
-  usp_unsil: { samples: ['weapons/usp_unsil-1.wav'], attenuation: 0.8 },
+  usp: { samples: ['weapons/usp1.wav'], attenuation: 2 },   // silenced
+  usp_unsil: { samples: ['weapons/usp_unsil-1.wav'], attenuation: 0.8, pitch: [87, 105] },
   xm1014: { samples: ['weapons/xm1014-1.wav'], attenuation: 0.52 },
   // knife.sc only animates; the slash/hit sounds come from the server as svc_sound.
   // createsmoke.sc / createexplo.sc / decal_reset.sc / vehicle.sc make no fire sound.
@@ -117,9 +117,9 @@ export function fireSound(weapon: string, time: number, slot: number, silenced: 
   if (!f) return null;
   const r = hash01(time, slot);
   const sample = f.samples[Math.min(f.samples.length - 1, Math.floor(r * f.samples.length))];
-  // the event code plays 94 + RandomLong(0, 15)
-  const pitch = 94 + Math.floor(hash01(time + 0.5, slot * 7 + 3) * 16);
-  return { sample, attenuation: f.attenuation, volume: f.volume ?? 1, pitch };
+  const [low, high] = f.pitch ?? [94, 109];
+  const pitch = low + Math.floor(hash01(time + 0.5, slot * 7 + 3) * (high - low + 1));
+  return { sample, attenuation: f.attenuation, volume: 1, pitch };
 }
 
 /** Every fire sample a list of event weapons can use (for preloading). */
