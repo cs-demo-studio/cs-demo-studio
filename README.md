@@ -12,7 +12,7 @@ their HLTV demos for you.
 
 <p align="center"><img src="docs/screenshots/splash.png" width="480" height="300" alt="Start-up splash: a camcorder screen with a blinking REC light, a tape counter, the CS Demo Studio title, a made-up loading line and a filling bar"></p>
 
-![Clips screen: an HLTV demo of de_inferno with a 4K clip picked, its start and end on the timeline under the view, and four clips kept for the movie](docs/screenshots/clips-screen.png)
+![Clips screen: an HLTV demo of de_inferno with a round of five kills picked, its start and end on the timeline under the view, and four clips kept for the movie](docs/screenshots/clips-screen.png)
 
 ![Edit screen: the four kept clips on the movie timeline, with x-ray, slow motion, camera, HUD and field of view ranges on the effect lanes and a transition between each pair](docs/screenshots/edit-screen.png)
 
