@@ -3,7 +3,7 @@
 // Optional parts (map, models, sound) that fail are reported in their areas; the demo still opens.
 // Steps 1-4 can be cancelled (Cancel, or opening another demo). Steps 5-6 switch the one viewer
 // over to the new demo, so they cannot be cancelled and run for one load at a time. No demo is
-// opened while a video export runs: the export draws every frame from the open demo.
+// opened while an export runs (a video, or demo files): it takes everything from the open demo.
 import type { DemoEntry, GameAudioApi, MapModel } from '../contract/modules.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { takeDamaged } from '../core/damaged.ts';

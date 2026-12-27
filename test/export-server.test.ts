@@ -431,7 +431,10 @@ test('the time the PC sleeps is no idle time; ten minutes awake without a word a
     tick();
     await until(() => !inFolder().length);
   } finally { Date.now = now; }
-  assert.deepEqual(await c.append(id, 0, video.bytes), { status: 404, json: { error: 'This export was stopped in the meantime. Start it again.' } });
+  // (the file goes a moment before the export itself, which says the same until then)
+  let last = await c.append(id, 0, video.bytes);
+  for (let i = 0; i < 100 && last.status === 409; i++) { await wait(10); last = await c.append(id, 0, video.bytes); }
+  assert.deepEqual(last, { status: 404, json: { error: 'This export was stopped in the meantime. Start it again.' } });
 });
 
 // ------------------------------------------------------------------ room, and problems with the folder

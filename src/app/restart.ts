@@ -13,7 +13,7 @@ export interface RestartParts {
   installUpdate(): void;
 }
 
-/** `exporting`: nothing was done, a video is being made. The others hand over to the program. */
+/** `exporting`: nothing was done, an export is running. The others hand over to the program. */
 export type RestartResult = 'exporting' | 'saved' | 'not saved' | 'too slow';
 
 export async function restartForUpdate(p: RestartParts, limitMs = FLUSH_TIMEOUT_MS): Promise<RestartResult> {

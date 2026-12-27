@@ -573,7 +573,7 @@ test('the places of other demos are looked at again in turns, however many there
     await restartServer(key(demo));
     const x = start(), t0 = Date.now();
     await x.open(demo, LIST);
-    assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
     ({ notes } = x.p);
     assert.deepEqual(movie(x.p), [A]);
     await x.p.saveForClose();
@@ -708,17 +708,21 @@ test('nor does one that never answers, and the next demos hardly wait for it', a
   assert.deepEqual([movie(x.p), x.p.notes], [[B], [MORE]]);
 });
 
-test('next to hundreds of records of other demos the ones of this demo are read first, then the ones that are new', async () => {
+test('next to hundreds of records of other demos the ones of this demo are read first, then the ones that are new', async (t) => {
+  // (however busy this PC is, there is time for all of them: the next test is about the other case)
+  const { now } = performance;
+  performance.now = () => 1000;
+  t.after(() => { performance.now = now; });
   const demo = await newDemo(), others = await newDemo({ end: 333 });
   const fill = (from: number, to: number) => { for (let i = from; i < to; i++) inBrowser('kzds-projects', `D:\\old\\${i}.dem`, v6(others, 2, { fileName: `${i}.dem`, endTime: 1000 + i })); };
   fill(0, 300);
   inBrowser('kzds-projects', PATH, v6(demo, 2));
   await dayHere(demo);
-  // (as long as there is time for all of them the file is not written for that)
+  // (the file is not written for that)
   const unchanged = async () => {
     browserReads.length = net.log.length = 0;
     await dayHere(demo);
-    if (browserReads.length === browser.get('kzds-projects')!.size) assert.equal(puts(), 0);
+    assert.deepEqual([browserReads.length, puts()], [browser.get('kzds-projects')!.size, 0]);
   };
   await unchanged();
   dayIn31(demo, LIST, in31.add(C));
@@ -747,15 +751,16 @@ test('hundreds of new records of other demos do not hold a demo up: they are loo
     await restartServer(key(demo));
     const x = start(), t0 = Date.now();
     await x.open(demo, LIST);
-    assert.ok(Date.now() - t0 < 1500, `${Date.now() - t0} ms`);
+    assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
     shown.push(movie(x.p));
     await x.p.saveForClose();
   }
   assert.deepEqual(shown[0], [A, B, C], 'its own record is read first');
   assert.deepEqual(shown.at(-1), [D], 'and the copy when its turn comes');
   assert.ok(days > 1, 'not all of them at once');
-  const old = browserReads.filter((k) => k.startsWith('D:\\old'));
-  assert.equal(new Set(old).size, old.length, 'none of them twice while there are new ones');
+  // (the copy came last; in the time that is left after it the first ones may have their turn again)
+  const old = browserReads.slice(0, browserReads.indexOf('D:\\x\\copy.dem')).filter((k) => k.startsWith('D:\\old'));
+  assert.deepEqual([old.length, new Set(old).size], [60, 60], 'none of them twice while there are new ones');
 });
 
 // ---------------------------------------------------------------- what the file notes

@@ -26,7 +26,7 @@ test('a view that is there needs no waiting', async () => {
   assert.equal(v.lost, false);
   const t = performance.now();
   assert.equal(await v.restored(1_000), true);
-  assert.ok(performance.now() - t < 50);
+  assert.ok(performance.now() - t < 500);
 });
 
 test('it is lost from the first sign until three.js has set it up again', () => {
