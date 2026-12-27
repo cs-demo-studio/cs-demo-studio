@@ -1437,3 +1437,23 @@ test('the demo that was open before is let go, also when a focus was worked out 
   assert.equal(before.deref(), undefined, 'a demo with its map is some hundred MB');
   assert.equal(plan.pieces.length, 1);
 });
+
+test('nor does one stay whose edits could not be read', async () => {
+  setFlagsFromString('--expose_gc');
+  const cleanUp = runInNewContext('gc') as () => void;
+  const x = start();
+  const before = await (async () => {
+    const demo = await newDemo();
+    toDisk(key(demo), v6(demo, 2));
+    net.answer = (m) => (m === 'GET' ? 'Another program is using the file.' : null);
+    x.app.show(demo, { path: PATH });
+    await until(() => !!x.p.notice());
+    assert.match(x.p.notice()!.text, /could not be read/);
+    net.answer = null;
+    return new WeakRef(demo.tl);
+  })();
+  assert.ok(before.deref());
+  await x.open(await newDemo());
+  for (let i = 0; i < 40 && before.deref(); i++) { await wait(5); cleanUp(); }
+  assert.equal(before.deref(), undefined);
+});

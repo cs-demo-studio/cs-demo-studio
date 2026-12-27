@@ -262,6 +262,8 @@ export class Project {
     this.undoStack = [];
     this.redoStack = [];
     this.planCache = null;
+    // (they hold the demo they are about)
+    this.reload = this.goOn = () => {};
     const tl = this.app.timeline;
     if (!tl) { this.demo = null; this.emit(); return; }
     const id = this.app.demoId ?? null, fileName = tl.info.fileName, path = this.app.state.demoPath ?? fileName;
