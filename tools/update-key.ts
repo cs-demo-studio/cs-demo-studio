@@ -2,16 +2,19 @@
 // one for the day the main one is lost.
 //   node tools/update-key.ts <folder>
 // The private halves are written into that folder, which must not be in a Git folder or in one that is
-// copied to the internet, and never over a key that is already there. The public halves are printed as the two lines for
-// electron/updatekeys.ts. What the keys are for is in electron/updatecheck.ts; a release is signed
-// with tools/publish-release.ts.
+// copied to the internet, and never over a key that is already there. The public halves are the two lines
+// for electron/updatekeys.ts: they are printed, and are in a file of their own. What the keys are for is in
+// electron/updatecheck.ts; a release is signed with tools/publish-release.ts.
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, type KeyObject } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { signatureIsGood } from '../electron/updatecheck.ts';
 import { startedItself } from './started.ts';
 
-export const KEY_FILES = { main: 'update-key-main.pem', spare: 'update-key-spare.pem' };
+/** The private halves. The names say so, for whoever opens the folder to copy a line out of it. */
+export const KEY_FILES = { main: 'SECRET-update-key-main.pem', spare: 'SECRET-update-key-spare.pem' };
+/** The public halves. */
+export const PUBLIC_FILE = 'public-lines.txt';
 
 /** The public half of a key, as electron/updatekeys.ts has it. */
 export function publicLine(key: KeyObject): string {
@@ -44,6 +47,12 @@ export function cloudFolderOf(dir: string, env: Record<string, string | undefine
   return known ?? /^.*?[\\/](?:onedrive|dropbox|google ?drive|my drive|icloud)[^\\/]*/i.exec(at)?.[0] ?? null;
 }
 
+/** The two lines for electron/updatekeys.ts. */
+const publicLines = (main: string, spare: string): string => {
+  const today = new Date().toISOString().slice(0, 10);
+  return `  '${main}', // main, ${today}\n  '${spare}', // spare, ${today}\n`;
+};
+
 /** Makes both keys in `dir` and gives back their public halves. */
 export function makeKeys(dir: string): { main: string; spare: string } {
   const folder = path.resolve(dir);
@@ -68,6 +77,7 @@ export function makeKeys(dir: string): { main: string; spare: string } {
       if (!signatureIsGood(Buffer.from('test'), sign(null, Buffer.from('test'), read).toString('base64'), [line])) throw new Error(`the key in ${file} does not work`);
       lines.push(line);
     }
+    writeFileSync(path.join(folder, PUBLIC_FILE), publicLines(lines[0], lines[1]));
   } catch (err) {
     for (const f of made) rmSync(f, { force: true });
     throw err;
@@ -80,21 +90,20 @@ function main(): void {
   if (!dir || dir.startsWith('-') || process.argv.length > 3) throw new Error('usage: node tools/update-key.ts <folder outside the repository>');
   const keys = makeKeys(dir);
   const folder = path.resolve(dir);
-  const today = new Date().toISOString().slice(0, 10);
-  console.log(`Two keys are in ${folder}:
+  console.log(`Two keys are in ${folder}. What is in these two files is secret:
   ${KEY_FILES.main}   signs every release (tools/publish-release.ts)
   ${KEY_FILES.spare}  only for the day the main one is lost
 
-Put these two lines between the brackets in electron/updatekeys.ts:
+These two lines are public. They go between the brackets in electron/updatekeys.ts, and are in
+${PUBLIC_FILE} too:
 
-  '${keys.main}', // main, ${today}
-  '${keys.spare}', // spare, ${today}
-
+${publicLines(keys.main, keys.spare)}
 Then:
 1. Move ${KEY_FILES.spare} to a USB stick or another place that is not this PC.
 2. Keep a copy of ${KEY_FILES.main} there too.
-3. Never put either of them into the repository, a chat, a mail or a cloud folder. Whoever has one
-   can make an update that every copy of the program takes.`);
+3. Never put either of them, or what is in them, into the repository, a chat, a mail or a cloud folder.
+   Whoever has one can make an update that every copy of the program takes. If it happened before a
+   release was signed, delete both and make new ones.`);
 }
 
 if (startedItself(import.meta.filename)) {

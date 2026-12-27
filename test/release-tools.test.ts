@@ -8,7 +8,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { signatureIsGood } from '../electron/updatecheck.ts';
-import { cloudFolderOf, gitFolderOf, KEY_FILES, makeKeys, publicLine } from '../tools/update-key.ts';
+import { cloudFolderOf, gitFolderOf, KEY_FILES, makeKeys, PUBLIC_FILE, publicLine } from '../tools/update-key.ts';
 import { keysIn, publishRelease, readArgs, releaseFiles, UPGRADE_CHECK, type Outside } from '../tools/publish-release.ts';
 import { tidy } from './tidy.ts';
 
@@ -23,10 +23,25 @@ const folder = () => { const d = path.join(dir, String(++n)); mkdirSync(d); retu
 test('two different keys are made, and what is printed fits the files', () => {
   const at = path.join(folder(), 'new', 'keys');
   const lines = makeKeys(at);
-  assert.deepEqual(readdirSync(at).sort(), Object.values(KEY_FILES).sort());
+  assert.deepEqual(readdirSync(at).sort(), [...Object.values(KEY_FILES), PUBLIC_FILE].sort());
   assert.notEqual(lines.main, lines.spare);
   for (const k of ['main', 'spare'] as const) assert.equal(publicLine(createPrivateKey(readFileSync(path.join(at, KEY_FILES[k])))), lines[k]);
-  assert.deepEqual(keysIn(`export const UPDATE_KEYS = [\n  '${lines.main}', // main\n  '${lines.spare}', // spare\n];`), [lines.main, lines.spare]);
+  // the file to copy from: only the public halves, as electron/updatekeys.ts has them
+  const open = readFileSync(path.join(at, PUBLIC_FILE), 'utf8');
+  assert.deepEqual(keysIn(`export const UPDATE_KEYS = [\n${open}];`), [lines.main, lines.spare]);
+  assert.match(open, /^ {2}'[^']+', \/\/ main, \d{4}-\d\d-\d\d\n {2}'[^']+', \/\/ spare, \d{4}-\d\d-\d\d\n$/);
+});
+
+test('what the tool prints has the public halves and nothing of the private ones, and the names of the files say which is which', () => {
+  const at = path.join(folder(), 'keys');
+  const said = spawnSync(process.execPath, [path.join(ROOT, 'tools', 'update-key.ts'), at], { encoding: 'utf8' });
+  assert.deepEqual([said.status, said.stderr], [0, '']);
+  assert.ok(said.stdout.includes(readFileSync(path.join(at, PUBLIC_FILE), 'utf8')));
+  for (const name of Object.values(KEY_FILES)) {
+    assert.match(name, /^SECRET-/);
+    const secret = readFileSync(path.join(at, name), 'utf8').split('\n').filter((l) => l && !l.startsWith('-----'));
+    assert.ok(secret.length && secret.every((l) => !said.stdout.includes(l.trim())));
+  }
 });
 
 test('a key that is there is never written over', () => {

@@ -19,11 +19,16 @@ outside of any repository:
 node tools/update-key.ts C:\update-keys
 ```
 
-It makes a main key and a spare one and prints two lines for `electron/updatekeys.ts`. Commit these
-lines: they are the public halves. Then move the spare key, and a copy of the main one, to a USB stick or
-another place that is not this PC.
+It makes a main key and a spare one: the two files whose names begin with `SECRET`. It also prints two lines
+for `electron/updatekeys.ts`, which are in `public-lines.txt` too. Commit these lines: they are the public
+halves. Then move the spare key, and a copy of the main one, to a USB stick or another place that is not this
+PC.
 
-- The private keys never go into the repository, a chat, a mail or a cloud folder.
+- The private keys, and what is in their files, never go into the repository, a chat, a mail or a cloud folder.
+- If one of them got out before a release was signed with it, delete both and make new ones.
+- If one of them got out later, make new keys in another folder, put their lines in the place of the one that
+  got out, and release that version at once, signed with the other old key. Until a copy has taken it, somebody
+  with the key that got out and with access to the GitHub account could send it a false update.
 - If the main key is lost, sign with the spare one, and bring a new spare key in that release.
 - If both are lost, installed copies take no update any more. People would have to download the next
   version by hand.
@@ -69,7 +74,7 @@ another place that is not this PC.
 9. Check the draft without publishing, in the folder the tag was made in:
 
    ```powershell
-   node tools/publish-release.ts 3.3.0 --key C:\update-keys\update-key-main.pem --dry-run
+   node tools/publish-release.ts 3.3.0 --key C:\update-keys\SECRET-update-key-main.pem --dry-run
    ```
 
 10. The same without `--dry-run`. It asks for the version once more and then publishes.
