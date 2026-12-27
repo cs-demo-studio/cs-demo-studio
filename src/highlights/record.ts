@@ -70,6 +70,7 @@ export interface SeenBefore {
 export interface SavedProject {
   version: typeof RECORD_VERSION;
   fileName: string;
+  /** The recorded end of the demo (DemoInfo.recordedEnd). */
   endTime: number;
   /** Rough cuts of found clips that differ from the range they were found with. */
   trims: Record<string, Range>;
@@ -219,8 +220,17 @@ export function newerRecord(raw: unknown): SavedProject {
 /** Kills closer than this (seconds) are the same kill. */
 const SAME_KILL = 0.05;
 
-export function cloneClip(h: Highlight): Highlight {
+/** A copy of a clip for the list or a record; what only its search knows (`foundAs`) stays there. */
+export function cloneClip({ foundAs: _, ...h }: Highlight): Highlight {
   return { ...h, badges: [...h.badges], kills: h.kills.map((k) => ({ ...k, tags: [...k.tags] })) };
+}
+
+/** The range a found clip had for the version that saved an edit without a copy of the clip (before 3.2). */
+const foundBefore = (h: Highlight): Range => h.foundAs ?? { start: h.autoStart, end: h.autoEnd };
+
+/** The found clips as versions before 3.3 found them. */
+export function asFoundBefore(detected: readonly Highlight[]): Highlight[] {
+  return detected.map((h) => { const r = foundBefore(h); return { ...h, autoStart: r.start, autoEnd: r.end, ...r }; });
 }
 
 /** By round, then the time the clip was found at (so a trim does not move it in the list), then player. */
@@ -409,7 +419,7 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
     if (own.has(id)) { clipOf.set(id, id); continue; }
     const copy = copies.get(id), trim = trims.get(id), on = pieces.get(id);
     // the rough cut the edits were made on: without a trim, the range the clip was found with then
-    const was = trim ?? (on && copy ? { start: copy.autoStart, end: copy.autoEnd } : undefined);
+    const was = trim ?? (on && copy ? { start: copy.autoStart, end: copy.autoEnd } : on && found.has(id) ? foundBefore(found.get(id)!) : undefined);
     if (found.has(id)) {
       clipOf.set(id, id);
       if (was) cuts.set(id, was);
@@ -600,6 +610,8 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
 
 // ---------------------------------------------------------------- the same work or not
 
+const rounded = (r: Range): Range => ({ start: round3(r.start), end: round3(r.end) });
+
 /** JSON without the ids of pieces, effects and keys, and with the fields of an object in one order. */
 function plainJson(value: unknown): string {
   return JSON.stringify(value, (_, v: unknown) => (
@@ -611,15 +623,26 @@ function plainJson(value: unknown): string {
  * out: the ids of pieces, effects and keys (a record of 1.x has none, so everybody who converts it makes
  * his own), digits behind the thousandth, trims to the range the clip was found with, waiting pieces that
  * say no more than the raw clip, and what the record says about itself (when and by what it was saved,
- * for which file). `detected` are the clips found in the demo now.
+ * for which file). `detected` are the clips found in the demo now. An edge where a clip is found now is given as
+ * the one where versions before 3.3 found it: the same clip put in the movie here and there is the same work, and
+ * the text of an old record stays the one that 3.2 has saved a checksum of.
  */
 export function workText(p: SavedProject, detected: readonly Highlight[]): string {
   const clips = (list: readonly unknown[]): Highlight[] => list.flatMap((raw) => readClip(raw) ?? []);
-  const found = new Map<string, Range>([...clips(p.clips), ...detected].map((h) => [h.id, { start: h.autoStart, end: h.autoEnd }]));
+  const now = new Map(detected.map((h) => [h.id, h]));
+  const old = (clip: unknown, r: Range): Range => {
+    const h = now.get(String(clip)), was = h && foundBefore(h);
+    return {
+      start: was && h.autoStart !== was.start && sameTime(r.start, h.autoStart) ? was.start : r.start,
+      end: was && h.autoEnd !== was.end && sameTime(r.end, h.autoEnd) ? was.end : r.end,
+    };
+  };
+  const found = new Map<string, Range>([...clips(p.clips), ...detected].map((h) => [h.id, foundBefore(h)]));
   const own = clips(p.manual);
-  const cuts = new Map<string, Range>([...found, ...own.map((h) => [h.id, h] as const), ...Object.entries(p.trims).filter(([, t]) => obj(t))]);
-  const piece = (x: Record<string, unknown>, markers: unknown[]): DraftItem => ({
-    start: round3(Number(x.start)), end: round3(Number(x.end)),
+  const trimmed = Object.entries(p.trims).flatMap(([id, t]) => (obj(t) ? [[id, old(id, t as Range)] as const] : []));
+  const cuts = new Map<string, Range>([...found, ...own.map((h) => [h.id, h] as const), ...trimmed]);
+  const piece = (clip: unknown, x: Record<string, unknown>, markers: unknown[]): DraftItem => ({
+    ...rounded(old(clip, { start: Number(x.start), end: Number(x.end) })),
     effects: (Array.isArray(x.effects) ? x.effects : []).flatMap((e) => readEffect(e) ?? []),
     speed: checkSpeedLine(x.speed),
     transitionIn: TRANSITION_ORDER.includes(x.transitionIn as StitchTransition) ? x.transitionIn as StitchTransition : 'cut',
@@ -627,17 +650,17 @@ export function workText(p: SavedProject, detected: readonly Highlight[]): strin
   });
   const markers = (p.movie.markers as unknown[]).filter(obj);
   const items = (p.movie.items as unknown[]).filter(obj);
-  const movie = items.map((it) => ({ clip: it.clipId, ...piece(it, markers.filter((m) => m.itemId === it.id)) }));
+  const movie = items.map((it) => ({ clip: it.clipId, ...piece(it.clipId, it, markers.filter((m) => m.itemId === it.id)) }));
   const inMovie = new Set(movie.map((it) => it.clip));
   const waiting = Object.entries(p.drafts).flatMap(([clip, list]) => {
-    const raw = (list as unknown[]).filter(obj), pieces = raw.map((x) => piece(x, Array.isArray(x.markers) ? x.markers : []));
+    const raw = (list as unknown[]).filter(obj), pieces = raw.map((x) => piece(clip, x, Array.isArray(x.markers) ? x.markers : []));
     const cut = cuts.get(clip);
     if (!pieces.length || (cut && !inMovie.has(clip) && isRawDraft(pieces, cut))) return [];
     return [[clip, pieces.map((x, i) => (raw[i].after === undefined ? x : { ...x, cutOut: true }))] as const];
   });
-  const trims = Object.entries(p.trims).flatMap(([clip, t]) => {
+  const trims = trimmed.flatMap(([clip, t]) => {
     const was = found.get(clip);
-    return !obj(t) || (was && sameTime(was.start, t.start) && sameTime(was.end, t.end)) ? [] : [[clip, round3(t.start), round3(t.end)] as const];
+    return was && sameTime(was.start, t.start) && sameTime(was.end, t.end) ? [] : [[clip, round3(t.start), round3(t.end)] as const];
   });
   const byName = (a: readonly unknown[], b: readonly unknown[]): number => (String(a[0]) < String(b[0]) ? -1 : 1);
   return plainJson([
@@ -662,7 +685,7 @@ export const workSum = (p: SavedProject, detected: readonly Highlight[]): string
  * effect with one bad key. `detected` are the clips it finds.
  */
 export function rewrittenBy31(p: SavedProject, detected: readonly Pick<Highlight, 'id'>[], tl: DemoTimeline): SavedProject {
-  const { startTime: min, endTime: max } = tl.info;
+  const min = tl.info.startTime, max = tl.info.recordedEnd ?? tl.info.endTime;
   const ids = new Set(detected.map((h) => h.id));
   const manual = p.manual.filter((raw) => !!readClip(raw) && !ids.has(raw.id));
   for (const h of manual) ids.add(h.id);

@@ -58,6 +58,36 @@ for (const [what, screen] of [['the seek bar', 'clips'], ['the timeline of the C
   });
 }
 
+test('an edge of the picked clip that moves out of sight comes back into it, and a zoom of the user stays', async () => {
+  const { s, app, project } = await studio('clips');
+  const part = new ClipTimeline(app, project), view = () => (part as unknown as { view: { a: number; b: number } }).view;
+  body().append(el(part.el));
+  const h = project.all().find((x) => x.kind === 'manual')!;
+  project.trimClip(h, 500, 502);
+  project.select(h.id);
+  s.run(1);
+  assert.ok(view().a < 500 && view().b > 502 && view().b < 508, `${view().a} to ${view().b}`);
+  project.resetClip(h);
+  s.run(1);
+  assert.ok(view().a < 500 && view().b > 508, `to ${view().b}`);
+  // zoomed in on the middle of it by hand
+  Object.assign(view(), { a: 503, b: 505 });
+  s.run(3);
+  assert.deepEqual(view(), { a: 503, b: 505 });
+  // zoomed in on the start to set it exactly: the end stays out of sight, and an edge that leaves comes back alone
+  Object.assign(view(), { a: 499, b: 502 });
+  project.trimClip(h, 500.4, h.end);
+  s.run(1);
+  assert.deepEqual(view(), { a: 499, b: 502 });
+  project.trimClip(h, 498, h.end);
+  s.run(1);
+  assert.ok(view().a < 498 && view().b === 502, `${view().a} to ${view().b}`);
+  project.trimClip(h, 504, h.end);
+  s.run(1);
+  assert.ok(view().a < 498 && view().b > 504 && view().b < 508, `${view().a} to ${view().b}`);
+  el(part.el).remove();
+});
+
 // ---------------------------------------------------------------- the camera paths over the view
 
 /** The Edit screen with the fly camera on and a path of two keys in the first clip. World and screen are

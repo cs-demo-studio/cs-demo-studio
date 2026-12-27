@@ -16,7 +16,7 @@ export function openDemoFacts(app: Pick<StudioApp, 'timeline' | 'problems'>): st
   const i = app.timeline?.info;
   const problems = Object.values(app.problems).filter((p): p is string => !!p);
   return [
-    i ? `Open demo: ${i.mapName}, ${formatDuration(i.endTime - i.startTime)}, ${i.hltv ? 'HLTV demo' : 'own recording'}` : 'Open demo: none',
+    i ? `Open demo: ${i.mapName}, ${formatDuration((i.recordedEnd ?? i.endTime) - i.startTime)}, ${i.hltv ? 'HLTV demo' : 'own recording'}` : 'Open demo: none',
     ...problems.map((p) => `Shown in the view: ${p}`),
   ];
 }

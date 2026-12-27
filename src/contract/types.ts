@@ -20,7 +20,11 @@ export interface DemoInfo {
   /** Recorded by an HLTV proxy: every player is in every frame, there is no first-person camera data. */
   hltv?: boolean;
   startTime: number;        // demo time of the first playback frame
-  endTime: number;          // demo time of the last playback frame
+  /** Demo time the demo plays to: the last playback frame, or some seconds after it when the recording stopped
+   *  right after a kill or the end of a round (src/demo/playon.ts). */
+  endTime: number;
+  /** Demo time of the last playback frame. Saved edits know a demo by it. */
+  recordedEnd?: number;
   frameCount: number;       // number of network frames in the playback segment
   skyName: string;          // from svc_newmovevars (e.g. "des"); "" if not sent
   /** sv_skycolor and sv_skyvec from svc_newmovevars: the light models get from the sun. */
@@ -283,6 +287,15 @@ export interface RoundClock { round: RoundInfo | null; phase: 'freeze' | 'live' 
 
 // ---------------------------------------------------------------- the parsed demo
 
+/** What a map says about the way of a player's box or a thing (MapModel in ./modules.ts has it). */
+export interface SolidMap {
+  /** Trace of a player's box, standing (hull 1) or crouching (3), or of a point (0), from middle to middle; `model` 0 is
+   *  the world, another one a brush model in its own space. normal is null where it begins inside something solid. */
+  traceHull?(hull: number, start: Vec3, end: Vec3, model?: number): { fraction: number; endPos: Vec3; normal: Vec3 | null };
+  /** The entity lump's entry for brush model *index: class, whether bullets stop at it, render mode. */
+  brushInfo?(index: number): { classname: string; solid: boolean; renderMode: number } | null;
+}
+
 export interface DemoTimeline {
   /**
    * Demo seconds between two drawn pictures (speed / frame rate of an export). The game draws the
@@ -312,6 +325,8 @@ export interface DemoTimeline {
   readonly frameTimes?: Float64Array;
   /** The viewer's ex_interp in seconds: how far behind its clock the game draws other players. */
   setInterp?(seconds: number): void;
+  /** Lets what moved in the last recorded moment move on after it, on the given map (src/demo/playon.ts). */
+  playOn?(map: SolidMap | null): void;
   /** For the leg animation. out: origin x y z, view yaw, gait sequence, frame rate; false = not there. */
   gaitSample?(slot: number, time: number, out: Float64Array): boolean;
   /** Last sequence change within `within` seconds. out: old sequence, frame value, animation time,

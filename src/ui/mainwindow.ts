@@ -184,7 +184,7 @@ export function damageNote(i: DemoInfo): { note: string; detail: string } {
   const details: string[] = [];
   if (i.cutOff) {
     notes.push('Recording cut off');
-    details.push(`Recording cut off: the demo ends at ${formatDuration(i.endTime - i.startTime)}.`);
+    details.push(`Recording cut off: the demo ends at ${formatDuration((i.recordedEnd ?? i.endTime) - i.startTime)}.`);
   }
   if (i.skippedBytes) {
     notes.push(notes.length ? 'damaged data skipped' : 'Damaged data skipped');

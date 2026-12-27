@@ -8,6 +8,7 @@ import { ENT_BLOCK } from './data.ts';
 import type { EntData, HudData, RoundClockData, Series, TLData, TrackData } from './data.ts';
 import { bsearchLE, seriesAt } from './util.ts';
 import { buildHudExtra, chatSenderColours } from './hudextra.ts';
+import { PLAY_ON } from './playon.ts';
 
 // ------------------------------------------------------------------ small helpers
 
@@ -140,6 +141,8 @@ interface RoundWork {
   start: number;
   startGroup: number;
   freezeEnd: number | null;
+  /** The recording stopped in the freeze time of this round, which would have ended here. */
+  freezeCut?: number;
   freezeSeconds: number;
   anchorTime: number;
   anchorSeconds: number;
@@ -394,6 +397,7 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     if (r.freezeEnd === null) {
       const guess = r.start + r.freezeSeconds;
       r.freezeEnd = Math.min(guess, win ? win.t : next, next);
+      if (!win && i === rw.length - 1 && guess > r.freezeEnd) r.freezeCut = guess;
       if (r.freezeSeconds && !Number.isFinite(r.anchorTime)) { r.anchorTime = r.freezeEnd; r.anchorSeconds = NaN; }
     }
     if (win) { r.end = win.t; r.winner = win.winner; r.reason = win.reason; }
@@ -407,7 +411,7 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
   }
   // round length: copy from a neighbour when the freeze-end RoundTime was missing
   const knownLen = rw.find((r) => Number.isFinite(r.anchorSeconds) && r.anchorTime === r.freezeEnd)?.anchorSeconds ?? 115;
-  for (const r of rw) if (!Number.isFinite(r.anchorSeconds)) { r.anchorTime = r.freezeEnd ?? r.start; r.anchorSeconds = knownLen; }
+  for (const r of rw) if (!Number.isFinite(r.anchorSeconds)) { r.anchorTime = r.freezeCut ?? r.freezeEnd ?? r.start; r.anchorSeconds = knownLen; }
 
   // -------------------------------------------------------------- warmup / live
   // Segments are split by restarts. A segment continues the previous chain when the score was restored
@@ -454,10 +458,10 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
   // keeps only the last value), which can be a second short of the freeze end: a player's ResetHUD
   // syncs the timer with the whole seconds left (15, then 14).
   const freezeClock = (r: RoundWork): { freezeClockEnd?: number } => {
-    const g = r.startGroup >= 0 ? groups[r.startGroup] : null;
-    if (!g || g.reset || !g.values.length || r.freezeEnd === null || r.freezeEnd <= r.start) return {};
+    const g = r.startGroup >= 0 ? groups[r.startGroup] : null, cut = r.freezeCut === undefined ? {} : { freezeClockEnd: r.freezeCut };
+    if (!g || g.reset || !g.values.length || r.freezeEnd === null || r.freezeEnd <= r.start) return cut;
     const last = g.values[g.values.length - 1];
-    return last > 0 && last <= 60 ? { freezeClockEnd: g.lastT + last } : {};
+    return last > 0 && last <= 60 ? { freezeClockEnd: g.lastT + last } : cut;
   };
   let liveCounter = 0;
   const matchStartsMid = match.length > 0 && !rw[match[0]].restartBefore;
@@ -969,10 +973,16 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
   const wa = raw.weaponAnims.slice().sort((a, b) => a.time - b.time);
   const ents = buildEnts(raw, offset);
 
+  // The demo plays to some seconds after its last kill and the end of its last round, also when the recording
+  // stops before that (./playon.ts). (A round that was still open has the last frame as its end, and no winner.)
+  const lastRound = rounds[rounds.length - 1], over = lastRound && (lastRound.winner || lastRound.reason === '#Round_Draw');
+  const lastKill = kills.filter((k) => k.killer > 0 && k.killer !== k.victim).pop();
+  const endTime = Math.max(tEnd, Math.max(lastKill?.time ?? -Infinity, over ? lastRound.endTime : -Infinity) + PLAY_ON);
+
   const info: DemoInfo = {
     fileName: raw.fileName, mapName: raw.mapName || mapFromFile(raw.mapFile), gameDir: raw.gameDir,
     demoProtocol: raw.demoProtocol, netProtocol: raw.netProtocol, serverName: raw.serverName, maxClients: maxc,
-    recorderSlot: rec, hltv: raw.hltv, startTime: t0, endTime: tEnd, frameCount: N, skyName: raw.skyName, sky: raw.sky, staticDecals: raw.staticDecals,
+    recorderSlot: rec, hltv: raw.hltv, startTime: t0, endTime, recordedEnd: tEnd, frameCount: N, skyName: raw.skyName, sky: raw.sky, staticDecals: raw.staticDecals,
     cutOff: raw.cutOff, skippedBytes: raw.skippedBytes,
   };
   void models;
@@ -1013,7 +1023,7 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     hltvFov,
     teamScore: scoreT.length || scoreCT.length ? { T: makeSeries(scoreT), CT: makeSeries(scoreCT) } : null,
     hud,
-    hudExtra: buildHudExtra(raw, msgs, t0, tEnd),
+    hudExtra: buildHudExtra(raw, msgs, t0, endTime),
     stats: {
       parseMs, errors: raw.errors, userMsgErrors: raw.userMsgErrors, missingDeltaBase: raw.missingDeltaBase,
       shotsReassigned, shotsDropped, soundsReassigned, fakeEntityNumbers: fakeIds.size,

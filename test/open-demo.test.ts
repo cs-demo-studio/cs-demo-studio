@@ -51,7 +51,7 @@ const FEED = [
   `68.00 Delta deagle headshot India`, `75.00 Foxtrot usp Bravo`, `80.00 Echo ak47 Foxtrot`,
   `96.00 Charlie grenade ${GOLF}`, `99.00 Juliett knife Echo`, `102.00 India usp Alpha`, `105.00 Foxtrot m4a1 Bravo`, `107.00 Hotel m4a1 Delta`, `111.50 Juliett m4a1 Charlie`,
 ];
-const CLIPS = [['Alpha', '3K', 5, 17], [GOLF, '1v2 clutch + 2K', 46, 57], ['Delta', 'Headshot', 65, 70]];
+const CLIPS = [['Alpha', '3K', 5, 18], [GOLF, '1v2 clutch + 2K', 46, 58], ['Delta', 'Headshot', 65, 71]];
 
 test('the made-up demo is small and always the same', () => {
   assert.ok(own.bytes.length > 1e6 && own.bytes.length < 4e6, `${own.bytes.length} bytes`);
@@ -211,7 +211,7 @@ for (const [kind, demo, tl] of BOTH) {
         assert.deepEqual(feed(d), FEED, name);
         assert.deepEqual(clips(d), CLIPS, name);
         assert.deepEqual(d.rounds.map((r) => [r.startTime, r.endTime, r.winner]), tl.rounds.map((r) => [r.startTime, r.endTime, r.winner]), name);
-        near(d.info.endTime, tl.info.endTime, 1e-6, name);
+        near(d.info.recordedEnd!, tl.info.recordedEnd!, 1e-6, name);
         // Where the living walk is sent with every step. What did not change since the lost frames (a
         // height on flat ground, a weapon) is not sent again, so that is not asked for here.
         for (const p of d.sample(118.5).players) {
@@ -253,7 +253,7 @@ for (const [kind, demo, tl] of BOTH) {
       assert.deepEqual([cut.problems, s.errors, s.userMsgErrors, s.missingDeltaBase], [0, 0, 0, 0], name);
       assert.deepEqual([part.info.cutOff, part.info.mapName, part.info.serverName, part.info.hltv], [false, 'de_dust2', 'Made-up server', tl.info.hltv], name);
       near(cut.offset, start, 0.04, name);
-      near(part.info.endTime + cut.offset, Math.min(end, tl.info.endTime), 0.04, name);
+      near(part.info.recordedEnd! + cut.offset, Math.min(end, tl.info.recordedEnd!), 0.04, name);
       assert.deepEqual(feed(part, cut.offset), FEED.filter((line) => Number.parseFloat(line) >= start && Number.parseFloat(line) <= end), name);
       assert.deepEqual(part.players.map((p) => [p.slot, p.name, p.team]), tl.players.map((p) => [p.slot, p.name, p.team]), name);
       // the first moment and one in the middle: who lives, the scoreboard, where everybody is
@@ -382,7 +382,7 @@ test('other matches: map, players, rounds, team kills and falls', () => {
   assert.deepEqual(tl.players.map((p) => tl.scoreInfoAt!(p.slot, 39)), [{ frags: -1, deaths: 1 }, { frags: 1, deaths: 1 }, { frags: 0, deaths: 2 }, { frags: 1, deaths: 0 }]);
   assert.deepEqual(tl.rounds.map((r) => [r.startTime, r.freezeEndTime, r.endTime, r.winner, r.reason]), [[0, 3, 11, 'CT', '#CTs_Win'], [20, 23, 35, 'CT', '#Target_Saved']]);
   // the last man of a team that wins, in the second round without a kill of his own
-  assert.deepEqual(clips(tl), [['solo', '1v1 clutch', 6, 13], ['solo', '1v2 clutch', 27, 37]]);
+  assert.deepEqual(clips(tl), [['solo', '1v1 clutch', 6, 14], ['solo', '1v2 clutch', 27, 38]]);
 
   // a bomb that goes off, and one that is planted in a round won before that: its clock runs like the first
   const bombs = open(makeDemo({ seconds: 60, rounds: 2, players: names, plants: [{ time: 8, slot: 1 }, { time: 40, slot: 2 }], kills: [{ time: 44, killer: 1, victim: 3 }, { time: 45, killer: 1, victim: 4 }] }).bytes);
@@ -445,7 +445,7 @@ for (const hltv of [false, true]) {
     assert.deepEqual([29, 31, 119, 121, 179].map(score), [
       '2-0 0-0 0-0 0-1 0-1 0-0', '0-0 0-0 0-0 0-0 0-0 0-0', '0-1 0-1 0-1 0-0 0-0 3-0', '0-0 0-0 0-0 0-0 0-0 0-0', '2-0 1-0 0-0 0-1 -1-2 0-1',
     ]);
-    assert.deepEqual(detectHighlights(tl, null).map((h) => [h.playerName, h.badges.join(' + '), h.liveRound, h.start, h.end]), [['Foxtrot', '3K', 2, 67, 77], ['Alpha', '2K', 3, 127, 137]]);
+    assert.deepEqual(detectHighlights(tl, null).map((h) => [h.playerName, h.badges.join(' + '), h.liveRound, h.start, h.end]), [['Foxtrot', '3K', 2, 67, 78], ['Alpha', '2K', 3, 127, 138]]);
     // (his own grenade is no kill of his)
     assert.deepEqual(killsByRound(tl, 5).map((r) => [r.kills, r.died]), [[0, true], [0, false], [0, false], [0, false], [0, true], [0, true]]);
   });

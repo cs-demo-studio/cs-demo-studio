@@ -328,6 +328,10 @@ export class BspMap implements MapModel {
     return this.tracer.trace(start, end, head);
   }
 
+  traceHull(hull: number, start: Vec3, end: Vec3, model = 0): { fraction: number; endPos: Vec3; normal: Vec3 | null } {
+    return this.tracer.traceHull(hull, start, end, model);
+  }
+
   textureAt(model: number, start: Vec3, end: Vec3): string {
     const f = this.surfaces.faceAt(model, start, end);
     return f < 0 ? '' : this.surfaces.textureName(f);

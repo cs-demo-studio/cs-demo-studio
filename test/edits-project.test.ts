@@ -808,17 +808,17 @@ for (const [how, off] of [
     await wait();
     const cut = look(x.p, A), length = x.p.movieLength();
     const alone = (p: ProjectT) => { p.exportClip(A); return p.targetJob()!.clips.map((c) => [c.demoStart, c.demoEnd]); };
-    assert.deepEqual(alone(x.p), [[217.037, 220], [223, 226.13]]);
+    assert.deepEqual(alone(x.p), [[217.037, 220], [223, 227.13]]);
     off(x.p);
-    assert.deepEqual([alone(x.p), x.p.targetParts()[0].items.length], [[[217.037, 220], [223, 226.13]], 2]);
+    assert.deepEqual([alone(x.p), x.p.targetParts()[0].items.length], [[[217.037, 220], [223, 227.13]], 2]);
     const y = await nextDay(x.p, demo);
-    assert.deepEqual([alone(y.p), y.p.clipEdited(A)], [[[217.037, 220], [223, 226.13]], true]);
+    assert.deepEqual([alone(y.p), y.p.clipEdited(A)], [[[217.037, 220], [223, 227.13]], true]);
     y.p.keep(A, true);
     assert.deepEqual([look(y.p, A), y.p.movieLength()], [cut, length]);
     // the piece still waits: taken off piece by piece, the clip comes back whole
     for (const it of itemsOf(y.p, A)) y.p.removeItem(it.id);
     y.p.keep(A, true);
-    assert.deepEqual(itemsOf(y.p, A).map(range), [[217.037, 220], [220, 223], [223, 226.13]]);
+    assert.deepEqual(itemsOf(y.p, A).map(range), [[217.037, 220], [220, 223], [223, 227.13]]);
   });
 }
 
@@ -848,7 +848,7 @@ test('an end that lies past the end of a shorter copy stays with the second half
   short.p.seekItem(short.p.items()[0].id, 221);
   assert.ok(short.p.splitAtPlayhead());
   assert.deepEqual(short.p.items().map(range), [[217.037, 221], [221, 225]]);
-  assert.deepEqual((await nextDay(short.p, demo)).p.items().map(range), [[217.037, 221], [221, 226.13]]);
+  assert.deepEqual((await nextDay(short.p, demo)).p.items().map(range), [[217.037, 221], [221, 227.13]]);
 });
 
 test('"Start over" drops the edit of one clip, in its place, as one undo step', async () => {
@@ -865,7 +865,7 @@ test('"Start over" drops the edit of one clip, in its place, as one undo step', 
   assert.equal(p.canStartOver(B), false, 'a raw clip has nothing to start over');
   assert.ok(p.startOver(A));
   assert.deepEqual(p.items().map((it) => it.clipId), [B, A, C]);
-  assert.deepEqual([range(p.items()[1]), p.items()[1].effects, p.items()[1].transitionIn, p.movie().markers], [[216, 226.13], [], 'cut', []]);
+  assert.deepEqual([range(p.items()[1]), p.items()[1].effects, p.items()[1].transitionIn, p.movie().markers], [[216, 227.13], [], 'cut', []]);
   assert.deepEqual([p.canStartOver(A), p.clipEdited(A), p.selectedItem()?.clipId], [false, false, A]);
   p.undo();
   p.undo();
@@ -943,6 +943,20 @@ test('the edits from a .studio.json are saved right away, and no clip is listed 
   const z = await start().open(demo, { sidecar });
   assert.equal(z.all().length, 5);
   assert.equal(z.sidecarOffer, null, 'the same file is not asked about');
+});
+
+test('a clip that ends after the recording is found with the edits that 3.1 kept of it, and nobody is asked', async () => {
+  // recorded to 0.1 s after the second kill: 3.1 had the clip up to there
+  const demo = await newDemo({ end: 227.13, recorded: 224.23 });
+  const mine = { ...clip, id: IMPORTED, kind: 'manual', end: 224.23, autoEnd: 224.23 };
+  inBrowser('kzds-projects', PATH, v6(demo, 0, { endTime: 224.23, manual: [mine], movie: { items: [{ id: 'it-1', clipId: IMPORTED, start: 217.037, end: 224.23, effects: [xray('x', 219, 222)], transitionIn: 'cut' }], markers: [] } }));
+  const x = start();
+  await x.open(demo, { sidecar: beside([xray('x', 219, 222)]) });
+  assert.deepEqual([x.p.sidecarOffer, x.p.notes, x.p.items().map((it) => [it.clipId, it.start, it.end])], [null, [], [[IMPORTED, 217.037, 224.23]]]);
+  // the record that is written now has the recorded end too, or the next version would not know the demo again
+  x.p.keep(B, true);
+  await x.p.flush();
+  assert.equal((onDisk(key(demo)) as { endTime: number }).endTime, 224.23);
 });
 
 test('an imported clip that was removed stays removed, and the found one is listed again', async () => {

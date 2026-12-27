@@ -28,7 +28,7 @@
 // Pure functions (no DOM, no storage): the tests run them in Node.
 import { FOV_NORMAL, zoomToFov } from '../clips/campath.ts';
 import { outputLength } from '../clips/speed.ts';
-import { CLIP_PAD_AFTER, CLIP_PAD_BEFORE } from './config.ts';
+import { FOUND_PAD_AFTER, FOUND_PAD_BEFORE } from './config.ts';
 import { isRawDraft, MIN_KEY_GAP, MIN_PIECE, readEffect, round3, validEffect } from './edit.ts';
 import { checkSpeedLine } from './speedline.ts';
 import {
@@ -514,7 +514,7 @@ export function convertOldRecord(old: OldSavedHighlights, detected: readonly Hig
     const h = known.get(id);
     if (h) return { start: h.start, end: h.end };
     const kill = Number(/^auto:\d+:\d+:[a-z]+:(\d+(?:\.\d+)?)$/.exec(id)?.[1] ?? NaN);
-    return kill >= min && kill <= max ? { start: Math.max(min, kill - CLIP_PAD_BEFORE), end: Math.min(max, kill + CLIP_PAD_AFTER) } : null;
+    return kill >= min && kill <= max ? { start: Math.max(min, kill - FOUND_PAD_BEFORE), end: Math.min(max, kill + FOUND_PAD_AFTER) } : null;
   };
 
   // the stitched video becomes the movie

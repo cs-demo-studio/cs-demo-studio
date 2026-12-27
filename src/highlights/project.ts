@@ -286,9 +286,10 @@ export class Project {
     const tl = this.app.timeline;
     if (!tl) { this.demo = null; this.emit(); return; }
     const id = this.app.demoId ?? null, fileName = tl.info.fileName, path = this.app.state.demoPath ?? fileName;
+    const recordedEnd = tl.info.recordedEnd ?? tl.info.endTime;
     const d: DemoState = {
-      ...emptyState([]), key: '', id, fileName, path, endTime: tl.info.endTime, detected: [], ready: false, failed: null, locked: null, keep: false,
-      facts: { file: fileName, path: this.app.demoFile ? '' : path, size: id?.size ?? 0, seconds: tl.info.endTime - tl.info.startTime, game: 'cs16' },
+      ...emptyState([]), key: '', id, fileName, path, endTime: recordedEnd, detected: [], ready: false, failed: null, locked: null, keep: false,
+      facts: { file: fileName, path: this.app.demoFile ? '' : path, size: id?.size ?? 0, seconds: recordedEnd - tl.info.startTime, game: 'cs16' },
       stop: new AbortController(),
     };
     // a demo file export opened with its .studio.json next to it
@@ -437,7 +438,9 @@ export class Project {
   private sameEdits(part: DemoPart): boolean {
     const h = this.byId(part.clip.id);
     if (!h) return false;
-    const plain = (list: readonly DraftItem[]): string => JSON.stringify(list.map(({ start, end, effects, speed }) => [start, end, effects, speed ?? null]));
+    // (older versions kept nothing after the recorded end)
+    const until = round3(this.demo!.endTime);
+    const plain = (list: readonly DraftItem[]): string => JSON.stringify(list.map(({ start, end, effects, speed }) => [start, Math.min(end, until), effects, speed ?? null]));
     return plain(this.clipItems(h) ?? rawPart(h).items) === plain(part.items);
   }
 

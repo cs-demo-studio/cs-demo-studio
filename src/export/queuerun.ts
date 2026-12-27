@@ -314,7 +314,7 @@ export class ExportQueue {
           } else {
             const res = await saveDemoParts(app, next.parts!, next.name, report, ctrl.signal);
             file = res.file;
-            note = res.cuts ? 'Cuts inside a clip are not skipped: the demo plays from its first moment to its last.' : '';
+            note = [res.cuts ? 'Cuts inside a clip are not skipped: the demo plays from its first moment to its last.' : '', res.left].filter(Boolean).join(' ');
           }
           done++;
           lastFile = file;

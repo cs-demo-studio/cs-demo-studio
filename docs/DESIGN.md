@@ -37,7 +37,12 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   - Clips (`src/highlights/`): highlights are found automatically per player (`detect.ts`, numbers
     in `config.ts`): multi-kills (kills in a round at most `MULTIKILL_GAP` apart, one clip: 2K / 3K
     / 4K / ACE), won 1vX clutches, and single kills with a tag from `SPECIAL_KILLS` (headshot,
-    wallbang, noscope, through smoke, jump shot). The user adds their own with mark in / mark out
+    wallbang, noscope, through smoke, jump shot). A clip has at least `CLIP_PAD_BEFORE` seconds
+    before its first kill and `CLIP_PAD_AFTER` after its last, and an edge that lies in a fight of the
+    player (his shots, his death, hits he takes in his own recording) moves outwards to a calm moment
+    (`calmEdge`). When he is killed a moment later the clip ends before that, if it has `CLIP_PAD_LEAST`
+    seconds by then. Which kills make up a clip is worked out with the narrower ranges of older versions,
+    because a clip's id is made of its kills. The user adds their own with mark in / mark out
     and "Add clip". A clip only has a rough cut here: its start and end, set with the handles of
     the timeline under the view (`timeline.ts`). A ticked clip is kept: it goes on the movie's
     timeline. A clip can be thrown away (and brought back), or sent straight to Export.
@@ -882,6 +887,29 @@ What the game's client adds when it draws another player, and where the Studio d
   the game lets a new body fall onto the floor with a 36 unit probe, and at steps that long it
   falls through. That is the rig, not the game as anybody plays or watches it.
 
+## After the recording has stopped
+
+Many demos stop less than half a second after the kill that ends the match. `info.endTime` is therefore
+`PLAY_ON` seconds after the last kill and after the end of the last decided round when the recording stops
+before that (`finalize.ts`), and `info.recordedEnd` is the last recorded frame. Playing, clips, trims and
+exports go by the first; whatever finds a demo's saved edits again, and a `.dem` cut from it, by the second.
+
+Past the last frame every lookup stays on that frame, and all that goes by the clock runs on: animations (a
+death sequence has always begun by then), effects, the kill feed, messages and sounds. What was moving moves on
+through `src/demo/playon.ts`, worked out once when the demo is opened (`Timeline.playOn(map)`): a body, a dropped
+weapon and a grenade as in SV_Physics_Toss (a grenade that rolls loses a fifth of its speed at every touch), a
+living player as if nobody touched the keys (friction, steps, gravity; on a ladder he stays where he is). The way
+goes through the collision hulls of the map (`traceHull`: the clip nodes, 1 = a standing player, 3 = a crouching
+one, 0 = a point), solid brush entities included, a door as it has turned. The speed comes from the states of the
+tenth of a second before; a jump in place, as a player's middle makes when he dies crouching, is not looked
+behind. The legs come to a stand, the kick of the last shot leaves the view, and the shots that the player models
+show in a loop (M249, knife) end after one round. Without a map everybody stays where he was.
+
+Checked on deaths in the middle of 24 matches recorded by players, cut off 0.1 s after the kill and compared with
+what the demo has 1.5 s later: within 16 units are 514 of 516 bodies on the ground and 451 of 480 in the air (most
+others have touched a player or an edge). Of the dropped weapons that move at some moment of the 3 seconds after a
+kill it is 5,020 of 5,059.
+
 ## Glows and light styles
 
 - A sprite in glow mode (render mode 3, lamps made with `env_glow`) is drawn the way the game's
@@ -1130,6 +1158,9 @@ through them. A clip id in a record stands for, in this order:
 the found clip with that id, a found clip of the same player with all its kills, the copy in the record, a
 clip made from the times of the edits. What still has no place, for example in a shorter copy of the demo,
 is written back unchanged. A damaged effect or key costs only itself.
+The range a clip is found with can change between versions, as in 3.3. A record of 3.2 holds the range from then
+with its copy of the clip; for older ones the search gives each clip the range they found it with (`foundAs`). An
+old edit keeps its seconds that way, "Reset trim" gives it the new ones, and `workText` takes one for the other.
 
 Loading (`src/highlights/store.ts`): what this run could not write yet, the demo's file or its newest
 earlier version, the file from while it was being recorded, the browser storage of 3.1 and older. The

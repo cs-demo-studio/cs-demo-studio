@@ -2,13 +2,14 @@
 // recorder's camera between the two network frames around t. No allocation beyond the returned snapshot.
 import type {
   BombEvent, ChatEvent, DemoInfo, DemoResources, DemoTimeline, EffectEvent, EntityState, KillEvent, PlayerAnimEvent, PlayerInfo, PlayerState, PovState,
-  RecorderHud, RoundClock, RoundInfo, ScreenFadeEvent, ShotEvent, Snapshot, SoundEvent, Team,
+  RecorderHud, RoundClock, RoundInfo, ScreenFadeEvent, ShotEvent, Snapshot, SolidMap, SoundEvent, Team,
 } from '../contract/types.ts';
 import { ENT_BLOCK } from './data.ts';
 import type { RoundClockData, Series, TLData, TrackData } from './data.ts';
 import { bsearchLE, lerpAngleDeg, normAngle, seriesAt, weaponShort } from './util.ts';
 import { statusIconList } from './hudextra.ts';
 import { findLostGrenades, lostGrenadeAt, type LostGrenade } from './lostgrenades.ts';
+import { crouches, GAIT, onLadders, playerAfter, pointOn, solidWorld, STEPS, thingAfter, type Way } from './playon.ts';
 
 const CODE_TEAM: Team[] = ['NONE', 'T', 'CT', 'SPEC'];
 const TEAM_CODE: Record<Team, number> = { NONE: 0, T: 1, CT: 2, SPEC: 3 };
@@ -33,6 +34,14 @@ function median(v: number[]): number {
   v.sort((a, b) => a - b);
   return v[v.length >> 1];
 }
+
+/** Shots that the player models show in a loop (M249 and knife): in the game the server ends them after one round.
+ *  The pose that comes then, and how long a round is. */
+const ONE_ROUND: Record<number, [sequence: number, seconds: number]> = { 49: [48, 1 / 6], 52: [51, 1 / 6], 76: [75, 4 / 3], 90: [89, 4 / 3] };
+/** The legs run above this speed and walk below it. */
+const RUN_SPEED = 135;
+/** Spectator mode "through the eyes of a player" (iuser1). */
+const OBS_IN_EYE = 4;
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -181,6 +190,61 @@ export class Timeline implements DemoTimeline {
     return u;
   }
 
+  // ---------------------------------------------------------------- after the last recorded moment
+
+  /** What was moving then: where it goes on (./playon.ts), players by slot, entities by life. */
+  private paths: (Way | undefined)[] = [];
+  private things = new Map<number, Way>();
+  private readonly spot = new Float64Array(3);
+  private readonly pace = new Float64Array(3);
+
+  playOn(map: SolidMap | null): void {
+    this.paths = [];
+    this.things.clear();
+    const last = this.n - 1, end = this.ft[last];
+    const trace = this.info.endTime > end ? solidWorld(map, this.sample(end).entities) : null;
+    if (!trace) return;
+    const onLadder = onLadders(map);
+    for (const tr of this.data.tracks) {
+      if (!tr.present[last] || (tr.flags[last] & EF_NODRAW)) continue;
+      this.paths[tr.slot] = playerAfter(tr, this.ft, last, this.isAlive(tr.slot, end, this.teamAt(tr.slot, end)), trace, onLadder) ?? undefined;
+    }
+    const e = this.data.ents, blk = Math.floor(last / ENT_BLOCK);
+    for (let k = e.blockStart[blk]; k < e.blockStart[blk + 1]; k++) {
+      const life = e.blockLives[k];
+      const path = e.lifeStart[life] <= last && e.lifeEnd[life] > last ? thingAfter(e, life, this.ft, last, trace) : null;
+      if (path) this.things.set(life, path);
+    }
+  }
+
+  /** Seconds since the recording ended on the clock a thing is drawn on, `lag` behind, whose last state came at `last`;
+   *  0 or less while it is still on its recorded way. */
+  private after(time: number, lag: number, last: number): number {
+    return time - lag - Math.max(last, this.ft[this.n - 1] - lag);
+  }
+
+  /** The speed of a player after the recording, into this.pace. */
+  private paceAfter(slot: number, tr: TrackData, time: number): Float64Array {
+    const u = this.updatesOf(slot, tr), path = this.paths[slot];
+    if (path) pointOn(path, this.after(time, u.lag, u.t[u.t.length - 1]), this.spot, this.pace);
+    else this.pace.fill(0);
+    return this.pace;
+  }
+
+  /** The legs of a player after the recording: as they were until he lands, running out, and standing once he is
+   *  where he stays. */
+  private gaitAfter(slot: number, tr: TrackData, time: number, f: number): number {
+    const gait = tr.gait[f], path = this.paths[slot], low = crouches(gait, tr.flags[f]);
+    if (gait === 0) return gait;
+    if (path) {
+      const v = this.paceAfter(slot, tr, time), u = this.updatesOf(slot, tr), [x, y, z] = path.points.subarray(path.points.length - 3);
+      if (this.after(time, u.lag, u.t[u.t.length - 1]) < path.down) return gait;
+      const goes = Math.hypot(this.spot[0] - x, this.spot[1] - y, this.spot[2] - z) > 0.5;
+      if (goes) return gait < GAIT.jump ? gait : low ? GAIT.crouchRun : Math.hypot(v[0], v[1]) > RUN_SPEED ? GAIT.run : GAIT.walk;
+    }
+    return low ? GAIT.crouch : GAIT.stand;
+  }
+
   /** Where the game draws a player at `time`: origin x y z, yaw, model pitch into `out`. */
   private motionAt(slot: number, tr: TrackData, time: number, f: number, out: Float64Array): void {
     out[0] = tr.ox[f]; out[1] = tr.oy[f]; out[2] = tr.oz[f]; out[3] = tr.yaw[f]; out[4] = normAngle(tr.pitch[f]);
@@ -192,6 +256,11 @@ export class Timeline implements DemoTimeline {
     while (lo <= hi) { const mid = (lo + hi) >> 1; if (u.f[mid] <= f) { now = mid; lo = mid + 1; } else hi = mid - 1; }
     if (now < 0) return;
     const rt = time - u.lag;
+    const path = this.paths[slot];
+    if (path && rt > u.t[m - 1] && now === m - 1) {
+      const t = this.after(time, u.lag, u.t[m - 1]);
+      if (t > 0) { pointOn(path, t, this.spot); out[0] = this.spot[0]; out[1] = this.spot[1]; out[2] = this.spot[2]; return; }
+    }
     let k = bsearchLE(u.t, rt);
     if (k < u.run[now]) k = u.run[now];
     const fa = u.f[k];
@@ -223,7 +292,7 @@ export class Timeline implements DemoTimeline {
     this.motionAt(slot, tr, time, f, mo);
     out[0] = mo[0]; out[1] = mo[1]; out[2] = mo[2]; out[3] = mo[3];
     if (slot === this.info.recorderSlot && this.data.pov.obsMode[f] === 0) out[3] = this.data.pov.yaw[f];
-    out[4] = tr.gait[f]; out[5] = tr.framerate[f];
+    out[4] = time > this.ft[this.n - 1] ? this.gaitAfter(slot, tr, time, f) : tr.gait[f]; out[5] = tr.framerate[f];
     return true;
   }
 
@@ -335,8 +404,10 @@ export class Timeline implements DemoTimeline {
     let ducking = (tr.flags[f] & 1) !== 0;
     if (isRec && pov.obsMode[f] === 0) {
       // the recorder: exact eye angles from the demo
-      pitch = lerpAngleDeg(pov.pitch[f], pov.pitch[f1], a);
-      yaw = lerpAngleDeg(pov.yaw[f], pov.yaw[f1], a);
+      // (without what is lost of the kick after the recording, as in povAt)
+      const lost = 1 - this.kickLeft(time, f);
+      pitch = lerpAngleDeg(pov.pitch[f], pov.pitch[f1], a) - pov.punchP[f] * lost;
+      yaw = lerpAngleDeg(pov.yaw[f], pov.yaw[f1], a) - pov.punchY[f] * lost;
       const eye = pov.eyeHeight[f];
       ducking = eye > 0 && eye < 14.5;
     }
@@ -348,6 +419,10 @@ export class Timeline implements DemoTimeline {
       const dx = tr.ox[fb] - tr.ox[fa], dy = tr.oy[fb] - tr.oy[fa], dz = tr.oz[fb] - tr.oz[fa];
       if (dt > 0 && dx * dx + dy * dy + dz * dz < 200 * 200) { vx = dx / dt; vy = dy / dt; vz = dz / dt; }
     }
+    const over = time > this.ft[this.n - 1];
+    if (over) [vx, vy, vz] = this.paceAfter(slot, tr, time);
+    const round = over ? ONE_ROUND[tr.seq[f]] : undefined;
+    const shotOver = !!round && time > tr.animtime[f] + (1 - tr.frame[f] / 256) * round[1];
     const mi = tr.model[f];
     const wi = tr.wmodel[f];
     const weaponModel = wi ? models[wi] || null : null;
@@ -355,7 +430,7 @@ export class Timeline implements DemoTimeline {
       slot, present, alive, team,
       origin: [ox, oy, oz], viewAngles: [pitch, yaw, 0], velocity: [vx, vy, vz], ducking, distance: dist,
       modelIndex: mi, model: (mi ? models[mi] : '') || this.playerModel[slot] || '',
-      sequence: tr.seq[f], gaitSequence: tr.gait[f], frame: tr.frame[f], frameRate: tr.framerate[f], animTime: tr.animtime[f],
+      sequence: shotOver ? round[0] : tr.seq[f], gaitSequence: over ? this.gaitAfter(slot, tr, time, f) : tr.gait[f], frame: tr.frame[f], frameRate: tr.framerate[f], animTime: tr.animtime[f],
       blending: [tr.blend[f * 2], tr.blend[f * 2 + 1]],
       controller: [tr.ctrl[f * 4], tr.ctrl[f * 4 + 1], tr.ctrl[f * 4 + 2], tr.ctrl[f * 4 + 3]],
       weaponModel, weapon: weaponShort(weaponModel),
@@ -426,6 +501,11 @@ export class Timeline implements DemoTimeline {
           }
         }
       }
+      const path = this.things.get(life);
+      if (path) {
+        const t = this.after(time, this.entityLag(), ft[e.kFrame[k0 + kn - 1]]);
+        if (t > 0) { pointOn(path, t, this.spot); [ox, oy, oz] = this.spot; }
+      }
       const mi = e.kModel[ki];
       const model = models[mi] ?? '';
       const kind: EntityState['kind'] = !model ? 'none' : model.startsWith('*') ? 'brush' : model.endsWith('.mdl') ? 'studio' : model.endsWith('.spr') ? 'sprite' : 'none';
@@ -487,6 +567,13 @@ export class Timeline implements DemoTimeline {
     return ft[k0];
   }
 
+  /** How much of the kick of the recorder's last shots is left, 1 until the recording ends. The game's
+   *  V_DropPunchAngle takes 10 degrees a second off it, and half of what is there. */
+  private kickLeft(time: number, f: number): number {
+    const p = this.data.pov, since = time - 0.025 - this.ft[this.n - 1], punch = Math.hypot(p.punchP[f], p.punchY[f], p.punchR[f]);
+    return !(since > 0) ? 1 : punch > 0 ? Math.max(0, ((punch + 20) * Math.exp(-since / 2) - 20) / punch) : 0;
+  }
+
   private povAt(time: number, f: number, f1: number, a: number): PovState | null {
     if (!this.info.recorderSlot) return null;
     const p = this.data.pov;
@@ -500,19 +587,39 @@ export class Timeline implements DemoTimeline {
     }
     const obs = p.obsMode[f];
     const target = p.obsTarget[f];
+    // after the recording the eyes go with the body they are in, and the kick of the last shots wears off
+    const since = time - 0.025 - this.ft[this.n - 1];
+    const seen = obs === 0 ? this.info.recorderSlot : obs === OBS_IN_EYE ? target : 0;
+    const kick = this.kickLeft(time, f);
+    let sway = 1;
+    if (since > 0) {
+      const path = this.paths[seen];
+      if (path) {
+        pointOn(path, since, this.spot, this.pace);
+        const [x, y, z] = path.points;
+        ox += this.spot[0] - x; oy += this.spot[1] - y; oz += this.spot[2] - z;
+      }
+      const first = path ? Math.hypot(path.points[3] - path.points[0], path.points[4] - path.points[1]) * STEPS : 0;
+      sway = first > 1 ? Math.min(1, Math.hypot(this.pace[0], this.pace[1]) / first) : 0;
+    }
+    const lost = obs === 0 ? 1 - kick : 0;
     const vm = p.viewModel[f];
     const wa = this.data.weaponAnim;
     const wi = bsearchLE(wa.t, time);
     return {
       origin: [ox, oy, oz],
-      angles: [lerpAngleDeg(p.pitch[vf], p.pitch[vf1], va), lerpAngleDeg(p.yaw[vf], p.yaw[vf1], va), lerpAngleDeg(p.roll[vf], p.roll[vf1], va)],
-      punchAngle: [lerp(p.punchP[f], p.punchP[f1], a), lerp(p.punchY[f], p.punchY[f1], a), lerp(p.punchR[f], p.punchR[f1], a)],
+      // (the recorded angles have the kick in them, those of a spectator have not)
+      angles: [
+        lerpAngleDeg(p.pitch[vf], p.pitch[vf1], va) - p.punchP[f] * lost, lerpAngleDeg(p.yaw[vf], p.yaw[vf1], va) - p.punchY[f] * lost,
+        lerpAngleDeg(p.roll[vf], p.roll[vf1], va) - p.punchR[f] * lost,
+      ],
+      punchAngle: [lerp(p.punchP[f], p.punchP[f1], a) * kick, lerp(p.punchY[f], p.punchY[f1], a) * kick, lerp(p.punchR[f], p.punchR[f1], a) * kick],
       fov: p.fov[f] || 90,
       viewEntity: obs !== 0 && target > 0 ? target : p.viewEnt[f],
       viewModel: vm ? this.resources.models[vm] || null : null,
       weaponAnim: wi >= 0 ? { sequence: wa.seq[wi], body: wa.body[wi], startTime: wa.t[wi] } : null,
       spectating: obs !== 0,
-      bob: p.bob ? lerp(p.bob[vf], p.bob[vf1], va) : 0,
+      bob: p.bob ? lerp(p.bob[vf], p.bob[vf1], va) * sway : 0,
     };
   }
 
@@ -557,9 +664,12 @@ export class Timeline implements DemoTimeline {
     const r = this.rounds[i];
     const c = this.clock[i];
     const liveLeft = (t: number) => Math.max(0, c.anchorSeconds - (t - c.anchorTime));
-    if (time < r.freezeEndTime) return { round: r, phase: 'freeze', secondsLeft: Math.max(0, (c.freezeClockEnd ?? r.freezeEndTime) - time) };
+    // (a recording that stopped in the freeze time: it goes on until it would have been over)
+    const end = this.ft[this.n - 1], cut = time > end && r.freezeEndTime >= end ? c.freezeClockEnd ?? 0 : 0;
+    if (time < Math.max(r.freezeEndTime, cut)) return { round: r, phase: 'freeze', secondsLeft: Math.max(0, (c.freezeClockEnd ?? r.freezeEndTime) - time) };
     const planted = r.bombPlantTime !== null && r.bombPlantTime <= r.endTime;
-    if (time >= r.endTime) {
+    // (a round that was still open when the recording stopped goes on being that)
+    if (time >= r.endTime && (r.reason || time <= end)) {
       return { round: r, phase: 'over', secondsLeft: planted ? 0 : liveLeft(r.endTime) };
     }
     if (planted && r.bombPlantTime !== null && time >= r.bombPlantTime) {

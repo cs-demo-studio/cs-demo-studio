@@ -12,7 +12,7 @@ import type { DemoTimeline, KillEvent, PlayerState, RoundInfo, Team } from '../s
 import { demoIdOf, ID_BYTES, type DemoId } from '../src/core/demoid.ts';
 import { convertOldRecord, type OldSavedHighlights } from '../src/highlights/convert.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
-import { checkProject, type SavedProject } from '../src/highlights/record.ts';
+import { asFoundBefore, checkProject, type SavedProject } from '../src/highlights/record.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import { doNotFlush, tidy } from './tidy.ts';
 
@@ -178,7 +178,8 @@ const teamOf = (slot: number): Team => (slot <= 5 ? 'T' : 'CT');
 export const f32 = (x: number): number => new Float32Array([x])[0];
 
 export interface KillSpec { t: number; by: number; dies: number; hs?: boolean }
-export interface DemoSpec { kills?: KillSpec[]; rounds?: number; end?: number; start?: number; name?: string }
+/** `recorded`: the last recorded frame, when the demo plays on after it to `end`. */
+export interface DemoSpec { kills?: KillSpec[]; rounds?: number; end?: number; recorded?: number; start?: number; name?: string }
 
 /** Two players' 2K, a wallbang without a headshot, and headshots, over three rounds of 200 seconds. */
 export const KILLS: KillSpec[] = [
@@ -204,7 +205,7 @@ export function timeline(spec: DemoSpec = {}): DemoTimeline {
     slot, present: true, alive: alive(slot, t), team: teamOf(slot), origin: [slot * 100, 0, 0], viewAngles: [0, 0, 0], velocity: [0, 0, 0], ducking: false, gaitSequence: 3,
   } as unknown as PlayerState);
   return {
-    info: { fileName: spec.name ?? 'match.dem', mapName: 'de_made', recorderSlot: 0, hltv: true, startTime: spec.start ?? 0, endTime: end, maxClients: 32 },
+    info: { fileName: spec.name ?? 'match.dem', mapName: 'de_made', recorderSlot: 0, hltv: true, startTime: spec.start ?? 0, endTime: end, ...(spec.recorded ? { recordedEnd: spec.recorded } : {}), maxClients: 32 },
     players: slots.map((slot) => ({ slot, name: `p${slot}`, team: teamOf(slot) })),
     rounds, kills, shots: [], sounds: [], effects: [], chat: [], screenFades: [], bombEvents: [], resources: { models: [], sounds: [], events: [], decals: [] },
     sample: (time: number) => ({ time, frameIndex: 0, players: slots.map((s) => playerAt(s, time)), entities: [], pov: null }),
@@ -379,8 +380,8 @@ export function v6(demo: Demo, n: number, over: object = {}): Record31 {
  * it is deleted. A record of another demo at that place is replaced. (Compared with the code of 3.1.0 on random edits.)
  */
 export function dayIn31(demo: Demo, o: OpenOptions, work: (r: Record31, clips: Highlight[]) => void = () => {}): void {
-  const { fileName, startTime: min, endTime: max } = demo.tl.info, key = o.path ?? fileName;
-  const clips = detectHighlights(demo.tl, o.map), found = new Set(clips.map((h) => h.id));
+  const { fileName, startTime: min, endTime, recordedEnd: max = endTime } = demo.tl.info, key = o.path ?? fileName;
+  const clips = asFoundBefore(detectHighlights(demo.tl, o.map)), found = new Set(clips.map((h) => h.id));
   const round = (x: number) => Math.round(x * 1000) / 1000;
   const of = <T>(db: string): T | null => {
     const r = browser.get(db)?.get(key) as { fileName: string; endTime: number } | undefined;

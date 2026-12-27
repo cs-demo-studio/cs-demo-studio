@@ -3,7 +3,7 @@
 import type * as THREE from 'three';
 import type { FocusSpec } from '../clips/focus.ts';
 import type { GameFS } from '../core/gamefs.ts';
-import type { DemoTimeline, Snapshot, Team, Vec3 } from './types.ts';
+import type { DemoTimeline, Snapshot, SolidMap, Team, Vec3 } from './types.ts';
 
 // ================================================================ demo module (src/demo/)
 // export function parseDemo(bytes: Uint8Array, opts?: ParseOptions): TimelineData   (src/demo/index.ts)
@@ -37,7 +37,7 @@ export interface RoundKills {
 // ================================================================ map module (src/render/map/)
 // export async function loadMap(fs: GameFS, mapName: string, onProgress?): Promise<MapModel>   (src/render/map/index.ts)
 
-export interface MapModel {
+export interface MapModel extends SolidMap {
   readonly name: string;
   /** Static world (BSP model 0) with textures and lightmaps; add once to the scene. */
   readonly world: THREE.Object3D;
@@ -72,8 +72,6 @@ export interface MapModel {
    *  model's own space; null when it crosses none. Marks on a wall take the wall's light. */
   lightOnLine?(model: number, start: Vec3, end: Vec3): [number, number, number] | null;
   decalPolys?(model: number, pos: Vec3, width: number, height: number, normal: Vec3 | null): Float32Array[];
-  /** The entity lump's entry for brush model *index: class, whether bullets stop at it, render mode. */
-  brushInfo?(index: number): { classname: string; solid: boolean; renderMode: number } | null;
   /** Colour curve of walls; the viewer applies the same one to models. */
   readonly gamma?: { gamma: number; brightness: number; texGamma: number; lightGamma: number; lightScale: number };
   setGamma?(settings: Partial<{ gamma: number; brightness: number; texGamma: number; lightGamma: number; lightScale: number }>): void;

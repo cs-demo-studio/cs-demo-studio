@@ -42,10 +42,13 @@ export interface Highlight {
   /** Detected range with the padding (manual: the marked range). "Reset trim" goes back to it. */
   autoStart: number;
   autoEnd: number;
+  /** Found clips only: the range that versions before 3.3 found it with. Edits of theirs were made on it, and their
+   *  records do not all say so. It is not saved. */
+  foundAs?: { start: number; end: number };
   /** The rough cut: the range the clip has now; may go past autoStart / autoEnd. */
   start: number;
   end: number;
-  /** 0..1 share of [autoStart, autoEnd] in which the player is in the demo (client recordings miss players). */
+  /** 0..1 share of the seconds around its kills in which the player is in the demo (client recordings miss players). */
   coverage: number;
 }
 

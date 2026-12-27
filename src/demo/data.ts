@@ -61,7 +61,7 @@ export interface RoundClockData {
   anchorTime: number;
   anchorSeconds: number;
   /** When the freeze time clock reaches 0:00 as the game counts it (the last RoundTime at the round
-   *  start); missing when not known (HLTV, older data). */
+   *  start); missing when not known (HLTV, older data). Past the end of a recording that stopped before that. */
   freezeClockEnd?: number;
 }
 

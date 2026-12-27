@@ -46,6 +46,8 @@ export class ClipTimeline {
   private view = { a: 0, b: 1 };
   /** What the view was fitted to (a clip id, or "round:<n>"); a change fits it again. */
   private fittedTo = '';
+  /** The edges the picked clip had then. */
+  private fittedEdges = { start: 0, end: 0 };
   private barKey = '';
   private drawn = '';
   private version = 0;
@@ -95,10 +97,19 @@ export class ClipTimeline {
     const h = this.project.selected();
     const min = tl.info.startTime, max = tl.info.endTime;
     if (h) {
-      if (this.fittedTo === h.id) return;
+      const pad = Math.max(1.5, clipLength(h) * 0.12), was = this.fittedEdges;
+      let { a, b } = this.view;
+      if (this.fittedTo !== h.id) { a = Math.max(min, h.start - pad); b = Math.min(max, h.end + pad); }
+      // an edge that has moved out of sight comes back into it (Reset trim, an undo). One that stays where it was
+      // can be out of sight: to set the other one exactly the user has zoomed in on it
+      else for (const [edge, old] of [[h.start, was.start], [h.end, was.end]]) {
+        if (edge === old) continue;
+        if (edge < a) a = Math.max(min, edge - pad);
+        if (edge > b) b = Math.min(max, edge + pad);
+      }
+      this.view = { a, b };
       this.fittedTo = h.id;
-      const pad = Math.max(1.5, clipLength(h) * 0.12);
-      this.view = { a: Math.max(min, h.start - pad), b: Math.min(max, h.end + pad) };
+      this.fittedEdges = { start: h.start, end: h.end };
       return;
     }
     const t = this.app.state.time;

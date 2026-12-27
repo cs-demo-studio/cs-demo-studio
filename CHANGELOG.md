@@ -30,6 +30,10 @@ All notable changes to this project are listed here. The format is based on
 - A click on an effect on the timeline takes the playhead to it when it is somewhere else.
 - When you make a clip longer, an effect that was on the whole clip covers the new part too, and the camera at
   that end stays on.
+- The clips that the program finds leave time to see what happens: at least 3 seconds before the first kill and
+  3 after the last one (it was 3 and 2), and longer while the player is still shooting, being hit or dying. When
+  he is killed soon after, the clip ends before that, as long as it still has 2 seconds after the kill.
+  Clips that are in a movie already stay as they are; "Reset trim" gives them the new length.
 
 ### Added
 
@@ -53,6 +57,12 @@ All notable changes to this project are listed here. The format is based on
 
 ### Fixed
 
+- The last clip of a match no longer ends at the kill. Many demos stop less than half a second after it, so
+  there was nothing more to see. The demo now plays on for 3 seconds: the body and the weapon fall to the floor,
+  whoever runs comes to a stop, and the win announcement and the other sounds play on. An exported `.dem` still
+  ends where the recording did.
+- A clip could begin or end right at a kill of the player that came after the round, in the freeze time or just
+  before a clutch. These have their seconds too.
 - Glock shots sound like glock shots. Every other one had the sound of a whole burst, also when nobody fired one.
   A burst now sounds as in the game.
 - Guns are as loud from afar as in the game: the Scout is much quieter, the Galil and the SG552 carry a little

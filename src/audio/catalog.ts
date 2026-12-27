@@ -167,7 +167,8 @@ export function radioEvents(tl: DemoTimeline): PlannedSound[] {
   });
   const starts = ['MRAD_GO', 'MRAD_LOCKNLOAD', 'MRAD_LETSGO', 'MRAD_MOVEOUT'];
   for (const r of tl.rounds) {
-    if (r.freezeEndTime > r.startTime) add(r.freezeEndTime, starts[Math.floor(hash01(r.number, 77) * starts.length)]);
+    // (not when the recording stopped in the freeze time)
+    if (r.freezeEndTime > r.startTime && r.freezeEndTime <= (tl.info.recordedEnd ?? Infinity)) add(r.freezeEndTime, starts[Math.floor(hash01(r.number, 77) * starts.length)]);
     const defused = tl.bombEvents.some((b) => b.type === 'defused' && Math.abs(b.time - r.endTime) < 1);
     if (r.reason === '#Bomb_Defused' || defused) continue; // the defuse line below is what plays
     if (r.winner === 'T') add(r.endTime, 'MRAD_TERWIN');

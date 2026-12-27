@@ -5,7 +5,9 @@
 import assert from 'node:assert/strict';
 import { after, beforeEach, test } from 'node:test';
 import { demoIdOf } from '../src/core/demoid.ts';
+import { detectHighlights } from '../src/highlights/detect.ts';
 import { makeSidecar, partFromSidecar, readSidecar } from '../src/highlights/demoexport.ts';
+import { asFoundBefore } from '../src/highlights/record.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
   A, B, browser, browserFaults, browserReads, C, close, D, dayIn31, E, in31, inBrowser, KILLS, net, newDemo, olderOnDisk, onDisk, puts, restartServer, start,
@@ -898,6 +900,8 @@ function randomizer(seed: number) {
 
 interface Piece { clipId?: string; start: number; end: number; effects: { type: string; start: number }[]; transitionIn?: string }
 interface Rec { movie: { items: Piece[] }; trims: Record<string, { start: number; end: number }>; manual: { id: string; start: number; end: number }[]; discarded: string[]; drafts: Record<string, Piece[]> }
+/** The ranges 3.1 finds the clips with. Here such a clip has a trim to that range, which nobody made. */
+const FOUND_IN_31 = new Set([timeline(), timeline(ANOTHER)].flatMap((tl) => asFoundBefore(detectHighlights(tl)).map((h) => `cut ${h.id} ${h.autoStart.toFixed(2)}-${h.autoEnd.toFixed(2)}`)));
 /** What a person sees of a record, whichever version made it; '' when there is nothing. */
 function seen(r: Rec | null | undefined): string {
   if (!r) return '';
@@ -905,7 +909,7 @@ function seen(r: Rec | null | undefined): string {
   const piece = (clip: string, x: Piece) => `${clip} ${at(x.start)}-${at(x.end)} ${x.transitionIn ?? 'cut'} ${x.effects.map((e) => e.type + at(e.start))}`;
   return [
     ...r.movie.items.map((it, i) => `${i} ${piece(it.clipId!, it)}`), ...Object.entries(r.drafts).flatMap(([id, l]) => l.map((x) => `waits ${piece(id, x)}`)).sort(),
-    ...Object.entries(r.trims).map(([id, t]) => `cut ${id} ${at(t.start)}-${at(t.end)}`).sort(), ...r.manual.map((h) => `own ${h.id} ${at(h.start)}-${at(h.end)}`).sort(),
+    ...Object.entries(r.trims).map(([id, t]) => `cut ${id} ${at(t.start)}-${at(t.end)}`).filter((t) => !FOUND_IN_31.has(t)).sort(), ...r.manual.map((h) => `own ${h.id} ${at(h.start)}-${at(h.end)}`).sort(),
     ...r.discarded.map((id) => `off ${id}`).sort(),
   ].join('\n');
 }

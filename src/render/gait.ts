@@ -167,6 +167,16 @@ export function setGaitClock(times: Float64Array | null): void {
   clockOverride = times;
 }
 
+/** The frames of a demo, and a hundred a second from the last one to the end when the demo plays on after it. */
+function playedTimes(frames: Float64Array, end: number): Float64Array {
+  const n = frames.length, last = frames[n - 1], more = Math.ceil((end - last) * 100 - 1e-6);
+  if (!(more > 0)) return frames;
+  const out = new Float64Array(n + more);
+  out.set(frames);
+  for (let i = 0; i < more; i++) out[n + i] = last + (i + 1) / 100;
+  return out;
+}
+
 /** Legs of a player of this demo at `time`, or false when the timeline cannot tell. */
 export function playerGait(tl: DemoTimeline, slot: number, model: StudioModel, time: number, out: GaitPose): boolean {
   if (!tl.gaitSample || !tl.frameTimes) return false;
@@ -184,7 +194,7 @@ export function playerGait(tl: DemoTimeline, slot: number, model: StudioModel, t
   const id = `${slot}|${key}`;
   let table = d.tables.get(id);
   if (!table) {
-    table = buildGaitTable(clockOverride ?? tl.frameTimes, sample, seqs);
+    table = buildGaitTable(clockOverride ?? playedTimes(tl.frameTimes, tl.info.endTime), sample, seqs);
     d.tables.set(id, table);
   }
   return gaitAt(table, sample, seqs, time, out);

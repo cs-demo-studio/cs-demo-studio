@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import type { DemoTimeline, EffectEvent, KillEvent, PlayerState, RoundInfo, ShotEvent, Team, Vec3 } from '../src/contract/types.ts';
 import { detectHighlights, killTags } from '../src/highlights/detect.ts';
-import { CLIP_PAD_AFTER, CLIP_PAD_BEFORE, CLUTCH_MAX_LEAD, MULTIKILL_GAP } from '../src/highlights/config.ts';
+import { CALM_END, CALM_OUTSIDE, CALM_REACH, CALM_START, CLIP_PAD_AFTER, CLIP_PAD_BEFORE, CLUTCH_MAX_LEAD, MULTIKILL_GAP } from '../src/highlights/config.ts';
 
 let passed = 0;
 let failed = 0;
@@ -134,8 +134,8 @@ test('the range is in whole thousandths, the id is made from the kill itself', (
   // the times of a demo are 32 bit floats
   const [a, b] = new Float32Array([220.0371, 224.1349]);
   const [h] = detectHighlights(fakeTimeline({ rounds: [R1], kills: [kill(a, 1, 6), kill(b, 1, 7)] }));
-  assert.deepEqual([h.start, h.end], [217.037, 226.135]);
-  assert.deepEqual([h.autoStart, h.autoEnd], [217.037, 226.135]);
+  assert.deepEqual([h.start, h.end], [217.037, 227.135]);
+  assert.deepEqual([h.autoStart, h.autoEnd], [217.037, 227.135]);
   assert.equal(h.id, 'auto:1:1:multi:220.04');
   assert.equal(h.kills[0].time, a, 'the kills keep their times');
 });
@@ -288,8 +288,8 @@ test('a clutch without kills (bomb) is "1vN clutch" with the moment as id', () =
   assert.deepEqual(c.badges, ['1v5 clutch']);
   assert.deepEqual(c.kills, []);
   assert.equal(c.id, 'auto:1:1:clutch:230.00');
-  near(c.start, 227);
-  near(c.end, 272);
+  near(c.start, 230 - CLIP_PAD_BEFORE);
+  near(c.end, 270 + CLIP_PAD_AFTER);
 });
 
 // ---------------------------------------------------------------- special kills
@@ -304,8 +304,8 @@ test('a single headshot is special, a plain single kill is not', () => {
   assert.equal(hs[0].kind, 'special');
   assert.deepEqual(hs[0].badges, ['Headshot']);
   assert.deepEqual(hs[0].kills[0].tags, ['headshot']);
-  near(hs[0].start, 217);
-  near(hs[0].end, 222);
+  near(hs[0].start, 220 - CLIP_PAD_BEFORE);
+  near(hs[0].end, 220 + CLIP_PAD_AFTER);
   assert.equal(hs[0].id, 'auto:1:1:special:220.00');
 });
 
@@ -318,6 +318,93 @@ test('a headshot inside a multi-kill is not a separate special clip but keeps it
   assert.equal(hs.length, 1);
   assert.equal(hs[0].kind, 'multi');
   assert.deepEqual(hs[0].kills.map((k) => k.tags), [['headshot'], []]);
+});
+
+// ---------------------------------------------------------------- where a clip starts and ends
+
+const shot = (time: number, slot = 1): ShotEvent => ({ time, slot, weapon: 'ak47', origin: [100, 0, 0], angles: [0, 0, 0] });
+/** The clip of one headshot at 220 with this going on around it. */
+const around = (over: Partial<Fake> & { damages?: number[]; recorder?: number }, more: KillEvent[] = []) => {
+  const tl = fakeTimeline({ rounds: [R1], ...over, kills: [kill(220, 1, 6, { headshot: true }), ...more] });
+  tl.info.recorderSlot = over.recorder ?? 0;
+  if (over.damages) Object.assign(tl, { damages: over.damages.map((time) => ({ time })) });
+  return detectHighlights(tl).find((h) => h.slot === 1)!;
+};
+
+test('a clip goes on until the player has stopped shooting', () => {
+  near(around({ shots: [219.9, 222.6, 223, 223.3].map((t) => shot(t)) }).end, 223.3 + CALM_END);
+  // and does not end right before the next shots
+  near(around({ shots: [223.4, 223.6].map((t) => shot(t)) }).end, 223.6 + CALM_END);
+  // what is over by then, or far enough away, changes nothing
+  near(around({ shots: [221.4, 223.6].map((t) => shot(t)) }).end, 223);
+  // somebody else's shots do not count
+  near(around({ shots: [222.6, 223].map((t) => shot(t, 2)) }).end, 223);
+});
+
+test('a clip starts before the player begins to shoot', () => {
+  near(around({ shots: [216.5, 216.9, 217.3, 219.9].map((t) => shot(t)) }).start, 216.5 - CALM_START);
+  near(around({ shots: [216.8, 219.9].map((t) => shot(t)) }).start, 216.8 - CALM_START);
+  near(around({ shots: [216.4, 218.1, 219.9].map((t) => shot(t)) }).start, 217);
+});
+
+test('an edge moves CALM_REACH seconds at most, then to the calmest moment', () => {
+  const all = Array.from({ length: 200 }, (_, i) => 200 + i * 0.2);
+  const long = around({ shots: all.map((t) => shot(t)) });
+  assert.ok(long.start >= 217 - CALM_REACH && long.start <= 217, `${long.start}`);
+  assert.ok(long.end >= 223 && long.end <= 223 + CALM_REACH, `${long.end}`);
+  // one pause of 0.9 s in it, from 224.2 to 225.1: it ends there
+  const pause = around({ shots: all.filter((t) => t < 224.25 || t > 225.05).map((t) => shot(t)) });
+  near(pause.end, 225.2 - CALM_OUTSIDE, 0.11);
+});
+
+test('the player\'s own death is in the clip or well away from it', () => {
+  near(around({}, [kill(222.5, 7, 1)]).end, 222.5 + CALM_END);
+  near(around({}, [kill(222.9, 7, 1)]).end, 222.9 + CALM_END);
+  near(around({}, [kill(224.1, 7, 1)]).end, 223);
+  // two seconds or more after the kill and before anything happens: it ends there
+  near(around({}, [kill(223.1, 7, 1)]).end, 222.1);
+  near(around({}, [kill(223.9, 7, 1)]).end, 222.9);
+  // but not in the middle of the fight that he loses
+  near(around({ shots: [221.8, 222.4].map((t) => shot(t)) }, [kill(223.9, 7, 1)]).end, 223.9 + CALM_END);
+});
+
+test('hits count in the player\'s own recording', () => {
+  near(around({ damages: [222.9], recorder: 1 }).end, 222.9 + CALM_END);
+  near(around({ damages: [222.9], recorder: 2 }).end, 223);
+});
+
+test('a clip stays in its round, but not at the price of its last kill', () => {
+  const rounds = [round({ number: 1, endTime: 398 }), round({ number: 2 })];
+  const end = (t: number) => detectHighlights(fakeTimeline({ rounds, kills: [kill(t, 1, 6, { headshot: true, round: 1 })] }))[0].end;
+  near(end(396), 399);
+  near(end(398), 399.95);
+  near(end(399.5), 402.5);
+});
+
+test('a kill in the freeze time has its seconds before it', () => {
+  const [h] = detectHighlights(fakeTimeline({ rounds: [R1], kills: [kill(203.5, 1, 6, { headshot: true })] }));
+  near(h.start, 200.5);
+  near(h.end, 206.5);
+  const [first] = detectHighlights(fakeTimeline({ rounds: [R1], kills: [kill(201, 1, 6, { headshot: true })] }));
+  near(first.start, 200);
+});
+
+test('a clutch has time before a kill it begins with and after one that comes when the round is over', () => {
+  const kills = [...clutchKills().filter((k) => k.killer !== 1), kill(227.1, 1, 6), kill(240, 1, 7)];
+  const c = detectHighlights(fakeTimeline({ rounds: [round({ number: 1, endTime: 260 })], kills })).find((h) => h.kind === 'clutch')!;
+  assert.deepEqual(c.kills.map((k) => k.time), [227.1, 240]);
+  near(c.start, 227.1 - CLIP_PAD_BEFORE);
+  const late = [...clutchKills().filter((k) => k.killer !== 1), kill(240, 1, 7), kill(250.5, 1, 8), kill(261.9, 1, 9)];
+  const l = detectHighlights(fakeTimeline({ rounds: [round({ number: 1, endTime: 260 })], kills: late })).find((h) => h.kind === 'clutch')!;
+  assert.deepEqual(l.kills.map((k) => k.time), [240, 250.5, 261.9]);
+  near(l.end, 261.9 + CLIP_PAD_AFTER);
+});
+
+test('more time around the kills puts no other kills into a clip', () => {
+  // the last kill of the 2K is 2.4 s before the clutch\'s own seconds begin: two clips, as in every version
+  const kills = [...clutchKills().filter((k) => k.killer !== 1), kill(222, 1, 6), kill(224.6, 1, 7), kill(240, 1, 8)];
+  const hs = detectHighlights(fakeTimeline({ rounds: [round({ number: 1, endTime: 250 })], kills })).filter((h) => h.slot === 1);
+  assert.deepEqual(hs.map((h) => h.id), ['auto:1:1:multi:222.00', 'auto:1:1:clutch:240.00']);
 });
 
 // ---------------------------------------------------------------- ids and order

@@ -191,7 +191,7 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
     });
     if (cancelled) return 'cancelled';
     console.info(`[studio] parsed ${name} in ${((performance.now() - t0) / 1000).toFixed(1)} s: map ${tl.info.mapName}, ` +
-      `${tl.players.length} players, ${tl.rounds.length} rounds, ${tl.kills.length} kills, ${(tl.info.endTime - tl.info.startTime).toFixed(0)} s` +
+      `${tl.players.length} players, ${tl.rounds.length} rounds, ${tl.kills.length} kills, ${((tl.info.recordedEnd ?? tl.info.endTime) - tl.info.startTime).toFixed(0)} s` +
       `${tl.info.cutOff ? ', cut off' : ''}${tl.info.skippedBytes ? `, ${tl.info.skippedBytes} damaged bytes skipped` : ''}`);
 
     // other players are drawn as far behind as the viewer's own game draws them
@@ -243,6 +243,8 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
     const mapStats = (map as (MapModel & { stats?: { missingTextures?: string[] } }) | null)?.stats;
     serverFiles = settleReport(serverFiles, { loaded: !!map, missingTextures: mapStats?.missingTextures?.length ?? 0 });
     if (mapProblem) dlg.warn(mapText()!);
+    // what was moving when the recording stopped goes on through this map
+    tl.playOn?.(map);
     const sidecar = await readSidecar(src);
     if (cancelled) { map?.dispose(); return 'cancelled'; }
 

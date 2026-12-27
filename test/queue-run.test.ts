@@ -30,7 +30,7 @@ const { forgetEncoders } = await import('../src/clips/mp4/webcodecs.ts');
 page.createElement = (tag) => (tag === 'canvas' && exportRunning() ? new Canvas() : new SmallElement(tag));
 const { ExportQueue } = await import('../src/export/queuerun.ts');
 const { openDemo } = await import('../src/app/loaddemo.ts');
-const { runDemoExport, runExport } = await import('../src/highlights/exportdialog.ts');
+const { runDemoExport, runExport, saveDemoParts } = await import('../src/highlights/exportdialog.ts');
 const { demoIdOf, ID_BYTES } = await import('../src/core/demoid.ts');
 const { StubViewer } = await import('../src/app/stubviewer.ts');
 type Queue = InstanceType<typeof ExportQueue>;
@@ -563,4 +563,23 @@ test('demo files are cut only from the demo that is open', async () => {
   dropped.arrayBuffer = () => Promise.reject(new DOMException('The requested file could not be read, typically due to permission problems that have occurred after a reference to a file was acquired.', 'NotReadableError'));
   await clock.run(runDemoExport(p.app, [part()], 'a clip', 'Exporting demo'));
   assert.ok(texts().at(-1)!.includes('dropped.dem was changed, moved or deleted since you opened it. Open it again.'));
+});
+
+test('a part that comes after the end of the recording has nothing for a demo file, and the export says so', async () => {
+  const app = { timeline: { info: { fileName: 'a.dem', startTime: 0, endTime: 18, recordedEnd: 15.1 } } } as unknown as Parameters<typeof saveDemoParts>[0];
+  const part = { clip: {}, items: [{ start: 15.5, end: 18, effects: [] }] } as unknown as Parameters<typeof saveDemoParts>[1][number];
+  await assert.rejects(saveDemoParts(app, [part], 'a', () => {}, new AbortController().signal), /comes after the end of the recording, so a demo file would have nothing in it/);
+});
+
+test('of two demo files one is saved when the other one comes after the recording, and it is said', async () => {
+  folder.set(A, bytesOf(1, 2 * ID_BYTES));
+  const p = await program();
+  Object.assign(p.app.timeline!.info, { endTime: 18, recordedEnd: 15.1 });
+  told.length = savedDemos.length = 0;
+  const late = { ...part(), items: [{ start: 15.5, end: 18, effects: [] }] };
+  await clock.run(runDemoExport(p.app, [part(), late], 'a movie', 'Exporting demos'));
+  const said = texts().at(-1)!;
+  assert.match(said, /^Demo exported/);
+  assert.ok(said.includes('put it in the cstrike folder') && said.includes('A clip that comes after the end of the recording was left out'), said);
+  assert.equal(savedDemos.length, 1);
 });

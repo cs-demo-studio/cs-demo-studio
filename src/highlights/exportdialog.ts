@@ -132,9 +132,9 @@ export function demoExportName(name: string, count: number): string {
 /**
  * Demo file export: one clip becomes "<name>.dem" with "<name>.studio.json" next to it; several
  * (a movie) become "<name>.zip" holding "01 <clip>.dem" ... in timeline order, each with its
- * .studio.json. The demo is cut in a worker from the open demo's bytes. Returns the saved file
- * and whether a clip had cuts inside it (which a demo cannot skip). An abort rejects with an
- * AbortError.
+ * .studio.json. The demo is cut in a worker from the open demo's bytes. Returns the saved file,
+ * whether a clip had cuts inside it (which a demo cannot skip), and what the person should know about
+ * what was left out ('' = nothing was). An abort rejects with an AbortError.
  */
 export function saveDemoParts(
   app: StudioApp,
@@ -142,20 +142,23 @@ export function saveDemoParts(
   name: string,
   report: (fraction: number, text: string) => void,
   signal: AbortSignal,
-): Promise<{ file: string; cuts: boolean }> {
+): Promise<{ file: string; cuts: boolean; left: string }> {
   return asExport(() => cutDemoParts(app, hs, name, report, signal));
 }
 
 async function cutDemoParts(
   app: StudioApp,
-  hs: DemoPart[],
+  parts: DemoPart[],
   name: string,
   report: (fraction: number, text: string) => void,
   signal: AbortSignal,
-): Promise<{ file: string; cuts: boolean }> {
+): Promise<{ file: string; cuts: boolean; left: string }> {
   const tl = app.timeline;
   if (!tl) throw new Error('No demo is open.');
   const sourceName = tl.info.fileName;
+  // a demo file holds what was recorded, and the program plays on a little after that
+  const hs = parts.filter((p) => demoRangeOf(p.items).start < (tl.info.recordedEnd ?? tl.info.endTime));
+  if (!hs.length) throw new Error('This part comes after the end of the recording, so a demo file would have nothing in it. A video can show it.');
   report(0, 'Reading the demo file...');
   const bytes = await readDemoAgain(app, (f) => report(0.2 * f, 'Reading the demo file...'), signal);
   const ranges = hs.map((p) => demoRangeOf(p.items));
@@ -185,7 +188,7 @@ async function cutDemoParts(
     if (r.problems) console.warn(`[highlights] demo export: ${r.problems} fields did not read back as written`);
   }
   console.info(`[highlights] demo export ${file}: ${results.map((r) => `${r.frames} frames, ${r.leadIn} lead-in, ${r.stateMessages} state messages`).join('; ')}`);
-  return { file, cuts: ranges.some((r) => r.hasCuts) };
+  return { file, cuts: ranges.some((r) => r.hasCuts), left: hs.length < parts.length ? 'A clip that comes after the end of the recording was left out: a demo file has nothing of it.' : '' };
 }
 
 /** The bytes of the open demo, read from its file once more. The game may have recorded another demo over it
@@ -229,15 +232,17 @@ export async function runDemoExport(app: StudioApp, hs: DemoPart[], name: string
       if (!ctrl.signal.aborted) status.textContent = text;
     }, ctrl.signal);
     file = res.file;
-    dlg.setTitle(hs.length > 1 ? 'Demos exported' : 'Demo exported');
+    const several = /\.zip$/i.test(file);
+    dlg.setTitle(several ? 'Demos exported' : 'Demo exported');
     bar.set(1);
     const cuts = res.cuts;
     status.textContent = [
       file,
-      hs.length > 1
+      several
         ? 'To play one in Counter-Strike 1.6, unzip it into the cstrike folder and type playdemo with the demo name in quotes.'
         : `To play it in Counter-Strike 1.6, put it in the cstrike folder and type: playdemo "${file.replace(/^.*[\\/]/, '').replace(/\.dem$/i, '')}"`,
       cuts ? 'Cuts inside a clip are not skipped: the demo plays from its first moment to its last.' : '',
+      res.left,
     ].filter(Boolean).join('\n');
   } catch (err) {
     if ((err as Error)?.name === 'AbortError') {

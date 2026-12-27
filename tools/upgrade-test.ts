@@ -216,11 +216,22 @@ async function look(page: Page): Promise<Record<string, any>> {
   return page.call(whatIsThere);
 }
 
-/** What may differ between the versions: folders the new one names itself, and lines it adds to the settings. */
+/** What may differ between the versions: folders the new one names itself, lines it adds to the settings, and since
+ *  3.3 how much time a found clip has around its kills, as long as nobody has done anything with it. */
 function sameWork(now: Record<string, any>, before: Record<string, any>, who: string): void {
-  const { settings: a, ...restNow } = now, { settings: b, ...restBefore } = before;
+  const { settings: a, ...restNow } = withoutFoundRanges(now), { settings: b, ...restBefore } = withoutFoundRanges(before);
   for (const k of ['gameDir', 'demoDirs', 'outputDir', 'downloadDir', 'fetchServerFiles']) assert.deepEqual(a[k], b[k], `${who}: the setting ${k}`);
   assert.deepEqual(restNow, restBefore, `${who}: the clips, the movie and the queue`);
+}
+
+function withoutFoundRanges(all: Record<string, any>): Record<string, any> {
+  const used = new Set([...all.movie.map((it: any) => it.clipId), ...Object.keys(all.waiting)]);
+  return {
+    ...all, clips: all.clips.map((h: any) => {
+      const { autoStart, autoEnd, start, end, ...c } = h;
+      return h.kind === 'manual' ? h : used.has(h.id) || start !== autoStart || end !== autoEnd ? { ...c, start, end } : c;
+    }),
+  };
 }
 
 /** A folder with a made-up game (enough for the settings) and the made-up demo. */

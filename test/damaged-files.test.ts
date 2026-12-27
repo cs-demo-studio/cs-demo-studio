@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { GameFS } from '../src/core/gamefs.ts';
 import { noteDamaged, takeDamaged } from '../src/core/damaged.ts';
-import { faceVertexIndices, isTree, parseBsp, type BspFile } from '../src/formats/bsp.ts';
+import { endsEverywhere, faceVertexIndices, isTree, parseBsp, type BspFile } from '../src/formats/bsp.ts';
 import { DamagedModel, loadStudioModel, parseMdl } from '../src/formats/mdl.ts';
 import { parseSprite } from '../src/formats/spr.ts';
 import { decodeTga } from '../src/formats/tga.ts';
@@ -38,6 +38,9 @@ interface MapParts {
   nodes?: [number, number][];
   /** Faces that each node has: first and count. */
   nodeFaces?: [number, number][];
+  /** The two sides of each clip node; below 0 what is there. The head of every hull but the first is `clipHead`. */
+  clips?: [number, number][];
+  clipHead?: number;
   /** Head node, first face and number of faces of each model. */
   models?: [number, number, number][];
   /** First edge and number of edges of each face. */
@@ -64,10 +67,11 @@ function makeMap(p: MapParts = {}): Uint8Array {
   }));
   lumps[6] = bytes(40, (d) => { d.setFloat32(0, 1, true); d.setFloat32(20, 1, true); });
   lumps[7] = bytes(20 * faces.length, (d) => faces.forEach(([first, n], i) => { d.setInt32(i * 20 + 4, first, true); d.setInt16(i * 20 + 8, n, true); d.setInt32(i * 20 + 16, -1, true); }));
+  if (p.clips) lumps[9] = bytes(8 * p.clips.length, (d) => p.clips!.forEach(([a, b], i) => { d.setInt16(i * 8 + 4, a, true); d.setInt16(i * 8 + 6, b, true); }));
   lumps[10] = bytes(56, (d) => { d.setInt32(0, -2, true); d.setInt32(28, -1, true); });
   lumps[12] = bytes(16, (d) => [0, 1, 1, 2, 2, 3, 3, 0].forEach((v, i) => d.setUint16(i * 2, v, true)));
   lumps[13] = bytes(4 * surfEdges, (d) => { for (let i = 0; i < surfEdges; i++) d.setInt32(i * 4, i % 4, true); });
-  lumps[14] = bytes(64 * models.length, (d) => models.forEach(([head, first, n], i) => { d.setInt32(i * 64 + 36, head, true); d.setInt32(i * 64 + 56, first, true); d.setInt32(i * 64 + 60, n, true); }));
+  lumps[14] = bytes(64 * models.length, (d) => models.forEach(([head, first, n], i) => { d.setInt32(i * 64 + 36, head, true); for (const h of [40, 44, 48]) d.setInt32(i * 64 + h, p.clipHead ?? 0, true); d.setInt32(i * 64 + 56, first, true); d.setInt32(i * 64 + 60, n, true); }));
   const out = new Uint8Array(124 + lumps.reduce((n, l) => n + ((l.length + 3) & ~3), 0));
   const dv = new DataView(out.buffer);
   dv.setInt32(0, 30, true);
@@ -110,6 +114,41 @@ test('nodes of a map: only trees are taken', () => {
     ['absurdly deep', tree(...chain(30_000)), [0], false],
   ];
   for (const [what, children, heads, ok] of cases) assert.equal(quickly(what, () => isTree(children, heads)), ok, what);
+});
+
+test('clip nodes of a map: branches may be shared, but every way ends', () => {
+  const nodes = (...pairs: [number, number][]) => Int32Array.from(pairs.flat());
+  const cases: [string, Int32Array, number[], boolean][] = [
+    ['a tree', nodes([1, 2], [-1, -2], [-1, -2]), [0], true],
+    ['a branch reached twice', nodes([1, 2], [-1, 2], [-1, -2]), [0], true],
+    ['two models with one tree, one of them further down', nodes([1, -1], [-1, -2]), [0, 1, 0], true],
+    ['one that leads back to itself', nodes([1, -1], [2, -1], [0, -1]), [0], false],
+    ['a loop of one node', nodes([0, -1]), [0], false],
+    ['the same loop, and a model has it', nodes([-1, -1], [2, -1], [1, -1]), [0, 1], false],
+    ['a node past the end', nodes([5, -1]), [0], false],
+    ['no nodes', nodes(), [-1], true],
+    ['a few steps with both sides the same', nodes(...ladder(15)), [0], true],
+    ['60 of them', nodes(...ladder(60)), [0], false],
+    ['deep', nodes(...chain(900)), [0], true],
+    ['absurdly deep', nodes(...chain(30_000)), [0], false],
+  ];
+  for (const [what, children, heads, ok] of cases) assert.equal(quickly(what, () => endsEverywhere(children, heads)), ok, what);
+});
+
+test('a box in a map: its own hull, a model without one, and one that is damaged', () => {
+  const down = (map: Parameters<typeof makeMap>[0], hull: number) => quickly('a box', () => new WorldTracer(parseBsp(makeMap(map))).traceHull(hull, [0, 0, 100], [0, 0, -100]));
+  // the floor of the box is another one than that of the line: here the plane belongs to the clip nodes only
+  const floor = { nodes: [[-2, -2]] as [number, number][], clips: [[-1, -2]] as [number, number][] };
+  assert.deepEqual([down(floor, 1).normal, down(floor, 1).fraction.toFixed(2), down(floor, 3).fraction.toFixed(2), down(floor, 0).fraction], [[0, 0, 1], '0.50', '0.50', 1]);
+  assert.equal(down({ ...floor, clipHead: 1 }, 1).fraction, 1, 'a model that names the node behind the last has no hull');
+  for (const clips of [[[0, -2]], ladder(60), chain(5_000)] as [number, number][][]) {
+    assert.deepEqual(down({ ...floor, clips }, 1), { fraction: 0, endPos: [0, 0, 100], normal: null }, 'nothing moves in a damaged one');
+    assert.equal(down({ ...floor, clips }, 0).fraction, 1);
+  }
+  // after a box the line goes through the nodes again
+  const w = new WorldTracer(parseBsp(makeMap({ nodes: [[-2, -1]], clips: [[-1, -1]] })));
+  assert.equal(w.traceHull(1, [0, 0, 10], [0, 0, -10]).fraction, 1);
+  assert.ok(w.trace([0, 0, 10], [0, 0, -10]).fraction < 1);
 });
 
 test('a map made to freeze the program is refused, and a deep one that is taken works', () => {

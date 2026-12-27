@@ -156,12 +156,12 @@ test('another range for the same clip does not separate it from its edit', () =>
   addClip(p.movie, clip(p, A));
   const wider = found.map((h) => (h.id === A ? { ...cloneClip(h), autoStart: 216, autoEnd: 228, start: 216, end: 228 } : h));
   const { state } = again(write(p), wider);
-  assert.deepEqual([clip(state, A).start, clip(state, A).end], [217.037, 226.13], 'the rough cut is the range that was kept');
-  assert.deepEqual([state.movie.items[0].start, state.movie.items[0].end], [217.037, 226.13]);
+  assert.deepEqual([clip(state, A).start, clip(state, A).end], [217.037, 227.13], 'the rough cut is the range that was kept');
+  assert.deepEqual([state.movie.items[0].start, state.movie.items[0].end], [217.037, 227.13]);
   // "Reset trim" takes the new range, and it stays that way
   const h = clip(state, A);
   h.start = h.autoStart; h.end = h.autoEnd;
-  followRoughCut(state.movie, h, 217.037, 226.13);
+  followRoughCut(state.movie, h, 217.037, 227.13);
   const next = again(write(state, wider), wider).state;
   assert.deepEqual([clip(next, A).start, next.movie.items[0].start, next.movie.items[0].end], [216, 216, 228]);
 });
@@ -377,7 +377,7 @@ test('a clip without a kill stands for the found one of the same kind, player an
   // the same again in the next round
   const demo = timeline({ kills: [...kills, ...kills.map((k) => ({ ...k, t: k.t + 200 }))] });
   const all = detectHighlights(demo), clutches = all.filter((h) => h.kind === 'clutch');
-  assert.deepEqual(clutches.map((h) => [h.slot, h.kills.length, h.start, h.end]), [[1, 0, 206, 322], [1, 0, 406, 522]]);
+  assert.deepEqual(clutches.map((h) => [h.slot, h.kills.length, h.start, h.end]), [[1, 0, 206, 323], [1, 0, 406, 523]]);
   const file = (over: Partial<Highlight>, own: Partial<Highlight> = {}): DemoPart => {
     const h = { ...cloneClip(clutches[0]), id: 'auto:1:6:clutch:1209.00', ...own, ...over };
     return partFromSidecar(readSidecar(json(makeSidecar({ clip: h, items: [{ start: h.start, end: h.end, effects: [] }] }, 'source.dem', { start: h.start, end: h.end, hasCuts: false }, 0)))!, 0, 900);
@@ -494,7 +494,7 @@ test('every edit makes another text', () => {
     'a clip thrown away': (r) => { r.discarded.push(E); },
     'a clip brought back': (r) => { r.discarded = []; },
     'an edit that waits less': (r) => { delete r.drafts[C]; },
-    'an edit that waits changed': (r) => { r.drafts[C][0].effects = []; r.drafts[C][0].end -= 1; },
+    'an edit that waits changed': (r) => { r.drafts[C][0].effects = []; r.drafts[C][0].end -= 2; },
     'a piece cut out for good': (r) => { r.drafts[C][0].after = ''; },
   };
   for (const [what, change] of Object.entries(changes)) {

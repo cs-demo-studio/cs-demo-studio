@@ -1,6 +1,7 @@
-// Line traces through the world's drawing hull (hull 0: BSP nodes + leaf contents) and R_LightPoint.
+// Traces through the hulls of the map (0: a line through the BSP nodes and their leaves, 1 and 3: a player's box
+// through the clip nodes) and R_LightPoint.
 import type { Vec3 } from '../../contract/types.ts';
-import { CONTENTS_SKY, CONTENTS_SOLID, type BspFile } from '../../formats/bsp.ts';
+import { CONTENTS_SKY, CONTENTS_SOLID, endsEverywhere, type BspFile } from '../../formats/bsp.ts';
 import type { GammaTables } from './gamma.ts';
 import { sampleFaceLight, sampleFaceRaw, type FaceSurfaces } from './lightmap.ts';
 
@@ -22,10 +23,18 @@ export class WorldTracer {
   private end: Vec3 = [0, 0, 0];
   private normal: Vec3 | null = null;
   private curHead = 0;
+  // the tree it goes through: the nodes and what their leaves hold, or the clip nodes, whose ends say it themselves
+  private plane: ArrayLike<number>;
+  private child: ArrayLike<number>;
+  private leaves: ArrayLike<number> | null;
+  private hulls: boolean | null = null;
 
   constructor(bsp: BspFile) {
     this.bsp = bsp;
     this.head = bsp.models[0].headNode[0];
+    this.plane = bsp.nodePlane;
+    this.child = bsp.nodeChildren;
+    this.leaves = bsp.leafContents;
   }
 
   /** Contents of the leaf containing p (CONTENTS_*). */
@@ -70,11 +79,43 @@ export class WorldTracer {
     return { fraction: this.fraction, endPos: this.end, normal: this.normal };
   }
 
-  /** SV_RecursiveHullCheck on hull 0. Returns false when the trace was stopped. */
+  /**
+   * The same for a box: hull 1 is a player who stands (32 x 32 x 72 units), 3 one who crouches (36 high), 0 a point;
+   * `start` and `end` are the middle of it, in the model's own space. A brush model that is not near is not looked
+   * at. In a map whose clip nodes are damaged a box gets nowhere (fraction 0 and no normal, as inside a wall).
+   */
+  traceHull(hull: number, start: Vec3, end: Vec3, model = 0): TraceResult {
+    const { models, clipnodePlane, clipnodeChildren, nodePlane, nodeChildren, leafContents } = this.bsp;
+    const m = models[model], count = clipnodePlane.length;
+    const far = !m || (model > 0 && [0, 1, 2].some((k) => Math.min(start[k], end[k]) > m.maxs[k] + 40 || Math.max(start[k], end[k]) < m.mins[k] - 40));
+    // (a model without clip nodes of its own names the one behind the last)
+    if (far || (hull > 0 && m.headNode[hull] >= count)) return { fraction: 1, endPos: [end[0], end[1], end[2]], normal: null };
+    if (hull === 0) return this.trace(start, end, m.headNode[0]);
+    this.hulls ??= endsEverywhere(clipnodeChildren, models.flatMap((x) => [x.headNode[1], x.headNode[3]]).filter((h) => h < count));
+    if (!this.hulls) return { fraction: 0, endPos: [start[0], start[1], start[2]], normal: null };
+    this.plane = clipnodePlane; this.child = clipnodeChildren; this.leaves = null;
+    const r = this.trace(start, end, m.headNode[hull]);
+    this.plane = nodePlane; this.child = nodeChildren; this.leaves = leafContents;
+    return r;
+  }
+
+  /** What is at a point in the tree of the trace that runs. */
+  private at(p: Vec3, node: number): number {
+    const { planes } = this.bsp;
+    while (node >= 0) {
+      const pl = this.plane[node] * 4;
+      const d = p[0] * planes[pl] + p[1] * planes[pl + 1] + p[2] * planes[pl + 2] - planes[pl + 3];
+      node = this.child[node * 2 + (d >= 0 ? 0 : 1)];
+    }
+    return this.leaves ? this.leaves[-(node + 1)] : node;
+  }
+
+  /** SV_RecursiveHullCheck. Returns false when the trace was stopped. */
   private check(num: number, p1f: number, p2f: number, p1: Vec3, p2: Vec3): boolean {
-    const { nodePlane, nodeChildren, planes, planeTypes, leafContents } = this.bsp;
+    const { planes, planeTypes } = this.bsp;
+    const nodePlane = this.plane, nodeChildren = this.child;
     if (num < 0) {
-      const contents = leafContents[-(num + 1)];
+      const contents = this.leaves ? this.leaves[-(num + 1)] : num;
       if (!isSolid(contents)) this.allSolid = false;
       else this.startSolid = true;
       return true;
@@ -105,7 +146,7 @@ export class WorldTracer {
     // move up to the node
     if (!this.check(nodeChildren[num * 2 + side], p1f, midf, p1, mid)) return false;
 
-    if (!isSolid(this.pointContents(mid, nodeChildren[num * 2 + (side ^ 1)]))) {
+    if (!isSolid(this.at(mid, nodeChildren[num * 2 + (side ^ 1)]))) {
       // go past the node
       return this.check(nodeChildren[num * 2 + (side ^ 1)], midf, p2f, mid, p2);
     }
@@ -115,7 +156,7 @@ export class WorldTracer {
     this.normal = side === 0 ? [nx, ny, nz] : [-nx, -ny, -nz];
     // back off until the point is outside solid (asked this way round it also ends for places that are no
     // numbers, which a damaged demo can have)
-    while (isSolid(this.pointContents(mid, this.curHead))) {
+    while (isSolid(this.at(mid, this.curHead))) {
       frac -= 0.1;
       if (!(frac >= 0)) {
         this.fraction = midf;

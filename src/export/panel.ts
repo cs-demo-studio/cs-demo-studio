@@ -380,10 +380,11 @@ export class ExportPanel {
       name: h ? `${h.playerName}, ${roundText(h)}` : 'Clip', badge: h?.badges[0] ?? '', length: fmtLength(seconds),
     });
     if (dem || clip) {
+      const info = this.app.timeline?.info, recorded = info?.recordedEnd ?? info?.endTime ?? Infinity;
       return parts.map((part) => {
         const r = demoRangeOf(part.items);
         // a demo plays from its first moment to its last; a video only what the items keep
-        return row(part.clip, dem ? r.end - r.start : part.items.reduce((sum, it) => sum + itemLength(it), 0));
+        return row(part.clip, dem ? Math.max(0, Math.min(r.end, recorded) - r.start) : part.items.reduce((sum, it) => sum + itemLength(it), 0));
       });
     }
     // (as long as each is in the movie, slow motion and all; a kill that is shown once more says so)

@@ -5,9 +5,26 @@ import type { KillTag } from './types.ts';
  *  next become one multi-kill clip (2K, 3K, 4K, ACE). */
 export const MULTIKILL_GAP = 12;
 
-/** Seconds of demo kept before the first kill and after the last kill of an automatic clip. */
+/** Seconds of demo an automatic clip has before its first kill and after its last one, at least: enough to
+ *  see what is going on and how it ended, also when a transition takes half a second of it. */
 export const CLIP_PAD_BEFORE = 3;
-export const CLIP_PAD_AFTER = 2;
+export const CLIP_PAD_AFTER = 3;
+/** When the player is killed soon after his last kill, a clip ends before that if it has this much by then. */
+export const CLIP_PAD_LEAST = 2;
+
+/** A clip does not start or end in the middle of a fight. While the player fires, is hit or dies around
+ *  an edge, the edge moves away from the kills, by CALM_REACH seconds at most, to a moment with this much
+ *  calm: from the start to the first shot, from the last shot (or the player's death) to the end, and
+ *  outside of the clip next to either edge. */
+export const CALM_START = 1;
+export const CALM_END = 1.5;
+export const CALM_OUTSIDE = 0.5;
+export const CALM_REACH = 3;
+
+/** Which kills go into one clip is worked out with this much around them, the range clips had before
+ *  version 3.3. It stays what it is: a clip's id is made of its kills, and saved edits name that id. */
+export const FOUND_PAD_BEFORE = 3;
+export const FOUND_PAD_AFTER = 2;
 
 /** A won round counts as a clutch when the player was the last one alive on the team against at
  *  least this many enemies (1 = 1v1 counts). */

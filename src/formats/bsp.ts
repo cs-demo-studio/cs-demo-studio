@@ -129,6 +129,7 @@ function looksLikeEntityText(b: Uint8Array, l: Lump): boolean {
 
 /** What no map comes near. In brackets the most that 252 maps of the game, its mods and its servers have. */
 const MAX_DEPTH = 1_000;                     // levels of a tree (140)
+const MAX_WAYS = 1_000_000;                  // ways down the clip nodes (11,183)
 const MAX_TEXTURES = 10_000;                 // (399)
 const MAX_SURFEDGES = 4_000_000;             // (184,942)
 const MAX_ENTITY_TEXT = 4 * 1024 * 1024;     // (187,650)
@@ -160,6 +161,34 @@ export function isTree(children: Int32Array, heads: number[]): boolean {
       }
     }
     level = next;
+  }
+  return true;
+}
+
+/**
+ * The same for the clip nodes, which are no trees: compilers let equal branches share their nodes. Every way
+ * down from the heads ends, at most MAX_DEPTH deep, and there are not more ways than a trace can take.
+ */
+export function endsEverywhere(children: Int32Array, heads: number[]): boolean {
+  const n = children.length / 2;
+  const depth = new Int32Array(n); // 0 = not seen, -1 = its branches are being looked at
+  const ways = new Float64Array(n);
+  const open = heads.filter((h) => h >= 0);
+  if (open.some((h) => h >= n)) return false;
+  while (open.length) {
+    const node = open[open.length - 1];
+    if (depth[node] > 0) { open.pop(); continue; }
+    let below = 0, count = 0, waiting = false;
+    for (const child of [children[node * 2], children[node * 2 + 1]]) {
+      if (child < 0) { count++; continue; }
+      if (child >= n || depth[child] === -1) return false;
+      if (depth[child]) { below = Math.max(below, depth[child]); count += ways[child]; } else { open.push(child); waiting = true; }
+    }
+    if (waiting) { depth[node] = -1; continue; }
+    if (below >= MAX_DEPTH || count > MAX_WAYS) return false;
+    depth[node] = below + 1;
+    ways[node] = count;
+    open.pop();
   }
   return true;
 }

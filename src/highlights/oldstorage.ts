@@ -16,7 +16,7 @@
 import { crc32 } from '../clips/zip.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { convertOldRecord, type OldSavedHighlights } from './convert.ts';
-import { checkProject, importedIn, RECORD_VERSION, recordVersion, rewrittenBy31, textSum, workIn, workSum, type SavedProject } from './record.ts';
+import { asFoundBefore, checkProject, importedIn, RECORD_VERSION, recordVersion, rewrittenBy31, textSum, workIn, workSum, type SavedProject } from './record.ts';
 import type { Highlight } from './types.ts';
 
 const PROJECTS_DB = 'kzds-projects';
@@ -209,11 +209,11 @@ const isInDemo = (n: NamedKill, tl: DemoTimeline): boolean => tl.kills.some((k) 
  */
 function closeness(key: string, raw: Record<string, unknown>, demo: DemoToFind): number | null {
   const { fileName, endTime } = raw;
-  const end = demo.tl.info.endTime;
+  const end = demo.tl.info.recordedEnd ?? demo.tl.info.endTime;
   if (typeof fileName !== 'string' || typeof endTime !== 'number') return null;
   const near = Math.abs(endTime - end) <= 0.5;
   const here = samePath(key, demo.path), byName = samePath(key, demo.fileName);
-  const { found, own } = killsNamed(raw, demo.tl.info), named = [...found, ...own], there = named.filter((n) => isInDemo(n, demo.tl)).length;
+  const { found, own } = killsNamed(raw, { ...demo.tl.info, endTime: end }), named = [...found, ...own], there = named.filter((n) => isInDemo(n, demo.tl)).length;
   const cuts = importedIn({ manual: list(raw.manual) as Highlight[] }), mine = demo.imported ?? [];
   const sameCut = cuts.length && mine.length ? cuts.some((id) => mine.includes(id)) : null;
   if (near && samePath(fileName, demo.fileName)) {
@@ -234,7 +234,7 @@ function recordOf(db: string, key: IDBValidKey, value: unknown, demo: DemoToFind
   const close = closeness(String(key), value as Record<string, unknown>, demo);
   if (close === null) return null;
   const { detected, tl } = demo, converted = db === HIGHLIGHTS_DB;
-  const convert = (v: OldSavedHighlights): SavedProject => convertOldRecord(v, detected, tl.info.startTime, tl.info.endTime);
+  const convert = (v: OldSavedHighlights): SavedProject => convertOldRecord(v, asFoundBefore(detected), tl.info.startTime, tl.info.recordedEnd ?? tl.info.endTime);
   let project: SavedProject | null = null, amount = -1;
   const record = textSum(JSON.stringify(value));
   let sums = { work: record, by31: record, record };
