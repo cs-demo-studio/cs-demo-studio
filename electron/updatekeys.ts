@@ -6,4 +6,6 @@
 // Copies that are already installed know only the keys they were built with. So a key is never
 // replaced in one step: a release signed with a key they know has to bring the new one.
 export const UPDATE_KEYS: readonly string[] = [
+  'MCowBQYDK2VwAyEARvTU0zm/wbo/ARLYvXOi3udUqGQOpvo/ygo6NJTSBRQ=', // main, 2026-12-27
+  'MCowBQYDK2VwAyEAanAhpBQbLXzuNZsaRzzTB75xEpS932jNuK8t1oH9pD0=', // spare, 2026-12-27
 ];
