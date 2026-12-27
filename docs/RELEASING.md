@@ -62,7 +62,7 @@ another place that is not this PC.
 
 7. Wait for the Release workflow. It ends with a draft on the Releases page. Do not press "Publish release"
    there: the signature is still missing. Copies from 3.2.0 on would refuse the version, and older ones would
-   install it before you have tried it.
+   offer it before you have tried it.
 8. Download the portable zip of the draft and try the program yourself, because the checks do not see
    everything. Close the installed program first, or its window comes up instead: Settings has to say CS Demo
    Studio 3.3.0. Play a clip with sound, export a video and a demo file, and watch both.

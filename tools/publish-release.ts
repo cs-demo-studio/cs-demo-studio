@@ -120,7 +120,7 @@ export async function publishRelease(r: Release, o: Outside): Promise<'published
   if (mine.length > 1) throw new Error(`GitHub has ${mine.length} releases for ${tag}. Delete the ones that are wrong on the Releases page, then start again.`);
   if (!mine[0].draft) {
     if (mine[0].assets?.some((a) => a.name === SIGNATURE)) throw new Error(`Version ${version} is published already.`);
-    throw new Error(`Version ${version} is published, but without the maker's signature. Copies from 3.2.0 on refuse it, older ones install it unchecked. Make it a draft again, then start this once more:\n  gh release edit ${tag} --draft --repo ${repository}`);
+    throw new Error(`Version ${version} is published, but without the maker's signature. Copies from 3.2.0 on refuse it, older ones offer it without a check. Make it a draft again, then start this once more:\n  gh release edit ${tag} --draft --repo ${repository}`);
   }
 
   // copies out there know only the keys they were built with
