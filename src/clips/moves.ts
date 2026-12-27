@@ -1,4 +1,4 @@
-// Ready-made camera moves: cameras that need no keys.
+// The orbit and the follow camera: cameras that need no keys.
 //
 //   - orbit: the camera circles a player at a set distance and height and looks at the player's
 //     head all the way round. It starts at an angle counted from behind the player (the way the
@@ -7,6 +7,10 @@
 //   - follow: the camera stays a set distance behind and above a player and looks the way the
 //     player looks, a little over the head. Quick flicks of the player do not whip it round: its
 //     direction is the player's yaw averaged over the last half second (smoothYaw).
+//
+// Either can end in the player's own eyes, or begin there (flyIn, flyOut): instead of a hard cut to
+// or from the first person view the camera flies the last or first seconds of its span, and at the
+// very end it is where that view has it, so the change cannot be seen.
 //
 // Both go with the player: the place is worked out from where the player's head is at that demo
 // time. Both stay out of walls: a line is traced from the head to the place the camera wants, and
@@ -21,8 +25,9 @@
 // MoveWorld (the real one is moveWorld in src/render/camera.ts). No DOM and no Three.js: it runs
 // in Node.
 import type { Vec3 } from '../contract/types.ts';
+import { angleVectors } from '../core/goldsrc.ts';
 import type { CameraMode, CameraMove } from '../highlights/types.ts';
-import { FOV_NORMAL, type PathKey, type PathPose } from './campath.ts';
+import { combineFov, FOV_NORMAL, turnAngles, type PathKey, type PathPose } from './campath.ts';
 
 /** What a move asks about the demo and the map, for any demo time and in any order. */
 export interface MoveWorld {
@@ -31,6 +36,10 @@ export interface MoveWorld {
   headAt(slot: number, time: number): Vec3 | null;
   /** The way a player looks, as degrees of yaw; null when the demo knows nothing of the player. */
   yawAt(slot: number, time: number): number | null;
+  /** The player's view angles, as the first person view has them; a flight into the eyes needs them. */
+  viewAt(slot: number, time: number): Vec3 | null;
+  /** The field of view the game gives the player at that moment (90, less through a scope). */
+  fovAt?(slot: number, time: number): number;
   /** How much of the line from `from` to `to` is free before it hits the map: 1 = all of it. */
   trace(from: Vec3, to: Vec3): number;
 }
@@ -38,7 +47,7 @@ export interface MoveWorld {
 export type MoveMode = 'orbit' | 'follow';
 
 /** A move with every setting filled in, as the maths uses it. */
-export interface MoveSpec extends Required<CameraMove> {
+export interface MoveSpec extends Required<Omit<CameraMove, 'flyIn' | 'flyOut'>>, Pick<CameraMove, 'flyIn' | 'flyOut'> {
   mode: MoveMode;
   /** The player the camera is on. */
   slot: number;
@@ -47,8 +56,10 @@ export interface MoveSpec extends Required<CameraMove> {
   end: number;
 }
 
+type MoveSettings = Required<Omit<CameraMove, 'flyIn' | 'flyOut'>>;
+
 /** The settings a new move starts with. */
-export const MOVE_DEFAULTS: Record<MoveMode, Required<CameraMove>> = {
+export const MOVE_DEFAULTS: Record<MoveMode, MoveSettings> = {
   orbit: { distance: 110, height: 20, startAngle: 0, turn: 180 },
   follow: { distance: 90, height: 24, startAngle: 0, turn: 0 },
 };
@@ -61,6 +72,12 @@ export const MOVE_LIMITS = {
   turn: 720,
 };
 
+/** The longest flight into or out of a player's eyes (seconds). */
+export const FLY_MAX = 10;
+/** Nearer to the player's eyes than this (units) the camera is inside the head: the body is not drawn. */
+export const INSIDE_HEAD = 16;
+/** Nearer than this it has arrived: the first person view itself is shown, with the weapon. */
+export const ARRIVED = 1;
 /** Units the camera stops in front of a wall. */
 export const WALL_GAP = 8;
 /** The follow camera looks at a point this many units above the player's head, so what is in
@@ -95,7 +112,7 @@ export function isMoveMode(mode: unknown): mode is MoveMode {
 
 /** The settings of a move, whatever was saved: missing or bad ones are the defaults, the rest are
  *  kept inside their limits. */
-export function moveSettings(mode: MoveMode, move?: Partial<CameraMove> | null): Required<CameraMove> {
+export function moveSettings(mode: MoveMode, move?: Partial<CameraMove> | null): MoveSettings {
   const d = MOVE_DEFAULTS[mode], L = MOVE_LIMITS;
   const m = move && typeof move === 'object' ? move : {};
   return {
@@ -109,7 +126,9 @@ export function moveSettings(mode: MoveMode, move?: Partial<CameraMove> | null):
 /** The move of a camera effect, or null when the effect is not an orbit or a follow camera. */
 export function moveSpec(e: { mode: CameraMode; slot: number; start: number; end: number; move?: CameraMove }): MoveSpec | null {
   if (!isMoveMode(e.mode) || !finite(e.slot) || e.slot <= 0 || !finite(e.start) || !finite(e.end)) return null;
-  return { mode: e.mode, slot: e.slot, start: e.start, end: e.end, ...moveSettings(e.mode, e.move) };
+  const fly = (v: unknown): number => (finite(v) && v > 0 ? Math.min(FLY_MAX, v, e.end - e.start) : 0);
+  const flyIn = fly(e.move?.flyIn), flyOut = fly(e.move?.flyOut);
+  return { mode: e.mode, slot: e.slot, start: e.start, end: e.end, ...moveSettings(e.mode, e.move), ...(flyIn ? { flyIn } : {}), ...(flyOut ? { flyOut } : {}) };
 }
 
 /**
@@ -125,6 +144,37 @@ export function pullIn(head: Vec3, want: Vec3, trace: MoveWorld['trace']): Vec3 
   if (!(free < 1)) return [...want];
   const keep = Math.max(0, Math.max(0, free) * len - WALL_GAP) / len;
   return [head[0] + d[0] * keep, head[1] + d[1] * keep, head[2] + d[2] * keep];
+}
+
+/** Where the picture begins, seen from the camera (NEAR of render/viewer.ts), and half its width and height
+ *  there: the normal field of view in 16:9. A wall that reaches into it is seen through. */
+const FRONT = 4, HALF_W = 16 / 3, HALF_H = 3;
+/** The corners of that and the middles of its sides, as parts of half the width and the height. */
+const RIM: readonly (readonly [number, number])[] = [[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];
+
+/**
+ * The place of a camera at `p` that looks along `angles`, moved just so far off the walls beside it that
+ * none of them reaches into the picture. (pullIn counts its gap along the line to the player, which can be
+ * next to nothing across the wall.) Where no wall does, the camera stays where it is, to the last digit.
+ */
+export function offWalls(p: Vec3, angles: Vec3, trace: MoveWorld['trace']): Vec3 {
+  const { forward, right, up } = angleVectors(angles), out: Vec3 = [...p];
+  // (at a wall that stands askew once is not always enough)
+  for (let round = 0; round < 3; round++) {
+    const less = [0, 0, 0], more = [0, 0, 0];
+    for (const [x, y] of RIM) {
+      const way = [0, 1, 2].map((i) => forward[i] * FRONT + right[i] * HALF_W * x + up[i] * HALF_H * y);
+      const cut = 1 - Math.max(0, trace(out, [out[0] + way[0], out[1] + way[1], out[2] + way[2]]));
+      if (!(cut > 0)) continue;
+      // back by as much as this point is behind the wall; what two walls on either side want adds up to the middle
+      for (let i = 0; i < 3; i++) { less[i] = Math.min(less[i], -way[i] * cut); more[i] = Math.max(more[i], -way[i] * cut); }
+    }
+    if (![...less, ...more].some((v) => v)) break;
+    // (as far as the way there is free: never into the next wall)
+    const by = [0, 1, 2].map((i) => less[i] + more[i]), free = Math.max(0, Math.min(1, trace(out, [out[0] + by[0], out[1] + by[1], out[2] + by[2]])));
+    for (let i = 0; i < 3; i++) out[i] += by[i] * free;
+  }
+  return out;
 }
 
 /** Degrees an orbit has turned from behind the player at demo time t: its starting angle at the
@@ -194,17 +244,46 @@ export function followPose(world: MoveWorld, m: MoveSpec, t: number): PathPose |
   return { origin, angles: [Math.atan2(m.height - FOLLOW_LOOK_OVER, m.distance) / DEG, yaw, 0], fov: FOV_NORMAL };
 }
 
-/** The camera of a move at demo time t, null when the demo knows nothing of its player. */
-export function movePose(world: MoveWorld, m: MoveSpec, t: number): PathPose | null {
-  return m.mode === 'orbit' ? orbitPose(world, m, t) : followPose(world, m, t);
+/** How far a move is on its way into its player's eyes at demo time t: 0 = on its own place, 1 = in
+ *  them. It starts and ends at rest. */
+export function inEyes(m: Pick<MoveSpec, 'start' | 'end' | 'flyIn' | 'flyOut'>, t: number): number {
+  const out = m.flyOut ? 1 - clamp((t - m.start) / m.flyOut, 0, 1) : 0;
+  const into = m.flyIn ? clamp((t - (m.end - m.flyIn)) / m.flyIn, 0, 1) : 0;
+  const x = Math.max(out, into);
+  return x * x * x * (x * (6 * x - 15) + 10);
+}
+
+/** Between two fields of view at an even rate of zooming. */
+function zoomBetween(a: number, b: number, k: number): number {
+  const size = (f: number): number => Math.log(Math.tan((f * DEG) / 2));
+  return a === b ? a : (2 * Math.atan(Math.exp(size(a) + (size(b) - size(a)) * k))) / DEG;
+}
+
+/** The camera of a move at demo time t, null when the demo knows nothing of its player. `inside` is
+ *  the player whose head the camera is in: that body is not drawn. `arrived`: it is in their eyes.
+ *  `keyFov` is the field of view the clip's zoom gives the first person view there: a flight ends with the
+ *  picture the eyes have, zoom and scope and all. */
+export function movePose(world: MoveWorld, m: MoveSpec, t: number, keyFov = FOV_NORMAL): (PathPose & { inside?: number; arrived?: boolean }) | null {
+  const own = m.mode === 'orbit' ? orbitPose(world, m, t) : followPose(world, m, t);
+  if (own) own.origin = offWalls(own.origin, own.angles, world.trace);
+  const k = own ? inEyes(m, t) : 0;
+  if (!own || !(k > 0)) return own;
+  const eyes = world.headAt(m.slot, t), view = world.viewAt(m.slot, t);
+  if (!eyes || !view) return own;
+  const way: Vec3 = [eyes[0] - own.origin[0], eyes[1] - own.origin[1], eyes[2] - own.origin[2]];
+  const left = Math.hypot(way[0], way[1], way[2]) * (1 - k);
+  return {
+    origin: [own.origin[0] + way[0] * k, own.origin[1] + way[1] * k, own.origin[2] + way[2] * k],
+    angles: turnAngles(own.angles, [view[0], view[1], 0], k), fov: zoomBetween(own.fov, combineFov(world.fovAt?.(m.slot, t) ?? FOV_NORMAL, keyFov), k), ...(left < INSIDE_HEAD ? { inside: m.slot } : {}), ...(left < ARRIVED ? { arrived: true } : {}),
+  };
 }
 
 /** The demo times a move gets a key at when it is turned into a camera path: its start, its end,
  *  and evenly between them (see BAKE_STEP). */
-export function bakeTimes(m: Pick<MoveSpec, 'mode' | 'start' | 'end' | 'turn'>): number[] {
+export function bakeTimes(m: Pick<MoveSpec, 'mode' | 'start' | 'end' | 'turn' | 'flyIn' | 'flyOut'>): number[] {
   const span = m.end - m.start;
   if (!(span > 1e-6)) return [m.start];
-  const byTime = Math.ceil(span / BAKE_STEP - 1e-9);
+  const byTime = Math.ceil(span / (m.flyIn || m.flyOut ? BAKE_STEP / 2 : BAKE_STEP) - 1e-9);
   const byTurn = m.mode === 'orbit' ? Math.ceil(Math.abs(m.turn) / BAKE_TURN - 1e-9) : 0;
   const n = Math.max(1, byTime, byTurn);
   const out: number[] = [];
@@ -217,7 +296,7 @@ export function bakeMove(world: MoveWorld, m: MoveSpec): PathKey[] {
   const out: PathKey[] = [];
   for (const time of bakeTimes(m)) {
     const pose = movePose(world, m, time);
-    if (pose) out.push({ time, ...pose });
+    if (pose) out.push({ time, origin: pose.origin, angles: pose.angles, fov: pose.fov });
   }
   return out;
 }

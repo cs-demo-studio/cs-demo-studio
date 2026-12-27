@@ -6,7 +6,8 @@ import { isTyping } from '../app/cameracontrol.ts';
 import { desktop } from '../app/desktop.ts';
 import { PathView } from '../edit/pathview.ts';
 import { MovieTimeline } from '../edit/timeline.ts';
-import { EditTools } from '../edit/tools.ts';
+import { EditPanel } from '../edit/panel.ts';
+import '../edit/panel.css';
 import { ExportPanel } from '../export/panel.ts';
 import { ExportQueue } from '../export/queuerun.ts';
 import { mountEditsNotice } from './notice.ts';
@@ -39,7 +40,7 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
   thumbs.busy = () => project.exporting;
   hosts.clipsPanel.replaceChildren(new ClipsPanel(app, project, thumbs).el);
   hosts.clipTimeline.replaceChildren(new ClipTimeline(app, project).el);
-  hosts.editTools.replaceChildren(new EditTools(app, project).el);
+  hosts.editTools.replaceChildren(new EditPanel(app, project, thumbs).el);
   hosts.editTimeline.replaceChildren(new MovieTimeline(app, project).el);
   const queue = new ExportQueue(app, project);
   // (what is lined up can be looked at and rendered before a demo is open)

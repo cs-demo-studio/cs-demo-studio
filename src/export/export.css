@@ -12,9 +12,6 @@
 .ex-list .vg-list-row > .ex-badge { flex: none; }
 .ex-list .vg-list-row > .ex-len { flex: none; width: 40px; }
 
-.ex-panel .ex-go { margin-top: 10px; }
-
-.ex-size { margin: 10px 2px -4px; }
 .ex-q-problem { white-space: normal; line-height: 15px; margin: 2px 0 6px; color: var(--BrightControlText); }
 
 /* The render queue: one block per export (name and state, what it makes, a note, its buttons). */

@@ -2,7 +2,7 @@
 // trim, reorder), markers, effects and render jobs.  node test/highlights-edit.test.ts
 import assert from 'node:assert/strict';
 import {
-  addClip, addMarker, cameraKey, cloneEffect, comingBack, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
+  addClip, addMarker, cameraKey, cloneEffect, comingBack, coverMore, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
   itemsOfClip, jobForClip, jobForItems, keyAt, makeEffect, MIN_KEY_GAP, moveEffect, moveItem, moveKey, newFov, newItem, newPath,
   piecesOf, putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect,
   splitItem, takeOff, trimClip, trimItem, validEffect, victimsOf,
@@ -136,6 +136,34 @@ test('a rough cut change moves the item edges that sat on the old edges', () => 
   followRoughCut(m, h, 96, 105);
   assert.equal(second.end, 103);
   assert.equal(itemsOfClip(m, h.id).length, 2);
+});
+
+test('what is on the whole clip stays on all of it when the clip gets longer', () => {
+  const m = emptyMovie(), h = hl(), [it] = addClip(m, h), range = (e: { start: number; end: number }) => [e.start, e.end];
+  const put = <T extends HighlightEffect>(e: T): T => { it.effects.push(e); return e; };
+  const camera = (start: number, end: number, mode: 'follow' | 'path' = 'follow') => ({ ...makeEffect('camera', h, start, end, null), mode, ...(mode === 'path' ? { keys: [start, end].map((t) => cameraKey(t, { origin: [0, 0, 0], angles: [0, 0, 0] })) } : {}) }) as HighlightEffect;
+  // on all of it: the HUD, one sharpness, one zoom; on a kill or up to an edge only: x-rays; and two cameras in a row
+  const all = [put(makeEffect('hud', h, 97, 106, null)), put(makeEffect('focus', h, 97.03, 105.96, null)), put(newFov(97, 106, fovKey(99, 60)))];
+  const others = [put(makeEffect('xray', h, 99, 100.3, null)), put(makeEffect('xray', h, 103, 106, null)), put(makeEffect('fov', h, 97, 106, null)), put(camera(97, 106, 'path'))], before = others.map(range);
+  const [one, two] = [put(camera(97, 101)), put(camera(101, 106))];
+  trimClip(h, 95, 109, 0, 200);
+  followRoughCut(m, h, 97, 106);
+  assert.deepEqual([range(it), ...all.map(range)], [[95, 109], [95, 109], [95, 109], [95, 109]]);
+  assert.deepEqual(others.map(range), before, 'the others keep their times, and so does whatever has them from its keyframes');
+  assert.deepEqual([range(one), range(two)], [[95, 101], [101, 109]]);
+  // the keyframes themselves stay where they are
+  assert.deepEqual(all.slice(1).map((e) => (e as unknown as { keys: { time: number }[] }).keys.map((k) => k.time)), [[97.03], [99]]);
+  // shorter, nothing is cut off, and pulled out again on the timeline it is as before, and longer when it goes on
+  const full = structuredClone(it.effects);
+  trimItem(it, 'end', 102, 0, 200);
+  trimItem(it, 'end', 109, 0, 200);
+  assert.deepEqual(it.effects, full);
+  trimItem(it, 'end', 112, 0, 200);
+  assert.deepEqual([range(all[0]), range(two), range(one)], [[95, 112], [101, 112], [95, 101]]);
+  // a camera that waits behind the end is not covered by the one before it
+  const cut = { start: 97, end: 106, effects: [camera(97, 106), camera(107, 108)] };
+  coverMore({ ...cut, end: 111 }, cut);
+  assert.deepEqual(cut.effects.map(range), [[97, 107], [107, 108]]);
 });
 
 test('an edge that was saved to a thousandth is still the same edge', () => {

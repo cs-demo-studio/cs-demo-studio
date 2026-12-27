@@ -20,6 +20,8 @@ export class ClipsPanel {
   private head: HTMLElement;
   private grid: HTMLElement;
   private tools: HTMLElement;
+  /** Under them: how much is kept, and the way to the Edit screen. */
+  private foot: HTMLElement;
   private gridKey = '';
   private toolsKey = '';
   /** Last thumbnail clicked (shift-click keeps everything between). */
@@ -34,7 +36,8 @@ export class ClipsPanel {
     this.head = el('div.hl-head.vg-label-dim');
     this.grid = el('div.hl-grid.vg-scroll');
     this.tools = el('div.hl-tools.vg-scroll');
-    this.el = el('div.hl-panel.is-clips', null, el('div.hl-label', null, 'Clips'), this.head, this.grid, this.tools);
+    this.foot = el('div.hl-foot');
+    this.el = el('div.hl-panel.is-clips', null, el('div.hl-label', null, 'Clips'), this.head, this.grid, this.tools, this.foot);
     project.on(() => this.render());
     app.on('state', () => this.render());
     this.render();
@@ -139,12 +142,14 @@ export class ClipsPanel {
     this.toolsKey = key;
     const keep = this.tools.scrollTop;
     clearEl(this.tools);
-    if (!this.app.timeline || !p.ready) return;
+    clearEl(this.foot);
+    this.foot.hidden = !this.app.timeline || !p.ready;
+    if (this.foot.hidden) return;
     for (const note of p.notes) this.tools.append(el('div.vg-label-dim.hl-hint', null, note));
     if (p.sidecarOffer) this.tools.append(this.sidecarOffer());
     if (h) this.tools.append(this.clipGroup(h));
     else this.tools.append(el('div.vg-label-dim.hl-hint', null, 'Click a clip to play it. Set its start and end on the timeline, then keep it for the movie or throw it away.'));
-    this.tools.append(this.movieGroup(kept));
+    this.foot.append(...this.next(kept));
     this.tools.scrollTop = keep;
   }
 
@@ -194,18 +199,17 @@ export class ClipsPanel {
     if (n === 0) this.project.removeManual(h.id);
   }
 
-  private movieGroup(kept: number): HTMLElement {
+  /** What is kept, and on to the Edit screen: under the list, always in the same place. */
+  private next(kept: number): HTMLElement[] {
     const p = this.project;
-    const go = vgButton('Edit movie', () => this.app.set({ screen: 'edit' }), {
-      isDefault: kept > 0, disabled: p.exporting,
-      title: 'Go to the Edit screen: the kept clips on one timeline',
-    });
-    return vgGroup('Movie',
-      el('div.vg-label-dim.hl-note', null, kept
+    const go = vgButton('Edit movie', () => this.app.set({ screen: 'edit' }), { disabled: p.exporting, title: 'Go to the Edit screen: the kept clips on one timeline' });
+    if (kept) go.classList.add('is-next-step');
+    return [
+      el('div.hl-foot-line', null, el('span.vg-label-dim', null, kept
         ? `${kept} clip${kept === 1 ? '' : 's'} kept, ${fmtLength(p.movieLength())} long.`
         : 'No clips kept yet. Tick a clip to keep it.'),
-      el('div.hl-row', { style: 'margin-top:6px' }, go, p.hasOlder() ? vgButton('Earlier versions...', () => { void openVersions(p); }, {
+      p.hasOlder() ? vgButton('Earlier versions...', () => { void openVersions(p); }, {
         small: true, disabled: p.exporting, title: 'Go back to the edits of this demo as they were earlier',
-      }) : null));
+      }) : null), go];
   }
 }

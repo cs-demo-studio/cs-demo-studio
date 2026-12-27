@@ -1,0 +1,210 @@
+/* The side panel of the Edit screen (panel.ts), in the colours and borders of vgui.css. Every line of
+   settings has three columns: the name, the control, the value. */
+.ep {
+  --dark: rgb(46 53 40);
+  --black: rgb(31 31 31);
+  --amber: rgb(255 176 0);
+  /* a value that is set, and a choice that is on */
+  --lit: rgb(226 208 104);
+  --name: 83px;
+  --num: 56px;
+  display: flex; flex-direction: column; flex: 1 1 auto; gap: 7px; min-width: 0; min-height: 0; font-size: 12px;
+  /* (in the smallest window the longest settings do not fit: the rest scrolls behind the buttons at the bottom) */
+  overflow: hidden auto;
+}
+.ep > * { flex: none; }
+.ep > .ep-foot { position: sticky; bottom: 0; z-index: 4; margin-top: auto; background: var(--ControlBG); }
+/* (the game's red is 3.5 to 1 on the lit column: a little lighter) */
+.ep .team-t { color: rgb(255 116 108); }
+.ep .vg-button { min-width: 0; padding-left: 4px; padding-right: 4px; }
+.ep .vg-button:active:not(:disabled), .ep .vg-button.is-active { padding-left: 5px; padding-right: 3px; }
+/* off, but still to be read: no raised edge, the text as clear as a hint */
+.ep .vg-button:disabled { background: none; border-color: rgb(98 110 90); color: var(--DimBaseText); text-shadow: none; }
+.ep .ep-nav:disabled, .ep .ep-reelgo:disabled { color: rgb(136 145 128); }
+.ep button:focus-visible, .ep input:focus-visible, .ep select:focus-visible { outline: 1px dotted var(--BrightBaseText); outline-offset: -3px; }
+.ep img:not([src]) { visibility: hidden; }
+.ep-empty { padding: 16px 4px; line-height: 17px; color: var(--DimBaseText); }
+.ep-hint { color: var(--DimBaseText); line-height: 17px; }
+
+/* ------------------------------------------------------------------ the movie, as a strip of film */
+.ep-cap { display: flex; justify-content: space-between; align-items: baseline; padding: 0 2px 5px; color: var(--DimBaseText); font-variant-numeric: tabular-nums; }
+.ep-cap b { color: var(--BrightBaseText); font-size: 13px; }
+.ep-reel { display: flex; gap: 3px; min-width: 0; padding: 4px 3px; background: var(--black); border: 1px solid; border-color: var(--sunken); }
+.ep .ep-reelgo { flex: none; width: 18px; height: auto; padding: 0; }
+.ep-reelside { flex: none; display: flex; }
+.ep-reelstrip { flex: 1 1 auto; min-width: 0; display: flex; align-items: flex-start; gap: 2px; overflow: hidden; position: relative; }
+.ep-frame { flex: 1 1 71px; min-width: 71px; max-width: 78px; position: relative; display: block; }
+.ep-clip { position: relative; width: 100%; padding: 0; background: none; border: 0; outline: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; color: var(--DimBaseText); font-size: 11px; line-height: 14px; text-align: left; }
+.ep-clip > span:not([class]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-left: 1px; }
+.ep-clip.is-on { color: var(--BrightBaseText); }
+.ep-thumb { position: relative; grid-column: 1 / -1; display: block; height: 41px; margin-bottom: 2px; background: #000; border: 1px solid rgb(76 88 68); overflow: hidden; }
+.ep-thumb img, .ep-pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.ep-clip.is-on .ep-thumb { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber); }
+.ep-clip:hover .ep-thumb { border-color: var(--BorderBright); }
+.ep-clip.is-on:hover .ep-thumb { border-color: var(--amber); }
+/* where a dragged clip lands */
+.ep-clip.is-drop::before, .ep-clip.is-drop-after::before { content: ''; position: absolute; left: 0; top: 0; z-index: 3; width: 3px; height: 41px; background: var(--amber); }
+.ep-clip.is-drop-after::before { left: auto; right: 0; }
+.ep-clipl { font-variant-numeric: tabular-nums; padding-left: 4px; }
+.ep-badge, .ep-clipi, .ep-clipx { position: absolute; background: rgba(0, 0, 0, 0.76); font-size: 10px; line-height: 13px; }
+.ep-badge { left: 1px; top: 1px; max-width: calc(100% - 2px); padding: 0 3px; overflow: hidden; color: var(--amber); font-weight: bold; white-space: nowrap; }
+.ep-badge.is-again { display: flex; align-items: center; gap: 2px; }
+.ep-badge.is-again svg { flex: none; width: 10px; height: 10px; }
+.ep-clipi { left: 1px; top: 27px; min-width: 13px; padding: 0 3px; color: var(--BrightBaseText); text-align: center; }
+.ep-clipx { right: 2px; top: 2px; width: 14px; height: 13px; padding: 0; border: 0; outline: none; color: var(--BrightBaseText); font: 10px/13px var(--marlett); text-align: center; }
+.ep-clipx:hover { background: var(--NextStepBG); }
+.ep-join { flex: none; width: 21px; height: 21px; margin-top: 10px; padding: 0; display: flex; align-items: center; justify-content: center; background: var(--ControlBG); border: 1px solid; border-color: var(--raised); outline: none; color: var(--BaseText); }
+.ep-join svg { width: 16px; height: 11px; }
+.ep-join:hover { color: var(--BrightBaseText); }
+.ep-join.is-on { background: var(--dark); border-color: var(--sunken); color: var(--lit); }
+
+/* ------------------------------------------------------------------ whose clip it is, and its cameras */
+.ep-title { display: flex; align-items: center; gap: 5px; margin-bottom: -2px; padding: 0 2px; min-width: 0; color: var(--DimBaseText); }
+/* what is beside the name goes to a second line, out of sight, when a long name needs the room */
+.ep-who { flex: 1 1 auto; min-width: 0; height: 21px; overflow: hidden; display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; line-height: 21px; white-space: nowrap; }
+.ep-who b { flex: 0 1 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis; color: var(--BrightBaseText); font-size: 13px; }
+.ep-who span { flex: none; font-variant-numeric: tabular-nums; }
+.ep-acts { margin-left: auto; flex: none; display: flex; gap: 3px; }
+.ep .ep-acts .vg-button { gap: 5px; height: 21px; padding: 0 5px; font-size: 12px; white-space: nowrap; }
+/* a strip of film: each picture as wide as its camera is on */
+.ep-shots { position: relative; display: flex; height: 56px; padding: 2px; background: var(--black); border: 1px solid; border-color: var(--sunken); cursor: default; touch-action: none; }
+.ep-cam { position: relative; flex: 1 1 0; min-width: 43px; margin-right: 3px; padding: 0; background: #000; border: 0; outline: none; color: var(--BaseText); font-size: 11px; line-height: 14px; text-align: center; cursor: inherit; }
+.ep-cam:nth-last-child(2), .ep-cam.is-joined { margin-right: 0; }
+/* another piece of the same play: a gap, and the pieces that are not picked are darker */
+.ep-cam.is-next { margin-left: 5px; }
+.ep-cam.is-aside .ep-campic { opacity: 0.55; }
+.ep-campic { position: absolute; inset: 0; overflow: hidden; display: flex; }
+.ep-campic img { flex: 1 1 0; min-width: 0; height: 100%; object-fit: cover; display: block; }
+.ep-camname { position: absolute; left: 0; right: 0; bottom: 0; z-index: 3; padding: 0 3px; background: rgba(0, 0, 0, 0.76); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-cam:hover .ep-camname { color: var(--BrightBaseText); }
+.ep-cam.is-on .ep-camname { background: var(--NextStepBG); color: var(--BrightBaseText); }
+.ep-cam.is-on::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--amber); pointer-events: none; }
+.ep .ep-cam:focus-visible { outline: none; }
+.ep-cam:focus-visible .ep-campic { outline: 1px dotted var(--BrightBaseText); outline-offset: -5px; }
+/* a kill: a flag with a point, white as the kills on the timeline are (the numbers of clips are white on black) */
+.ep-flag { position: absolute; top: 0; z-index: 3; min-width: 13px; padding: 0 3px 3px; transform: translateX(-50%); background: rgb(236 240 232); color: rgb(16 16 16); font-size: 10px; line-height: 12px; font-weight: bold; white-space: nowrap; pointer-events: none; clip-path: polygon(0 0, 100% 0, 100% 12px, 50% 100%, 0 12px); }
+.ep-flag.is-on { background: var(--amber); }
+.ep-again { position: absolute; left: 0; top: 0; z-index: 2; padding: 1px 3px; background: rgba(0, 0, 0, 0.78); color: var(--amber); line-height: 0; pointer-events: none; }
+.ep-flight { position: absolute; right: -9px; top: 14px; z-index: 3; width: 18px; height: 17px; display: flex; align-items: center; justify-content: center; background: var(--black); border: 1px solid rgb(110 122 100); color: var(--BrightBaseText); pointer-events: none; }
+/* (behind the names and the numbers) */
+.ep-needle { position: absolute; top: 0; bottom: 0; z-index: 2; width: 2px; margin-left: -1px; background: rgb(255 96 48); pointer-events: none; }
+
+/* ------------------------------------------------------------------ the board: a line for each effect, a square for each kill */
+/* (from the ninth kill on it scrolls, and the names stay) */
+.ep-boardbox { overflow-x: auto; background: var(--black); border: 1px solid; border-color: var(--sunken); }
+.ep-board { display: grid; grid-template-rows: 47px repeat(6, 23px); gap: 1px; padding: 1px; }
+.ep-board button { font-size: 11px; }
+.ep-bname, .ep-bl { position: sticky; left: 1px; z-index: 2; }
+.ep-bname { padding: 5px 8px 0 0; background: var(--black); text-align: right; color: var(--DimBaseText); font-size: 11px; line-height: 13px; }
+.ep-bh { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 0; background: var(--black); border: 0; outline: none; color: var(--DimBaseText); line-height: 13px; overflow: hidden; }
+.ep-gun { flex: none; display: inline-flex; align-items: center; }
+.ep-gun canvas { display: block; }
+.ep-bn { display: flex; align-items: center; justify-content: center; gap: 1px; height: 13px; max-width: 100%; }
+.ep-bn .ep-gun canvas { max-height: 12px; max-width: 34px; }
+.ep-bn .ep-gun + .ep-gun canvas { max-height: 9px; max-width: 18px; }
+.ep-bv { max-width: calc(100% - 4px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ep-bh:hover, .ep-bl:hover { color: var(--BrightBaseText); }
+.ep-bh.is-on { background: rgb(52 49 26); color: var(--amber); }
+.ep-bh.is-off { color: rgb(150 159 140); }
+.ep-bl { display: flex; align-items: center; gap: 7px; padding: 0 5px; background: var(--dark); border: 0; outline: none; color: var(--BaseText); text-align: left; white-space: nowrap; }
+.ep-bl.is-open { background: var(--NextStepBG); color: var(--BrightBaseText); }
+.ep-dot { flex: none; width: 4px; height: 13px; background: var(--c); }
+.ep-cell { min-width: 0; padding: 0; background: rgb(62 70 55); border: 1px solid; border-color: rgb(40 46 34) rgb(92 102 83) rgb(92 102 83) rgb(40 46 34); outline: none; color: var(--DimBaseText); line-height: 1; }
+.ep-cell::after { content: '+'; opacity: 0.6; }
+.ep-cell.is-covered { background: color-mix(in srgb, var(--c) 38%, rgb(62 70 55)); }
+.ep-cell.is-col { background: rgb(84 88 64); border-color: rgb(50 53 36) rgb(112 116 88) rgb(112 116 88) rgb(50 53 36); }
+.ep-cell.is-col.is-covered { background: color-mix(in srgb, var(--c) 38%, rgb(84 88 64)); }
+.ep-cell.is-col::after, .ep-cell:hover:not(:disabled)::after, .ep-cell:focus-visible::after { opacity: 1; }
+.ep-cell:hover:not(:disabled) { background: color-mix(in srgb, var(--c) 45%, rgb(62 70 55)); color: #fff; }
+.ep-cell:disabled { background: var(--dark); border-color: var(--dark); }
+.ep-cell:disabled::after { content: none; }
+.ep-cell.is-picked { box-shadow: inset 0 0 0 1px var(--BrightControlText); }
+.ep-on { position: relative; min-width: 0; padding: 0 2px; background: var(--c); border: 0; outline: none; color: rgb(16 16 16); font-weight: bold; text-align: center; white-space: nowrap; overflow: hidden; }
+.ep-on.is-picked { box-shadow: inset 0 0 0 1px #fff, inset 0 0 0 2px rgb(16 16 16); }
+.ep .ep-on:focus-visible { outline-color: rgb(16 16 16); }
+.ep-on[data-more]::after { content: attr(data-more); position: absolute; right: 1px; top: 0; font-size: 9px; line-height: 10px; }
+
+/* ------------------------------------------------------------------ the settings: a group box with its name and its buttons in the frame */
+.ep-group { display: flex; flex-direction: column; gap: 2px; margin: 9px 0 0; padding: 13px 8px 7px; }
+.ep-group > .vg-group-title { display: flex; align-items: center; gap: 6px; max-width: calc(100% - 96px); color: var(--BrightBaseText); font-weight: bold; }
+.ep-group > .vg-group-title > span { overflow: hidden; text-overflow: ellipsis; font-weight: normal; color: var(--DimBaseText); }
+/* off: the square with its colour is empty */
+.ep-group.is-off .ep-dot { background: none; box-shadow: inset 0 0 0 1px var(--c); }
+.ep-corner { position: absolute; top: -11px; right: 8px; padding: 0 4px; background: var(--ControlBG); display: flex; gap: 4px; }
+.ep .ep-corner > .vg-button { width: 64px; }
+.ep-group.has-two > .ep-corner > .vg-button { width: auto; padding: 0 7px; }
+.ep-group.has-two > .vg-group-title { max-width: calc(100% - 196px); }
+.ep-line { display: grid; grid-template-columns: var(--name) minmax(0, 1fr) var(--num); align-items: center; column-gap: 8px; min-height: 22px; }
+.ep-line.is-wide > :last-child { grid-column: 2 / -1; }
+.ep-line > label { color: var(--BaseText); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-line > .vg-slider { width: 100%; min-width: 0; }
+/* the marks under a slider, as the game's have them: both ends, and the value that is normal */
+.ep-line > .vg-slider.has-normal {
+  background:
+    linear-gradient(var(--SliderTick) 0 0) 4px 100% / 1px 4px no-repeat,
+    linear-gradient(var(--SliderTick) 0 0) calc(100% - 4px) 100% / 1px 4px no-repeat,
+    linear-gradient(var(--BrightControlText) 0 0) calc(4px + (100% - 8px) * var(--at)) 100% / 1px 5px no-repeat;
+}
+.ep-line > .vg-select { width: 100%; min-width: 0; }
+.ep .ep-num { width: 100%; height: 20px; padding-bottom: 1px; text-align: right; font-variant-numeric: tabular-nums; }
+.ep-note { margin: 2px 0 0 calc(var(--name) + 8px); color: var(--DimBaseText); font-size: 11px; line-height: 14px; }
+.ep-says { color: var(--DimBaseText); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-choice, .ep-checks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; }
+.ep-choice .vg-button { height: 22px; }
+.ep-choice .vg-button + .vg-button { margin-left: -1px; }
+.ep-navs { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.ep .ep-nav { width: 24px; height: 22px; padding: 0; }
+.ep .ep-nav:active:not(:disabled) { padding: 1px 0 0 1px; }
+.ep-navs .is-lit { color: var(--lit); }
+.ep-navtext { padding-left: 8px; color: var(--DimBaseText); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ep-navtext svg { width: 10px; height: 10px; vertical-align: -1px; }
+.ep-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-bottom: 3px; }
+.ep-tile { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 0; padding: 2px 2px 1px; background: var(--dark); border: 1px solid; border-color: var(--raised); outline: none; color: var(--DimBaseText); font-size: 11px; line-height: 14px; text-align: center; }
+.ep-tile > span:last-child { white-space: nowrap; overflow: hidden; }
+.ep-tile:hover:not(:disabled) { color: var(--BrightBaseText); }
+.ep-tile:disabled .ep-pic { opacity: 0.35; }
+.ep-tile.is-on { border-color: var(--BrightControlText); box-shadow: inset 0 0 0 1px var(--BrightControlText); color: var(--lit); }
+.ep-pic { position: relative; display: block; aspect-ratio: 16 / 9; background: #000; }
+.ep-joins { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; margin-bottom: 4px; }
+.ep .ep-joins .vg-button { height: 30px; justify-content: flex-start; gap: 7px; padding-left: 7px; }
+.ep .ep-joins .vg-button.is-active { padding-left: 8px; }
+
+/* ------------------------------------------------------------------ always at the bottom */
+.ep-foot { display: flex; flex-direction: column; gap: 6px; }
+.ep-three { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.ep-go { display: flex; gap: 6px; }
+.ep-go > .is-next-step { flex: 1 1 auto; }
+.ep-clock { flex: none; display: flex; align-items: center; padding: 0 9px 0 7px; background: var(--black); border: 1px solid; border-color: var(--sunken); }
+.ep-clock canvas { display: block; }
+
+/* the fly camera is on: its key and the way back, over the picture (pathview.ts) */
+.ep-fly { position: absolute; left: 50%; top: 8px; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 4px 5px 4px 10px; background: rgba(31, 31, 31, 0.86); border: 1px solid; border-color: var(--raised); color: var(--BrightBaseText); font-size: 12px; white-space: nowrap; }
+.ep-fly[hidden] { display: none; }
+.ep-fly .vg-button { min-width: 128px; }
+
+/* the menu of ready-made angles, and the one of the copy button */
+.ep-menu { display: flex; flex-direction: column; font-size: 12px; padding: 3px 0; background: rgb(50 57 44); border: 1px solid var(--BorderBright); }
+.ep-menuhead { padding: 5px 14px 2px 8px; color: var(--DimBaseText); font-size: 11px; line-height: 14px; }
+.ep-menuhead:not(:first-child) { margin-top: 3px; border-top: 1px solid var(--BorderDark); }
+.ep-menu .vg-menu-item { height: 22px; padding: 0 14px 0 8px; background: none; border: 0; outline: none; color: var(--BaseText); text-align: left; }
+.ep-menu .vg-menu-item:hover:not(:disabled), .ep-menu .vg-menu-item:focus { background: var(--NextStepBG); color: var(--BrightBaseText); }
+.ep-menu .vg-menu-item:disabled { background: none; color: rgb(160 170 149); }
+
+/* a low window (down to 1100 x 680): the same lines, closer together */
+@media (max-height: 740px) {
+  .ep { gap: 6px; }
+  .ep-top > .ep-cap { display: none; }
+  .ep-thumb, .ep-clip.is-drop::before, .ep-clip.is-drop-after::before { height: 34px; }
+  .ep-clipi { top: 20px; }
+  .ep-join { margin-top: 7px; }
+  .ep-shots { height: 44px; }
+  .ep-board { grid-template-rows: 46px repeat(6, 20px); }
+  .ep-group { gap: 1px; padding: 12px 8px 6px; }
+  .ep .is-next-step { height: 30px; }
+}
+@media (max-width: 1220px) {
+  .ep { --name: 70px; --num: 52px; }
+  .ep-tile { font-size: 10px; letter-spacing: -0.35px; }
+  .ep .ep-acts .vg-button { padding: 0 5px; }
+  .ep .ep-three .vg-button { font-size: 11px; }
+}

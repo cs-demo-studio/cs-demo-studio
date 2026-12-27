@@ -6,15 +6,17 @@ import assert from 'node:assert/strict';
 import type { MapModel } from '../src/contract/modules.ts';
 import type { DemoTimeline, KillEvent, PlayerState, RoundInfo, Snapshot, Vec3 } from '../src/contract/types.ts';
 import { buildAudioPlan } from '../src/clips/audioplan.ts';
-import { makeFovCurve, makePath } from '../src/clips/campath.ts';
+import { combineFov, makeFovCurve, makePath } from '../src/clips/campath.ts';
 import {
-  BAKE_STEP, bakeMove, bakeTimes, FOLLOW_LOOK_OVER, FOLLOW_SMOOTH, followPose, MOVE_DEFAULTS, MOVE_LIMITS, movePose, moveSettings, moveSpec,
+  BAKE_STEP, bakeMove, bakeTimes, FOLLOW_LOOK_OVER, FOLLOW_SMOOTH, followPose, MOVE_DEFAULTS, MOVE_LIMITS, offWalls, movePose, moveSettings, moveSpec,
   orbitAngle, orbitPose, pullIn, PUSH_IN, pushInKeys, smoothYaw, WALL_GAP, wrap180, type MoveSpec, type MoveWorld,
 } from '../src/clips/moves.ts';
 import { planJob } from '../src/clips/plan.ts';
 import { makeSidecar, demoRangeOf, readSidecar } from '../src/highlights/demoexport.ts';
+import { angleVectors } from '../src/core/goldsrc.ts';
+import { effectAt, victimSpan } from '../src/edit/rows.ts';
 import {
-  cloneEffect, effectSummary, isMove, isPath, makeMove, MIN_PIECE, MOVE_LABEL, MOVE_ORDER, moveToPath, nearestKill, NEW_MOVE_SECONDS, newMove,
+  cloneEffect, isMove, isPath, MIN_PIECE, moveToPath, newMove,
   splitItem, validEffect, VICTIM_VIEW,
 } from '../src/highlights/edit.ts';
 import { checkProject } from '../src/highlights/record.ts';
@@ -52,6 +54,7 @@ function worldOf(tracks: Record<number, Track>, wallX?: number): MoveWorld & { a
     asked,
     headAt: (slot, t) => tracks[slot]?.head(t) ?? null,
     yawAt: (slot, t) => { asked.push(t); return tracks[slot] ? tracks[slot].yaw(t) : null; },
+    viewAt: (slot, t) => (tracks[slot] ? [0, tracks[slot].yaw(t), 0] : null),
     trace: (from, to) => (wallX !== undefined && from[0] < wallX && to[0] > wallX ? (wallX - from[0]) / (to[0] - from[0]) : 1),
   };
 }
@@ -202,7 +205,8 @@ test('orbit and follow stay out of a wall, and look the same way as without it',
   const back: Track = { head: () => [0, 0, 64], yaw: () => 180 };
   const open = worldOf({ 3: back }), walled = worldOf({ 3: back }, 60);
   for (const m of [spec({ turn: 0 }), spec({ mode: 'follow', ...MOVE_DEFAULTS.follow })]) {
-    const a = movePose(open, m, 11)!, b = movePose(walled, m, 11)!;
+    const pose = m.mode === 'orbit' ? orbitPose : followPose;
+    const a = pose(open, m, 11)!, b = pose(walled, m, 11)!;
     near(a.origin[0], m.distance, 1e-9, 'without the wall it is at its distance');
     assert.ok(b.origin[0] < 60, 'in front of the wall');
     const full = Math.hypot(m.distance, m.height);
@@ -214,6 +218,81 @@ test('orbit and follow stay out of a wall, and look the same way as without it',
   // round the other side nothing is in the way
   const front = orbitPose(walled, spec({ startAngle: 180, turn: 0 }), 11)!;
   near(front.origin[0], -110, 1e-9);
+});
+
+/** How far the picture of a camera reaches behind the wall, in units (0: not at all): its corners are 4 units in
+ *  front of the camera, 5.33 beside it and 3 above and below. */
+const behind = (world: MoveWorld, origin: Vec3, angles: Vec3): number => {
+  const v = angleVectors(angles);
+  return Math.max(...[-1, 1].flatMap((x) => [-1, 1].map((y) => {
+    const way = [0, 1, 2].map((i) => v.forward[i] * 4 + (v.right[i] * x * 16) / 3 + v.up[i] * y * 3) as Vec3;
+    return (1 - world.trace(origin, [origin[0] + way[0], origin[1] + way[1], origin[2] + way[2]])) * Math.hypot(...way);
+  })));
+};
+
+test('a flight ends with the picture the eyes have: a zoom of the clip and a scope', () => {
+  const track: Track = { head: () => [0, 0, 64], yaw: () => 0 }, world = worldOf({ 3: track }), m = { ...spec({ mode: 'follow', ...MOVE_DEFAULTS.follow }), start: 10, end: 14, flyIn: 2 };
+  assert.equal(movePose(world, m, 11)!.fov, 90, 'on its own place it has its own');
+  near(movePose(world, m, 14, 60)!.fov, 60, 1e-6);
+  near(movePose({ ...world, fovAt: () => 40 }, m, 14)!.fov, 40, 1e-6);
+  near(movePose({ ...world, fovAt: () => 40 }, m, 14, 60)!.fov, combineFov(40, 60), 1e-6);
+  let last = 90;
+  for (let t = 12; t <= 14; t += 0.05) { const f = movePose(world, m, t, 60)!.fov; assert.ok(f <= last + 1e-9 && last - f < 3, `${t}`); last = f; }
+});
+
+test('a camera that looks along a wall is moved off it, so it does not see through it', () => {
+  // the line to the camera meets the wall at a flat angle: 8 units along it are less than 1 across
+  const beside: Track = { head: () => [50, 0, 64], yaw: () => 180 + 85 };
+  const walled = worldOf({ 3: beside }, 60), m = spec({ turn: 0, distance: 200, height: 0 });
+  const line = orbitPose(walled, m, 11)!, kept = movePose(walled, m, 11)!;
+  assert.ok(60 - line.origin[0] < 1, `${60 - line.origin[0]} units from the wall along the line alone`);
+  assert.ok(behind(walled, line.origin, line.angles) > 5);
+  near(behind(walled, kept.origin, kept.angles), 0, 1e-6);
+  assert.ok(dist(line.origin, kept.origin) < 7);
+  assert.deepEqual(kept.angles, line.angles);
+  // askew to it, up and down
+  for (let yaw = 0; yaw < 360; yaw += 7) for (const pitch of [-60, -20, 0, 35, 80]) for (const x of [59.9, 57, 54]) {
+    const at: Vec3 = [x, 3, 60], to = offWalls(at, [pitch, yaw, 0], walled.trace);
+    near(behind(walled, to, [pitch, yaw, 0]), 0, 1e-6);
+    // where nothing of the wall would be seen the camera stays where it is, so an old edit looks as it did
+    if (!behind(walled, at, [pitch, yaw, 0])) assert.deepEqual(to, at);
+  }
+  assert.deepEqual(offWalls([10, 20, 30], [0, 0, 0], () => 1), [10, 20, 30]);
+});
+
+test('the camera moves off a wall without a jump, and between two walls that are too near it ends in the middle', () => {
+  const walled = worldOf({}, 60);
+  let last: Vec3 | null = null;
+  for (let k = 0; k <= 2000; k++) {
+    const yaw = 90 + k * 0.09, to = offWalls([57, 0, 64], [0, yaw, 0], walled.trace);
+    if (last) assert.ok(dist(last, to) < 0.05, `${dist(last, to).toFixed(3)} units at once at ${yaw}`);
+    last = to;
+  }
+  const gap = (a: Vec3, b: Vec3): number => (b[0] > a[0] ? Math.min(1, Math.max(0, (3 - a[0]) / (b[0] - a[0]))) : b[0] < a[0] ? Math.min(1, Math.max(0, (a[0] + 3) / (a[0] - b[0]))) : 1);
+  near(offWalls([0, 0, 0], [0, 90, 0], gap)[0], 0, 1e-9);
+});
+
+test('moved off one wall the camera never ends inside another one', () => {
+  // two big blocks at random near the camera
+  let s = 11, moved = 0;
+  const rnd = () => { s = (s * 16807) % 2147483647; return s / 2147483647; };
+  for (let n = 0; n < 6000; n++) {
+    const blocks = Array.from({ length: 2 }, () => [0, 1, 2].map(() => { const at = (rnd() - 0.5) * 14, half = 2 + rnd() * 18; return [at - half, at + half]; }));
+    const inside = (p: Vec3) => blocks.some((b) => b.every(([lo, hi], i) => p[i] > lo && p[i] < hi));
+    if (inside([0, 0, 0])) continue;
+    const trace = (a: Vec3, b: Vec3): number => Math.min(1, ...blocks.map((block) => {
+      let from = 0, to = 1;
+      block.forEach(([lo, hi], i) => {
+        const d = b[i] - a[i], x = (lo - a[i]) / d, y = (hi - a[i]) / d;
+        if (d === 0) { if (a[i] <= lo || a[i] >= hi) from = 2; } else { from = Math.max(from, Math.min(x, y)); to = Math.min(to, Math.max(x, y)); }
+      });
+      return from < to ? Math.max(0, from - 0.03 / dist(a, b)) : 1;
+    }));
+    const angles: Vec3 = [(rnd() - 0.5) * 120, rnd() * 360, 0], to = offWalls([0, 0, 0], angles, trace);
+    assert.ok(!inside(to), `${to.map((v) => v.toFixed(2))} of case ${n}`);
+    if (dist(to, [0, 0, 0]) > 0.1) moved++;
+  }
+  assert.ok(moved > 300, `${moved} were moved`);
 });
 
 // ------------------------------------------------------------------ settings
@@ -327,9 +406,9 @@ test('push in on a kill: three field of view keys, normal before, closest at the
   assert.deepEqual(pushInKeys(109.99, 100, 110).map((k) => k.fov), [90, 60], 'a kill at the very end: no key after it');
   assert.deepEqual(pushInKeys(150, 100, 110).map((k) => [k.time, k.fov]), [[108.5, 90], [110, 60]], 'a moment outside the item: its edge');
 
-  const e = makeMove('push', hl(), ITEM, 105.9)!;
+  const e = effectAt('fov', { kind: 'kill', n: 1, kill: hl().kills[1] }, hl(), ITEM, null);
   assert.ok(e.type === 'fov' && validEffect(e));
-  assert.deepEqual(e.keys.map((k) => [k.time, k.fov]), [[105, 90], [106.5, 60], [107.1, 90]], 'the kill nearest the playhead');
+  assert.deepEqual(e.keys.map((k) => [k.time, k.fov]), [[105, 90], [106.5, 60], [107.1, 90]], 'around the picked kill');
   assert.deepEqual([e.start, e.end], [105, 107.1]);
   assert.equal(new Set(e.keys.map((k) => k.id)).size, 3);
   const curve = makeFovCurve(e.keys)!;
@@ -346,42 +425,22 @@ test('push in on a kill: three field of view keys, normal before, closest at the
   near(plan.at(106.5 - 97).layers[0].fov, 60);
   near(plan.at(104 - 97).layers[0].fov, 90);
   assert.equal(plan.at(106.5 - 97).layers[0].firstPerson, true);
-  // no kill in the item: it closes in on the playhead
-  const none = makeMove('push', hl({ kills: [] }), ITEM, 103)!;
-  assert.ok(none.type === 'fov');
-  assert.deepEqual(none.keys.map((k) => [k.time, k.fov]), [[101.5, 90], [103, 60], [103.6, 90]]);
 });
 
-test('orbit and follow are added from the playhead for three seconds or to the end of the clip', () => {
+test('a new orbit or follow camera is on the clip\'s player, with the settings a move starts with', () => {
   for (const kind of ['orbit', 'follow'] as const) {
-    const e = makeMove(kind, hl(), ITEM, 100.2504)!;
+    const e = newMove(kind, 3, 100.2504, 103.25);
     assert.ok(isMove(e) && validEffect(e));
-    assert.equal(e.mode, kind);
-    assert.equal(e.slot, 3, 'on the clip\'s player');
-    assert.deepEqual([e.start, e.end], [100.25, 100.25 + NEW_MOVE_SECONDS]);
+    assert.deepEqual([e.mode, e.slot, e.start, e.end], [kind, 3, 100.25, 103.25]);
     assert.deepEqual(moveSettings(kind, e.move), MOVE_DEFAULTS[kind]);
-    const late = makeMove(kind, hl(), ITEM, 108.5)!;
-    assert.deepEqual([late.start, late.end], [108.5, 110]);
-    const atEnd = makeMove(kind, hl(), ITEM, 110)!;
-    near(atEnd.end - atEnd.start, MIN_PIECE, 1e-9);
-    assert.equal(atEnd.end, 110);
-    const outside = makeMove(kind, hl(), ITEM, 50)!;
-    assert.equal(outside.start, 97);
+    const short = newMove(kind, 3, 110, 110);
+    near(short.end - short.start, MIN_PIECE, 1e-9);
   }
-  assert.deepEqual(MOVE_ORDER.map((k) => MOVE_LABEL[k]), ['Orbit', 'Follow from behind', 'Push in on a kill', 'Victim\'s view']);
 });
 
-test('victim\'s view: the nearest kill of the clip, from the eyes of the player who is killed', () => {
-  assert.equal(nearestKill(hl(), ITEM, 103)!.victim, 7);
-  assert.equal(nearestKill(hl(), ITEM, 105)!.victim, 8);
-  assert.equal(nearestKill(hl(), ITEM, 129)!.victim, 8, 'the kill at 130 is not in the item');
-  assert.equal(nearestKill(hl(), { start: 103, end: 105 }, 104), null);
-  const e = makeMove('victim', hl(), ITEM, 105)!;
-  assert.deepEqual(e, { id: e.id, type: 'camera', mode: 'victim', slot: 8, start: 106.5 - VICTIM_VIEW.lead, end: 106.5 + VICTIM_VIEW.tail });
-  assert.ok(validEffect(e));
-  const early = makeMove('victim', hl(), { start: 101.5, end: 110 }, 101.6)!;
-  assert.deepEqual([early.start, early.end, (early as EffectOf<'camera'>).slot], [101.5, 102.3, 7]);
-  assert.equal(makeMove('victim', hl({ kills: [] }), ITEM, 105), null);
+test('victim\'s view: two seconds before the kill until just after it, inside the clip', () => {
+  assert.deepEqual(victimSpan(hl().kills[1], ITEM), { start: 106.5 - VICTIM_VIEW.lead, end: 106.5 + VICTIM_VIEW.tail });
+  assert.deepEqual(victimSpan(hl().kills[0], { start: 101.5, end: 110 }), { start: 101.5, end: 102.3 });
 });
 
 test('effects: a move is valid, copies share nothing, and the list says what it is', () => {
@@ -394,10 +453,6 @@ test('effects: a move is valid, copies share nothing, and the list says what it 
   assert.equal(validEffect({ id: 'x', type: 'camera', mode: 'orbit', slot: 3, start: 1, end: 2, move: [] as never }), false);
   assert.equal(validEffect({ id: 'x', type: 'camera', mode: 'orbit', slot: 'a' as never, start: 1, end: 2 }), false);
   assert.equal(validEffect({ id: 'x', type: 'camera', mode: 'spin' as never, slot: 3, start: 1, end: 2 }), false);
-  const name = (s: number) => `p${s}`;
-  assert.equal(effectSummary(e, name), 'Orbit: p3, 180°');
-  assert.equal(effectSummary({ ...e, move: { turn: -90 } }, name), 'Orbit: p3, 90°');
-  assert.equal(effectSummary(newMove('follow', 7, 10, 13), name), 'Follow: p7');
   // a split leaves the move in both halves with its span, so the orbit goes on where it was
   const movie: Movie = { items: [{ id: 'it', clipId: 'a', start: 9, end: 14, effects: [e], transitionIn: 'cut' }], markers: [] };
   const second = splitItem(movie, 'it', 11.5)!;

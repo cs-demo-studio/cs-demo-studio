@@ -5,9 +5,7 @@
 import type { Screen, StudioApp } from '../app/app.ts';
 import type { CameraSpec } from '../contract/modules.ts';
 import type { DemoTimeline, Vec3 } from '../contract/types.ts';
-import { clampShutter } from '../clips/blur.ts';
 import { clampFov, FOV_NORMAL } from '../clips/campath.ts';
-import { clampFocusDistance, clampStrength } from '../clips/focus.ts';
 import { appMoveWorld, createJobSource, type JobSource, type LookFrom } from '../clips/compositor.ts';
 import type { MoveWorld } from '../clips/moves.ts';
 import { readOutput } from '../clips/output.ts';
@@ -16,14 +14,15 @@ import { outputLength } from '../clips/speed.ts';
 import { desktop } from '../app/desktop.ts';
 import { nameKey, textChecksum, type DemoId } from '../core/demoid.ts';
 import { angleVectors } from '../core/goldsrc.ts';
+import { shotIndexAt, shotsOf } from '../edit/shots.ts';
 import { formatDate } from '../ui/dom.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
 import {
   addClip, addMarker, cameraBehind, cameraKey, comingBack, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
-  isEditedItem, isFocus, isKeyed, isPath, isRawDraft, itemsOfClip, jobForClip, jobForItems, keyAt, keysOf, makeEffect, makeMove, manualHighlight, MIN_PIECE,
+  isEditedItem, isFocus, isKeyed, isPath, isRawDraft, itemsOfClip, jobForClip, jobForItems, keyAt, keyReaches, keysOf, makeEffect, manualHighlight, MIN_PIECE,
   moveItem, moveKey, moveToPath, newFocus, newFov, newPath, piecesOf, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeKey,
-  removeMarker, resetClip, round3, splitItem, takeOff, trimClip, trimItem, type CameraMoveKind, type CameraPose, type FocusAimValues,
+  removeMarker, resetClip, round3, splitItem, takeOff, trimClip, trimItem, type CameraPose, 
 } from './edit.ts';
 import type { OlderVersion } from './editsapi.ts';
 import {
@@ -58,10 +57,19 @@ export type ExportFormat = 'mp4' | 'dem';
 /** What the Export screen exports: the movie, or one clip by itself. */
 export type ExportTarget = { kind: 'movie' } | { kind: 'clip'; id: string };
 
-/** What is picked on the movie timeline. */
+/** A marked range of the movie, in movie seconds. */
+export interface Range { a: number | null; b: number | null }
+/** A moment of the demo in one item of the movie. */
+interface Moment { item: string; demo: number }
+
+/**
+ * What is picked on the Edit screen. `by` says when it was not the clip or the effect itself that was
+ * clicked: 'panel' is something of it in the side panel (a square, a camera, a transition), and Delete takes
+ * that off, never the clip; 'playhead' is the clip that is on screen, which nobody picked: Delete does nothing.
+ */
 export type EditSelection =
-  | { kind: 'item'; id: string }
-  | { kind: 'effect'; item: string; id: string }
+  | { kind: 'item'; id: string; by?: 'panel' | 'playhead' }
+  | { kind: 'effect'; item: string; id: string; by?: 'panel' }
   /** One key of a camera path, a field of view effect or a focus effect (`effect` is the effect's id). */
   | { kind: 'key'; item: string; effect: string; key: string }
   /** One point of an item's speed line. */
@@ -157,14 +165,25 @@ export class Project {
   // ---- Edit screen
   /** What is picked on the movie timeline. */
   sel: EditSelection = null;
-  /** Range picked on the movie timeline (movie seconds) for new effects. */
-  range: { a: number | null; b: number | null } = { a: null, b: null };
+  /** The row of the side panel that is open: its lane is lit on the movie timeline. */
+  openRow: EffectType | 'speed' | null = null;
+  /** The kill the side panel puts effects on: its mark stands out on the movie timeline. */
+  openKill: { item: string; time: number } | null = null;
+  /** What the side panel of the Edit screen does for Delete (an EditSelection by 'panel'): is something on where it
+   *  was clicked last, what that is, and take it off. */
+  panelPick: { on: () => boolean; text: () => string; takeOff: () => void } | null = null;
+  /** The range that is marked: its two ends in movie time, the moments of the demo they are on, and the plan of
+   *  the movie the times are of. */
+  private rangeNow: Range = { a: null, b: null };
+  private rangeOn: { a: Moment | null; b: Moment | null; plan: JobPlan | null } = { a: null, b: null, plan: null };
   /** The view shows the movie's moment from the fly camera (app.state.camera, free) with the
    *  camera paths drawn in it, in place of the movie as it will be exported. */
   fly = false;
   /** Set when the last edit of a speed line could not keep its item's length (see keepLength in
    *  ./speedline.ts); the Edit screen says so. */
   speedNote: SpeedNote | null = null;
+  /** The Edit screen shows the movie raw just now (showRaw). */
+  private raw = false;
   /** Draws over the fly camera's picture (the camera paths; set by the Edit screen's path view). */
   flyOverlay: LookFrom['over'] | null = null;
   /** The camera the Clips screen had before the fly camera took its place. */
@@ -186,7 +205,7 @@ export class Project {
   sidecarOffer: Sidecar | null = null;
 
   /** The open demo and its map as the orbit and follow cameras read them. */
-  private world: MoveWorld;
+  readonly world: MoveWorld;
   private source: JobSource | null = null;
   /** What the source plays: `${screen}|${job as JSON}`. */
   private sourceKey = '';
@@ -685,7 +704,6 @@ export class Project {
     if (this.sel?.kind === 'marker' && !this.movie().markers.some((m) => m.id === (this.sel as { id: string }).id)) this.sel = null;
     this.speedNote = null;
     if (this.target.kind === 'clip' && !this.byId(this.target.id)) this.target = { kind: 'movie' };
-    this.range = { a: null, b: null };
     this.planCache = null;
     this.queueSave();
     this.syncPreview();
@@ -911,7 +929,8 @@ export class Project {
   /** The item picked on the timeline (also the item of a picked effect, key or speed point). */
   selectedItem(): MovieItem | null {
     const s = this.sel;
-    return s?.kind === 'item' ? this.item(s.id) : s?.kind === 'effect' || s?.kind === 'key' || s?.kind === 'speed' ? this.item(s.item) : null;
+    if (s?.kind === 'marker') return this.item(this.movie().markers.find((m) => m.id === s.id)?.itemId ?? null);
+    return s?.kind === 'item' ? this.item(s.id) : s ? this.item(s.item) : null;
   }
 
   /** The effect picked on the timeline (also the effect of a picked key). */
@@ -980,11 +999,40 @@ export class Project {
     return at && item ? { item, demo: at.demo } : null;
   }
 
+  /** Demo time of the playhead in an item; null when it is not in it. While one clip goes over into the
+   *  next the playhead is in both. */
+  timeIn(itemId: string): number | null {
+    const p = this.pieceOf(itemId), t = this.outTime();
+    if (!p || !this.previewing() || t < p.outStart - 1e-6) return null;
+    const last = p.outEnd >= this.movieLength() - 1e-6;
+    return t < p.outEnd - 1e-6 || (last && t <= p.outEnd + 1e-6) ? p.demoAt(Math.max(0, t - p.outStart)) : null;
+  }
+
+  /** What the keys work on: the picked item while the playhead is in it, else the item on screen. */
+  here(): { item: MovieItem; demo: number } | null {
+    const picked = this.selectedItem(), demo = picked ? this.timeIn(picked.id) : null;
+    return picked && demo !== null ? { item: picked, demo } : this.itemAt(this.outTime());
+  }
+
   /** The movie's length in movie seconds. */
   movieLength(): number { return this.moviePlan()?.duration ?? 0; }
 
   /** Movie time on screen (0 when the movie is not playing in the view). */
-  outTime(): number { return this.previewing() ? this.app.frameTime : 0; }
+  outTime(): number {
+    const src = this.previewing();
+    if (!src || !this.raw) return src ? this.app.frameTime : 0;
+    // shown raw the movie runs by another clock: where this moment is in the movie as it is edited
+    const at = src.plan.demoAt(this.app.frameTime), clip = at ? src.job.clips[at.clip] : null;
+    return at && clip ? this.outOf(clip.id, at.demo) : 0;
+  }
+
+  /** Show the movie on the Edit screen without effects and speed changes, at the moment it is at (a
+   *  button that is held), and back. Nothing of the edit changes. */
+  showRaw(on: boolean): void {
+    if (on === this.raw || (on && this.screen !== 'edit')) return;
+    this.raw = on;
+    this.syncPreview();
+  }
 
   /** Show movie time t. */
   seekOut(t: number): void {
@@ -1003,7 +1051,7 @@ export class Project {
   /** Split the item under the playhead there; picks the second half. */
   splitAtPlayhead(): boolean {
     const d = this.demo;
-    const at = this.itemAt(this.outTime());
+    const at = this.here();
     if (!d || !at) return false;
     const second = splitItem(d.movie, at.item.id, at.demo);
     if (!second) return false;
@@ -1015,6 +1063,18 @@ export class Project {
     this.sel = { kind: 'item', id: second.id };
     this.touch();
     this.commit();
+    return true;
+  }
+
+  /** Put an item right after another one (a kill that is shown again) and pick it. */
+  addAfter(itemId: string, it: MovieItem): boolean {
+    const d = this.demo, at = d ? d.movie.items.findIndex((x) => x.id === itemId) : -1;
+    if (!d || at < 0 || this.exporting) return false;
+    d.movie.items.splice(at + 1, 0, it);
+    this.sel = { kind: 'item', id: it.id };
+    this.touch();
+    this.commit();
+    this.seekItem(it.id, it.start);
     return true;
   }
 
@@ -1051,7 +1111,7 @@ export class Project {
     delete d.drafts[clipId];
     dropRest(d, clipId);
     this.speedNote = null;
-    if (at >= 0) this.sel = { kind: 'item', id: addClip(d.movie, h, null, at)[0].id };
+    if (at >= 0) this.sel = { kind: 'item', id: addClip(d.movie, h, null, at)[0].id, by: 'panel' };
     this.fixPicks();
     this.range = { a: null, b: null };
     this.touch();
@@ -1059,10 +1119,27 @@ export class Project {
     return true;
   }
 
-  /** Delete what is picked on the timeline: an item, an effect, a key, a speed point or a marker. */
+  /** There is something that Delete takes away. */
+  canDelete(): boolean {
+    const s = this.sel;
+    if (!s || !this.demo || this.exporting) return false;
+    return 'by' in s && s.by ? s.by === 'panel' && !!this.panelPick?.on() : true;
+  }
+
+  /** Delete what is picked: an item, an effect, a key, a speed point or a marker, or what is on where the side
+   *  panel was clicked. A clip goes only when it was clicked itself. */
   deleteSelection(): boolean {
-    const d = this.demo, s = this.sel;
-    if (!d || !s) return false;
+    const s = this.sel;
+    if (!s || !this.canDelete()) return false;
+    const done = this.deleteThat(s), now = this.sel;
+    // something else can be on at the same place, an x-ray on the whole clip under the one on a kill: nobody picked
+    // that, so pressing Delete twice does not take it as well
+    if (now?.kind === 'item' && now.by === 'panel' && this.canDelete()) { this.sel = { ...now, by: 'playhead' }; this.emit(); }
+    return done;
+  }
+
+  private deleteThat(s: NonNullable<EditSelection>): boolean {
+    if ('by' in s && s.by) { this.panelPick?.takeOff(); return true; }
     if (s.kind === 'item') return this.removeItem(s.id);
     if (s.kind === 'effect') return this.removeEffect(s.item, s.id);
     if (s.kind === 'key') return this.removeKey(s.item, s.effect, s.key);
@@ -1082,7 +1159,7 @@ export class Project {
 
   /** Q / W: trim the start or the end of the item under the playhead to the playhead. */
   trimToPlayhead(edge: 'start' | 'end'): boolean {
-    const at = this.itemAt(this.outTime());
+    const at = this.here();
     if (!at) return false;
     const before = edge === 'start' ? at.item.start : at.item.end;
     this.trimItem(at.item.id, edge, at.demo);
@@ -1103,13 +1180,54 @@ export class Project {
     return true;
   }
 
-  /** How an item comes in after the one before it. */
-  setTransition(itemId: string, t: StitchTransition): void {
-    const it = this.item(itemId);
-    if (!it || it.transitionIn === t) return;
-    it.transitionIn = t;
+  /** How an item comes in after the one before it, or several of them: one step to undo. */
+  setTransition(of: string | readonly string[], t: StitchTransition): void {
+    const items = (typeof of === 'string' ? [of] : of).map((id) => this.item(id)).filter((it): it is MovieItem => !!it && it.transitionIn !== t);
+    if (!items.length || this.exporting) return;
+    for (const it of items) it.transitionIn = t;
     this.touch();
     this.commit();
+  }
+
+  /** The range picked on the movie timeline (movie seconds) for new effects. It stays on the moments that were
+   *  marked: when the movie gets longer or shorter before it or in it, its times go along. */
+  get range(): Range {
+    const { a, b, plan } = this.rangeOn, now = this.rangeNow, next = a || b ? this.moviePlan() : plan;
+    if (next === plan) return now;
+    const at = (m: Moment | null): number | null => (m && this.item(m.item) && this.pieceOf(m.item) ? this.outOf(m.item, m.demo) : null);
+    const x = at(a), y = at(b);
+    // (a clip is gone, or the two ends changed places: there is no such range any more)
+    const gone = (a && x === null) || (b && y === null) || (x !== null && y !== null && (y - x) * ((now.b ?? 0) - (now.a ?? 0)) < 0);
+    if (gone) this.range = { a: null, b: null };
+    else { this.rangeNow = { a: x, b: y }; this.rangeOn = { a, b, plan: next }; }
+    return this.rangeNow;
+  }
+  set range(r: Range) {
+    const plan = this.moviePlan(), swap = r.a !== null && r.b !== null && r.b < r.a;
+    // the first end belongs to the clip that begins there, the last one to the clip that ends there
+    const moment = (t: number | null, first: boolean): Moment | null => {
+      if (t === null || !plan) return null;
+      const near = Math.min(plan.duration - 1e-6, Math.max(0, t + (first ? 1e-4 : -1e-4)));
+      const p = this.pieceOf(this.itemAt(near)?.item.id ?? '');
+      return p ? { item: p.clip.id, demo: p.demoAt(Math.min(p.outEnd, Math.max(p.outStart, t)) - p.outStart) } : null;
+    };
+    this.rangeNow = { a: r.a, b: r.b };
+    this.rangeOn = { a: moment(r.a, !swap), b: moment(r.b, swap), plan };
+  }
+
+  /** The picked range as demo seconds of every item it reaches; empty without one. */
+  marked(): { item: MovieItem; start: number; end: number }[] {
+    const { a, b } = this.range, spans: { item: MovieItem; start: number; end: number }[] = [];
+    if (a === null || b === null || Math.abs(b - a) <= 0.05) return spans;
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    for (const p of this.moviePlan()?.pieces ?? []) {
+      const from = Math.max(lo, p.outStart), to = Math.min(hi, p.outEnd);
+      const item = this.item(p.clip.id);
+      if (!item || to - from < 0.02) continue;
+      const start = p.demoAt(from - p.outStart), end = p.demoAt(to - p.outStart);
+      if (end - start >= MIN_PIECE / 2) spans.push({ item, start, end });
+    }
+    return spans;
   }
 
   /**
@@ -1119,19 +1237,9 @@ export class Project {
   addEffect(type: EffectType): HighlightEffect | null {
     const tl = this.app.timeline, plan = this.moviePlan();
     if (!tl || !plan) return null;
-    const freeCam = this.flyPose();
-    const spans: { item: MovieItem; start: number; end: number }[] = [];
-    const { a, b } = this.range;
-    if (a !== null && b !== null && Math.abs(b - a) > 0.05) {
-      const lo = Math.min(a, b), hi = Math.max(a, b);
-      for (const p of plan.pieces) {
-        const from = Math.max(lo, p.outStart), to = Math.min(hi, p.outEnd);
-        const item = this.item(p.clip.id);
-        if (!item || to - from < 0.02) continue;
-        const start = p.demoAt(from - p.outStart), end = p.demoAt(to - p.outStart);
-        if (end - start >= MIN_PIECE / 2) spans.push({ item, start, end });
-      }
-    } else {
+    const freeCam = this.flyPose(), { a, b } = this.range;
+    const spans = this.marked();
+    if (a === null || b === null || Math.abs(b - a) <= 0.05) {
       const item = this.selectedItem() ?? this.itemAt(this.outTime())?.item ?? null;
       if (item) spans.push({ item, start: item.start, end: item.end });
     }
@@ -1140,9 +1248,7 @@ export class Project {
       const h = this.byId(s.item.clipId);
       if (!h) continue;
       const effect = makeEffect(type, h, s.start, s.end, tl, freeCam);
-      // a camera that looks at the scene from outside (a path, an orbit) is most often on the
-      // clip's own player: a new focus starts on that player then
-      if (effect.type === 'focus' && this.pieceOf(s.item.id)?.cameraAt(Math.max(s.start, s.item.start)).mode === 'free') effect.keys[0].slot = h.slot;
+      this.aimFocus(effect, s.item, h);
       s.item.effects.push(effect);
       first ??= { item: s.item, effect };
     }
@@ -1153,26 +1259,10 @@ export class Project {
     return first.effect;
   }
 
-  /**
-   * Add a ready-made camera move to the item under the playhead (makeMove): an orbit or a follow
-   * camera from the playhead on, a push in on the item's kill nearest the playhead, or that kill
-   * from the victim's eyes. Picks the new effect, and shows it: the fly camera goes off, and the
-   * playhead goes to the start of a move that is not under it. Null when there is nothing under
-   * the playhead, or no kill for a victim's view.
-   */
-  addMove(kind: CameraMoveKind): HighlightEffect | null {
-    const at = this.itemAt(this.outTime());
-    const h = at ? this.byId(at.item.clipId) : null;
-    if (!this.demo || !at || !h || this.exporting) return null;
-    const effect = makeMove(kind, h, at.item, at.demo);
-    if (!effect) return null;
-    at.item.effects.push(effect);
-    this.sel = { kind: 'effect', item: at.item.id, id: effect.id };
-    if (this.fly) this.setFly(false);
-    this.touch();
-    this.commit();
-    if (at.demo < effect.start || at.demo >= effect.end) this.seekItem(at.item.id, effect.start);
-    return effect;
+  /** A camera that looks at the scene from outside (a path, an orbit) is most often on the clip's own player: a new
+   *  focus starts on that player then. */
+  aimFocus(e: HighlightEffect, item: MovieItem, h: Pick<Highlight, 'slot'>): void {
+    if (e.type === 'focus' && this.pieceOf(item.id)?.cameraAt(Math.max(e.start, item.start)).mode === 'free') e.keys[0].slot = h.slot;
   }
 
   /**
@@ -1192,7 +1282,7 @@ export class Project {
   removeEffect(itemId: string, id: string): boolean {
     const it = this.item(itemId);
     if (!it || !removeEffect(it, id)) return false;
-    if ((this.sel?.kind === 'effect' && this.sel.id === id) || (this.sel?.kind === 'key' && this.sel.effect === id)) this.sel = { kind: 'item', id: itemId };
+    if ((this.sel?.kind === 'effect' && this.sel.id === id) || (this.sel?.kind === 'key' && this.sel.effect === id)) this.sel = { kind: 'item', id: itemId, by: 'panel' };
     this.touch();
     this.commit();
     return true;
@@ -1273,12 +1363,12 @@ export class Project {
   /**
    * The effect of an item a new key at demo time t goes into: the picked one, else the one whose
    * span holds t (the later in the list wins, as on screen), else the nearest in time; null when
-   * the item has none.
+   * the item has none that reaches t (keyReaches): the key then starts an effect of its own.
    */
   private keyTarget<E extends KeyedEffect>(item: MovieItem, t: number, is: (e: HighlightEffect) => e is E): E | null {
     const picked = this.selectedEffect();
-    if (picked && picked.item === item && is(picked.effect)) return picked.effect;
-    const all = item.effects.filter(is);
+    if (picked && picked.item === item && is(picked.effect) && keyReaches(item, picked.effect, t)) return picked.effect;
+    const all = item.effects.filter(is).filter((e) => keyReaches(item, e, t));
     const holding = [...all].reverse().find((e) => t >= e.start && t <= e.end);
     if (holding) return holding;
     let best: E | null = null, bd = Infinity;
@@ -1292,12 +1382,12 @@ export class Project {
   /**
    * A camera key at the playhead with the fly camera's place, direction and field of view. On a
    * key of the path it replaces that key. The first key of an item makes its path: a still camera
-   * from the key to the end of the item, until a second key gives it somewhere to go.
+   * from the key to the end of the camera that is on, until a second key gives it somewhere to go.
    */
   addCameraKey(): CameraKey | null {
     // while the movie plays the view is the movie, not the fly camera: nothing to take a key from
     const pose = this.app.state.playing ? null : this.flyPose();
-    const at = this.itemAt(this.outTime());
+    const at = this.here();
     const h = at ? this.byId(at.item.clipId) : null;
     if (!this.demo || !pose || !at || !h || this.exporting) return null;
     const t = round3(at.demo);
@@ -1306,7 +1396,9 @@ export class Project {
     if (e) key = putCameraKey(e, t, pose);
     else {
       key = cameraKey(t, pose);
-      e = newPath(h.slot, Math.min(t, at.item.end - MIN_PIECE), at.item.end, key);
+      // (as long as the camera that is on there, and not over the ones after it)
+      const shots = shotsOf(at.item), end = shots[shotIndexAt(shots, t)].end;
+      e = newPath(h.slot, Math.min(t, end - MIN_PIECE), end, key);
       at.item.effects.push(e);
     }
     this.sel = { kind: 'key', item: at.item.id, effect: e.id, key: key.id };
@@ -1315,13 +1407,25 @@ export class Project {
     return key;
   }
 
+  /** Where a new effect from demo time t on ends: where the next one of its kind begins, else at the end of the item. */
+  private untilNext(item: MovieItem, type: EffectType, t: number): number {
+    return Math.min(item.end, ...item.effects.filter((e) => e.type === type && e.start > t).map((e) => e.start));
+  }
+
+  /** The number of the camera key at the playhead, which addCameraKey moves to where the fly camera is; null when it
+   *  puts a new one. */
+  cameraKeyHere(): number | null {
+    const at = this.here(), t = at ? round3(at.demo) : 0, e = at ? this.keyTarget(at.item, t, isPath) : null, k = e ? keyAt(e, t) : null;
+    return e && k ? keysOf(e).indexOf(k) + 1 : null;
+  }
+
   /**
    * A field of view key at the playhead for the first person view, with the field of view the
    * picture has there (so the key itself changes nothing until its value is set). On a key of the
    * effect it picks that key. The first key of an item makes its effect.
    */
   addFovKey(): FovKey | null {
-    const at = this.itemAt(this.outTime());
+    const at = this.here();
     if (!this.demo || !at || this.exporting) return null;
     const t = round3(at.demo);
     const now = this.pieceOf(at.item.id)?.fovAt(t) ?? FOV_NORMAL;
@@ -1333,7 +1437,8 @@ export class Project {
     else if (e) key = putFovKey(e, t, now);
     else {
       key = fovKey(t, now);
-      e = newFov(Math.min(t, at.item.end - MIN_PIECE), at.item.end, key);
+      const end = this.untilNext(at.item, 'fov', t);
+      e = newFov(Math.min(t, end - MIN_PIECE), end, key);
       at.item.effects.push(e);
     }
     this.sel = { kind: 'key', item: at.item.id, effect: e!.id, key: key.id };
@@ -1349,7 +1454,7 @@ export class Project {
    * key. The first key of an item makes its effect: a focus from the key to the end of the item.
    */
   addFocusKey(): FocusKey | null {
-    const at = this.itemAt(this.outTime());
+    const at = this.here();
     const h = at ? this.byId(at.item.clipId) : null;
     if (!this.demo || !at || !h || this.exporting) return null;
     const t = round3(at.demo);
@@ -1359,10 +1464,10 @@ export class Project {
     if (there) key = there;
     else if (e) key = putFocusKey(e, t, focusValuesAt(e, t));
     else {
-      const start = Math.min(t, at.item.end - MIN_PIECE);
-      const made = makeEffect('focus', h, start, at.item.end, this.app.timeline) as EffectOf<'focus'>;
+      const end = this.untilNext(at.item, 'focus', t), start = Math.min(t, end - MIN_PIECE);
+      const made = makeEffect('focus', h, start, end, this.app.timeline) as EffectOf<'focus'>;
       key = focusKey(t, made.keys[0]);
-      e = newFocus(start, at.item.end, key);
+      e = newFocus(start, end, key);
       at.item.effects.push(e);
     }
     this.sel = { kind: 'key', item: at.item.id, effect: e!.id, key: key.id };
@@ -1370,22 +1475,6 @@ export class Project {
     this.touch();
     this.commit();
     return key;
-  }
-
-  /** Set what a focus key is on or its strength (a slider: the caller commits when it is let go). */
-  setFocusKey(itemId: string, effectId: string, keyId: string, v: Partial<FocusAimValues>): boolean {
-    const hit = this.findKey(itemId, effectId, keyId);
-    if (!hit || !isFocus(hit.effect)) return false;
-    const key = hit.key as FocusKey;
-    const next: FocusAimValues = {
-      slot: v.slot !== undefined ? (v.slot > 0 ? Math.round(v.slot) : 0) : key.slot,
-      distance: v.distance !== undefined ? Math.round(clampFocusDistance(v.distance)) : key.distance,
-      strength: v.strength !== undefined ? Math.round(clampStrength(v.strength) * 100) / 100 : key.strength,
-    };
-    if (next.slot === key.slot && next.distance === key.distance && next.strength === key.strength) return false;
-    Object.assign(key, next);
-    this.touch();
-    return true;
   }
 
   /**
@@ -1412,16 +1501,6 @@ export class Project {
     return d > 0 ? d : null;
   }
 
-  /** Set a motion blur effect's shutter (a slider: the caller commits when it is let go). */
-  setShutter(itemId: string, effectId: string, shutter: number): boolean {
-    const e = this.item(itemId)?.effects.find((x) => x.id === effectId);
-    const value = Math.round(clampShutter(shutter) * 100) / 100;
-    if (!e || e.type !== 'blur' || e.shutter === value) return false;
-    e.shutter = value;
-    this.touch();
-    return true;
-  }
-
   /** The effect and key of these ids, when they are there. */
   private findKey(itemId: string, effectId: string, keyId: string): { item: MovieItem; effect: KeyedEffect; key: EffectKey } | null {
     const item = this.item(itemId);
@@ -1431,7 +1510,7 @@ export class Project {
   }
 
   /** Pick a key: the playhead goes to it, and the fly camera (when it is on) goes to a camera
-   *  key's place, so it can be aimed again and stored with "Add camera key". */
+   *  key's place, so it can be aimed again and stored with C. */
   selectKey(itemId: string, effectId: string, keyId: string, seek = true, moveFly = true): void {
     const hit = this.findKey(itemId, effectId, keyId);
     if (!hit) return;
@@ -1446,16 +1525,6 @@ export class Project {
     const hit = this.findKey(itemId, effectId, keyId);
     const { min, max } = this.limits();
     if (!hit || !moveKey(hit.effect, keyId, t, min, max)) return false;
-    this.touch();
-    return true;
-  }
-
-  /** Set a key's field of view (a slider: the caller commits when it is let go). */
-  setKeyFov(itemId: string, effectId: string, keyId: string, fov: number): boolean {
-    const hit = this.findKey(itemId, effectId, keyId);
-    const value = round3(clampFov(fov));
-    if (!hit || !('fov' in hit.key) || hit.key.fov === value) return false;
-    hit.key.fov = value;
     this.touch();
     return true;
   }
@@ -1560,7 +1629,7 @@ export class Project {
 
   /** R: a speed point at the playhead. */
   addSpeedPoint(): SpeedPoint | null {
-    const at = this.itemAt(this.outTime());
+    const at = this.here();
     if (!this.demo || !at) return null;
     return this.addSpeedPointAt(at.item.id, at.demo);
   }
@@ -1591,7 +1660,7 @@ export class Project {
   /** Take a speed point out. */
   removeSpeedPoint(itemId: string, pointId: string): boolean {
     if (!this.speedOnce(itemId, (line) => (removePoint(line, pointId) ? [] : null))) return false;
-    if (this.sel?.kind === 'speed' && this.sel.point === pointId) this.sel = { kind: 'item', id: itemId };
+    if (this.sel?.kind === 'speed' && this.sel.point === pointId) this.sel = { kind: 'item', id: itemId, by: 'panel' };
     this.emit();
     return true;
   }
@@ -1602,7 +1671,7 @@ export class Project {
     if (!it?.speed?.points.length || this.exporting) return false;
     this.setSpeedLine(it, { points: [], keepLength: it.speed.keepLength });
     this.speedNote = null;
-    if (this.sel?.kind === 'speed' && this.sel.item === itemId) this.sel = { kind: 'item', id: itemId };
+    if (this.sel?.kind === 'speed' && this.sel.item === itemId) this.sel = { kind: 'item', id: itemId, by: 'panel' };
     this.touch();
     this.commit();
     return true;
@@ -1627,8 +1696,6 @@ export class Project {
     const plan = this.moviePlan();
     if (!plan || this.exporting) return false;
     let first: { item: string; point: string } | null = null;
-    /** The two ends of the picked range, as moments of the demo. */
-    let from: { item: string; demo: number } | null = null, to: { item: string; demo: number } | null = null;
     const { a, b } = this.range;
     const ranged = a !== null && b !== null && Math.abs(b - a) > 0.05;
     if (ranged) {
@@ -1639,8 +1706,6 @@ export class Project {
         if (!item || outB - outA < 0.02) continue;
         const start = p.demoAt(outA - p.outStart), end = p.demoAt(outB - p.outStart);
         if (end - start < MIN_PIECE / 2) continue;
-        from ??= { item: item.id, demo: start };
-        to = { item: item.id, demo: end };
         const edit = this.speedEditStart(item.id);
         let slow = '';
         if (edit && this.speedEditStep(edit, (line) => {
@@ -1661,11 +1726,6 @@ export class Project {
       })) first = { item: item.id, point: whole };
     }
     if (!first) return false;
-    // the slowed part is longer on screen: the range stays on the moments that were picked
-    if (ranged && from && to) {
-      const lo = this.outOf(from.item, from.demo), hi = this.outOf(to.item, to.demo);
-      this.range = a <= b ? { a: lo, b: hi } : { a: hi, b: lo };
-    }
     this.sel = { kind: 'speed', ...first };
     this.commit();
     this.emit();
@@ -1675,7 +1735,7 @@ export class Project {
   /** M: a marker at the playhead. */
   addMarkerAtPlayhead(): MovieMarker | null {
     const d = this.demo;
-    const at = this.itemAt(this.outTime());
+    const at = this.here();
     if (!d || !at) return null;
     const m = addMarker(d.movie, at.item.id, at.demo);
     if (m) { this.touch(); this.commit(); }
@@ -1824,7 +1884,10 @@ export class Project {
   /** The job the main view plays on this screen (null: the demo itself). */
   private screenJob(): RenderJob | null {
     if (!this.demo?.ready) return null;
-    if (this.screen === 'edit') return this.movieJob();
+    if (this.screen === 'edit') {
+      const job = this.movieJob();
+      return job && this.raw ? { ...job, clips: job.clips.map(({ speed: _, ...c }) => ({ ...c, effects: [] })) } : job;
+    }
     if (this.screen === 'export') return this.targetJob();
     const h = this.selected();
     return h ? jobForClip(h, null, this.output, this.demoPath()) : null;

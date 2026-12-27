@@ -301,7 +301,7 @@ function deathSpot(tl: DemoTimeline | null, p: PlayerState, time: number): Vec3 
 const DEATH_SINK = 0.5;
 
 /**
- * What the ready-made camera moves (src/clips/moves.ts) ask about a demo and its map. The head is
+ * What the orbit and follow cameras (src/clips/moves.ts) ask about a demo and its map. The head is
  * the eye point the first person view of that player has (derivedEyeZ, so ducks and stairs are as
  * smooth as there); after a death it sinks over DEATH_SINK seconds to the dead view's height at
  * the body. A player outside the recorder's view stays at the last known place. Everything is read
@@ -327,6 +327,13 @@ export function moveWorld(tl: DemoTimeline, map: MapModel | null): MoveWorld {
     },
     yawAt(slot, time) {
       return tl.playerAt(slot, time)?.viewAngles[1] ?? null;
+    },
+    viewAt(slot, time) {
+      const v = tl.playerAt(slot, time)?.viewAngles;
+      return v ? [v[0], v[1], 0] : null;
+    },
+    fovAt(slot, time) {
+      return tl.playerAt(slot, time)?.alive ? zoomFovAt(tl, slot, time) : 90;
     },
     trace(from, to) {
       return map ? map.traceLine(from, to).fraction : 1;

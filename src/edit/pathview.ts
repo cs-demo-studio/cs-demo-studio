@@ -6,10 +6,14 @@
 // key and puts the playhead on it; dragging it moves the key sideways and up or down as seen from
 // the fly camera (the distance from the camera stays), and the path follows while dragging.
 //
+// Over the picture there is a bar for as long as the fly camera is on: C as a button (a new key, or the key at
+// the playhead moved to where the camera is), and the way back to the movie.
+//
 // The drawing is handed to the preview as project.flyOverlay, which the compositor only calls
 // for the fly camera's picture: an export and the path camera's own preview never get it.
 import type { StudioApp } from '../app/app.ts';
 import { makePath } from '../clips/campath.ts';
+import { el, vgButton } from '../clips/dom.ts';
 import type { LayerSpec } from '../clips/plan.ts';
 import type { Vec3 } from '../contract/types.ts';
 import { angleVectors, verticalFov } from '../core/goldsrc.ts';
@@ -54,15 +58,34 @@ export class PathView {
   /** The squares as they were drawn last; while a key is dragged the mouse keeps the one it took. */
   private drawnMarkers: Marker[] = [];
   private drag: KeyDrag | null = null;
+  private bar: HTMLElement;
+  private store: HTMLButtonElement;
 
   constructor(app: StudioApp, project: Project, stage: HTMLElement) {
     this.app = app;
     this.project = project;
     this.stage = stage;
+    this.store = vgButton('', () => { project.addCameraKey(); }, { small: true, title: 'The camera is here at this moment. One keyframe is a camera that stands still, more make it fly from one to the next: go on in time, fly on, and add another (C)' });
+    this.bar = el('div.ep-fly', { role: 'group', 'aria-label': 'Fly camera' }, el('span', { title: 'W A S D to move, Q and E down and up, Shift faster, drag the view to look around' }, 'Fly camera'), this.store,
+      vgButton('Back to the movie (F)', () => project.setFly(false), { small: true, title: 'Turn the fly camera off' }));
+    // (a press on it does not turn the camera or take a key behind it)
+    this.bar.addEventListener('pointerdown', (ev) => ev.stopPropagation());
+    this.bar.hidden = true;
+    stage.append(this.bar);
+    app.on('state', () => this.showBar());
+    app.on('tick', () => this.showBar());
     project.flyOverlay = (ctx, w, h, layer) => this.draw(ctx, w, h, layer);
     // a key that is picked or changed looks different, and nothing else tells the view so
-    project.on(() => app.redraw());
+    project.on(() => { app.redraw(); this.showBar(); });
     this.attach();
+  }
+
+  private showBar(): void {
+    const { app, project: p } = this, on = p.fly && !app.state.playing && app.state.screen === 'edit' && !p.exporting;
+    if (this.bar.hidden === on) this.bar.hidden = !on;
+    if (!on) return;
+    const n = p.cameraKeyHere(), text = n === null ? 'Add keyframe (C)' : `Move keyframe ${n} here (C)`;
+    if (this.store.textContent !== text) this.store.textContent = text;
   }
 
   // ------------------------------------------------------------ drawing
@@ -182,10 +205,10 @@ export class PathView {
   }
 
   private attach(): void {
-    const el = this.stage;
+    const stage = this.stage;
     // before the camera's own handler (on the view around the stage), which would start looking around
-    el.addEventListener('pointerdown', (ev) => {
-      if (ev.button !== 0 || this.project.exporting) return;
+    stage.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0 || this.project.exporting || this.bar.contains(ev.target as Node)) return;
       const { x, y } = this.pos(ev);
       const m = this.markerAt(x, y);
       const cam = this.app.state.camera;
@@ -195,26 +218,26 @@ export class PathView {
       const { forward, right, up } = angleVectors(cam.angles);
       const depth = (m.origin[0] - cam.origin[0]) * forward[0] + (m.origin[1] - cam.origin[1]) * forward[1] + (m.origin[2] - cam.origin[2]) * forward[2];
       const fovY = (verticalFov(cam.fov ?? 90) * Math.PI) / 180;
-      const perPx = (2 * Math.max(1, depth) * Math.tan(fovY / 2)) / Math.max(1, el.clientHeight);
+      const perPx = (2 * Math.max(1, depth) * Math.tan(fovY / 2)) / Math.max(1, stage.clientHeight);
       this.drag = { marker: m, pointer: ev.pointerId, x0: x, y0: y, right, up, perPx, moved: false };
-      try { el.setPointerCapture(ev.pointerId); } catch { /* the pointer is gone already; the drag still works inside the view */ }
+      try { stage.setPointerCapture(ev.pointerId); } catch { /* the pointer is gone already; the drag still works inside the view */ }
       // picked at once, without the fly camera jumping into the key it is about to move
       this.project.sel = { kind: 'key', item: m.item, effect: m.effect, key: m.key };
       this.project.emit();
     }, true);
-    el.addEventListener('pointermove', (ev) => {
+    stage.addEventListener('pointermove', (ev) => {
       const { x, y } = this.pos(ev);
       const d = this.drag;
       if (!d) {
         const cursor = this.markerAt(x, y) ? 'grab' : '';
-        if (el.style.cursor !== cursor) el.style.cursor = cursor;
+        if (stage.style.cursor !== cursor) stage.style.cursor = cursor;
         return;
       }
       if (ev.pointerId !== d.pointer) return;
       const dx = x - d.x0, dy = y - d.y0;
       if (!d.moved && Math.hypot(dx, dy) < DRAG_PX) return;
       d.moved = true;
-      el.style.cursor = 'grabbing';
+      stage.style.cursor = 'grabbing';
       const o = d.marker.origin, k = d.perPx;
       this.project.setKeyOrigin(d.marker.item, d.marker.effect, d.marker.key, [
         o[0] + (d.right[0] * dx - d.up[0] * dy) * k,
@@ -227,13 +250,13 @@ export class PathView {
       if (!d || ev.pointerId !== d.pointer) return;
       this.drag = null;
       this.markers = this.drawnMarkers;
-      try { if (el.hasPointerCapture(ev.pointerId)) el.releasePointerCapture(ev.pointerId); } catch { /* not captured */ }
-      el.style.cursor = '';
+      try { if (stage.hasPointerCapture(ev.pointerId)) stage.releasePointerCapture(ev.pointerId); } catch { /* not captured */ }
+      stage.style.cursor = '';
       if (d.moved) this.project.commit();
-      // a click: the playhead goes to the key, so "Add camera key" would store over it
+      // a click: the playhead goes to the key, so C would store over it
       else if (ev.type === 'pointerup') this.project.selectKey(d.marker.item, d.marker.effect, d.marker.key, true, false);
     };
-    el.addEventListener('pointerup', end);
-    el.addEventListener('pointercancel', end);
+    stage.addEventListener('pointerup', end);
+    stage.addEventListener('pointercancel', end);
   }
 }

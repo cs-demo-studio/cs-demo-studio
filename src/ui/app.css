@@ -29,6 +29,8 @@
 }
 .studio.screen-edit .studio-left, .studio.screen-export .studio-left { display: none; }
 .studio.screen-edit .studio-bottom { display: none; }
+/* the side panel of the Edit screen has more to show; the picture is as large as before (there was room beside it) */
+.studio.screen-edit { grid-template-columns: minmax(320px, 1fr) clamp(336px, 31vw, 440px); }
 .studio.screen-export .studio-bottom .roundstrip { display: none; }
 .studio:not(.screen-clips) .on-clips,
 .studio:not(.screen-edit) .on-edit,
@@ -247,25 +249,16 @@
 .hl-card.is-selected .hl-player { color: var(--BrightBaseText); }
 .hl-tools { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 2px 8px; }
 .hl-tools > .vg-group { margin-top: 12px; }
+/* under what scrolls: the way on to the next screen */
+.hl-foot { flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 2px 0; }
+.hl-foot-line { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 20px; }
 .hl-hint { padding: 10px 2px 0; white-space: normal; line-height: 16px; }
 .hl-note { white-space: normal; font-size: 11px; line-height: 14px; margin: 3px 0; }
-.hl-sub { margin-top: 6px; }
 .hl-row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
-.hl-effects { max-height: 120px; margin-top: 4px; font-size: 11px; }
-.hl-settings { margin-top: 6px; padding: 5px 6px; }
 .hl-field { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .hl-field > label { flex: none; width: 66px; color: var(--DimBaseText); }
 .hl-field > .vg-slider { flex: 1 1 auto; min-width: 0; }
 .hl-field > .vg-select { flex: 1 1 auto; min-width: 0; }
-.hl-val { flex: none; min-width: 44px; text-align: right; font-variant-numeric: tabular-nums; font-size: 11px; }
-.hl-stitch { display: flex; flex-direction: column; }
-.hl-stitch-row { gap: 4px; align-items: center; cursor: grab; font-size: 11px; }
-.hl-stitch-row.is-dragging { opacity: 0.4; }
-.hl-stitch-row.is-drop { box-shadow: inset 0 2px 0 var(--SelectionBG); }
-.hl-grip { flex: none; width: 16px; text-align: right; color: var(--DimBaseText); }
-.hl-x { flex: none; min-width: 0; padding: 0 5px; }
-.hl-trans { display: flex; justify-content: center; padding: 2px 0; }
-.hl-trans .vg-select { font-size: 11px; }
 
 /* ------------------------------------------------------------------ editor timeline (under the view) */
 .tl { display: flex; flex-direction: column; gap: 3px; border: 1px solid; border-color: var(--sunken); padding: 3px; background: var(--ControlBG); }

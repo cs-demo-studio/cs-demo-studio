@@ -14,7 +14,7 @@ their HLTV demos for you.
 
 ![Clips screen: an HLTV demo of de_inferno with a round of five kills picked, its start and end on the timeline under the view, and four clips kept for the movie](docs/screenshots/clips-screen.png)
 
-![Edit screen: the four kept clips on the movie timeline, with x-ray, slow motion, camera, HUD and field of view ranges on the effect lanes and a transition between each pair](docs/screenshots/edit-screen.png)
+![Edit screen: four clips on the movie timeline and one of their kills once more in slow motion. On the right the cameras of the picked clip as a strip of pictures, a board with the effects on each of its five kills, and the settings of the zoom on kill 4](docs/screenshots/edit-screen.png)
 
 ## What it does
 
@@ -39,12 +39,13 @@ their HLTV demos for you.
   them all in one go.
 - **Three screens: Clips, Edit, Export.** On **Clips** you set where each clip starts and ends and
   keep the ones you want. **Edit** puts the kept clips on one timeline: split, trim, delete and
-  reorder them (the rest closes up by itself), add x-ray, slow motion and speed ramps, HUD on or
-  off, field of view keys to zoom, another player's view or a camera path you fly and key yourself,
-  ready-made camera moves (orbit, follow from behind, push in on a kill, the victim's view),
-  motion blur as a camera makes it (every frame averaged from many moments of the demo) and real
-  depth of field, with the focus on a player or a distance and moving between them,
-  and pick a transition between clips. Clips and the movie play with the game's sound, as the
+  reorder them (the rest closes up by itself) and pick a transition between them. Show a play from
+  several cameras: the player's eyes, the enemy's eyes, a camera that follows or circles a player, or
+  a path you fly yourself. The camera can fly into the player's eyes right before a kill, and a kill
+  can be shown once more in slow motion from another side. Put zoom, focus, slow motion, x-ray or
+  motion blur on one kill, a part of a clip or all of it, and hide the HUD. Motion blur is made as a
+  camera makes it (every frame averaged from many moments of the demo), and the focus has real depth
+  of field. Clips and the movie play with the game's sound, as the
   finished video will have it. **Export**
   makes the video. Edits are saved per demo, can be undone, and are only rendered when you export.
 - **Keeps your work.** Edits belong to the demo itself, so you can move or rename it. While you work, an
@@ -120,9 +121,21 @@ the maker's signature.
    (mark out), then click **Add clip**. **Export this clip...** sends one clip straight to Export.
 3. **Edit (optional).** The kept clips sit on one timeline. Click a clip to pick it; drag its edges
    to trim it, drag it sideways to move it, split it at the playhead (**S**) or delete it
-   (**Delete**): everything after it closes up. Add effects to the picked clip or to a range you
-   drag on the timeline, and pick the transition into each clip on the right. Kills, deaths and
-   bomb moments are marked on the timeline.
+   (**Delete**): everything after it closes up. Kills, deaths and bomb moments are marked on the
+   timeline. The panel on the right is about the clip under the playhead:
+   - The strip of pictures shows its cameras. **Add camera** has ready-made ones for the picked kill:
+     fly into the player's eyes before it, look at the enemy, see it through the enemy's eyes, or show
+     it once more after the clip in slow motion. Drag the border between two cameras to move it. With
+     **A camera that you fly yourself** you fly somewhere (W A S D and the mouse) and press **C**; go on
+     in time, fly on, and press **C** again.
+   - The board has a line for each effect and a square for each kill. Click a square to put the effect
+     on that kill, or use **Whole clip**. For any other part, drag over it on an empty line of the
+     timeline, or set **Mark in** and **Mark out**. How long an effect lasts you change by dragging the
+     ends of its bar there (for slow motion: its points).
+   - Below are the settings of what you clicked. **Copy ... to** puts the same on the other kills or on
+     every clip, **Reset clip** makes the clip raw again, and **Hold to see raw clip** shows it without
+     its effects.
+   - Click the sign between two clips to change the transition.
 4. **Export.** Pick the format, size and frame rate (and, for motion blur and focus, the blur
    quality) and click the export button. The screen shows how long the video will be and about how large.
    Videos go to `Videos\CS Demo Studio` (change it in Settings).
@@ -148,7 +161,7 @@ screen, at the time you left it.
 | Tab (hold) | Scoreboard |
 | I / O | Start / end of the picked clip at the playhead (no clip picked: mark in / mark out) |
 | , / . | One frame back / forward |
-| Ctrl + Z / Ctrl + Y | Undo / redo |
+| Ctrl + Z / Ctrl + Y | Undo / redo (Ctrl + Shift + Z too) |
 
 On the Edit screen:
 
@@ -156,23 +169,29 @@ On the Edit screen:
 |---|---|
 | Space | Play / pause |
 | J / K / L | Play backwards / stop / play forwards (again for 2x, 4x, 8x) |
-| Left / Right | One frame back / forward |
+| Left / Right, or , / . | One frame back / forward |
 | Shift + Left / Right | Previous / next kill, death, bomb moment or marker |
 | Up / Down | Previous / next clip edge |
 | Home / End | Start / end of the movie |
-| I / O | Start / end of the range for new effects |
+| I / O | Start / end of the range for new effects and cameras |
 | Q / W | Trim the start / end of the clip to the playhead |
 | S | Split the clip at the playhead |
 | M | Add a marker |
 | R | Add a speed point at the playhead |
 | F | Fly camera on / off (WASD and mouse drag, Q / E down / up, Shift for faster) |
-| C | Add a camera key at the playhead (fly camera on) |
-| V | Add a field of view key at the playhead (fly camera off) |
-| G | Add a focus key at the playhead |
-| Delete | Remove the picked clip, effect, key or marker and close the gap |
-| Esc | Clear the picks |
+| C | Camera keyframe at the playhead, where the fly camera is (on a keyframe: move it there) |
+| V | Zoom keyframe at the playhead (fly camera off) |
+| G | Focus keyframe at the playhead |
+| N | New camera at the playhead, or on the marked range |
+| 1 ... 5 | The camera at the playhead: first person, victim's eyes, follow, orbit, path |
+| Delete or Backspace | Take off what is picked: an effect, a keyframe, a speed point, a marker, a camera, a transition, or a clip that you clicked |
+| Esc | Clear the picks and the range |
 
 While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split until it is off.
+
+The panel on the right works without a mouse too. Tab goes from one part to the next, the arrows go
+from clip to clip, camera to camera and square to square, Enter presses, and Delete takes off what is
+picked there. Ctrl with an arrow moves a clip, or the start of a camera (with Shift too in bigger steps).
 
 ### Where files go
 

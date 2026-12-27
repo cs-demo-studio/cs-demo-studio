@@ -13,7 +13,8 @@
   --BaseText: rgb(216 222 211);
   --BrightBaseText: rgb(255 255 255);
   --SelectedText: rgb(255 255 255);
-  --DimBaseText: rgb(160 170 149);
+  /* (the scheme's own 160 170 149 is 3.1 to 1 on the panels: too faint for a line that says something) */
+  --DimBaseText: rgb(198 206 190);
   --BrightControlText: rgb(196 181 80);
   --DisabledText1: rgb(117 128 111);
   --DisabledText2: rgb(40 46 34);
@@ -28,6 +29,8 @@
   --team-t: rgb(255 64 64);
   --team-ct: rgb(153 204 255);
   --hud: rgb(255 160 0);
+  /* the button to the next step, and what is open or picked: the scheme's selection, dark enough for white text */
+  --NextStepBG: rgb(122 110 36);
   /* muted winner tints for the round strip / round list (team colour over ControlBG) */
   --tint-t: rgb(110 68 56);
   --tint-ct: rgb(72 92 100);
@@ -187,6 +190,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
   padding-right: 8px;
 }
 .vg-button.is-active {
+  background: rgb(46 53 40);
   border-color: var(--sunken);
   color: var(--BrightControlText);
   padding-top: 2px;
@@ -195,6 +199,12 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .vg-button:disabled { color: var(--DisabledText1); text-shadow: 1px 1px 0 var(--DisabledText2); }
 .vg-button:disabled img, .vg-button:disabled canvas { opacity: 0.45; }
+/* the way on: one place and one look on the Clips, Edit and Export screens, at the bottom right */
+.vg-button.is-next-step { height: 34px; background: var(--NextStepBG); border-color: rgb(196 181 80) rgb(40 46 34) rgb(40 46 34) rgb(196 181 80); color: var(--BrightBaseText); font-size: 14px; font-weight: bold; outline: 1px solid var(--BorderSelection); }
+.vg-button.is-next-step:hover:not(:disabled) { background: rgb(132 120 40); }
+.vg-button.is-next-step:active:not(:disabled) { border-color: rgb(40 46 34) rgb(196 181 80) rgb(196 181 80) rgb(40 46 34); }
+.vg-button.is-next-step:focus-visible { outline: 1px dotted var(--BrightBaseText); outline-offset: -5px; }
+.vg-button.is-next-step:disabled { background: none; border-color: rgb(98 110 90); color: var(--DimBaseText); text-shadow: none; outline: none; }
 .vg-button.is-icon { padding: 0 4px; }
 .vg-button.is-icon:active:not(:disabled), .vg-button.is-icon.is-active { padding: 2px 2px 0 6px; }
 .vg-button.is-small { height: 20px; padding: 0 6px; font-size: 12px; }

@@ -4,6 +4,53 @@ All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- The side panel of the Edit screen is new. It is about the clip under the playhead, and everything has one
+  place: the clips with the transitions between them, the cameras of the clip as a strip of pictures, a board
+  with a line for each effect and a square for each kill, and the settings of what you clicked, always in the
+  same spot. One click on a square puts an effect on that kill. The timeline uses the same names, order and
+  colours, and a click on an effect there opens its settings. Saved edits open as they were.
+- "Field of view" is called Zoom now and says how much closer things are (1.7x instead of 60). "HUD" is Hide
+  HUD, "Start over" is Reset clip, and what was called a key is a keyframe. "Push in on a kill" is a click on
+  Zoom for that kill, and an orbit or a follow camera turns into a path when you click Path.
+- An orbit or a follow camera right beside a wall hardly ever looks through it any more. Everything else in an
+  old edit looks as it did.
+- The Clips and Export screens keep their main button in the same corner as the Edit screen, and the small
+  explaining texts on all screens are easier to read.
+- A list that you open with the mouse gives the keyboard back when you have picked something. Before, the
+  next shortcut changed the list.
+- Delete takes a clip off the movie only when you clicked the clip itself or have just made it (with a split,
+  or by showing a kill once more). After deleting an effect a second Delete does nothing; before, it took the
+  whole clip.
+- A marked range stays on the moments you marked when the clip gets slower or shorter, and an undo no longer
+  takes it away.
+- A click on an effect on the timeline takes the playhead to it when it is somewhere else.
+- When you make a clip longer, an effect that was on the whole clip covers the new part too, and the camera at
+  that end stays on.
+
+### Added
+
+- Several cameras in one clip. "New camera here" (N) starts another one at the playhead or on the marked
+  range, 1 to 5 pick which it is, and the border between two can be dragged.
+- "Add camera": ready-made cameras for the picked kill. Fly into the player's eyes right before it, look at the
+  enemy, see the kill through the enemy's eyes, fly out after the last one, or show the kill once more after the
+  clip in slow motion. A camera that you fly yourself begins there too.
+- An orbit or a follow camera can fly into the player's eyes, or out of them, instead of a hard cut. It ends with
+  the picture the player has, also through a scope or with a zoom on the clip.
+- While the fly camera is on, the view has a button for its keyframe ("Add keyframe", or "Move keyframe 2 here")
+  and one for the way back.
+- An effect or a camera can be copied to the other kills of the clip, to every kill of the movie, or from one
+  whole clip to all of them. (A camera that you fly yourself cannot: it belongs to its place on the map.)
+- "Hold to see raw clip" shows the clip without any of its effects for as long as you hold it.
+- An effect that you take off with "Take off" has its settings again when you put it back on, for as long as the
+  program runs.
+- A transition plays when you pick it.
+- The whole panel works from the keyboard: Tab, the arrows, Enter and Delete. Ctrl with an arrow moves a clip
+  or the start of a camera.
+
 ## [3.2.0] - 2026-12-27
 
 ### Changed

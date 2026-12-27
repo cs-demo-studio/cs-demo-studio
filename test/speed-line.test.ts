@@ -11,7 +11,7 @@ import { convertOldRecord, speedLineOf, speedToLine, type OldSavedHighlights, ty
 import { addClip, emptyMovie, isEditedItem, jobForItems, splitItem, trimItem } from '../src/highlights/edit.ts';
 import {
   addPoint, checkSpeedLine, cloneSpeedLine, DEFAULT_EASE, easeRoom, hasSpeed, keepLength, movePoint, pointAt, removePoint, scalePoints,
-  setPointEase, setPointSpeed, shiftSpeedLine, slowStretch, speedSummary, splitSpeedLine,
+  setPointEase, setPointSpeed, shiftSpeedLine, slowStretch, splitSpeedLine,
 } from '../src/highlights/speedline.ts';
 import { checkProject } from '../src/highlights/record.ts';
 import { DEFAULT_OUTPUT, type Highlight, type RenderClip, type SpeedLine, type SpeedPoint } from '../src/highlights/types.ts';
@@ -295,10 +295,6 @@ test('saved lines: checked, copied and moved in time', () => {
   assert.equal(hasSpeed(l), true);
   assert.equal(hasSpeed(line(pt(1, 1))), false);
   assert.equal(hasSpeed(undefined), false);
-  const fmt = (s: number): string => `${s}x`;
-  assert.equal(speedSummary(undefined, fmt), 'Normal speed');
-  assert.equal(speedSummary(line(pt(1, 0.5)), fmt), '0.5x, 1 point');
-  assert.equal(speedSummary(l, fmt), '4 points, 0.25x to 1x');
 });
 
 // ------------------------------------------------------------------ keep the clip's length

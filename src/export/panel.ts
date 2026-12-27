@@ -21,6 +21,7 @@ import {
   VIEW_STEPS,
 } from '../clips/output.ts';
 import { planJob } from '../clips/plan.ts';
+import { againKill, isAgain, killNumber } from '../edit/shots.ts';
 import { demoRangeOf, type DemoPart } from '../highlights/demoexport.ts';
 import { highlightName, itemLength, roundText } from '../highlights/edit.ts';
 import { runDemoExport, runExport } from '../highlights/exportdialog.ts';
@@ -83,6 +84,8 @@ export class ExportPanel {
   /** A dim line for "No demo open." and the like; hidden once there is something to show. */
   private head: HTMLElement;
   private body: HTMLElement;
+  /** Under what scrolls: how large it gets, the queue and the export itself. */
+  private foot: HTMLElement;
   /** What the panel shows now, as JSON: it is rebuilt only when this changes. */
   private key = '';
   /** What the encoder said to each size and frame rate so far (supportKey). */
@@ -100,7 +103,8 @@ export class ExportPanel {
     this.queue = queue;
     this.head = el('div.ex-head.vg-label-dim');
     this.body = el('div.hl-tools.vg-scroll');
-    this.el = el('div.ex-panel', null, el('div.hl-label', null, 'Export'), this.head, this.body);
+    this.foot = el('div.hl-foot');
+    this.el = el('div.ex-panel', null, el('div.hl-label', null, 'Export'), this.head, this.body, this.foot);
     project.on(() => this.render());
     queue.on(() => this.render());
     app.on('state', () => this.render());
@@ -223,6 +227,8 @@ export class ExportPanel {
 
     const keep = this.body.scrollTop;
     clearEl(this.body);
+    clearEl(this.foot);
+    this.foot.hidden = !tl || !p.ready;
     this.head.hidden = !!tl && p.ready;
     this.head.textContent = !tl ? 'No demo open.' : !p.ready ? p.waitText : '';
     if (!tl || !p.ready) {
@@ -300,7 +306,7 @@ export class ExportPanel {
     // ---- go
     const zip = dem && parts.length > 1;
     const go = vgButton(dem ? (zip ? 'Export demos (.zip)' : 'Export demo (.dem)') : movie ? 'Export movie' : 'Export clip', () => { void this.run(); }, {
-      isDefault: true, disabled: p.exporting || !canExport,
+      disabled: p.exporting || !canExport,
       title: !canExport ? 'There is nothing to export yet'
         : zip ? 'Save each clip as its own demo, numbered in this order, in one .zip'
         : dem ? 'Save this part of the demo as a .dem file'
@@ -311,8 +317,9 @@ export class ExportPanel {
       disabled: p.exporting || !canExport,
       title: !canExport ? 'There is nothing to export yet' : 'Line this export up as it is now, to render it later with the others in the queue',
     });
-    if (makes) this.body.append(el('div.ex-size', { title: SIZE_TITLE }, makes));
-    this.body.append(el('div.hl-row.ex-go', null, go, add));
+    go.classList.add('is-next-step');
+    if (makes) this.foot.append(el('div.hl-foot-line', null, el('span', { title: SIZE_TITLE }, makes)));
+    this.foot.append(add, go);
 
     // ---- queue
     this.body.append(this.queueGroup());
@@ -379,7 +386,11 @@ export class ExportPanel {
         return row(part.clip, dem ? r.end - r.start : part.items.reduce((sum, it) => sum + itemLength(it), 0));
       });
     }
-    return p.items().map((it) => row(p.clipOf(it), itemLength(it)));
+    // (as long as each is in the movie, slow motion and all; a kill that is shown once more says so)
+    return p.items().map((it) => {
+      const h = p.clipOf(it), again = h && isAgain(p.items(), it) ? againKill(h, it) : null, made = row(h, p.itemOutLength(it));
+      return h && again ? { ...made, name: `${h.playerName}, kill ${killNumber(h, again)} again` } : made;
+    });
   }
 
   private field(label: string, ...controls: (Node | null)[]): HTMLElement {

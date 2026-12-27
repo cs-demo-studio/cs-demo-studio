@@ -44,14 +44,14 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   - Edit (`src/edit/`): the movie timeline (`timeline.ts`) shows the kept clips one after another
     in movie time. It is magnetic: positions come from the render plan, so after a split, trim,
     delete or reorder everything closes up, and an item's effects and markers move with it. Under
-    the clips, one lane per effect type (camera, field of view, focus, motion blur, x-ray, HUD) and
-    the speed lane with each clip's speed line; between clips, the transition into each (hard cut by default,
-    crossfade, fade to black, whip pan, zoom punch, glitch). Kills, deaths and bomb moments of each
-    clip's player are marked. The right column (`tools.ts`) has the order of the clips, the camera
-    tools (the fly camera, a camera key, a field of view key or a focus key at the playhead, and
-    the ready-made camera moves), the effects of the picked clip and their settings, and its speed
-    line. Camera paths are drawn in the 3D view (`pathview.ts`); see "Camera paths and field of
-    view", "Ready-made camera moves", "The speed line" and "Motion blur and depth of field" below.
+    the clips, one lane each for camera, zoom, focus, speed, x-ray, hidden HUD and motion blur;
+    between clips, the transition into each (hard cut by default, crossfade, fade to black, whip
+    pan, zoom punch, glitch). Kills, deaths and bomb moments of each clip's player are marked. The
+    side panel (`panel.ts`) has the order of the clips, the cameras of the picked clip as a strip
+    of pictures, a board with a line per effect and a square per kill, and one place for the
+    settings of what is picked: see "The side panel of the Edit screen". Camera paths are drawn in
+    the 3D view (`pathview.ts`); see also "Camera paths and field of view", "Orbit and follow
+    cameras", "The speed line" and "Motion blur and depth of field" below.
   - Export (`src/export/`): what is exported (the movie, or one clip by itself), format, size,
     frame rate, blur quality and the export.
   - Data (`types.ts`): a `Highlight` is a clip with its rough cut; a `MovieItem` is a continuous
@@ -142,11 +142,15 @@ electron/       installed program
   preload.cjs, splash/    what the pages get of the program; the start screen
 src/hud/, src/audio/    CS 1.6 HUD and game sound
 src/highlights/ highlight detection, the project (clips, movie, undo, saving), the Clips screen
-src/edit/       the Edit screen: movie timeline and tools
+src/edit/       the Edit screen
+  panel.ts, controls.ts, pics.ts    the side panel, its controls and its small pictures
+  rows.ts, settings.ts    the lines of its board (names, colours, places) and their settings
+  shots.ts, cameras.ts, shotstrip.ts    the cameras of a clip: data, commands, the strip of pictures
+  timeline.ts, pathview.ts    the movie timeline; camera paths in the 3D view
 src/export/     the Export screen
 src/clips/      render and export engine
   src/clips/campath.ts    camera paths and field of view keys: the camera at a demo time
-  src/clips/moves.ts      ready-made camera moves: the orbit and follow cameras at a demo time
+  src/clips/moves.ts      the orbit and follow cameras at a demo time
   src/clips/speed.ts      the speed line: the speed at a demo time, demo time <-> video time
   src/clips/blur.ts       motion blur and depth of field: the pictures a frame is averaged from
   src/clips/focus.ts      depth of field: the focus at a demo time, the lens
@@ -310,17 +314,64 @@ frame and draws the clip under the playhead from that camera, without HUD or tra
 `pathview.ts` draws the paths over it: a line, a square per key with a tick the way the key looks,
 and a dot where the path camera is. A square can be dragged: the key moves in the view plane. The
 exporter never passes `lookFrom`, and while the movie plays the preview is always the movie itself,
-so neither an export nor the path camera's own picture can show the paths. "Add camera key" (C)
-stores the fly camera at the playhead, replacing a key that is there (`MIN_KEY_GAP`); the first
+so neither an export nor the path camera's own picture can show the paths. A camera key (C, or the
+diamond in the settings) stores the fly camera at the playhead, replacing a key that is there (`MIN_KEY_GAP`); the first
 key of an item makes its path, later ones join the picked path, else the one the playhead is in,
 else the nearest. Picking a key puts the playhead on it and the fly camera in it.
 
-## Ready-made camera moves
+## The side panel of the Edit screen
 
-The Edit screen's "Camera moves" add a camera move at the playhead in one click
-(`Project.addMove`, `makeMove` in `src/highlights/edit.ts`). Two of them are camera modes of their
-own, set by `move` on the camera effect (`CameraMove`: `distance`, `height`, and for an orbit
-`startAngle` and `turn`), on the player in `slot`: the clip's player or a player killed in it.
+From top to bottom (`src/edit/panel.ts`): the clips of the movie with the transitions between them,
+the cameras of the picked clip, the board, the settings, and the buttons that never move. Rules:
+
+- The clip in the panel is the one under the playhead (`followPlayhead`), so what is seen is what is
+  changed. The same goes for its cameras. A picked clip stays picked for as long as the playhead is
+  in it, also during a transition, where two clips are on screen (`Project.here`, `Project.timeIn`).
+- The settings are those of the effect that is picked, on the timeline or in the board, until the
+  playhead is moved away from it by hand (`placeNow`, `hasLeft`). Without one they are for the kill
+  nearest to the playhead, or what the user chose.
+- Delete never takes a clip that nobody clicked. `EditSelection.by` says who picked what: a clip that is
+  only under the playhead ('playhead') is not deleted, and after a click in the panel ('panel') Delete
+  takes off what is on there (`Project.panelPick`). When something else is on at the same place, nothing is
+  picked after that, so a second Delete does not take it as well.
+- A slider that is held stays the same element until it is let go (`hold`), whatever else changes.
+- `ROWS` in `rows.ts` is the only list of the seven things a clip can have: their order, names and
+  colours in the panel and on the timeline. `Project.openRow` is the one whose settings are open; the
+  timeline lights its lane.
+- A `Place` is where an effect goes: a kill, the whole clip or the marked range. On a kill it covers a
+  stretch around it (`spanAt`) and starts with settings that suit a kill (an x-ray flash, a zoom that
+  goes in and out again). Copied to another kill it is as far around that one, on the players of that
+  kill (`copyToKill`).
+- Everything has one place for its settings. Settings of an effect that is off are the ones it would
+  start with, or had when it was taken off (`RowSettings.taken`); the first change puts it on. Cameras
+  remember the same way (`before` in `cameras.ts`): a path flown by hand is there again after a look
+  at another camera.
+- A marked range stays on the moments that were marked (`Project.range`): with slow motion in it, or a
+  clip before it that gets shorter, its times on the timeline go along.
+- The panel is drawn anew when something it shows has changed. The control that had the keyboard has it
+  again afterwards (`hasKeys`, by the `data-k` of the control).
+
+Nothing of this is stored. The panel shows and changes the clip's effects and speed line, as before. In
+the window a key is called a keyframe (players take "key" for the keyboard), a field of view is told as
+how much closer things are (`zoomOf`: 1.7x is 60), and every time is one of the clock over the timeline.
+
+**Cameras.** `shotsOf` in `shots.ts` reads the camera effects of an item as stretches with one camera
+each. Where two effects cover the same moment the later one in the list shows, as in the movie. Cutting,
+changing, removing and moving a border change those effects so that the rest of the clip shows what it
+did before; an orbit that is cut goes on from where it is on its circle (`cutOff`). The test compares
+thousands of such steps with a plain list. `ANGLE` has the numbers of the
+ready-made angles: an outside camera ends before the shooting starts, and it never covers a kill. A kill
+that is shown once more is one more item of the same clip on the timeline.
+
+**The keyboard.** Space plays, the arrows step a frame and Delete takes away what is picked, whatever was
+clicked last. A control that was reached with Tab has the keys it needs itself: `ownsKey` in
+`src/ui/ownkeys.ts` decides, by `data-keys` on the group and by how the control got the keyboard.
+
+## Orbit and follow cameras
+
+Two camera modes that place the camera by themselves, set by `move` on the camera effect (`CameraMove`:
+`distance`, `height`, for an orbit `startAngle` and `turn`, and `flyIn` and `flyOut`), on the player in
+`slot`: the clip's player or a player killed in it.
 
 - Orbit (`orbit`): the camera circles the player `distance` units from the head along the ground
   and `height` units above it, and looks at the head. Angle 0 is behind the player as the player
@@ -332,11 +383,15 @@ own, set by `move` on the camera effect (`CameraMove`: `distance`, `height`, and
   player's yaw averaged over the half second before the frame (`smoothYaw`: 65 readings, the
   middle of the window counting most), so a flick turns the camera over half a second. New: 90
   units behind, 24 up.
-- Push in on a kill: an ordinary field of view effect with three keys around the item's kill
-  nearest the playhead (`pushInKeys`: 90 a second and a half before the kill, 60 at the kill, 90
-  again 0.6 seconds after it). Without a kill in the item it closes in on the playhead.
-- Victim's view: a `victim` camera effect on the player killed in that kill, from 2 seconds before
-  the kill to 0.3 seconds after it.
+- A flight (`flyIn`, `flyOut`, seconds at the end or the start of the span): instead of a cut the
+  camera flies into the eyes of its player, or comes out of them (`inEyes`, `movePose`). It starts and
+  ends at rest. From 16 units on the body it flies into is not drawn (`INSIDE_HEAD`), and at 1 unit the
+  first person view itself takes over (`ARRIVED`), weapon and all, so the change cannot be seen. On the
+  way the field of view goes over to the one the eyes have then: the clip's zoom, and the scope's. The
+  two fields are optional; a version before 3.3 ignores them and cuts.
+
+A zoom on a kill is a field of view effect with three keys (`pushInKeys`: 90 a second and a half before
+the kill, 60 at the kill, 90 again 0.6 seconds after it).
 
 `src/clips/moves.ts` works the orbit and follow cameras out as pure functions of demo time: the
 place comes from where the player's head is at that time, and nothing is kept from one frame to
@@ -346,7 +401,11 @@ they need from the demo and the map comes in as a `MoveWorld` (`moveWorld` in
 a death it sinks to the body over half a second. Both cameras stay out of walls: a line is traced
 through the map from the head to the place the camera wants, and when it hits, the camera stops 8
 units in front of what it hit (`pullIn`). Next to a wall that brings the camera close to the
-player.
+player. When a wall right beside the camera reaches into the picture (its corners are 4 units in front
+of the camera and 5.3 beside it), the camera moves off by just so much, as far as the way there is free
+(`offWalls`); in every other case it stays exactly where it was in 3.2. On seven matches, with an orbit, a
+follow camera and the ready-made ones on every clip, a wall reaches into 274 of 305,442 pictures (9,259 in
+3.2), and the camera is never inside one.
 
 The planner (`planJob(job, world)`) resolves a move per frame into a free camera, as it does a
 path, so everything after it (the viewer, the HUD rule for cameras that are not first person, the
@@ -354,7 +413,7 @@ listener of the sound) treats both alike: no weapon in hand, no crosshair, and t
 body is drawn. A plan made without a `MoveWorld` (layouts) has the same times and shows the
 clip's first person in place of a move.
 
-"Turn into a camera path" (`moveToPath`) puts a key about every 0.4 seconds along the move (and at
+Picking "Path" on an orbit or a follow camera (`moveToPath`) puts a key about every 0.4 seconds along the move (and at
 least one per 90 degrees of an orbit) with the camera the move has there, and makes the effect a
 `path`. The path is on the move's camera at every key and eases in and out at its two ends; where
 the wall pull-in changes the camera's distance at once, the path runs smoothly between the two
@@ -404,7 +463,8 @@ Edits are the pure functions of `src/highlights/speedline.ts`:
   points after. The point across the cut is what shapes the stretch that is cut, so the two halves
   together play exactly as the whole did. A trim leaves the points where they are, like effects:
   the line is cut where the item now ends, and the points outside come back when the item is
-  trimmed out again. Delete and reorder take the line along with its item;
+  trimmed out again. (An item that gets longer takes along what is on all of it, and the camera at that
+  edge: `coverMore`.) Delete and reorder take the line along with its item;
 - keep the clip's length (`keepLength`): with the flag on, after any edit of the line (a point's
   speed, time or handle, a point added or removed, a slow stretch) the item must still take the
   video seconds it took before the edit. The points being edited stay as set; the speed of every
@@ -423,9 +483,10 @@ speed and sideways for its time (one direction at a time until the mouse has gon
 other way, Shift keeps to one; it snaps to normal speed), the line between two points is dragged
 up and down to change both, a double click on the lane or R at the playhead adds a point, Delete
 removes the picked one. The picked point has a round handle on each side that has a neighbour:
-pulled away from the point the ease gets longer. The tools (`src/edit/tools.ts`) have "Add
-point", "Slow the range" (the whole clip without a range), "Reset", the "Keep the clip's length"
-box and, for the picked point, its speed and both handles as numbers.
+pulled away from the point the ease gets longer. In the side panel Speed on a kill or a range is a
+slow stretch and on the whole clip one point; its settings go from point to point, add and remove
+one, and have the speed, both handles as "Smooth in" and "Smooth out", and the box that keeps the
+clip's length.
 
 Speed effects of 1.x, 1.2 and 1.3 (`{ type: 'speed', speed, ramp }` over a span, stepped ramps at
 its edges, the slowest winning where two overlapped) are gone: `speedLineOf` in `convert.ts`
@@ -535,8 +596,8 @@ filling the scene, not in the pixels):
 | Motion blur 50 % and focus | 26 s | 40 s | 91 s |
 
 On the Edit screen both are range effects with a lane each. Motion blur has one slider (Amount).
-A focus effect shows a diamond per key; G or "Add focus key" puts a key at the playhead with the
-target and strength the focus has there, a double click on the Focus lane does the same at the
+A focus effect shows a diamond per key; G or the diamond in its settings puts a key at the playhead
+with the target and strength the focus has there, a double click on the Focus lane does the same at the
 mouse, and the key's settings pick the player or the distance and the strength. A new focus
 effect starts on the player killed first in its range (on the clip's own player under a path or
 a move camera), at a fixed distance when nobody was killed.

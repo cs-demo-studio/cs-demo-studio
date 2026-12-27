@@ -1,0 +1,858 @@
+// The side panel of the Edit screen on a small page: what a click and a key do, that there is one place for
+// settings, and the way on to the next screen.
+//   node test/edit-panel.test.ts
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+import { after, test } from 'node:test';
+import { LINES, partsOf, ROW_LABEL, type LineId } from '../src/edit/rows.ts';
+import { shotsOf } from '../src/edit/shots.ts';
+import type { HighlightEffect } from '../src/highlights/types.ts';
+import { A, C, close, D, editScreen, newDemo, start, wait, type DemoSpec } from './edits-fixtures.ts';
+import { SmallElement, SmallEvent, smallPage } from './small-dom.ts';
+
+registerHooks({ load: (url, context, next) => (url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, context)) });
+smallPage();
+const page = (globalThis as unknown as { document: { body: SmallElement; activeElement: SmallElement | null } }).document;
+/** The small pictures need the 3D view: as long as an export runs they wait, and those not on the page are never drawn. */
+let drawing = false;
+const apps: { pause(): void }[] = [];
+after(() => { drawing = true; for (const a of apps) a.pause(); page.body.replaceChildren(); return close(); });
+const { EditPanel } = await import('../src/edit/panel.ts');
+const { watchFocus } = await import('../src/ui/ownkeys.ts');
+const { addCamera, cameraNow, setCamera } = await import('../src/edit/cameras.ts');
+watchFocus(globalThis as never);
+
+/** The program on the Edit screen with these clips in the movie. A has two kills of p1 (p6, p7), C two of p7. */
+async function editing(keep: string[] = [A, C], spec?: DemoSpec) {
+  const x = start(), demo = await newDemo(spec);
+  Object.assign(x.app, { exporting: () => !drawing });
+  apps.push(x.app);
+  await x.open(demo);
+  for (const id of spec ? [x.p.all()[0].id] : keep) x.p.keep(id, true);
+  const panel = new EditPanel(x.app as never, x.p, { show() {} } as never), el = panel.el as unknown as SmallElement;
+  page.body.replaceChildren(el);
+  await editScreen(x);
+  panel.update();
+  const p = x.p;
+  /** The buttons that say this, or whose title begins with it. */
+  const button = (text: string): SmallElement => {
+    const all = [...el.querySelectorAll('button'), ...(document.querySelectorAll('.ep-menu button') as unknown as SmallElement[])];
+    const b = all.find((y) => y.textContent === text) ?? all.find((y) => y.title.startsWith(text) || (y.getAttribute('aria-label') ?? '').startsWith(text));
+    assert.ok(b, `a button "${text}"`);
+    return b;
+  };
+  const press = async (text: string) => { const b = button(text); assert.ok(!b.disabled, `"${text}" can be pressed`); b.click(); await wait(); };
+  return { ...x, p, panel, el, button, press,
+    settings: () => el.querySelectorAll('.ep-group'), title: () => el.querySelector('.vg-group-title')?.textContent ?? '',
+    effects: (i = 0): HighlightEffect[] => p.items()[i].effects, of: (type: string, i = 0) => p.items()[i].effects.filter((e) => e.type === type),
+    /** The slider of a line, and a step of it (a drag has many, then it is let go). */
+    slider: (label: string): SmallElement => { const i = el.querySelectorAll('input').find((y) => y.type === 'range' && y.getAttribute('aria-label') === label); assert.ok(i, `a slider "${label}"`); return i; },
+    slide(label: string, ...to: number[]): SmallElement {
+      const i = this.slider(label);
+      for (const v of to) { i.value = String(v); i.dispatchEvent(new SmallEvent('input')); assert.ok(i.isConnected, `"${label}" is still there while it is dragged`); }
+      i.dispatchEvent(new SmallEvent('change'));
+      return i;
+    },
+    /** Press the mouse on something of the panel and let go. */
+    click: async (sel: string, n = 0) => { const t = el.querySelectorAll(sel)[n]; assert.ok(t, sel); t.dispatchEvent(new SmallEvent('pointerdown', { button: 0, target: t })); t.click(); await wait(); },
+    /** The playhead by hand to demo time t of a clip. */
+    at: async (t: number, i = 0) => { await wait(); p.seekItem(p.items()[i].id, t); await wait(); },
+    /** Delete, with nothing in the panel that has the keyboard. */
+    del: async () => { const did = p.deleteSelection(); await wait(); return did; },
+    /** Reach a control as Tab does. */
+    tab: (sel: string): SmallElement => { const t = el.querySelector(sel); assert.ok(t, sel); t.press('Tab'); page.activeElement = null; t.focus(); return t; },
+    active: () => page.activeElement as SmallElement };
+}
+
+test('the screen opens with the first clip picked, one box for settings and one main button', async () => {
+  const x = await editing();
+  assert.equal(x.p.selectedItem()?.clipId, A);
+  assert.equal(x.el.querySelectorAll('.ep-clip').length, 2);
+  assert.ok(x.el.querySelectorAll('.ep-clip')[0].classList.contains('is-on'));
+  assert.equal(x.settings().length, 1);
+  assert.equal(x.title(), 'Pick something above');
+  assert.equal(x.effects().length, 0, 'opening it changes nothing');
+  assert.equal(x.p.canUndo(), true, '(ticking the clips)');
+  assert.deepEqual(x.el.querySelectorAll('.is-next-step').map((b) => b.textContent), ['Export movie']);
+});
+
+test('every line: put on the picked kill, shown in the one box, taken off, and put on again as it was', async () => {
+  for (const row of LINES) {
+    const x = await editing([A]), name = ROW_LABEL[row];
+    const on = (): boolean => (row === 'speed' ? (x.p.items()[0].speed?.points.length ?? 0) > 0 : x.of(row).length > 0);
+    await x.press(`${name} on kill 2`);
+    assert.equal(x.p.openRow, row, 'its lane lights up on the timeline');
+    assert.ok(on(), `${name} is on`);
+    assert.equal(x.settings().length, 1);
+    assert.match(x.title(), new RegExp(`^${name}kill 2`));
+    const kept = JSON.stringify(row === 'speed' ? x.p.items()[0].speed!.points.map((k) => [k.time, k.speed]) : x.of(row).map(({ start, end }) => [start, end]));
+    await x.press('Take off');
+    assert.ok(!on(), `${name} is off`);
+    assert.equal(x.p.items().length, 1, 'the clip stays');
+    await x.press('Put on');
+    assert.equal(JSON.stringify(row === 'speed' ? x.p.items()[0].speed!.points.map((k) => [k.time, k.speed]) : x.of(row).map(({ start, end }) => [start, end])), kept);
+    x.p.undo();
+    await wait();
+    assert.ok(!on(), 'putting it on is one step to undo');
+  }
+});
+
+test('every line on the whole clip and on a marked range', async () => {
+  for (const row of LINES) {
+    const x = await editing([A]), it = x.p.items()[0], name = ROW_LABEL[row];
+    await x.press(`${name} on the whole clip`);
+    const span = (y = x.p.items()[0]): [number, number] => {
+      const e = row === 'speed' ? null : y.effects.find((z) => z.type === row)!;
+      return e ? [e.start, e.end] : [y.speed!.points[0].time, y.speed!.points.at(-1)!.time];
+    };
+    if (row === 'speed') assert.deepEqual(x.p.items()[0].speed!.points.map((k) => k.speed), [0.5]);
+    else assert.deepEqual(span(), [it.start, it.end], name);
+    await x.press('Take off');
+    x.p.range = { a: 2, b: 4 };
+    x.p.emit();
+    await wait();
+    await x.press(`${name} on the marked range`);
+    const [a, b] = span(), want = x.p.marked()[0] ?? { start: 0, end: 0 };
+    if (row !== 'speed') assert.ok(Math.abs(a - want.start) < 0.01 && Math.abs(b - want.end) < 0.01, `${name}: ${a} to ${b}`);
+    else assert.ok(a >= it.start + 1.5 && b <= it.start + 4.5);
+    // it is in the square that was clicked, and a second click there picks it: nothing is put on twice
+    const square = x.el.querySelectorAll('.ep-on');
+    assert.equal(square.length, 1, name);
+    assert.match(square[0].style.gridArea as string, / \/ 5 \/ /, `${name} is in the column of the range`);
+    square[0].click();
+    await wait();
+    assert.equal(row === 'speed' ? 1 : x.of(row).length, 1);
+    assert.ok(x.button('Take off'));
+  }
+});
+
+test('an effect picked on the timeline opens its settings, a click on the name of a line too', async () => {
+  const x = await editing([A]);
+  await x.press('X-ray on kill 1');
+  await x.press('Motion blur on kill 1');
+  assert.match(x.title(), /^Motion blur/);
+  x.p.sel = { kind: 'effect', item: x.p.items()[0].id, id: x.of('xray')[0].id };
+  x.p.emit();
+  assert.match(x.title(), /^X-ray/);
+  for (const row of LINES) {
+    x.el.querySelectorAll('.ep-bl').find((b) => b.textContent === ROW_LABEL[row as LineId])!.click();
+    assert.equal(x.settings().length, 1);
+    assert.match(x.title(), new RegExp(`^${ROW_LABEL[row as LineId]}`));
+  }
+  assert.equal(x.effects().length, 2, 'looking at a line puts nothing on');
+});
+
+test('the ready-made angles: in the clip, and the kill once more behind it', async () => {
+  const x = await editing([A]);
+  await x.press('Add camera');
+  await x.press('See kill 1 through p6\'s eyes');
+  const e = x.of('camera');
+  assert.ok(e.length === 1 && e[0].type === 'camera' && e[0].mode === 'victim' && e[0].slot === 6);
+  assert.match(x.title(), /^Camerap6's eyes/);
+  await x.press('Add camera');
+  await x.press('Kill 1 from behind p1');
+  assert.equal(x.p.items().length, 2);
+  const [first, again] = x.p.items();
+  assert.deepEqual([again.clipId, again.speed?.points[0].speed], [first.clipId, 0.5]);
+  assert.ok(again.start < 220.04 && again.end > 220.04 && again.end < 224);
+  assert.equal(first.effects.length, 1, 'the clip itself stays as it was');
+  x.p.undo();
+  await wait();
+  assert.equal(x.p.items().length, 1);
+});
+
+test('a camera that ends before a kill is about that kill: the play button and the board say so', async () => {
+  const x = await editing([A]);
+  await x.click('.ep-bh', 1);
+  await x.press('Add camera');
+  await x.press('Fly into the player\'s eyes before kill 2');
+  await wait();
+  assert.ok(x.p.here()!.demo < 222.1, 'nearer to kill 1');
+  assert.ok(x.button('Kill 2'));
+  assert.ok(x.el.querySelectorAll('.ep-bh')[1].classList.contains('is-on'));
+  // one that shows several kills: the one at the playhead
+  x.p.undo();
+  await x.at(224.1);
+  await x.click('.ep-cam');
+  await x.at(224.1);
+  await x.press('Behind and above the player');
+  assert.ok(x.button('Kill 2'));
+  await x.at(220);
+  assert.ok(x.button('Kill 1'));
+});
+
+test('copied to the other kills of the clip and of the movie; a whole clip to every clip', async () => {
+  const x = await editing();
+  await x.press('X-ray on kill 1');
+  await x.press('Copy X-ray to...');
+  await x.press('The other kills of this clip');
+  assert.deepEqual([x.of('xray').length, x.of('xray', 1).length], [2, 0]);
+  await x.press('Copy X-ray to...');
+  await x.press('Every kill of the movie');
+  assert.deepEqual([x.of('xray').length, x.of('xray', 1).length], [2, 2]);
+  await x.press('Motion blur on the whole clip');
+  await x.press('Copy Motion blur to...');
+  await x.press('Every clip of the movie');
+  assert.deepEqual([0, 1].map((i) => x.of('blur', i).map((e) => [e.start, e.end])), x.p.items().map((it) => [[it.start, it.end]]));
+});
+
+test('from the keyboard: the arrows go over the board, Delete takes off the effect and never the clip', async () => {
+  const x = await editing([A]);
+  let at = x.tab('.ep-board [tabindex="0"]');
+  assert.match(at.textContent, /^1/, 'Tab comes to the picked kill');
+  at.press('ArrowDown');
+  at = x.active();
+  assert.equal(at.getAttribute('aria-label'), 'Zoom on kill 1');
+  at.press('ArrowRight');
+  assert.equal(x.active().getAttribute('aria-label'), 'Zoom on kill 2');
+  x.active().click();
+  await wait();
+  assert.equal(x.of('fov').length, 1);
+  assert.match(x.active().getAttribute('aria-label') ?? '', /^Zoom: /, 'the keyboard stays on the square');
+  x.active().press('Delete');
+  await wait();
+  assert.equal(x.of('fov').length, 0);
+  x.active().press('Delete');
+  await wait();
+  assert.equal(x.p.items().length, 1, 'nothing there: nothing happens');
+  // in the settings too
+  await x.press('Speed on kill 1');
+  x.tab('[data-k=flip]').press('Delete');
+  await wait();
+  assert.equal(x.p.items()[0].speed?.points.length ?? 0, 0);
+  x.tab('[data-k=flip]').press('Delete');
+  assert.equal(x.p.items().length, 1);
+});
+
+test('Delete pressed twice takes one thing off, also where another one lies under it', async () => {
+  const x = await editing([A]);
+  await x.press('X-ray on the whole clip');
+  await x.press('X-ray on kill 1');
+  assert.equal(x.of('xray').length, 2);
+  // clicked on the timeline, and clicked in the board
+  for (const how of ['timeline', 'board']) {
+    const short = () => x.of('xray').find((e) => e.end - e.start < 3)!;
+    if (how === 'timeline') { x.p.sel = { kind: 'effect', item: x.p.items()[0].id, id: short().id }; x.p.emit(); await wait(); } else await x.click('.ep-on.is-picked');
+    assert.equal(await x.del(), true);
+    assert.deepEqual([x.of('xray').length, short()], [1, undefined], how);
+    assert.equal(x.p.canDelete(), false, 'the button is off as well');
+    assert.equal(await x.del(), false);
+    assert.equal(x.of('xray').length, 1);
+    // a click on what is left, and it is meant
+    if (how === 'timeline') { x.p.undo(); await wait(); }
+  }
+  await x.click('.ep-on');
+  assert.equal(await x.del(), true);
+  assert.deepEqual([x.of('xray').length, x.p.items().length], [0, 1]);
+});
+
+test('a camera that the user flies cannot be copied, and the button says why', async () => {
+  const x = await editing();
+  await x.at(219);
+  setCamera(x.p, x.app.timeline as never, 'path');
+  await wait();
+  const copy = x.button('Copy Camera to...');
+  assert.ok(copy.disabled);
+  assert.match(copy.title, /belongs to its place on the map/);
+  setCamera(x.p, x.app.timeline as never, 'follow');
+  await wait();
+  assert.match(x.button('Copy Camera to...').title, /^Put the same/);
+});
+
+test('from the keyboard: clip, transition, clip, and Control with an arrow moves a clip', async () => {
+  const x = await editing();
+  const first = x.p.items()[0].id, second = x.p.items()[1].id;
+  x.tab('.ep-clip').press('ArrowRight');
+  assert.match(x.title(), /^Transition/);
+  assert.equal(x.active().dataset.k, `join:${second}`);
+  x.active().press('ArrowRight');
+  assert.equal(x.p.selectedItem()?.id, second);
+  assert.equal(x.active().dataset.k, `clip:${second}`);
+  x.active().press('ArrowLeft', { ctrlKey: true });
+  await wait();
+  assert.deepEqual(x.p.items().map((it) => it.id), [second, first]);
+  assert.equal(x.active().dataset.k, `clip:${second}`, 'the keyboard goes along with it');
+});
+
+test('the main button: on to Export with the whole movie, or back to Clips without one', async () => {
+  const x = await editing([A]);
+  x.p.setTarget({ kind: 'clip', id: C });
+  await x.press('Export movie');
+  assert.equal(x.app.state.screen, 'export');
+  assert.deepEqual(x.p.target, { kind: 'movie' });
+  const none = await editing([]);
+  assert.match(none.el.textContent, /No clips in the movie yet/);
+  await none.press('Go to Clips');
+  assert.equal(none.app.state.screen, 'clips');
+});
+
+test('Reset clip takes everything off, and one undo brings it back', async () => {
+  const x = await editing([A]);
+  assert.ok(x.button('Reset clip').disabled, 'nothing to reset');
+  await x.press('X-ray on kill 1');
+  await x.press('Speed on kill 2');
+  await x.press('Reset clip');
+  assert.deepEqual([x.effects().length, x.p.items()[0].speed?.points.length ?? 0], [0, 0]);
+  x.p.undo();
+  await wait();
+  assert.deepEqual([x.effects().length, x.p.items()[0].speed!.points.length > 0], [1, true]);
+});
+
+// ---------------------------------------------------------------- what Delete takes away
+
+test('Delete takes a clip off only when the clip itself was clicked', async () => {
+  const x = await editing(), n = () => x.p.items().length;
+  assert.equal(await x.del(), false, 'the first clip is picked by the screen, not by the user');
+  await x.at(424.5, 1);
+  assert.equal(x.p.selectedItem()?.clipId, C, 'the playhead moved on');
+  assert.equal(await x.del(), false);
+  // a marker: that one goes
+  x.p.addMarkerAtPlayhead();
+  await wait();
+  x.p.sel = { kind: 'marker', id: x.p.movie().markers[0].id };
+  x.p.emit();
+  assert.equal(await x.del(), true);
+  assert.deepEqual([x.p.movie().markers.length, n()], [0, 2]);
+  // Esc: nothing is picked
+  x.p.sel = null;
+  x.p.emit();
+  assert.equal(await x.del(), false);
+  // the clip's picture
+  await x.click('.ep-clip', 1);
+  assert.equal(await x.del(), true);
+  assert.equal(n(), 1);
+});
+
+test('after a click in the panel Delete is for what was clicked there', async () => {
+  const x = await editing(), n = () => x.p.items().length;
+  await x.click('.ep-clip');
+  await x.press('Speed on kill 1');
+  await x.click('.ep-on');
+  await x.del();
+  assert.deepEqual([x.p.items()[0].speed?.points.length ?? 0, n()], [0, 2], 'the slow motion');
+  await x.del();
+  assert.equal(n(), 2, 'and once more: nothing is on there');
+  // a camera of the strip
+  await x.press('Add camera');
+  await x.press('See kill 1 through p6\'s eyes');
+  await x.click('.ep-clip');
+  await x.click('.ep-cam');
+  await x.del();
+  assert.equal(n(), 2);
+  // the settings: a clip that was picked before is not meant any more
+  await x.press('X-ray on kill 1');
+  await x.click('.ep-clip');
+  x.p.openRow = 'xray';
+  x.p.emit();
+  x.el.querySelector('.ep-group')!.dispatchEvent(new SmallEvent('pointerdown', { button: 0 }));
+  await x.del();
+  assert.deepEqual([x.of('xray').length, n()], [0, 2]);
+  // a transition: a hard cut again
+  x.p.setTransition(x.p.items()[1].id, 'fade');
+  await wait();
+  await x.click('.ep-join');
+  await x.del();
+  assert.deepEqual([x.p.items()[1].transitionIn, n()], ['cut', 2]);
+  // the name of a line, with nothing on
+  await x.click('.ep-clip');
+  await x.click('.ep-bl', 1);
+  await x.del();
+  assert.equal(n(), 2);
+});
+
+// ---------------------------------------------------------------- the settings are those of what is picked
+
+test('an effect picked on the timeline has its own settings, also when the playhead is at another kill', async () => {
+  const x = await editing([A]);
+  await x.press('X-ray on kill 1');
+  x.slide('Strength', 0.3);
+  await x.press('X-ray on kill 2');
+  x.slide('Strength', 0.9);
+  await x.press('X-ray: Flash, 30%');
+  const [one, two] = x.of('xray') as Extract<HighlightEffect, { type: 'xray' }>[];
+  x.p.sel = { kind: 'effect', item: x.p.items()[0].id, id: two.id };
+  x.p.emit();
+  assert.match(x.title(), /kill 2/);
+  x.slide('Strength', 0.5);
+  assert.deepEqual([one.strength, two.strength], [0.3, 0.5]);
+  // the playhead is moved away by hand: the settings are for what is on screen again
+  await x.at(220);
+  assert.match(x.title(), /kill 1/);
+  // playing past it does not count
+  await x.press('X-ray: Flash, 50%');
+  x.app.play();
+  x.p.seekItem(x.p.items()[0].id, 219);
+  x.app.pause();
+  await wait();
+  assert.match(x.title(), /kill 2/);
+});
+
+test('a new key away from the kills has its own settings', async () => {
+  const x = await editing([A]);
+  await x.press('Zoom on kill 1');
+  const end = x.p.items()[0].end;
+  await x.at(end - 0.4);
+  x.p.addFovKey();
+  await wait();
+  const made = x.of('fov')[1] as Extract<HighlightEffect, { type: 'fov' }>;
+  assert.ok(made && made.keys.length === 1);
+  x.slide('Zoom', 620);
+  assert.ok(made.keys[0].fov < 45 && made.keys[0].fov > 30, `${made.keys[0].fov}`);
+  assert.equal(x.of('fov').length, 2, 'and no other zoom is made');
+  // back to the keys of the first: they are still that zoom's
+  await x.press('To the keyframe before');
+  assert.match(x.title(), /^Zoomkill 1/);
+});
+
+test('of two kills at the same moment the one that was clicked is meant', async () => {
+  const x = await editing([], { kills: [{ t: 220, by: 1, dies: 6 }, { t: 220.004, by: 1, dies: 7 }, { t: 226, by: 1, dies: 8 }] });
+  assert.equal(x.el.querySelectorAll('.ep-bh').length, 4);
+  await x.click('.ep-bh', 1);
+  assert.ok(x.el.querySelectorAll('.ep-bh')[1].classList.contains('is-on'));
+  await x.press('Focus on kill 2');
+  assert.equal((x.of('focus')[0] as Extract<HighlightEffect, { type: 'focus' }>).keys[0].slot, 7);
+  await x.click('.ep-bh', 0);
+  assert.ok(x.el.querySelectorAll('.ep-bh')[0].classList.contains('is-on'));
+});
+
+test('a clip without kills: each of its effects can be opened and taken off', async () => {
+  const x = await editing([]);
+  const h = x.p.addManual(300, 312)!;
+  x.p.keep(h.id, true);
+  await wait();
+  for (const [a, b] of [[1, 2], [5, 6], [9, 10]]) { x.p.range = { a, b }; x.p.emit(); await wait(); await x.press('X-ray on the marked range'); }
+  x.p.range = { a: null, b: null };
+  x.p.emit();
+  await wait();
+  assert.equal(x.el.querySelectorAll('.ep-on').length, 1, 'one square for all of them');
+  assert.equal(x.el.querySelectorAll('.ep-on')[0].dataset.more, '+2');
+  const all = x.of('xray');
+  for (const e of [all[1], all[0]]) {
+    x.p.sel = { kind: 'effect', item: x.p.items()[0].id, id: e.id };
+    x.p.emit();
+    assert.match(x.title(), new RegExp(`0:0${(e.start - 300).toFixed(1)} to 0:0${(e.end - 300).toFixed(1)}$`));
+    await x.press('Take off');
+    assert.ok(!x.of('xray').includes(e));
+  }
+  assert.deepEqual(x.of('xray'), [all[2]], 'only the ones that were taken off are gone');
+});
+
+test('the whole clip: "Put on" leaves the others alone, "Take off all" takes them all', async () => {
+  const x = await editing([A]);
+  await x.press('X-ray on kill 1');
+  await x.press('X-ray on kill 2');
+  await x.click('.ep-bh', 2);
+  assert.match(x.title(), /^X-raywhole clip: off/);
+  assert.ok(x.button('Put on') && x.button('Take off all'));
+  await x.press('Put on');
+  assert.equal(x.of('xray').length, 3);
+  await x.press('Take off');
+  assert.equal(x.of('xray').length, 2, 'the two on the kills are there');
+  await x.press('Take off all');
+  assert.equal(x.of('xray').length, 0);
+  // the speed of a clip that is slow in places is not wiped by a slider
+  await x.press('Speed on kill 1');
+  await x.click('.ep-bh', 2);
+  assert.equal(x.slider('Speed').disabled, true);
+  await x.press('Put on');
+  assert.ok(x.p.items()[0].speed!.points.length >= 4 && x.p.items()[0].speed!.points.some((k) => k.speed === 0.25), 'half as fast as it was');
+});
+
+// ---------------------------------------------------------------- sliders
+
+test('a slider that is dragged stays, and what it put on can be taken off when it is let go', async () => {
+  for (const [row, label, ...to] of [['speed', 'Speed', 500, 520, 540], ['xray', 'Strength', 0.4, 0.5], ['fov', 'Zoom', 500, 600], ['blur', 'Amount', 0.2, 0.9], ['focus', 'Blur', 0.2, 0.9]] as [LineId, string, ...number[]][]) {
+    const x = await editing([A]);
+    await x.click('.ep-bl', LINES.indexOf(row));
+    assert.match(x.title(), /: off$/);
+    x.slide(label, ...to);
+    await wait();
+    assert.ok(!/: off/.test(x.title()), row);
+    assert.ok(x.button('Take off'));
+    assert.equal(x.el.querySelectorAll('.ep-on').length, 1);
+    x.p.undo();
+    await wait();
+    assert.equal(x.effects().length + (x.p.items()[0].speed?.points.length ?? 0), 0, `${row}: one step`);
+  }
+});
+
+test('a slider that is held stays the same one while the movie around it gets longer', async () => {
+  const x = await editing([A]);
+  await x.press('Speed on kill 2');
+  const s = x.slider('Speed');
+  s.dispatchEvent(new SmallEvent('pointerdown', { button: 0 }));
+  for (const v of ['420', '300', '150']) {
+    s.value = v;
+    s.dispatchEvent(new SmallEvent('input'));
+    // (the picture is made anew, and the playhead is at the same moment of a longer movie)
+    await wait(20);
+    assert.ok(s.isConnected, v);
+  }
+  assert.ok(Math.abs(x.p.items()[0].speed!.points[1].speed - 0.17) < 0.02);
+  s.point('pointerup');
+  s.dispatchEvent(new SmallEvent('change'));
+  await wait(20);
+  assert.ok(!s.isConnected, 'let go, everything is drawn as it is now');
+  assert.match(x.title(), /^Speedkill 2/);
+  x.p.undo();
+  await wait();
+  assert.equal(x.p.items()[0].speed!.points[1].speed, 0.5, 'one step');
+});
+
+test('the smooth ends of a slow stretch can be dragged, one after the other', async () => {
+  const x = await editing([A]);
+  await x.press('Speed on kill 1');
+  const line = () => x.p.items()[0].speed!.points;
+  const was = line().map((k) => [k.easeIn, k.easeOut]).join();
+  x.slide('Smooth in', 0.02, 0.05);
+  await wait();
+  x.slide('Smooth out', 0.02, 0.04);
+  await wait();
+  assert.notEqual(line().map((k) => [k.easeIn, k.easeOut]).join(), was);
+  // a point put with R right after a drag that was never let go is not lost
+  const s = x.slider('Speed');
+  s.value = '300';
+  s.dispatchEvent(new SmallEvent('input'));
+  await x.at(223);
+  x.p.addSpeedPoint();
+  await wait();
+  const n = line().length;
+  x.slide('Speed', 400);
+  assert.equal(line().length, n);
+});
+
+// ---------------------------------------------------------------- cameras
+
+type Camera = Extract<HighlightEffect, { type: 'camera' }>;
+const look = (x: Awaited<ReturnType<typeof editing>>): Pick<Camera, 'mode' | 'keys' | 'move'> => ({ ...(cameraNow(x.p)!.shot.effect ?? { mode: 'pov' }) });
+
+test('another camera picture and back: a flown path and an orbit are as they were', async () => {
+  const x = await editing([A]);
+  await x.click('.ep-cam');
+  await x.press('A camera you fly yourself');
+  const e = x.of('camera')[0] as Extract<HighlightEffect, { type: 'camera' }>;
+  e.keys = [e.start, 219.5, 222].map((time, i) => ({ id: `k${i}`, time, origin: [i * 50, i * 20, 80], angles: [0, i * 40, 0], fov: 90 - i * 10 }));
+  e.end = 222;
+  x.p.changed();
+  x.p.commit();
+  await x.at(219);
+  const path = JSON.stringify(look(x).keys);
+  await x.press('Through the eyes of a player');
+  assert.equal(look(x).mode, 'pov');
+  await x.press('A camera you fly yourself');
+  assert.equal(JSON.stringify(look(x).keys), path);
+  await x.press('Circles the player');
+  await x.press('A camera you fly yourself');
+  assert.equal(JSON.stringify(look(x).keys), path, 'an orbit that was only looked at does not take its place');
+  await x.press('Circles the player');
+  x.slide('Distance', 250);
+  x.slide('Starts at', -90);
+  await wait();
+  await x.press('Behind and above the player');
+  await x.press('Circles the player');
+  assert.deepEqual([look(x).move?.distance, look(x).move?.startAngle], [250, -90]);
+  await x.press('A camera you fly yourself');
+  assert.ok(look(x).keys!.length > 3, 'an orbit that was set up becomes the path of its flight');
+});
+
+test('a path can be built with the diamond: at its last key the settings are still those of the path', async () => {
+  const x = await editing([A]);
+  await x.at(218);
+  await x.click('.ep-cam');
+  await x.press('A camera you fly yourself');
+  await x.press('Fly camera');
+  assert.ok(x.p.fly);
+  for (const [t, y] of [[219, 100], [220.5, 200]]) {
+    await x.at(t);
+    x.p.setFlyPose({ origin: [0, y, 100] });
+    if (t === 219) await x.press('Put a keyframe at the playhead (C)'); else { x.p.addCameraKey(); await wait(); }
+    assert.match(x.title(), /^CameraPath/, `after the key at ${t}`);
+  }
+  assert.equal(look(x).keys!.length, 3);
+  assert.equal(x.p.cameraKeyHere(), 3, 'C moves this key now');
+  // the diamond is lit there and takes the key away; the only key is the camera and stays
+  await x.press('Take this keyframe away');
+  await x.at(219);
+  assert.match(x.title(), /^CameraPath/);
+  await x.press('Take this keyframe away');
+  assert.equal(look(x).keys!.length, 1);
+  await x.press('To the keyframe before');
+  assert.ok(x.button('The only keyframe').disabled);
+  // another camera: the view is the movie again
+  await x.press('Behind and above the player');
+  assert.equal(x.p.fly, false);
+});
+
+test('C with several cameras: a still camera as long as the one that is on, not over the next', async () => {
+  const x = await editing([A]);
+  await x.at(222);
+  addCamera(x.p);
+  await wait();
+  setCamera(x.p, x.app.timeline as never, 'follow');
+  await x.at(219);
+  x.p.setFly(true);
+  x.p.addCameraKey();
+  await wait();
+  const cams = x.of('camera') as Extract<HighlightEffect, { type: 'camera' }>[];
+  assert.deepEqual(cams.map((e) => [e.mode, e.start, e.end]), [['follow', 222, x.p.items()[0].end], ['path', 219, 222]]);
+});
+
+// ---------------------------------------------------------------- the rest
+
+test('a marked range stays on its moments when the clip gets slower', async () => {
+  const x = await editing([A]);
+  x.p.range = { a: 4, b: 5 };
+  x.p.emit();
+  await wait();
+  const { start, end } = x.p.marked()[0];
+  await x.press('Speed on the marked range');
+  x.slide('Speed', 300, 350);
+  await wait();
+  const now = x.p.marked()[0];
+  assert.ok(Math.abs(now.start - start) < 0.005 && Math.abs(now.end - end) < 0.005, `${now.start} to ${now.end}`);
+  assert.ok(x.p.range.b! - x.p.range.a! > 1.3, 'it is longer on screen');
+  await x.press('X-ray on the marked range');
+  assert.ok(Math.abs(x.of('xray')[0].end - end) < 0.005);
+  x.p.undo();
+  await wait();
+  assert.ok(x.p.marked()[0], 'an undo does not lose it');
+});
+
+test('a new focus is on the player when the camera looks from outside, else on the enemy', async () => {
+  const x = await editing([A]);
+  await x.press('Focus on kill 1');
+  const slot = () => (x.of('focus')[0] as Extract<HighlightEffect, { type: 'focus' }>).keys[0].slot;
+  assert.equal(slot(), 6);
+  await x.press('Take off');
+  await x.click('.ep-cam');
+  await x.press('Behind and above the player');
+  await x.click('.ep-bh', 1);
+  await x.press('Focus on kill 2');
+  assert.equal(slot(), 1);
+});
+
+test('Hide HUD that is off hides nothing, and one tick hides that alone', async () => {
+  const x = await editing([A]), ticks = () => x.el.querySelectorAll('input').filter((i) => i.type === 'checkbox').map((i) => i.checked);
+  await x.click('.ep-bl', LINES.indexOf('hud'));
+  assert.deepEqual(ticks(), [false, false, false]);
+  const feed = x.el.querySelectorAll('input').find((i) => i.dataset.k === 'set:killFeed')!;
+  feed.checked = true;
+  feed.dispatchEvent(new SmallEvent('change'));
+  await wait();
+  const e = x.of('hud')[0] as Extract<HighlightEffect, { type: 'hud' }>;
+  assert.deepEqual([e.hud, e.killFeed, e.crosshair], [true, false, true]);
+  assert.deepEqual(ticks(), [false, true, false]);
+});
+
+test('the settings of a transition close when a clip is picked on the timeline', async () => {
+  const x = await editing();
+  await x.click('.ep-join');
+  assert.match(x.title(), /^Transition/);
+  x.p.sel = { kind: 'item', id: x.p.items()[1].id };
+  x.p.seekItem(x.p.items()[1].id, x.p.items()[1].start + 1);
+  x.p.emit();
+  await wait();
+  assert.doesNotMatch(x.title(), /^Transition/);
+});
+
+// ---------------------------------------------------------------- kills in quick succession, trims, playing
+
+const QUICK: DemoSpec = { kills: [220, 220.5, 221, 221.5, 222].map((t, i) => ({ t, by: 1, dies: 6 + i })) };
+
+test('copied to kills in quick succession nothing gets lost: every kill has it, the first one too', async () => {
+  for (const row of LINES) {
+    const x = await editing([], QUICK), name = ROW_LABEL[row], it = x.p.items()[0];
+    await x.press(`${name} on kill 1`);
+    const first = row === 'speed' ? it.speed!.points.map((k) => [k.time, k.speed]) : [x.of(row)[0].start, x.of(row)[0].end];
+    await x.press(`Copy ${name} to...`);
+    await x.press('The other kills of this clip');
+    const parts = partsOf(row, it), clip = x.p.clipOf(it)!;
+    for (const k of clip.kills) assert.ok(parts.some((p) => k.time >= p.start - 0.02 && k.time <= p.end + 0.02), `${name} on the kill at ${k.time}`);
+    if (row === 'speed') { assert.deepEqual(it.speed!.points.slice(0, 4).map((k) => [k.time, k.speed]), first); assert.ok(parts.every((p) => p.speed === 0.5), 'not slower and slower'); }
+    else {
+      assert.deepEqual([x.of(row)[0].start, x.of(row)[0].end], first);
+      for (let i = 1; i < parts.length; i++) assert.ok(parts[i].start >= parts[i - 1].end - 0.002, `${name}: one after the other`);
+    }
+    // the board has a square for every one of them, and none is empty
+    assert.equal(x.el.querySelectorAll('.ep-cell').filter((b) => b.title.startsWith(`${name} on kill`)).length, 0, name);
+  }
+});
+
+test('the speed of one kill does not change that of another, and Delete takes only the slow motion', async () => {
+  const x = await editing(), pts = () => x.p.items()[0].speed?.points.map((k) => k.speed) ?? [];
+  await x.click('.ep-clip');
+  await x.press('Speed on kill 1');
+  await x.click('.ep-bh', 1);
+  x.slide('Speed', 436, 420, 360, 300);
+  await wait();
+  const now = pts();
+  assert.equal(now.length, 8);
+  assert.deepEqual([now[1], now[2]], [0.5, 0.5], 'kill 1');
+  assert.ok(now[5] < 0.35 && now[5] === now[6], 'kill 2');
+  assert.equal(await x.del(), true);
+  assert.deepEqual([x.p.items().length, pts().length], [2, 4]);
+});
+
+test('slow motion that a trim has cut goes as a whole, and what the trim hides elsewhere stays', async () => {
+  const x = await editing([A]), it = () => x.p.items()[0];
+  await x.press('Speed on kill 1');
+  await x.press('Speed on kill 2');
+  const { start, end } = it();
+  // the end is trimmed so far that only kill 1 is left
+  x.p.trimItem(it().id, 'end', 222);
+  x.p.commit();
+  await wait();
+  await x.click('.ep-bh');
+  await x.press('Take off');
+  x.p.trimItem(it().id, 'end', end);
+  x.p.commit();
+  await wait();
+  assert.deepEqual(partsOf('speed', it()).map((p) => p.speed), [0.5], 'kill 2 is still slow');
+  // the start is trimmed into the slow part of kill 2
+  x.p.trimItem(it().id, 'start', 224);
+  x.p.commit();
+  await wait();
+  await x.click('.ep-bh');
+  await x.press('Take off');
+  x.p.trimItem(it().id, 'start', start);
+  x.p.commit();
+  assert.deepEqual(partsOf('speed', it()), [], 'nothing of it is left behind');
+});
+
+test('put on the whole clip again it covers the clip as it is now', async () => {
+  const x = await editing([A]);
+  await x.press('Motion blur on the whole clip');
+  x.slide('Amount', 0.8);
+  await wait();
+  await x.press('Take off');
+  x.p.trimItem(x.p.items()[0].id, 'start', 215);
+  x.p.trimItem(x.p.items()[0].id, 'end', 230);
+  x.p.commit();
+  await wait();
+  await x.press('Motion blur on the whole clip');
+  const e = x.of('blur')[0] as Extract<HighlightEffect, { type: 'blur' }>;
+  assert.deepEqual([e.start, e.end, e.shutter], [215, 230, 0.8]);
+});
+
+test('a new key between two zooms does not cover the later one', async () => {
+  const x = await editing([A]);
+  await x.press('Zoom on kill 1');
+  await x.press('Zoom on kill 2');
+  await x.at(221.5);
+  x.p.addFovKey();
+  await wait();
+  const zooms = x.of('fov').sort((a, b) => a.start - b.start);
+  assert.equal(zooms.length, 3);
+  assert.equal(zooms[1].end, zooms[2].start);
+});
+
+test('while the movie plays the buttons are for the camera the panel shows', async () => {
+  const x = await editing(), cams = () => shotsOf(x.p.items()[0]).map((s) => s.effect?.mode ?? 'pov');
+  await x.at(219);
+  addCamera(x.p);
+  await wait();
+  setCamera(x.p, x.app.timeline as never, 'follow');
+  await x.at(222);
+  addCamera(x.p);
+  await wait();
+  setCamera(x.p, x.app.timeline as never, 'orbit');
+  await wait();
+  assert.match(x.title(), /^CameraOrbit/);
+  x.app.play();
+  x.p.seekItem(x.p.items()[1].id, 420);
+  await wait();
+  await x.press('Remove');
+  x.app.pause();
+  assert.deepEqual(cams(), ['pov', 'follow']);
+});
+
+test('a menu that is open goes when the movie changes under it', async () => {
+  const x = await editing([A]), open = () => page.body.querySelectorAll('.ep-menu').length;
+  await x.press('X-ray on kill 1');
+  await x.press('Add camera');
+  assert.equal(open(), 1);
+  x.p.undo();
+  await wait();
+  assert.equal(open(), 0);
+  await x.press('Add camera');
+  x.app.set({ screen: 'clips' });
+  await wait();
+  assert.equal(open(), 0);
+});
+
+test('one step to undo: the same transition everywhere', async () => {
+  const x = await editing([A, C, D]);
+  await x.click('.ep-join');
+  await x.press('Whip pan');
+  await x.press('Copy transition to...');
+  await x.press('Between all clips of the movie');
+  assert.deepEqual(x.p.items().slice(1).map((it) => it.transitionIn), ['whip', 'whip']);
+  x.p.undo();
+  assert.deepEqual(x.p.items().slice(1).map((it) => it.transitionIn), ['whip', 'cut']);
+});
+
+test('Delete that is held down takes one clip, not one after the other', async () => {
+  const x = await editing([A, C, D]);
+  const t = x.tab('.ep-clip');
+  t.press('Delete');
+  await wait();
+  x.active().press('Delete', { repeat: true });
+  x.active().press('Delete', { repeat: true });
+  await wait();
+  assert.equal(x.p.items().length, 2);
+});
+
+test('a kill right after another one is seen once more itself', async () => {
+  const x = await editing([], { kills: [{ t: 222.95, by: 1, dies: 6 }, { t: 223, by: 1, dies: 7 }, { t: 226, by: 1, dies: 8 }] });
+  await x.click('.ep-bh', 1);
+  await x.press('Add camera');
+  await x.press('Kill 2 through p7\'s eyes');
+  const again = x.p.items()[1];
+  assert.ok(again.start < 222.6 && again.end > 223.3, `${again.start} to ${again.end}`);
+});
+
+test('a camera that is flown: from the menu to the first keyframe', async () => {
+  const x = await editing([A]);
+  await x.at(221);
+  await x.press('Add camera');
+  await x.press('A camera that you fly yourself');
+  await wait();
+  assert.equal(x.p.fly, true);
+  assert.match(x.title(), /^CameraStill camera/);
+  assert.deepEqual(shotsOf(x.p.items()[0]).map((s) => s.effect?.mode ?? 'pov'), ['pov', 'path']);
+  x.p.undo();
+  await wait();
+  assert.equal(x.effects().length, 0, 'one step');
+  // on a marked range it is as long as that
+  x.p.setFly(false);
+  x.p.range = { a: 2, b: 4 };
+  x.p.emit();
+  await wait();
+  const [mark] = x.p.marked();
+  await x.press('Add camera');
+  await x.press('A camera that you fly yourself');
+  await wait();
+  const e = x.of('camera')[0];
+  assert.ok(x.of('camera').length === 1 && Math.abs(e.start - mark.start) < 0.01 && Math.abs(e.end - mark.end) < 0.01);
+});
+
+test('while a video is made nothing in the panel can be reached', async () => {
+  const x = await editing([A]), it = x.p.items()[0].id;
+  x.p.exporting = true;
+  x.p.emit();
+  assert.equal((x.el as unknown as { inert: boolean }).inert, true);
+  x.p.setTransition(it, 'fade');
+  assert.equal(x.p.items()[0].transitionIn, 'cut');
+  x.p.exporting = false;
+  x.p.emit();
+  assert.equal((x.el as unknown as { inert: boolean }).inert, false);
+});
+
+test('a marker can be taken away with Reset clip right after it was put', async () => {
+  const x = await editing([A]);
+  await x.at(221);
+  assert.ok(x.button('Reset clip').disabled);
+  x.p.addMarkerAtPlayhead();
+  await wait();
+  assert.ok(!x.button('Reset clip').disabled);
+});

@@ -55,10 +55,10 @@ function open(output: Partial<RenderOutput> = {}, over: Record<string, unknown> 
 const checked = (ms = 60_000) => clock.run(pause(ms));
 const off = (list: string[]): string[] => list.filter((x) => x.includes('(off)')).map((x) => x.replace(/ \(off\).*/, ''));
 
-test('the length and the size of the video are next to the Export button', async () => {
+test('the length and the size of the video are next to the Export button, and that one is in the corner', async () => {
   const s = open();
   await checked();
-  assert.match(s.text(), /0:45, about 108 MBExport movieAdd to queue/);
+  assert.match(s.text(), /0:45, about 108 MBAdd to queueExport movie/);
   s.pick({ crf: 6 });
   assert.match(s.text(), /0:45, about 430 MB/);
   s.pick({ crf: 18, width: 3840, height: 2160 });
@@ -66,7 +66,7 @@ test('the length and the size of the video are next to the Export button', async
   // a clip: with its slow motion
   s.pick({ width: 1920, height: 1080 });
   s.change({ target: { kind: 'clip', id: 'a' } });
-  assert.match(s.text(), /0:10, about 24 MBExport clip/);
+  assert.match(s.text(), /0:10, about 24 MBAdd to queueExport clip/);
   s.change({ format: 'dem' });
   assert.doesNotMatch(s.text(), /about/, 'a demo file has no bit rate');
   s.change({ format: 'mp4', target: { kind: 'movie' }, movieLength: () => 0 });
@@ -76,7 +76,7 @@ test('the length and the size of the video are next to the Export button', async
 test('a step of a drag that changes nothing one can read builds nothing anew', async () => {
   const s = open();
   await checked();
-  const button = () => (s.panel.el as unknown as SmallElement).querySelectorAll('.ex-go')[0];
+  const button = () => (s.panel.el as unknown as SmallElement).querySelectorAll('.is-next-step')[0];
   const before = button();
   assert.ok(before);
   for (const seconds of [45.01, 45.02, 45.03]) s.change({ movieLength: () => seconds });

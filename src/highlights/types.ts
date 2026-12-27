@@ -70,6 +70,11 @@ export interface CameraMove {
   /** Orbit: degrees the camera turns round the player over the span; positive is
    *  counter-clockwise seen from above, negative clockwise. */
   turn?: number;
+  /** Seconds at the end of the span in which the camera flies into the player's own eyes, instead of a
+   *  hard cut to the first person view after it. */
+  flyIn?: number;
+  /** Seconds at the start of the span in which it comes out of them. */
+  flyOut?: number;
 }
 
 /** One key of a camera path: where the camera is at a demo time. */

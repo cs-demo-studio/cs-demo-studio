@@ -5,6 +5,9 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import type { DemoTimeline } from '../src/contract/types.ts';
+import { addCamera, cameraNow, CAMERAS, copyCamera, nudgeCamera, putCamera, removeCamera, setCamera } from '../src/edit/cameras.ts';
+import { killsIn } from '../src/edit/rows.ts';
+import { againItem, angleCamera, angleSpan } from '../src/edit/shots.ts';
 import { cameraKey } from '../src/highlights/edit.ts';
 import { setPointEase, setPointSpeed } from '../src/highlights/speedline.ts';
 import { TRANSITION_ORDER, type EffectKey } from '../src/highlights/types.ts';
@@ -59,18 +62,31 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
     removeItem: () => it && p.removeItem(it.id),
     startOver: () => it && chance(0.4) && p.startOver(it.clipId),
     addEffect: () => p.addEffect(pick(['xray', 'fov', 'hud', 'camera', 'blur', 'focus'])),
-    addMove: () => p.addMove(pick(['orbit', 'follow', 'push', 'victim'])),
+    newCamera: () => addCamera(p),
+    setCamera: () => setCamera(p, app.timeline as DemoTimeline, pick(CAMERAS), it && chance(0.3) ? { item: it, slot: 1 + Math.floor(rnd() * 8) } : {}),
+    removeCamera: () => removeCamera(p, chance(0.5) ? it : null),
+    nudgeCamera: () => { nudgeCamera(p, (rnd() - 0.5) * 2, it); },
+    copyCamera: () => { const c = cameraNow(p, it); if (c) copyCamera(p, c, p.items()); },
+    angle: () => {
+      const clip = p.clipOf(it), kills = clip && it ? killsIn(clip, it) : [], n = Math.floor(rnd() * kills.length), kind = pick(['fly-in', 'enemy', 'fly-out'] as const);
+      const s = it ? angleSpan(kind, kills, n, it) : null;
+      if (it && clip && s) putCamera(p, it, angleCamera(kind, kills[n], clip.slot, s, p.world));
+    },
+    again: () => {
+      const clip = p.clipOf(it), kills = clip && it ? killsIn(clip, it) : [];
+      if (it && clip && kills.length) p.addAfter(it.id, againItem(it, clip, pick(kills), p.limits(), { mode: pick(['victim', 'follow', 'orbit'] as const) }, pick([1, 0.5])));
+    },
     moveToPath: () => it && e && p.moveToPath(it.id, e.id),
     removeEffect: () => it && e && chance(0.4) && p.removeEffect(it.id, e.id),
     cameraKey: () => { p.setFly(true); p.setFlyPose({ origin: [rnd() * 500, rnd() * 500, 64], angles: [rnd() * 20, rnd() * 360, 0], fov: 30 + rnd() * 90 }); p.addCameraKey(); p.setFly(false); },
     fovKey: () => p.addFovKey(),
     focusKey: () => p.addFocusKey(),
-    keyFov: () => it && e && k && p.setKeyFov(it.id, e.id, k.id, 20 + rnd() * 100),
+    keyFov: () => { if (k && 'fov' in k) { k.fov = Math.round(20 + rnd() * 100); p.changed(); } },
     keyTime: () => it && e && k && p.moveKeyTime(it.id, e.id, k.id, k.time + (rnd() - 0.5) * 3),
     keyPlace: () => it && e && k && p.setKeyOrigin(it.id, e.id, k.id, [rnd() * 100, 0, rnd() * 100]),
-    keyFocus: () => it && e && k && p.setFocusKey(it.id, e.id, k.id, { slot: Math.floor(rnd() * 8), distance: rnd() * 900, strength: rnd() }),
+    keyFocus: () => { if (k && 'strength' in k) { Object.assign(k, { slot: Math.floor(rnd() * 8), distance: Math.round(16 + rnd() * 900), strength: Math.round(rnd() * 100) / 100 }); p.changed(); } },
     removeKey: () => it && e && k && p.removeKey(it.id, e.id, k.id),
-    shutter: () => it && e && p.setShutter(it.id, e.id, rnd()),
+    shutter: () => { if (e?.type === 'blur') { e.shutter = Math.round(rnd() * 100) / 100; p.changed(); } },
     speedPoint: () => p.addSpeedPoint(),
     speedValue: () => pt && speed((l) => (setPointSpeed(l, pt.id, 0.1 + rnd() * 3) ? [pt.id] : null)),
     speedEase: () => pt && speed((l) => (setPointEase(l, pt.id, pick(['in', 'out']), rnd()) ? [pt.id] : null)),
@@ -80,7 +96,9 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
     resetSpeed: () => it && chance(0.4) && p.resetSpeed(it.id),
     marker: () => p.addMarkerAtPlayhead(),
     removeMarker: () => { const m = p.movie().markers; if (m.length) p.removeMarker(pick(m).id); },
-    // what the settings of the Edit panel do: change the effect itself, then say so
+    look: () => { if (e?.type === 'xray') { e.look = pick(['steady', 'flash']); e.strength = Math.round(10 + rnd() * 90) / 100; p.changed(); } },
+    hide: () => { if (e?.type === 'hud') { e[pick(['hud', 'killFeed', 'crosshair'] as const)] = chance(0.5); p.changed(); } },
+    // what the settings of the Edit panel did until 3.2: change the effect itself, then say so
     camera: () => {
       if (!it || e?.type !== 'camera') return;
       e.mode = pick(['pov', 'victim', 'path']);

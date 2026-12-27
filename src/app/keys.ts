@@ -5,9 +5,11 @@
 import type { StudioApp } from './app.ts';
 import type { CameraControl } from './cameracontrol.ts';
 import { isTyping } from './cameracontrol.ts';
+import { focusByKeys, watchFocus } from '../ui/ownkeys.ts';
 import { nextKill, nextRound, prevKill, prevRound, skipSeconds } from './nav.ts';
 
 export function installKeys(app: StudioApp, cams: CameraControl, playerOrder: () => number[]): void {
+  watchFocus(window);
   window.addEventListener('keydown', (ev) => {
     if (isTyping(ev) || ev.ctrlKey || ev.altKey || ev.metaKey) return;
     // a dialog is open: leave the keys to it
@@ -50,8 +52,8 @@ export function installKeys(app: StudioApp, cams: CameraControl, playerOrder: ()
     }
     if (handled) {
       ev.preventDefault();
-      // keep buttons that had focus from also reacting to Space
-      if (k === ' ' && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      // keep buttons that had focus from also reacting to Space (who works with the keyboard keeps the place)
+      if (k === ' ' && !focusByKeys() && document.activeElement instanceof HTMLElement) document.activeElement.blur();
     }
   });
   window.addEventListener('keyup', (ev) => {

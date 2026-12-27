@@ -133,6 +133,14 @@ export function anglesFromQuat(q: Quat): Vec3 {
   return [pitch, Math.atan2(fy, fx) / DEG, Math.atan2(lz, uz) / DEG];
 }
 
+/** The direction `k` (0..1) of the way from `a` to `b`, turning the shortest way at an even rate. */
+export function turnAngles(a: Vec3, b: Vec3, k: number): Vec3 {
+  if (!(k > 0)) return [...a];
+  if (k >= 1) return [...b];
+  const from = quatFromAngles(a), way = qlog(qmul(qconj(from), quatFromAngles(b)));
+  return anglesFromQuat(qmul(from, qexp([way[0] * k, way[1] * k, way[2] * k])));
+}
+
 // ---------------------------------------------------------------- curves through numbers
 
 /**

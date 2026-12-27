@@ -234,13 +234,3 @@ export function keepLength(line: SpeedLine, start: number, end: number, length: 
   set(Math.sqrt(lo * hi), 5);
   return true;
 }
-
-/** "Normal speed", "0.5x", "4 points, 0.25x to 1x" */
-export function speedSummary(line: SpeedLine | null | undefined, fmt: (speed: number) => string): string {
-  const pts = line?.points ?? [];
-  if (!pts.length) return 'Normal speed';
-  const low = Math.min(...pts.map((p) => p.speed)), high = Math.max(...pts.map((p) => p.speed));
-  const count = `${pts.length} point${pts.length === 1 ? '' : 's'}`;
-  if (low === high) return low === 1 ? `Normal speed, ${count}` : `${fmt(low)}, ${count}`;
-  return `${count}, ${fmt(low)} to ${fmt(high)}`;
-}

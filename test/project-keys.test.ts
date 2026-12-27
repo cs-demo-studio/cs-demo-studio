@@ -242,8 +242,6 @@ await test('move: a key moves in time as far as its neighbours; its place can be
   assert.equal(p.setKeyOrigin(itemId, e.id, b, [1.23456, 2, 3]), true);
   assert.deepEqual(e.keys[1].origin, [1.235, 2, 3]);
   assert.equal(p.setKeyOrigin(itemId, e.id, b, [NaN, 0, 0]), false);
-  assert.equal(p.setKeyFov(itemId, e.id, b, 500), true);
-  assert.equal(e.keys[1].fov, 150, 'held to the limits');
 });
 
 await test('delete: a key goes, the path closes up; the last key takes the path with it', async () => {
@@ -259,7 +257,9 @@ await test('delete: a key goes, the path closes up; the last key takes the path 
   assert.deepEqual([paths(p)[0].keys.length, paths(p)[0].start, paths(p)[0].end], [1, 102, 104], 'one key left: a still camera');
   assert.equal(p.removeKey(itemId, e.id, e.keys[0].id), true);
   assert.equal(paths(p).length, 0, 'no keys, no path');
-  assert.deepEqual(p.sel, { kind: 'item', id: itemId });
+  assert.deepEqual(p.sel, { kind: 'item', id: itemId, by: 'panel' }, 'the clip is not picked itself');
+  assert.equal(p.deleteSelection(), false, 'so one more Delete does not take the clip');
+  assert.equal(p.items().length, 1);
   assert.equal(p.removeKey(itemId, e.id, 'gone'), false);
 });
 
@@ -278,7 +278,9 @@ await test('undo and redo cover every key change', async () => {
   p.moveKeyTime(itemId, e().id, mid, 104.5);
   p.moveKeyTime(itemId, e().id, mid, 105);
   p.commit();
-  p.setKeyFov(itemId, e().id, mid, 50);
+  // (a slider of the Edit panel changes the key itself)
+  e().keys[1].fov = 50;
+  p.changed();
   p.commit();
   p.removeKey(itemId, e().id, mid);
   assert.deepEqual(keyTimes(p), [[102, 106]]);
@@ -347,7 +349,8 @@ await test('field of view keys: for the first person view, with the value the pi
   assert.deepEqual([k1.time, k1.fov], [102, 90], 'the picture is at 90: the key changes nothing yet');
   assert.deepEqual([fovs()[0].start, fovs()[0].end], [102, 110]);
   assert.equal(p.selectedKey()?.key.id, k1.id);
-  assert.equal(p.setKeyFov(itemId, fovs()[0].id, k1.id, 40), true);
+  k1.fov = 40;
+  p.changed();
   p.commit();
   await wait();
   near(p.moviePlan()!.at(5).layers[0].fov, 40, 1e-9, 'one key: that value to the end of the clip');

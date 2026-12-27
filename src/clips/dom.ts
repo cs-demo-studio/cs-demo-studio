@@ -54,7 +54,11 @@ export function vgSelect<T extends string>(options: [T, string][], value: T, onC
     if (v === value) o.selected = true;
     s.append(o);
   }
-  s.addEventListener('change', () => onChange(s.value as T));
+  // picked with the mouse, the list gives the keyboard back: the next key is a shortcut, not another choice
+  let clicked = false;
+  s.addEventListener('pointerdown', () => { clicked = true; });
+  s.addEventListener('keydown', () => { clicked = false; });
+  s.addEventListener('change', () => { if (clicked) s.blur(); onChange(s.value as T); });
   return s;
 }
 

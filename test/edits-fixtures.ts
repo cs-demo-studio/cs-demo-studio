@@ -276,6 +276,7 @@ export class FakeApp {
   }
   play() { this.set({ playing: true }); }
   pause() { if (this.state.playing) this.set({ playing: false }); }
+  togglePlay() { this.set({ playing: !this.state.playing }); }
   setFrameSource(src: FrameSource | null, from = 0) {
     this.frameSource = src;
     this.frameTime = src ? Math.min(src.duration, Math.max(0, from)) : 0;

@@ -25,7 +25,7 @@ const HANDLE_W = 7;
 const DRAG_PX = 4;
 
 const C = {
-  bg: 'rgb(62,70,55)', label: 'rgb(160,170,149)', text: 'rgb(216,222,211)', ruler: 'rgb(76,88,68)', tick: 'rgb(127,140,127)',
+  bg: 'rgb(62,70,55)', label: 'rgb(198,206,190)', text: 'rgb(216,222,211)', ruler: 'rgb(76,88,68)', tick: 'rgb(127,140,127)',
   track: 'rgb(31,31,31)', piece: 'rgb(122,138,96)', handle: 'rgb(216,222,211)', kill: 'rgb(216,222,211)', hs: 'rgb(255,160,0)',
   playhead: 'rgb(255,96,48)', range: 'rgba(153,204,255,0.18)', rangeEdge: 'rgba(153,204,255,0.9)', auto: 'rgba(255,255,255,0.35)',
   other: 'rgba(149,136,49,0.55)', kept: 'rgba(122,138,96,0.8)',

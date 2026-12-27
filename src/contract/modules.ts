@@ -102,7 +102,7 @@ export interface Sprite {
 export type CameraSpec =
   | { mode: 'pov'; slot: number }                     // first person of a player (exact demo camera for the recorder)
   | { mode: 'chase'; slot: number; distance?: number; yaw?: number; pitch?: number } // third person orbit around a player
-  | { mode: 'free'; origin: Vec3; angles: Vec3; fov?: number }; // free camera; fov = its CS fov at 4:3 (RenderOptions.fov without)
+  | { mode: 'free'; origin: Vec3; angles: Vec3; fov?: number; inside?: number }; // free camera; fov = its CS fov at 4:3 (RenderOptions.fov without); inside = the player whose head it is in (that body is not drawn)
 
 export interface RenderOptions {
   time: number;             // demo time (animation, effects). Rendering must depend only on inputs, never the wall clock.
@@ -226,6 +226,8 @@ export interface CsHud {
   draw(ctx: CanvasRenderingContext2D, width: number, height: number, tl: DemoTimeline, time: number, watched: number, opts: HudOptions): void;
   /** Weapon kill icon from hud.txt ("d_ak47"), coloured; for UI lists. null if unknown. */
   killIcon(weapon: string, headshot?: boolean): HTMLCanvasElement | null;
+  /** A length of time in the HUD's digits, as the round clock shows it; for the program's panels. */
+  clock?(seconds: number): HTMLCanvasElement | null;
 }
 
 // ================================================================ audio module (src/audio/)

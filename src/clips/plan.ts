@@ -396,8 +396,9 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
     }
     if (w.move) {
       // without the demo, or when it knows nothing of the player: the clip's first person
-      const pose = world ? movePose(world, w.move, d) : null;
-      return pose ? { mode: 'free', origin: pose.origin, angles: pose.angles, fov: pose.fov } : baseCamera;
+      const pose = world ? movePose(world, w.move, d, lastCovering(fovs, d)?.curve.at(d)) : null;
+      if (pose?.arrived) return { mode: 'pov', slot: w.move.slot };
+      return pose ? { mode: 'free', origin: pose.origin, angles: pose.angles, fov: pose.fov, ...(pose.inside ? { inside: pose.inside } : {}) } : baseCamera;
     }
     return w.camera ?? baseCamera;
   };

@@ -178,6 +178,8 @@ export function appMoveWorld(app: Pick<AppContext, 'timeline' | 'map'>): MoveWor
   return {
     headAt: (slot, time) => now()?.headAt(slot, time) ?? null,
     yawAt: (slot, time) => now()?.yawAt(slot, time) ?? null,
+    viewAt: (slot, time) => now()?.viewAt(slot, time) ?? null,
+    fovAt: (slot, time) => now()?.fovAt?.(slot, time) ?? 90,
     trace: (from, to) => now()?.trace(from, to) ?? 1,
   };
 }
@@ -247,6 +249,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       showViewModel: !from && layer.firstPerson,
       fov: from ? FOV_NORMAL : layer.fov,
       flashWhiteout: whiteout(),
+      ...(!from && layer.camera.mode === 'free' && layer.camera.inside ? { hideSlots: [layer.camera.inside] } : {}),
       ...(widen !== 1 && !from ? { widen } : {}),
     };
   }

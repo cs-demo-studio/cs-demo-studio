@@ -96,6 +96,26 @@ test('sidecar: times move to the new demo and come back as a clip with its items
   assert.deepEqual(fov.keys.map((k) => [k.time, k.fov]), [[5.5, 90], [6.5, 45]]);
 });
 
+test('a kill that is shown once more: one demo from the first moment to the last, and both looks at it come back', () => {
+  const h = hl();
+  const parts = demoParts([
+    item('1', h.id, 97, 106, [{ id: 'c1', type: 'camera', mode: 'orbit', slot: 3, start: 97.6, end: 99.6, move: { distance: 80, flyIn: 1.2 } }]),
+    { ...item('2', h.id, 98.5, 100.6, [{ id: 'c2', type: 'camera', mode: 'victim', slot: 7, start: 98.5, end: 100.6 }]), speed: { keepLength: false, points: [{ id: 'p', time: 98.5, speed: 0.5, easeIn: 0, easeOut: 0 }] } },
+  ], () => h);
+  assert.equal(parts.length, 1);
+  const range = demoRangeOf(parts[0].items);
+  assert.deepEqual(range, { start: 97, end: 106, hasCuts: false });
+  const s = makeSidecar(parts[0], 'match.dem', range, 90);
+  assert.equal(s.version, 6, 'a version before the flights opens it too');
+  const back = partFromSidecar(readSidecar(JSON.parse(JSON.stringify(s)))!, 0, 30);
+  assert.deepEqual(back.items.map((x) => [x.start, x.end]), [[7, 16], [8.5, 10.6]], 'in the order of the movie');
+  const [first, again] = back.items;
+  assert.ok(first.effects[0].type === 'camera' && first.effects[0].mode === 'orbit');
+  assert.deepEqual([first.effects[0].start, first.effects[0].end, first.effects[0].move], [7.6, 9.6, { distance: 80, flyIn: 1.2 }]);
+  assert.ok(again.effects[0].type === 'camera' && again.effects[0].slot === 7);
+  assert.deepEqual(again.speed?.points.map((x) => [x.time, x.speed]), [[8.5, 0.5]]);
+});
+
 test('sidecar: one written by 1.2 gets its zoom as field of view keys and its free camera as a path', () => {
   const part = rawPart(hl());
   const s = makeSidecar(part, 'a.dem', demoRangeOf(part.items), 90);

@@ -5,16 +5,16 @@
 // The speed line of an item has its own file (./speedline.ts).
 // Pure functions (no DOM), so the tests run them in Node.
 import type { DemoTimeline, Vec3 } from '../contract/types.ts';
-import { clampShutter, SHUTTER_DEFAULT } from '../clips/blur.ts';
+import { SHUTTER_DEFAULT } from '../clips/blur.ts';
 import { clampFov, FOV_NORMAL } from '../clips/campath.ts';
 import { clampFocusDistance, clampStrength, FOCUS_DEFAULTS, makeFocusCurve } from '../clips/focus.ts';
-import { bakeMove, isMoveMode, MOVE_DEFAULTS, moveSettings, moveSpec, pushInKeys, PUSH_IN, type MoveMode, type MoveWorld } from '../clips/moves.ts';
+import { bakeMove, isMoveMode, MOVE_DEFAULTS, moveSpec, type MoveMode, type MoveWorld } from '../clips/moves.ts';
 import { coverageOf } from '../demo/analysis.ts';
 import { cloneSpeedLine, hasSpeed, splitSpeedLine } from './speedline.ts';
 import {
   TRANSITION_SECONDS,
   type CameraKey, type DraftItem, type EffectKey, type EffectOf, type EffectType, type FocusKey, type FovKey, type Highlight, type HighlightEffect,
-  type HighlightKill, type KeyedEffect, type Movie, type MovieItem, type MovieMarker, type RenderClip, type RenderJob, type StitchTransition,
+  type KeyedEffect, type Movie, type MovieItem, type MovieMarker, type RenderClip, type RenderJob, type StitchTransition,
 } from './types.ts';
 
 /** Shortest clip, item and effect (demo seconds). */
@@ -272,8 +272,30 @@ export function splitItem(movie: Movie, id: string, t: number): MovieItem | null
 
 /** Move one edge of an item to demo time t, inside [min, max] (the demo), keeping MIN_PIECE. */
 export function trimItem(it: MovieItem, edge: 'start' | 'end', t: number, min: number, max: number): void {
+  const was = { start: it.start, end: it.end };
   if (edge === 'start') it.start = round3(Math.max(min, Math.min(t, it.end - MIN_PIECE)));
   else it.end = round3(Math.min(max, Math.max(t, it.start + MIN_PIECE)));
+  coverMore(it, was);
+}
+
+/** An effect is on the whole clip when at most this much of it is missing at either end (seconds). */
+export const WHOLE_SLACK = 0.05;
+
+/**
+ * An item has got longer than it `was`: an effect that is on the whole clip covers the new part as well, and a
+ * camera that was on up to that edge stays on, as far as the next one. Nothing gets shorter here: an effect may
+ * reach out of its item, and is back when the item is pulled out again. A path and a zoom with two keyframes or
+ * more have their times from those.
+ */
+export function coverMore(it: Pick<MovieItem, 'start' | 'end' | 'effects'>, was: { start: number; end: number }): void {
+  if (it.start >= was.start && it.end <= was.end) return;
+  for (const e of it.effects) {
+    if (isKeyed(e) && e.type !== 'focus' && e.keys.length >= 2) continue;
+    const first = e.start <= was.start + WHOLE_SLACK && e.end > was.start, last = e.end >= was.end - WHOLE_SLACK && e.start < was.end;
+    const camera = e.type === 'camera', others = camera ? it.effects.filter((x) => x !== e && x.type === 'camera') : [];
+    if (first && (last || camera)) e.start = Math.min(e.start, Math.max(it.start, ...others.filter((x) => x.end <= e.start + WHOLE_SLACK).map((x) => x.end)));
+    if (last && (first || camera)) e.end = Math.max(e.end, Math.min(it.end, ...others.filter((x) => x.start >= e.end - WHOLE_SLACK).map((x) => x.start)));
+  }
 }
 
 /** Move the item at index `from` to index `to` (the others close up and make room). */
@@ -297,6 +319,7 @@ export function followRoughCut(movie: Movie, h: Highlight, oldStart: number, old
     // both edges: the whole range goes along, also to a place it did not touch before
     if (atStart) it.start = atEnd ? h.start : round3(Math.min(h.start, end - MIN_PIECE));
     if (atEnd) it.end = atStart ? h.end : round3(Math.max(h.end, start + MIN_PIECE));
+    coverMore(it, { start, end });
     changed ||= it.start !== start || it.end !== end;
   }
   return changed;
@@ -324,24 +347,6 @@ export function removeMarker(movie: Movie, id: string): boolean {
 // ---------------------------------------------------------------- effects
 
 export const EFFECT_ORDER: EffectType[] = ['camera', 'fov', 'blur', 'focus', 'xray', 'hud'];
-
-export const EFFECT_LABEL: Record<EffectType, string> = {
-  xray: 'X-ray',
-  fov: 'Field of view',
-  hud: 'HUD',
-  camera: 'Camera',
-  blur: 'Motion blur',
-  focus: 'Focus',
-};
-
-export const EFFECT_TITLE: Record<EffectType, string> = {
-  xray: 'See players through walls',
-  fov: 'Zoom the first person view in and out with field of view keys',
-  hud: 'Show or hide the HUD, kill feed and crosshair',
-  camera: 'First person of another player, victim view, a camera path, an orbit or a follow camera',
-  blur: 'Motion blur as a camera makes it: fast turns and moving things smear, the HUD stays sharp',
-  focus: 'Depth of field: a player or a distance is in focus, what is nearer or farther blurs',
-};
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const vec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(num);
@@ -482,7 +487,7 @@ export function newFov(start: number, end: number, key: FovKey): EffectOf<'fov'>
 }
 
 /** Field of view a new field of view effect zooms to, and the demo seconds it takes to get there. */
-const NEW_FOV = 60;
+export const NEW_FOV = 60;
 const NEW_FOV_EASE = 0.3;
 
 /** A new effect of `type` over [start, end] of a clip, with its starting settings. */
@@ -519,41 +524,10 @@ export function makeEffect(type: EffectType, h: Highlight, start: number, end: n
   }
 }
 
-// ---------------------------------------------------------------- ready-made camera moves
+// ---------------------------------------------------------------- orbit and follow cameras
 
-/** The camera moves the Edit screen offers, in that order. */
-export type CameraMoveKind = 'orbit' | 'follow' | 'push' | 'victim';
-
-export const MOVE_ORDER: CameraMoveKind[] = ['orbit', 'follow', 'push', 'victim'];
-
-export const MOVE_LABEL: Record<CameraMoveKind, string> = {
-  orbit: 'Orbit',
-  follow: 'Follow from behind',
-  push: 'Push in on a kill',
-  victim: 'Victim\'s view',
-};
-
-export const MOVE_TITLE: Record<CameraMoveKind, string> = {
-  orbit: 'The camera circles the player and keeps looking at them, from the playhead for 3 seconds or to the end of the clip',
-  follow: 'The camera stays behind and above the player and looks the way they look, from the playhead for 3 seconds or to the end of the clip',
-  push: 'The first person view closes in on the kill nearest the playhead and opens up again after it: three field of view keys you can change',
-  victim: 'The kill nearest the playhead seen through the eyes of the player who is killed',
-};
-
-/** Seconds a new orbit or follow camera lasts (less when the item ends sooner). */
-export const NEW_MOVE_SECONDS = 3;
 /** A new victim's view starts `lead` seconds before the kill and ends `tail` seconds after it. */
 export const VICTIM_VIEW = { lead: 2, tail: 0.3 };
-
-/** The kill of the clip's player nearest demo time t, of those inside the item; null without one. */
-export function nearestKill(h: Highlight, item: Pick<MovieItem, 'start' | 'end'>, t: number): HighlightKill | null {
-  let best: HighlightKill | null = null;
-  for (const k of h.kills) {
-    if (k.time < item.start || k.time > item.end) continue;
-    if (!best || Math.abs(k.time - t) < Math.abs(best.time - t)) best = k;
-  }
-  return best;
-}
 
 /** A new orbit or follow camera on `slot` over [start, end], with the settings a move starts with. */
 export function newMove(mode: MoveMode, slot: number, start: number, end: number): EffectOf<'camera'> {
@@ -561,42 +535,6 @@ export function newMove(mode: MoveMode, slot: number, start: number, end: number
   // a follow camera has nothing to turn: it keeps only what it uses
   const move = mode === 'orbit' ? { ...d } : { distance: d.distance, height: d.height };
   return { id: newId('fx-'), start: round3(start), end: round3(Math.max(end, start + MIN_PIECE)), type: 'camera', mode, slot, move };
-}
-
-/**
- * A ready-made camera move for an item, with the playhead at demo time t:
- *
- *   - orbit, follow: that camera on the clip's player, from the playhead for NEW_MOVE_SECONDS or
- *     to the end of the item;
- *   - push: a field of view effect whose keys close in on the item's kill nearest the playhead
- *     (pushInKeys); without a kill in the item it closes in on the playhead;
- *   - victim: the first person of the player killed in that kill, from VICTIM_VIEW.lead seconds
- *     before it to VICTIM_VIEW.tail after it; null without a kill in the item.
- */
-export function makeMove(kind: CameraMoveKind, h: Highlight, item: Pick<MovieItem, 'start' | 'end'>, t: number): HighlightEffect | null {
-  const at = Math.min(item.end, Math.max(item.start, t));
-  const kill = nearestKill(h, item, at);
-  switch (kind) {
-    case 'orbit':
-    case 'follow': {
-      const start = Math.max(item.start, Math.min(at, item.end - MIN_PIECE));
-      return newMove(kind, h.slot, start, Math.min(item.end, start + NEW_MOVE_SECONDS));
-    }
-    case 'push': {
-      const moment = kill?.time ?? at;
-      const keys = pushInKeys(moment, item.start, item.end).map((k) => fovKey(k.time, k.fov));
-      const start = Math.max(item.start, moment - PUSH_IN.lead);
-      const e: EffectOf<'fov'> = { id: newId('fx-'), start: round3(start), end: round3(Math.max(Math.min(item.end, moment + PUSH_IN.tail), start + MIN_PIECE)), type: 'fov', keys };
-      fitKeys(e);
-      return e;
-    }
-    case 'victim': {
-      if (!kill) return null;
-      const start = Math.max(item.start, Math.min(kill.time - VICTIM_VIEW.lead, item.end - MIN_PIECE));
-      const end = Math.max(Math.min(item.end, kill.time + VICTIM_VIEW.tail), start + MIN_PIECE);
-      return { id: newId('fx-'), start: round3(start), end: round3(end), type: 'camera', mode: 'victim', slot: kill.victim };
-    }
-  }
 }
 
 /** The effect is an orbit or a follow camera. */
@@ -677,6 +615,23 @@ function nearKey<K extends { time: number }>(keys: K[], t: number): K | null {
     if (d < MIN_KEY_GAP && (!best || d < Math.abs(best.time - t))) best = k;
   }
   return best;
+}
+
+/** Demo seconds a focus effect is made longer by for a new key outside it. */
+const FOCUS_REACH = 1;
+
+/**
+ * A new key at demo time t belongs to this effect of an item: t is inside it, or the effect goes on until
+ * there. A zoom that is back at the normal view has ended there, and so has a camera path when another
+ * camera comes before t; what is put after them is something new.
+ */
+export function keyReaches(item: Pick<MovieItem, 'effects'>, e: KeyedEffect, t: number): boolean {
+  if (t >= e.start && t <= e.end) return true;
+  const after = t > e.end, keys = keysOf(e), edge = after ? keys[keys.length - 1] : keys[0];
+  if (!edge) return true;
+  if (e.type === 'fov') return (edge as FovKey).fov !== FOV_NORMAL;
+  if (e.type === 'focus') return (after ? t - e.end : e.start - t) <= FOCUS_REACH;
+  return !item.effects.some((x) => x.type === 'camera' && x !== e && (after ? x.start >= e.end - 0.01 && x.start < t : x.end <= e.start + 0.01 && x.end > t));
 }
 
 /** The key of an effect at demo time t: the one the playhead is on. */
@@ -808,31 +763,6 @@ export function removeEffect(it: MovieItem, id: string): boolean {
 
 export function fmtFov(fov: number): string {
   return String(Math.round(fov * 10) / 10);
-}
-
-export function effectSummary(e: HighlightEffect, playerName: (slot: number) => string): string {
-  const count = (n: number): string => `${n} key${n === 1 ? '' : 's'}`;
-  switch (e.type) {
-    case 'xray': return `${e.look === 'flash' ? 'Flash' : 'Steady'}, ${Math.round(e.strength * 100)}%`;
-    case 'fov': {
-      const low = Math.min(...e.keys.map((k) => k.fov)), high = Math.max(...e.keys.map((k) => k.fov));
-      return e.keys.length === 1 ? fmtFov(low) : `${count(e.keys.length)}, ${low === high ? fmtFov(low) : `${fmtFov(low)} to ${fmtFov(high)}`}`;
-    }
-    case 'hud': {
-      const on = [e.hud && 'HUD', e.killFeed && 'kill feed', e.crosshair && 'crosshair'].filter(Boolean);
-      return on.length === 3 ? 'All shown' : on.length ? `Only ${on.join(', ')}` : 'All hidden';
-    }
-    case 'blur': return `${Math.round(clampShutter(e.shutter) * 100)}%`;
-    case 'focus': {
-      const on = [...new Set(e.keys.map((k) => focusAimText(k, playerName)))];
-      return e.keys.length === 1 ? `${on[0]}, ${Math.round(e.keys[0].strength * 100)}%` : `${count(e.keys.length)}, ${on.length === 1 ? on[0] : `${on.length} targets`}`;
-    }
-    case 'camera':
-      if (e.mode === 'path') return (e.keys?.length ?? 0) === 1 ? 'Still camera' : `Path, ${count(e.keys?.length ?? 0)}`;
-      if (e.mode === 'orbit') return `Orbit: ${playerName(e.slot)}, ${Math.round(Math.abs(moveSettings('orbit', e.move).turn))}\u00b0`;
-      if (e.mode === 'follow') return `Follow: ${playerName(e.slot)}`;
-      return `${e.mode === 'victim' ? 'Victim' : 'First person'}: ${playerName(e.slot)}`;
-  }
 }
 
 /** What a focus key is on: the player's name, or "400 units". */

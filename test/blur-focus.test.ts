@@ -16,7 +16,7 @@ import type { MoveWorld } from '../src/clips/moves.ts';
 import { planJob } from '../src/clips/plan.ts';
 import { demoRangeOf, makeSidecar, readSidecar } from '../src/highlights/demoexport.ts';
 import {
-  cloneEffect, EFFECT_ORDER, effectSummary, fitKeys, focusKey, focusValuesAt, isFocus, isKeyed, keysOf, makeEffect, MIN_PIECE, moveEffect, moveKey,
+  cloneEffect, EFFECT_ORDER, fitKeys, focusKey, focusValuesAt, isFocus, isKeyed, keysOf, makeEffect, MIN_PIECE, moveEffect, moveKey,
   newFocus, newItem, putFocusKey, removeKey, resizeEffect, shiftEffect, splitItem, validEffect,
 } from '../src/highlights/edit.ts';
 import { checkProject } from '../src/highlights/record.ts';
@@ -62,6 +62,7 @@ const slowFrom = (from: number, s: number): SpeedLine => ({
 const world: MoveWorld = {
   headAt: (slot, t) => (slot > 0 && slot < 20 ? [slot * 100, 10 * t, 64] : null),
   yawAt: () => 0,
+  viewAt: () => [0, 0, 0],
   trace: () => 1,
 };
 
@@ -461,12 +462,6 @@ test('effects are checked and copied whole', () => {
   assert.equal(validEffect(blurFx(1, 2, 0.5)), true);
   const moved = shiftEffect(f, -96.5);
   assert.deepEqual([moved.start, moved.end, moved.keys.map((k) => k.time)], [3.5, 8.5, [4.5, 6.5]]);
-  const names = (slot: number) => `p${slot}`;
-  assert.equal(effectSummary(blurFx(1, 2, 0.5), names), '50%');
-  assert.equal(effectSummary(focusFx(1, 2, [fk(1, 7, 400, 0.5)]), names), 'p7, 50%');
-  assert.equal(effectSummary(focusFx(1, 2, [fk(1, 0, 250, 1)]), names), '250 units, 100%');
-  assert.equal(effectSummary(f, names), '2 keys, 2 targets');
-  assert.equal(effectSummary(focusFx(1, 3, [fk(1, 7, 400, 0), fk(2, 7, 400, 1)]), names), '2 keys, p7');
 });
 
 test('a focus effect keeps its span: keys live inside it and its edges stop at them', () => {

@@ -325,6 +325,25 @@ export class CsHudImpl implements CsHud {
     return c;
   }
 
+  /** A length of time as the game's round clock shows it (the stopwatch, minutes, seconds), for the
+   *  program's own panels; null without the sprites. */
+  clock(seconds: number): HTMLCanvasElement | null {
+    if (!this.sprites.has('number_0') || !this.sprites.has('stopwatch')) return null;
+    const nw = this.numberWidth(), watchW = this.sprites.width('stopwatch') + 5;
+    const total = Math.max(0, Math.round(seconds)), minutes = Math.min(99, Math.floor(total / 60)), digits = minutes > 9 ? 2 : 1;
+    const c = document.createElement('canvas');
+    c.width = watchW + digits * nw + 6 + 2 * nw;
+    c.height = this.fontHeight();
+    const g = c.getContext('2d');
+    if (!g) return null;
+    this.sprites.draw(g, 'stopwatch', 0, 0, HUD_RGB, 255);
+    const x = this.drawHudNumber2(g, watchW, 0, true, digits, minutes, HUD_RGB, 255);
+    this.fillAdditive(g, x + 2, 9, 2, 2, HUD_RGB, 255);
+    this.fillAdditive(g, x + 2, 15, 2, 2, HUD_RGB, 255);
+    this.drawHudNumber2(g, x + 6, 0, true, 2, total - Math.floor(total / 60) * 60, HUD_RGB, 255);
+    return c;
+  }
+
   private killIconDef(weapon: string) {
     const w = (canonicalWeapon(weapon) ?? '').replace(/^(world|worldspawn|trigger_hurt|env_explosion)$/, 'skull');
     return this.sprites.def(`d_${w}`) ?? (w === 'hegrenade' ? this.sprites.def('d_grenade') : null) ?? this.sprites.def('d_skull');
