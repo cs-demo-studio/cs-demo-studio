@@ -7,8 +7,9 @@ import { CameraControl } from '../app/cameracontrol.ts';
 import { installKeys } from '../app/keys.ts';
 import type { DemoInfo } from '../contract/types.ts';
 import { APP_NAME } from '../core/product.ts';
-import { droppedFiles, formatBytes, formatDuration, h, pickDemoFiles, setText, toggleClass } from './dom.ts';
+import { formatBytes, formatDuration, h, pickDemoFiles, setText, toggleClass } from './dom.ts';
 import { DownloadLines } from './downloads.ts';
+import { droppedFiles, watchFileDrops } from './filedrop.ts';
 import { PlayersPanel } from './players.ts';
 import { RoundsList } from './roundslist.ts';
 import { RoundStrip } from './roundstrip.ts';
@@ -160,29 +161,8 @@ export class MainWindow {
   }
 
   private installDrop(openFile: (f: File, sidecar?: File) => void): void {
-    let depth = 0;
-    const isFiles = (ev: DragEvent) => !!ev.dataTransfer && [...ev.dataTransfer.types].includes('Files');
-    window.addEventListener('dragenter', (ev) => {
-      if (!isFiles(ev)) return;
-      depth++;
-      this.dropHint.hidden = false;
-    });
-    window.addEventListener('dragleave', (ev) => {
-      if (!isFiles(ev)) return;
-      depth = Math.max(0, depth - 1);
-      if (!depth) this.dropHint.hidden = true;
-    });
-    window.addEventListener('dragover', (ev) => {
-      if (!isFiles(ev)) return;
-      ev.preventDefault();
-      ev.dataTransfer!.dropEffect = 'copy';
-    });
-    window.addEventListener('drop', (ev) => {
-      if (!isFiles(ev)) return;
-      ev.preventDefault();
-      depth = 0;
-      this.dropHint.hidden = true;
-      const { files, folders } = droppedFiles(ev.dataTransfer);
+    watchFileDrops((on) => { this.dropHint.hidden = !on; }, (dropped) => {
+      const { files, folders } = droppedFiles(dropped);
       const { dem, sidecar } = pickDemoFiles(files);
       const f = dem ?? files[0];
       if (f) openFile(f, sidecar);

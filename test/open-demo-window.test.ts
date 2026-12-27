@@ -15,7 +15,7 @@ const saved = new Map<string, string>();
 Object.assign(globalThis, { localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } } });
 const { DemoBrowser } = await import('../src/ui/demobrowser.ts');
 const { DownloadLines } = await import('../src/ui/downloads.ts');
-const { droppedFiles } = await import('../src/ui/dom.ts');
+const { droppedFiles, watchFileDrops } = await import('../src/ui/filedrop.ts');
 
 // ------------------------------------------------------------------ the made-up site
 
@@ -111,6 +111,26 @@ test('a folder dropped on the window is told from the files, whatever its name',
   assert.deepEqual(seen(drop('old.dem/', 'b.dem')), [['b.dem'], true]);
   assert.deepEqual(seen({ files: [{ name: 'c.dem' }], items: [] } as unknown as Drop), [['c.dem'], false]);
   assert.deepEqual(seen(null), [[], false]);
+});
+
+test('the line about dropping a demo goes away when the file is gone, also when nothing was "left"', async () => {
+  const heard = new Map<string, (ev: SmallEvent) => void>(), real = globalThis.addEventListener, said: boolean[] = [], dropped: unknown[] = [];
+  Object.assign(globalThis, { addEventListener: (type: string, f: (ev: SmallEvent) => void) => { heard.set(type, f); } });
+  try { watchFileDrops((on) => { if (said.at(-1) !== on) said.push(on); }, (d) => { dropped.push(d); }); } finally { Object.assign(globalThis, { addEventListener: real }); }
+  const drag = (type: string, types = ['Files']) => { const ev = new SmallEvent(type, { dataTransfer: { types, dropEffect: '' } }); heard.get(type)?.(ev); return ev; };
+  const later = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
+  assert.equal(drag('dragover', ['text/plain']).defaultPrevented, false);
+  assert.deepEqual(said, [], 'a piece of text is no file');
+  // a file over the window for a second, then out of it: "dragover" ends, and that is all there is
+  for (let i = 0; i < 10; i++) { assert.equal(drag('dragover').defaultPrevented, true); await later(100); }
+  assert.deepEqual(said, [true]);
+  await later(600);
+  assert.deepEqual(said, [true, false]);
+  drag('dragover');
+  drag('drop');
+  assert.deepEqual([said, dropped.length], [[true, false, true, false], 1]);
+  await later(600);
+  assert.equal(said.length, 4);
 });
 
 test('the first start shows the demos of this PC, and says where they are looked for; the site is not contacted', async () => {

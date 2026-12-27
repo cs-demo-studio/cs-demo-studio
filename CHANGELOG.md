@@ -110,6 +110,7 @@ Opening demos:
   says what to do with it.
 - An emptied download folder is refused with the reason, as an emptied video folder is. The old one stayed
   without a word.
+- "Drop the .dem file to open it." no longer stays in the middle of the window after a file was dragged over it.
 
 Watching and editing:
 
