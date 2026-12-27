@@ -753,8 +753,8 @@ and need nothing for a tall shape.
 `{ version: 1, entries }`, which 3.1 reads and writes too). Nothing is written before a read has worked, a
 write that fails is tried again, and the Export screen says so meanwhile. The queue of a later version is
 never written over, and entries that cannot be read stay in the record. A page that goes away breaks off what
-it is writing, so the window waits for the queue before it closes, as it does for the edits, and asks when an
-export that is not done would be lost (`saveForClose`).
+it is writing, so the window waits for the queue before it closes or loads the page anew, as it does for the
+edits, and asks when an export that is not done would be lost (`saveForClose`).
 
 - "Add to queue" makes a `QueueEntry` of what the Export screen shows: the render job of a video,
   or the parts of a demo file export, copied whole. The copy holds every clip, edit and setting, and the
@@ -771,7 +771,8 @@ export that is not done would be lost (`saveForClose`).
   waiting entry of another demo, whose demo is opened with `openDemo` between two exports (a demo
   cannot be opened while one runs). So a demo is loaded once however the list is ordered. When another
   recording has the demo's place by now the entry fails and says so; a recording that has gone on or ended
-  since is the same demo. At the end of a run the demo that was open before it is opened again.
+  since is the same demo. At the end of a run the demo that was open before it is opened again, and the Export
+  screen with the queue is back.
 - A demo that was dropped into the window has no path to open it from (`reopen: false`). Its
   entries are rendered while that demo is the open one and passed over otherwise, and their line
   in the list says so.
@@ -1359,7 +1360,7 @@ point at the playhead. While the fly camera is on, W A S D Q E move it, so Q, W 
 ## Testing
 
 - `npm test` runs every unit test in `test/*.test.ts` with plain Node (no game files needed), up to
-  four files at a time; a file that takes longer than 120 seconds is stopped and named.
+  four files at a time; a file that takes longer than five minutes is stopped and named.
   `npm run typecheck` checks all TypeScript.
 - `test/made-up-demo.ts` builds a demo in memory with the program's own writers: a whole match with
   names, kills, plants, a restart after the warm-up and a change of sides when asked. `node

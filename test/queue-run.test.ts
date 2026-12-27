@@ -124,7 +124,7 @@ async function program(open: string | File | null = A, viewer: unknown = null): 
     state: { demoPath: null as string | null, screen: 'export', showRadar: true, showScoreboard: true, showWhiteout: true },
     pause() {}, exporting: () => api.activeExports > 0, closeDemo() { app.timeline = null; app.state.demoPath = null; app.demoId = null; },
     set(patch: object) { app.state = { ...app.state, ...patch }; },
-    setDemo(tl: unknown, map: unknown, audio: GameAudioApi | null, path: string, id: unknown) { Object.assign(app, { timeline: tl, map, audio: sounding.none ? null : audio, demoId: id }); app.state = { ...app.state, demoPath: path }; },
+    setDemo(tl: unknown, map: unknown, audio: GameAudioApi | null, path: string, id: unknown) { Object.assign(app, { timeline: tl, map, audio: sounding.none ? null : audio, demoId: id }); app.state = { ...app.state, demoPath: path, screen: 'clips' }; },
   } as unknown as App & { timeline: unknown; state: { demoPath: string | null }; demoId: unknown };
   Object.defineProperty(app, 'viewer', { value: viewer ?? standApp(api).viewer });
   const project = {
@@ -202,6 +202,22 @@ test('three videos of three demos: the open demo first, each demo loaded once, t
   const thirds = [0, 1 / 3, 2 / 3];
   for (const t of thirds) assert.ok(told.some((b) => b && Math.abs(b.progress! - t) < 1e-9), `${t}`);
   assert.match(texts().at(-1)!, /^Queue finished3 done/);
+});
+
+test('the run ends on the Export screen, where it began, with a demo open or without one', async () => {
+  for (const before of [A, null]) {
+    const p = await program(before);
+    p.app.set({ screen: 'export' });
+    await lineUp(p, B, C);
+    await clock.run(p.queue.renderAll());
+    assert.deepEqual([states(p.queue), p.app.state.demoPath, p.app.state.screen], [['done', 'done'], before ?? C, 'export']);
+  }
+  // also when the demo from before is gone meanwhile, or cannot be opened again
+  const p = await program();
+  await lineUp(p, B);
+  opening.fails = ['a.dem'];
+  await clock.run(p.queue.renderAll());
+  assert.deepEqual([states(p.queue), p.app.state.screen], [['done'], 'export']);
 });
 
 test('Windows knows that the queue is at work while the next demo loads', async () => {

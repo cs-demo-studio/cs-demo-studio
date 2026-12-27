@@ -138,14 +138,14 @@ async function boot(): Promise<void> {
 
 const UNREAD = 'Another program is using the settings file, so your settings cannot be read right now. Nothing in them was changed.\n\nWait a moment and press "Try again". If you go on without them, the program uses its own folders for now and gets no server files.';
 
-/** Load the page again, once the last edits are saved. When they cannot be, the user decides. */
+/** Load the page again, once the last changes are saved. When they cannot be, the user decides. */
 async function reloadPage(): Promise<void> {
   // (when the module does not load there is nothing to save)
   const save = await import('./highlights/store.ts').then((m) => m.flushProjectSaves, () => async () => {});
   try {
     await save();
   } catch (err) {
-    const i = await messageBox('Settings', `Your last edits could not be saved. ${errorText(err)}`, ['Do not reload', 'Reload anyway']);
+    const i = await messageBox('Settings', `Your last changes could not be saved. ${errorText(err)}`, ['Do not reload', 'Reload anyway']);
     if (i !== 1) return;
   }
   location.reload();

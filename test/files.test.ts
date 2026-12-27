@@ -191,12 +191,12 @@ test('errors are said in words, without codes', () => {
 });
 
 test('a rename that waits for another program ends when it is told to, and does not go on afterwards', async () => {
-  const from = path.join(dir, 'c.part'), stop = new AbortController(), t0 = Date.now();
+  const from = path.join(dir, 'c.part'), to = path.join(dir, 'c.mp4'), stop = new AbortController(), t0 = Date.now();
   writeFileSync(from, 'video');
   setTimeout(() => stop.abort(), 100);
-  await assert.rejects(failing('rename', 'EBUSY', 1e9, () => renameWithRetry(from, path.join(dir, 'c.mp4'), 15_000, stop.signal)), /EBUSY/);
+  await assert.rejects(failing('rename', 'EBUSY', 1e9, () => renameWithRetry(from, to, 15_000, stop.signal)), /EBUSY/);
   assert.ok(Date.now() - t0 < 2_000, `${Date.now() - t0} ms`);
-  const before = calls;
+  // (nobody holds it any more)
   await new Promise((r) => { setTimeout(r, 300); });
-  assert.equal(calls, before);
+  assert.deepEqual([existsSync(from), existsSync(to)], [true, false]);
 });

@@ -329,13 +329,14 @@ export class ExportQueue {
         }
       }
 
-      // back to the demo that was open before the run (unless the person is opening another one)
+      // back to the demo that was open before the run, and to the queue: a demo that opens shows its clips
+      // (unless the person is opening another one)
       if (before && !sameDemo(before.open, this.nowOpen()) && !demoIsLoading()) {
         status.textContent = 'Opening the demo you had open...';
         cancel.disabled = true;
-        const ok = await openDemo(app, before.source) === 'open';
-        if (ok) app.set({ screen: 'export' });
+        await openDemo(app, before.source);
       }
+      if (!demoIsLoading()) app.set({ screen: 'export' });
     } catch (err) {
       console.error('[queue] the run broke off', err);
       broken = messageOf(err);

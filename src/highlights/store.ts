@@ -538,15 +538,15 @@ export class EditsStore {
   }
 }
 
-/** Saves the edits the project has waiting (set by the project). */
-let saveWaiting: (() => Promise<void>) | null = null;
+/** Who has something to save: the project its edits, the render queue its list. */
+const savers = new Set<() => Promise<void>>();
 
 export function onFlushProjectSaves(fn: () => Promise<void>): void {
-  saveWaiting = fn;
+  savers.add(fn);
 }
 
 /** Save what is waiting and wait until it is written, for example before the page is loaded again.
  *  Rejects, with a sentence, when it could not be written. */
 export async function flushProjectSaves(): Promise<void> {
-  await saveWaiting?.();
+  await Promise.all([...savers].map((save) => save()));
 }

@@ -18,7 +18,7 @@ smallPage();
 /** The browser storage of the render queue (the one of the edits is in edits-fixtures.ts, and is only read). It
  *  takes its time. */
 const queueDb = new Map<unknown, unknown>(), edits = globalThis.indexedDB;
-let slow = 0;
+let slow = 0, full = false;
 (globalThis as unknown as { indexedDB: object }).indexedDB = {
   databases: () => edits.databases(),
   open(name: string) {
@@ -26,13 +26,14 @@ let slow = 0;
     const req = { result: null as unknown, onsuccess: undefined as (() => void) | undefined };
     let write = () => {};
     const store = { get: (k: string) => ({ result: queueDb.get(k) }), put: (v: unknown, k: string) => { const kept = structuredClone(v); write = () => { queueDb.set(k, kept); }; return { result: k }; } };
-    const transaction = () => { const tx = { objectStore: () => store, oncomplete: undefined as (() => void) | undefined }; setTimeout(() => { write(); tx.oncomplete?.(); }, slow); return tx; };
+    const transaction = () => { const tx = { objectStore: () => store, oncomplete: undefined as (() => void) | undefined, onerror: undefined as (() => void) | undefined }; setTimeout(() => { if (full) { tx.onerror?.(); return; } write(); tx.oncomplete?.(); }, slow); return tx; };
     setTimeout(() => { req.result = { objectStoreNames: { contains: () => true }, close() {}, transaction }; req.onsuccess?.(); }, 0);
     return req;
   },
 };
 after(close);
 const { mountHighlights } = await import('../src/highlights/index.ts');
+const { flushProjectSaves } = await import('../src/highlights/store.ts');
 
 test('the last edits, the line about them and the queue are joined to the window', async () => {
   const saves: (() => Promise<void>)[] = [];
@@ -62,4 +63,15 @@ test('the last edits, the line about them and the queue are joined to the window
   await Promise.all(saves.map((save) => save()));
   assert.equal(([...queueDb.values()][0] as { entries: unknown[] } | undefined)?.entries.length, 1);
   assert.equal(app.exportsWait, true, 'and the Export screen can be opened without a demo');
+  // the same before the page is loaded anew
+  const { warn } = console;
+  console.warn = () => {};
+  full = true;
+  assert.ok(queue.addTarget());
+  await assert.rejects(flushProjectSaves(), /The export queue could not be saved\./);
+  full = false;
+  project.keep(A, true);
+  await flushProjectSaves();
+  console.warn = warn;
+  assert.deepEqual([([...queueDb.values()][0] as { entries: unknown[] }).entries.length, onDisk(demo.id!.key).movie.items.length], [2, 1]);
 });

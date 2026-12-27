@@ -287,9 +287,14 @@ test('a question about a download that is still there when another one has opene
   press(question()!, 'Download and open');
   await until('its line', () => inMain(w)[0]?.includes('of 100.0 MB'));
   assert.deepEqual(inMain(w), ['Downloading match #12 (de_nuke): 1.0 of 100.0 MB | Stop']);
+  // (it never takes the place of the demo that has just opened, also when the window is looked at once more)
+  await w.browser.show();
   ends(12);
-  await until('the offer', () => inMain(w)[0].includes('is downloaded'));
-  assert.deepEqual([w.opened, inMain(w)], [[fileOf(11)], ['Match #12 (de_nuke) is downloaded. | Open it | x']]);
+  await until('the offer', () => inWindow(w)[0].includes('is downloaded'));
+  await wait(20);
+  assert.deepEqual([w.opened, w.browser.isOpen], [[fileOf(11)], true]);
+  press(w.el, 'Cancel');
+  assert.deepEqual(inMain(w), ['Match #12 (de_nuke) is downloaded. | Open it | x']);
 });
 
 test('a demo opened from the list uses up its offer too', async () => {

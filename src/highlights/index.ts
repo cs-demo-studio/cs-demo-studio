@@ -12,6 +12,7 @@ import { ExportQueue } from '../export/queuerun.ts';
 import { mountEditsNotice } from './notice.ts';
 import { ClipsPanel } from './panel.ts';
 import { Project } from './project.ts';
+import { onFlushProjectSaves } from './store.ts';
 import { Thumbs } from './thumbs.ts';
 import { ClipTimeline } from './timeline.ts';
 
@@ -51,6 +52,8 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
   // the window waits for the last edits and the queue before it closes, and asks when they cannot be saved
   desktop()?.onBeforeClose?.(() => project.saveForClose());
   desktop()?.onBeforeClose?.(() => queue.saveForClose());
+  // (the same before the page is loaded anew; the project has said so itself)
+  onFlushProjectSaves(() => queue.saveForClose());
   // window.studioQueue next to window.studioProject, for poking at it from the devtools console
   (window as unknown as { studioQueue: unknown }).studioQueue = queue;
 
