@@ -41,6 +41,11 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
   hosts.editTools.replaceChildren(new EditTools(app, project).el);
   hosts.editTimeline.replaceChildren(new MovieTimeline(app, project).el);
   const queue = new ExportQueue(app, project);
+  // (what is lined up can be looked at and rendered before a demo is open)
+  queue.on(() => {
+    const some = queue.entries.length > 0;
+    if (some !== app.exportsWait) { app.exportsWait = some; app.emit('state'); }
+  });
   hosts.exportPanel.replaceChildren(new ExportPanel(app, project, queue).el);
   mountEditsNotice(hosts.editsNotice, project);
   // the window waits for the last edits and the queue before it closes, and asks when they cannot be saved

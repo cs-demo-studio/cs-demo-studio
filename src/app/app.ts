@@ -135,7 +135,7 @@ export class StudioApp implements AppContext {
   /** The open demo's server files that are missing or were fetched while it opened (the "Server
    *  files" window). Set before the 'timeline' event. */
   serverFiles: ServerFilesReport | null = null;
-  /** There is something in the render queue (src/export/queuerun.ts), so the Export screen has something to
+  /** There is something in the render queue (src/highlights/index.ts says so), so the Export screen has something to
    *  show without a demo too. A change is a 'state' event. */
   exportsWait = false;
   frameTime = 0;

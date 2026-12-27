@@ -67,8 +67,6 @@ export class ExportQueue {
   }
 
   private emit(): void {
-    const some = this.entries.length > 0;
-    if (this.app.exportsWait !== some) { this.app.exportsWait = some; this.app.emit('state'); }
     for (const cb of [...this.listeners]) {
       try { cb(); } catch (err) { console.error('[queue] listener failed', err); }
     }
