@@ -6,7 +6,7 @@
 // partial files of each running download so the next start deletes what a crash left behind.
 // With KZDS_KZ_OFFLINE=1 (test runs of the installed program) kill-zone.net is never contacted.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { promises as fsp, createReadStream, createWriteStream } from 'node:fs';
+import { promises as fsp, createReadStream, createWriteStream, existsSync } from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createInflateRaw, crc32 } from 'node:zlib';
@@ -102,6 +102,8 @@ function plainError(err: unknown, folder: string, what: 'download' | 'list'): st
   if (code === 'ENOSPC') return `There is not enough free disk space in ${folder}.`;
   if (heldByAnother(err)) return 'Another program has the downloaded demo open, often a virus scanner. Try again.';
   if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return `The program cannot write to ${folder}. Choose another download folder in Settings.`;
+  // (a virus scanner that takes a file away, or keeps everybody from opening it, says nothing more than that)
+  if (what === 'download' && (code === 'ENOENT' || code === 'UNKNOWN') && existsSync(folder)) return 'The downloaded file was removed or blocked, often by a virus scanner. Try again.';
   if (/^(ENOENT|ENOTDIR|ENODEV|ENXIO|EIO|UNKNOWN|EBADF)$/.test(code)) return `${plainFileError(err, folder)} Choose another download folder in Settings.`;
   if (code.startsWith('Z_')) return BROKEN_ZIP;
   if (msg === 'terminated' || code === 'ECONNRESET' || code === 'UND_ERR_SOCKET' || e?.name === 'AbortError') {
@@ -471,14 +473,14 @@ async function runDownload(job: KzJob, run: Run) {
       demPart = demFile + '.part';
       await writeMarker(run, [zipPath, demPart]);
       await unpackEntry(zipPath, entries[0], demPart, ctrl.signal);
-      // last point where a stop counts; after the rename the demo is complete and kept
+      // a stop counts until the demo has its name; after that it is complete and kept
       checkStop();
-      await renameWithRetry(demPart, demFile);
+      await renameWithRetry(demPart, demFile, undefined, ctrl.signal);
       demPart = null;
     } else if (bytesRead >= 6 && head.toString('latin1', 0, 6) === 'HLDEMO') {
       demFile = path.join(dir, safeName(fname.replace(/\.zip$/i, '') + (fname.toLowerCase().endsWith('.dem') ? '' : '.dem')));
       checkStop();
-      await renameWithRetry(zipPath, demFile);
+      await renameWithRetry(zipPath, demFile, undefined, ctrl.signal);
       zipPath = null;
     } else if (!bytesRead) {
       throw new KzError('kill-zone.net sent an empty file. Try again later.');

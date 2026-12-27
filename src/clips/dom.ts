@@ -66,11 +66,14 @@ export function vgGroup(title: string, ...children: (Node | null)[]): HTMLElemen
   return el('div.vg-group', null, el('div.vg-group-title', null, title), ...children);
 }
 
-/** A small modal question; resolves with the index of the button pressed (Escape = the last one). */
-export function askChoice(title: string, text: string, buttons: string[]): Promise<number> {
+/** A small modal question; resolves with the index of the button pressed (Escape = the last one). `until` gets
+ *  a function that takes the question away, as Escape does, for when what it is about goes away meanwhile; it
+ *  answers with how to take that back. */
+export function askChoice(title: string, text: string, buttons: string[], until?: (away: () => void) => () => void): Promise<number> {
   return new Promise((resolve) => {
     const dlg = new Modal(title, 360, { closeBox: true });
     const finish = (i: number) => {
+      off?.();
       removeEventListener('keydown', onKey, true);
       dlg.close();
       resolve(i);
@@ -81,6 +84,7 @@ export function askChoice(title: string, text: string, buttons: string[]): Promi
       ev.stopPropagation();
       finish(buttons.length - 1);
     };
+    const off = until?.(() => finish(buttons.length - 1));
     dlg.onCloseBox = () => finish(buttons.length - 1);
     dlg.body.append(el('div.vg-label', { style: 'white-space:normal;margin:4px 0 2px' }, text));
     buttons.forEach((b, i) => dlg.buttons.append(vgButton(b, () => finish(i), { isDefault: i === 0 })));

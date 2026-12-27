@@ -3,6 +3,7 @@
 // picked clip (keep it for the movie, throw it away, reset its trim, send it straight to Export),
 // the way on to the Edit screen and the way back to earlier versions of the edits.
 import type { StudioApp } from '../app/app.ts';
+import { whenDemoOpens } from '../app/loaddemo.ts';
 import { askChoice, clearEl, el, fmtLength, vgButton, vgCheck, vgGroup } from '../clips/dom.ts';
 import { nameOfSlot } from '../ui/players.ts';
 import { clipLength, isTrimmed, roundText } from './edit.ts';
@@ -189,7 +190,7 @@ export class ClipsPanel {
   }
 
   private async removeManual(h: Highlight): Promise<void> {
-    const n = await askChoice('Remove clip', 'Delete this clip you added?', ['Remove', 'Cancel']);
+    const n = await askChoice('Remove clip', 'Delete this clip you added?', ['Remove', 'Cancel'], whenDemoOpens);
     if (n === 0) this.project.removeManual(h.id);
   }
 

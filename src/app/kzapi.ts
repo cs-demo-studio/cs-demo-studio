@@ -66,21 +66,22 @@ export class KillZoneApi {
   }
 
   /** Stops a download: the server ends the transfer, deletes the partial files and the job ends as
-   *  'error' with the error "Stopped.". Answers once the files are gone. An unknown job (server
-   *  restarted, or one without this route) is not an error. */
-  async cancel(jobId: string): Promise<void> {
+   *  'error' with the error "Stopped.", or stays 'done' when it was complete already. Answers with it
+   *  once the files are gone. An unknown job (server restarted, or one without this route) is not an
+   *  error: null. */
+  async cancel(jobId: string): Promise<KzJob | null> {
     // JSON body, like download
     const r = await fetch(`${this.base}/api/kz/cancel?id=${encodeURIComponent(jobId)}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}',
     });
-    if (r.status === 404) return;
-    await getJson(r, 'Stopping the download');
+    return r.status === 404 ? null : getJson(r, 'Stopping the download');
   }
 
   /** Download a match demo and wait until it is unpacked; returns the .dem path. When `signal`
-   *  aborts, the download is stopped on the server (cancel) and an AbortError is thrown. */
+   *  aborts, the download is stopped on the server (cancel) and an AbortError is thrown, unless the
+   *  demo was complete in that very moment. */
   async fetchDemo(site: string, id: number, onProgress: (job: KzJob) => void, signal?: AbortSignal): Promise<string> {
     const stopped = () => new DOMException('Stopped', 'AbortError');
     if (signal?.aborted) throw stopped();
@@ -96,7 +97,8 @@ export class KillZoneApi {
       }
     } catch (err) {
       if (!signal?.aborted) throw err;
-      try { await this.cancel(job.id); } catch (e) { console.warn('[kz] stopping the download failed', e); }
+      const last = await this.cancel(job.id).catch((e: unknown) => { console.warn('[kz] stopping the download failed', e); return null; });
+      if (last?.state === 'done' && last.file) return last.file;
       throw stopped();
     }
   }

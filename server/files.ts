@@ -21,8 +21,8 @@ export function pause(ms: number, stop?: AbortSignal): Promise<void> {
 }
 
 /** Renames a file (over an existing one, if there is one). While another program holds it, it is
- *  tried again for up to `waitMs`; the last error is thrown. */
-export async function renameWithRetry(from: string, to: string, waitMs = 15_000): Promise<void> {
+ *  tried again for up to `waitMs`, or until `stop` fires; the last error is thrown. */
+export async function renameWithRetry(from: string, to: string, waitMs = 15_000, stop?: AbortSignal): Promise<void> {
   const until = performance.now() + waitMs;
   for (let ms = 50; ; ms = Math.min(1000, ms * 2)) {
     try {
@@ -31,7 +31,8 @@ export async function renameWithRetry(from: string, to: string, waitMs = 15_000)
     } catch (err) {
       const left = until - performance.now();
       if (!isHeld(err) || left <= 0) throw err;
-      await pause(Math.min(ms, left));
+      await pause(Math.min(ms, left), stop);
+      if (stop?.aborted) throw err;
     }
   }
 }

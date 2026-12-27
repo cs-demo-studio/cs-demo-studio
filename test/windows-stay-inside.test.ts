@@ -1,7 +1,9 @@
 // The windows inside the program stay where their buttons can be reached: when the program's window gets
 // smaller, and when the text in them gets longer (Modal in src/clips/dom.ts: the export, the render queue).
+// And what gives way in the top bar when there is little room.
 //   node test/windows-stay-inside.test.ts
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { smallPage, SmallElement, SmallEvent } from './small-dom.ts';
 
@@ -15,7 +17,7 @@ Object.assign(globalThis, {
     disconnect() { observers.delete(this); }
   },
 });
-const { Modal } = await import('../src/clips/dom.ts');
+const { askChoice, Modal } = await import('../src/clips/dom.ts');
 
 const g = globalThis as unknown as { innerWidth: number; innerHeight: number; dispatchEvent?: unknown };
 /** The program's window gets another size. */
@@ -67,4 +69,25 @@ test('a text that gets longer does not push the buttons out of the program', () 
   assert.ok(top > 100);
   w.done();
   assert.equal(observers.size, 0);
+});
+
+test('a question goes away with what it is about, and that is no yes', async () => {
+  const open = () => (globalThis as unknown as { document: { body: SmallElement } }).document.body.querySelectorAll('.vg-modal-layer').length;
+  let away = () => {}, watched = 0;
+  const ask = () => askChoice('Remove clip', 'Delete this clip you added?', ['Remove', 'Cancel'], (f) => { away = f; watched++; return () => { watched--; }; });
+  let answer = ask();
+  assert.deepEqual([open(), watched], [1, 1]);
+  away();
+  assert.deepEqual([await answer, open(), watched], [1, 0, 0]);
+  answer = ask();
+  (globalThis as unknown as { document: { body: SmallElement } }).document.body.querySelectorAll('.vg-button')[0].click();
+  assert.deepEqual([await answer, open(), watched], [0, 0, 0], 'and nobody is told of a question that was answered');
+});
+
+test('in the top bar the name of the demo gives way, and the notes beside it keep every letter', () => {
+  const css = readFileSync(new URL('../src/ui/app.css', import.meta.url), 'utf8');
+  const gives = (name: string) => Number(new RegExp(`\\.${name} \\{[^}]*?flex: 0 (\\d+) auto`).exec(css)![1]);
+  // each gives its part of what is missing, by its number and its width; a note that is short of a 64th of a point ends in "..."
+  const name = 300 * gives('studio-title'), note = 160 * gives('studio-title-note');
+  assert.ok((240 * note) / (name + note) < 1 / 64, `${(240 * note) / (name + note)} points`);
 });

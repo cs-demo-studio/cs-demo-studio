@@ -61,7 +61,8 @@
 .studio-screens { display: flex; flex: none; margin-left: 10px; }
 .studio-screens .vg-button { min-width: 64px; }
 .studio-title {
-  flex: 0 1000 auto;
+  /* the notes beside it lose nothing before it is at its smallest: a hair's breadth missing already makes "..." */
+  flex: 0 1000000 auto;
   min-width: 60px;
   overflow: hidden;
   text-overflow: ellipsis;

@@ -88,8 +88,22 @@ test('the game was not found: OK does not pass for a yes to the folder that was 
   assert.deepEqual([windows().length, other.sent], [0, [{ gameDir: 'E:\\hl' }]]);
 });
 
+test('the guessed folder typed in another way is still the guessed one', async (t) => {
+  for (const same of ['c:\\Games\\HL', 'C:\\games\\hl\\', 'C:/games/hl', '"C:\\games\\hl"']) {
+    const s = await open(t, { gameFound: false });
+    s.fields[0].value = same;
+    await s.press('OK');
+    assert.deepEqual([windows().length, s.sent.length], [2, 0], same);
+    await s.press('Go on without it');
+    assert.equal(windows().length, 0);
+  }
+});
+
 test('settings that cannot be read right now: it says that these are not the person\'s own', async (t) => {
-  assert.deepEqual((await open(t, { unread: true, note: 'something else' })).says(), ['Another program is using the settings file. These are not your settings. Close this window and open it again in a moment.']);
+  const s = await open(t, { unread: true, gameFound: false, note: 'something else' });
+  assert.deepEqual(s.says(), ['Another program is using the settings file. These are not your settings. Close this window and open it again in a moment.']);
+  await s.press('OK');
+  assert.equal(windows().length, 0, 'and it asks nothing about a folder that may not be theirs');
 });
 
 test('a note about the settings is at the top, unless the program asks for something itself', async (t) => {

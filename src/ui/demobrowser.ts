@@ -354,7 +354,8 @@ export class DemoBrowser {
   private async askDownload(m: KzMatch): Promise<void> {
     if (this.running(m)) return;
     const choice = await messageBox('Open Demo', `Download the demo of match #${m.id} (${m.map}) and open it?`, ['Download and open', 'Cancel']);
-    if (choice === 0 && this.dlg.isOpen) await this.openMatch(m);
+    // (also when another download has opened its demo meanwhile, which closes this window: then this one is offered)
+    if (choice === 0) await this.openMatch(m);
   }
 
   private async openMatch(m: KzMatch): Promise<void> {
@@ -364,7 +365,7 @@ export class DemoBrowser {
       return;
     }
     const d: Download = {
-      match: m, stop: new AbortController(), leftAlone: false,
+      match: m, stop: new AbortController(), leftAlone: !this.dlg.isOpen,
       job: { id: '', site: m.site, match: m.id, state: 'downloading', received: 0, total: 0, file: null, error: null },
     };
     // (what was left of an earlier try is over)
@@ -394,8 +395,8 @@ export class DemoBrowser {
     d.job = null;
     this.applyKzFilter();
     if (stopped) setText(this.kzStatus, `Match #${m.id}: download stopped.`);
-    // the person may have gone on with something else: then the demo is offered, not opened
-    if (d.demo && !d.leftAlone && this.dlg.isOpen) await this.open(d.demo);
+    // the person may have gone on with something else, or pressed Stop a moment too late: then the demo is offered, not opened
+    if (d.demo && !d.leftAlone && !d.stop.signal.aborted && this.dlg.isOpen) await this.open(d.demo);
     else this.showDownloads();
   }
 

@@ -15,9 +15,9 @@ export interface SettingsOptions {
   onSaved?: (cfg: StudioConfig, gameDirChanged: boolean) => void;
 }
 
-/** Windows folder paths: case, slash direction and a trailing slash do not matter. */
+/** Windows folder paths: case, slash direction, a trailing slash and the quotes Explorer copies along do not matter. */
 export function samePath(a: string, b: string): boolean {
-  const norm = (p: string) => p.trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
+  const norm = (p: string) => p.trim().replace(/^"+|"+$/g, '').trim().replace(/\//g, '\\').replace(/\\+$/, '').toLowerCase();
   return norm(a) === norm(b);
 }
 
@@ -103,8 +103,8 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   const notThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingDemoDirs?.length }, missingText(cfg.missingDemoDirs ?? []));
   const gameNotThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingGameDir }, `${missingText([cfg.missingGameDir ?? ''])}. Until it is back, the program uses the folder above.`);
   // The game was not found: the folder in the field is only a guess. (One that was chosen and is not there right
-  // now is named under the field.)
-  const guessed = cfg.gameFound === false && !cfg.missingGameDir;
+  // now is named under the field. While the settings cannot be read, nobody knows the right one.)
+  const guessed = cfg.gameFound === false && !cfg.missingGameDir && !cfg.unread;
   const note = opts.note ?? (cfg.unread ? UNREAD : cfg.note ?? (guessed ? NO_GAME : undefined));
   const field = (label: string, ctl: HTMLInputElement | HTMLTextAreaElement, append = false) => h('div.settings-field', null,
     h('div.vg-field', null, h('label.vg-label', null, label), ctl, browse(ctl, append)));
@@ -138,7 +138,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     ok.disabled = true;
     try {
       // OK must not sound like a yes to it
-      if (guessed && patch.gameDir === undefined) {
+      if (guessed && samePath(game.value, cfg.gameDir)) {
         const goOn = await messageBox('Settings', `Counter-Strike 1.6 is not in ${cfg.gameDir}.\n\nThe program takes maps, models and sounds from the game. Without it there is little to see or hear.`, ['Choose the folder', 'Go on without it']) === 1;
         if (!goOn) { game.focus(); return; }
       }

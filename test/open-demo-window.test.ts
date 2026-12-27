@@ -32,7 +32,8 @@ globalThis.fetch = (async (input: string) => {
     case '/api/kz/matches': return json([11, 12].map(match));
     case '/api/kz/download': return json(jobs[Number(id)] = { id, site: 'nyc', match: Number(id), state: 'downloading', received: MB, total: 100 * MB, file: null, error: null });
     case '/api/kz/job': return json(jobs[Number(id)]);
-    case '/api/kz/cancel': jobs[Number(id)] = { ...jobs[Number(id)], state: 'error', error: 'Stopped.' }; return json(jobs[Number(id)]);
+    // (one that has ended stays as it is)
+    case '/api/kz/cancel': if (jobs[Number(id)].state !== 'done') jobs[Number(id)] = { ...jobs[Number(id)], state: 'error', error: 'Stopped.' }; return json(jobs[Number(id)]);
     default: throw new Error(`nobody answers ${url.pathname}`);
   }
 }) as unknown as typeof fetch;
@@ -261,6 +262,34 @@ test('Stop stops one download, and is no failure, also when the window is closed
   fails(12, 'Stopped.');
   await until('the end of the second', () => !inWindow(w).length);
   assert.equal(status(w), 'Match #12: download stopped.');
+});
+
+test('Stop pressed when the demo was complete already: it is offered, not called stopped, and does not open', async () => {
+  const w = program();
+  await onKz(w);
+  await start(w, 11);
+  ends(11);
+  press(w.el, 'Stop');
+  await until('the offer', () => inWindow(w)[0].includes('is downloaded'));
+  assert.deepEqual([w.opened, w.browser.isOpen, status(w)], [[], true, '2 matches on kz.test, 1 downloaded.']);
+});
+
+test('a question about a download that is still there when another one has opened its demo does what it says', async () => {
+  const w = program(), body = (globalThis as unknown as { document: { body: SmallElement } }).document.body;
+  await onKz(w);
+  await start(w, 11);
+  row(w, 12).dispatchEvent(new SmallEvent('dblclick'));
+  const question = () => body.querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Download the demo of match #12'));
+  assert.ok(question());
+  ends(11);
+  await until('the demo', () => w.opened.length === 1);
+  assert.equal(w.browser.isOpen, false);
+  press(question()!, 'Download and open');
+  await until('its line', () => inMain(w)[0]?.includes('of 100.0 MB'));
+  assert.deepEqual(inMain(w), ['Downloading match #12 (de_nuke): 1.0 of 100.0 MB | Stop']);
+  ends(12);
+  await until('the offer', () => inMain(w)[0].includes('is downloaded'));
+  assert.deepEqual([w.opened, inMain(w)], [[fileOf(11)], ['Match #12 (de_nuke) is downloaded. | Open it | x']]);
 });
 
 test('a demo opened from the list uses up its offer too', async () => {

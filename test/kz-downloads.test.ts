@@ -3,7 +3,7 @@
 //   node test/kz-downloads.test.ts
 import assert from 'node:assert/strict';
 import { after, test, type TestContext } from 'node:test';
-import fs, { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { tidy } from './tidy.ts';
@@ -94,4 +94,26 @@ test('a drive that is not connected or not ready is said in words, with what to 
   const where = path.join(root, 'not there'), elsewhere = 'Choose another download folder in Settings.';
   assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('ENOENT', 'mkdir') : null) }), ['error', `${where} is not there. Is the drive connected? ${elsewhere}`]);
   assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('UNKNOWN', 'mkdir') : null) }), ['error', `${where} cannot be reached. Is the drive connected? ${elsewhere}`]);
+});
+
+test('a file that is gone or blocked although the folder is there: the folder is not blamed', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  for (const code of ['ENOENT', 'UNKNOWN']) {
+    assert.deepEqual(await withFaults(t, 8, { rename: (f) => (f.startsWith(demos) ? fault(code, 'rename') : null) }), ['error', 'The downloaded file was removed or blocked, often by a virus scanner. Try again.'], code);
+  }
+});
+
+test('Stop is heard while another program holds the new demo', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { rename } = fs.promises;
+  t.after(() => { fs.promises.rename = rename; });
+  let tries = 0;
+  fs.promises.rename = (async (from: string, to: string) => { if (from.startsWith(demos)) { tries++; throw fault('EPERM', 'rename'); } await rename(from, to); }) as typeof rename;
+  const job = kz.startDownload('nyc', 9), t0 = Date.now();
+  while (!tries) await new Promise((r) => { setTimeout(r, 10); });
+  assert.equal(job.state, 'unpacking');
+  const after = await kz.stopDownload(job.id);
+  assert.deepEqual([after!.state, after!.error, after!.file], ['error', 'Stopped.', null]);
+  assert.ok(Date.now() - t0 < 5_000, `${Date.now() - t0} ms`);
+  assert.deepEqual(readdirSync(demos).filter((f) => f.startsWith('match9')), [], 'nothing of it stays');
 });

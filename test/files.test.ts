@@ -189,3 +189,14 @@ test('errors are said in words, without codes', () => {
   assert.equal(plainFileError(fail('EWHATEVER'), 'x.mp4'), 'x.mp4: made up.');
   for (const c of ['ENOSPC', 'EACCES', 'EROFS', 'EBUSY', 'ENOENT', 'EIO', 'EMFILE', 'EXYZ']) assert.doesNotMatch(plainFileError(fail(c), 'here'), /\bE[A-Z]{2,}\b/);
 });
+
+test('a rename that waits for another program ends when it is told to, and does not go on afterwards', async () => {
+  const from = path.join(dir, 'c.part'), stop = new AbortController(), t0 = Date.now();
+  writeFileSync(from, 'video');
+  setTimeout(() => stop.abort(), 100);
+  await assert.rejects(failing('rename', 'EBUSY', 1e9, () => renameWithRetry(from, path.join(dir, 'c.mp4'), 15_000, stop.signal)), /EBUSY/);
+  assert.ok(Date.now() - t0 < 2_000, `${Date.now() - t0} ms`);
+  const before = calls;
+  await new Promise((r) => { setTimeout(r, 300); });
+  assert.equal(calls, before);
+});
