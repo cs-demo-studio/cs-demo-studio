@@ -26,10 +26,12 @@ const pidIn = (file: string): number => Number(readFileSync(file, 'utf8'));
 
 /** Prints twenty lines with a pause after each, so that two of them would mix. */
 const slowly = (word: string): string => `for (let i = 0; i < 20; i++) { console.log('${word} ' + i); await new Promise((r) => setTimeout(r, 15)); }`;
-/** Starts a program that would run for a minute with the test's own output, and notes its number. */
+/** Starts a program that would run for a minute with the test's own output, and notes its number. As long as it
+ *  runs it writes into beat.txt. */
 const starts = (options: string): string => `import { spawn } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
-const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { stdio: 'inherit', windowsHide: true${options} });
+const beats = 'const beat = () => require("fs").writeFileSync(process.argv[1], String(process.hrtime.bigint())); beat(); setInterval(beat, 50); setTimeout(() => process.exit(), 60000);';
+const child = spawn(process.execPath, ['-e', beats, import.meta.dirname + '/beat.txt'], { stdio: 'inherit', windowsHide: true${options} });
 writeFileSync(import.meta.dirname + '/child.txt', String(child.pid));`;
 
 test('all good: exit code 0, every file once, what it printed in one piece', () => {
@@ -42,7 +44,7 @@ test('all good: exit code 0, every file once, what it printed in one piece', () 
   assert.doesNotMatch(out, /not a test/);
 });
 
-test('a test that fails and one that hangs are named, and the others still run', () => {
+test('a test that fails and one that hangs are named, and the others still run', async () => {
   const { code, out, took, folder } = runAll({
     'a-bad.test.ts': 'console.log("before the failure"); process.exitCode = 3;',
     'b-hangs.test.ts': `${starts('')}\nconsole.log('waiting for ever'); setInterval(() => {}, 1000);`,
@@ -56,7 +58,12 @@ test('a test that fails and one that hangs are named, and the others still run',
   assert.match(out, /Error: made up/);
   assert.match(out, /still here/);
   assert.ok(took < 40, `${took} s`);
-  if (process.platform === 'win32') assert.equal(alive(pidIn(path.join(folder, 'child.txt'))), false, 'what it started ends with it');
+  if (process.platform === 'win32') {
+    // (not told by its number, which another program may have by now)
+    const file = path.join(folder, 'beat.txt'), beat = () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), last = beat();
+    await new Promise((r) => { setTimeout(r, 500); });
+    assert.equal(beat(), last, 'what it started ends with it');
+  }
 });
 
 test('a test that leaves a program behind does not hold up the run', () => {

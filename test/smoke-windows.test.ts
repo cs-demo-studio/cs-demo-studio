@@ -191,11 +191,13 @@ describe('the launch check', { concurrency: true, skip: !windows && 'needs Windo
 
   test('and one that never ends, which is stopped', async () => {
     // it even prints a good report, but hangs when it should quit; the check stops it with all it started
-    const pid = path.join(dir, 'pid.txt'), js = path.join(dir, 'hang.cjs');
-    writeFileSync(js, `require('fs').writeFileSync(${JSON.stringify(pid)}, String(process.pid)); console.log('KZDS_SMOKE ' + ${JSON.stringify(JSON.stringify(good()))}); setInterval(() => {}, 1000);`);
+    const file = path.join(dir, 'beat.txt'), js = path.join(dir, 'hang.cjs');
+    writeFileSync(js, `const beat = () => require('fs').writeFileSync(${JSON.stringify(file)}, String(process.hrtime.bigint())); beat(); console.log('KZDS_SMOKE ' + ${JSON.stringify(JSON.stringify(good()))}); setInterval(beat, 50);`);
     const { code, problems } = await check(program(`"${process.execPath}" "${js}"`), { seconds: 5 });
     assert.deepEqual([code, problems], [1, ['the program did not finish its smoke test within 5 seconds']]);
-    // (on a very busy PC it was stopped before it got that far)
-    if (existsSync(pid)) assert.throws(() => process.kill(Number(readFileSync(pid, 'utf8')), 0), { code: 'ESRCH' }, 'it is stopped');
+    // (not told by its number, which another program may have by now; on a very busy PC it was stopped before it began)
+    const beat = () => (existsSync(file) ? readFileSync(file, 'utf8') : ''), last = beat();
+    await new Promise((r) => { setTimeout(r, 500); });
+    assert.equal(beat(), last, 'it is stopped');
   });
 });

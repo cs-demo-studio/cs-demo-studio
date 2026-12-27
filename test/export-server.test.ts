@@ -314,7 +314,11 @@ async function ended(how: 'half' | 'whole' | 'naming'): Promise<void> {
   const gone = new Promise((r) => { p.once('close', r); });
   p.kill('SIGKILL');
   await gone;
+  for (const f of markers()) fs.renameSync(path.join(TMP, f), path.join(TMP, f.replace(/^\d+/, String(NOBODY))));
 }
+/** The number of a program that has ended, as it stands in the name of a marker. Windows gives such a number to
+ *  another program, sometimes within seconds, and then the marker counts as that one's. Nobody gets this one. */
+const NOBODY = 2 ** 31 - 4;
 
 test('after the program was ended by force the next start deletes what is unfinished and names what is complete', async () => {
   await ended('half');
@@ -333,14 +337,12 @@ test('after the program was ended by force the next start deletes what is unfini
   }
 });
 
-/** The number of a program that is not running any more. */
-const deadPid = childProcess.spawnSync(process.execPath, ['-e', '']).pid;
 /** What a program that has ended left behind: files in the video folder and a marker. */
 function leftBehind(marker: Record<string, unknown> | string, files: Record<string, Uint8Array | string>): void {
   mkdirSync(TMP, { recursive: true });
   mkdirSync(videos, { recursive: true });
   for (const [name, bytes] of Object.entries(files)) writeFileSync(path.join(videos, name), bytes);
-  writeFileSync(path.join(TMP, `${deadPid}-0123456789abcdef.part.json`), typeof marker === 'string' ? marker : JSON.stringify(marker));
+  writeFileSync(path.join(TMP, `${NOBODY}-0123456789abcdef.part.json`), typeof marker === 'string' ? marker : JSON.stringify(marker));
 }
 const at = (name: string) => path.join(videos, name);
 
