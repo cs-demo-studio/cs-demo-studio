@@ -162,17 +162,18 @@ function layersShown(type: StitchTransition, p: number): [boolean, boolean] {
 
 /**
  * The demo and the map of the app as the orbit and follow cameras read them. It looks at what the
- * app has open when it is asked, so a plan made before the map is in works once it is.
+ * app has open when it is asked, so a plan made before the map is in works once it is. A plan can be
+ * around for longer than its demo (the Edit screen keeps the last one it drew): it does not hold on
+ * to the demo and its map, which are some hundred MB.
  */
 export function appMoveWorld(app: Pick<AppContext, 'timeline' | 'map'>): MoveWorld {
-  let tl: AppContext['timeline'] = null, map: AppContext['map'] = null, world: MoveWorld | null = null;
+  const known = new WeakMap<object, { map: AppContext['map']; world: MoveWorld }>();
   const now = (): MoveWorld | null => {
-    if (app.timeline !== tl || app.map !== map) {
-      tl = app.timeline;
-      map = app.map;
-      world = tl ? moveWorld(tl, map) : null;
-    }
-    return world;
+    const { timeline: tl, map } = app;
+    if (!tl) return null;
+    let k = known.get(tl);
+    if (!k || k.map !== map) known.set(tl, k = { map, world: moveWorld(tl, map) });
+    return k.world;
   };
   return {
     headAt: (slot, time) => now()?.headAt(slot, time) ?? null,

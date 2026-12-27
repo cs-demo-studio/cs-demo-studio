@@ -1419,8 +1419,9 @@ test('the demo that was open before is let go, also when a focus was worked out 
   setFlagsFromString('--expose_gc');
   const cleanUp = runInNewContext('gc') as () => void;
   const x = start();
-  // (in a function of its own, so nothing here goes on holding the demo)
-  const before = await (async () => {
+  // (in a function of its own, so nothing here goes on holding the demo; the plan of its movie is still there, as
+  // the Edit screen keeps its last layout while another screen is on show)
+  const { before, plan } = await (async () => {
     const demo = await newDemo();
     await x.open(demo);
     x.p.keep(A, true);
@@ -1428,10 +1429,11 @@ test('the demo that was open before is let go, also when a focus was worked out 
     x.p.seekItem(x.p.items()[0].id, 221);
     x.p.focusDistanceOf(x.p.items()[0].id, 6, 221); // (asks where the head of that player is)
     await x.p.flush();
-    return new WeakRef(demo.tl);
+    return { before: new WeakRef(demo.tl), plan: x.p.moviePlan()! };
   })();
   assert.ok(before.deref());
   await x.open(await newDemo());
   for (let i = 0; i < 40 && before.deref(); i++) { await wait(5); cleanUp(); }
   assert.equal(before.deref(), undefined, 'a demo with its map is some hundred MB');
+  assert.equal(plan.pieces.length, 1);
 });

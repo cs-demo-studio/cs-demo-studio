@@ -262,7 +262,6 @@ export class Project {
     this.undoStack = [];
     this.redoStack = [];
     this.planCache = null;
-    this.world = appMoveWorld(this.app); // (the one before would go on holding that demo and its map)
     const tl = this.app.timeline;
     if (!tl) { this.demo = null; this.emit(); return; }
     const id = this.app.demoId ?? null, fileName = tl.info.fileName, path = this.app.state.demoPath ?? fileName;
