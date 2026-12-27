@@ -7,8 +7,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { tidy } from './tidy.ts';
+import { doNotFlush, tidy } from './tidy.ts';
 
+await doNotFlush();
 const dataDir = mkdtempSync(path.join(os.tmpdir(), 'kzds-edits-test-'));
 process.env.KZDS_DATA_DIR = dataDir;
 const { handleApi } = await import('../server/api.ts');

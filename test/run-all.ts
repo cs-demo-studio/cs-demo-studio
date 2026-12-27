@@ -1,6 +1,7 @@
 // Runs every unit test file (test/*.test.ts) with plain Node, a few side by side, and fails when any of
 // them fails. What a file prints comes in one piece when it has ended. A file that has not ended after
-// 120 seconds is stopped and counts as failed, so a test that hangs cannot hold up the whole run.
+// five minutes is stopped and counts as failed, so a test that hangs cannot hold up the whole run. (The
+// longest one takes about 40 seconds, and three times that on a PC that is busy with something else.)
 //   node test/run-all.ts [folder] [seconds]
 import { spawn } from 'node:child_process';
 import { readdirSync } from 'node:fs';
@@ -8,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 const dir = path.resolve(process.argv[2] ?? import.meta.dirname);
-const seconds = Number(process.argv[3] ?? 120);
+const seconds = Number(process.argv[3] ?? 300);
 const files = readdirSync(dir).filter((f) => f.endsWith('.test.ts')).sort();
 const failed: string[] = [];
 

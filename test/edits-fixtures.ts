@@ -14,12 +14,13 @@ import { convertOldRecord, type OldSavedHighlights } from '../src/highlights/con
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { checkProject, type SavedProject } from '../src/highlights/record.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
-import { tidy } from './tidy.ts';
+import { doNotFlush, tidy } from './tidy.ts';
 
 export const wait = (ms = 5) => new Promise<void>((r) => { setTimeout(r, ms); });
 
 // ---------------------------------------------------------------- the local server
 
+await doNotFlush();
 export const dataDir = mkdtempSync(path.join(os.tmpdir(), 'kzds-project-test-'));
 process.env.KZDS_DATA_DIR = dataDir;
 const { handleApi } = await import('../server/api.ts');
