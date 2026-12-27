@@ -44,7 +44,7 @@ test('the old name is nowhere else', () => {
   const look = (dir: string): void => {
     for (const e of readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
       const f = path.posix.join(dir, e.name);
-      if (e.isDirectory()) { if (!/^(node_modules|dist|dist-electron|release|data|review|\.git|\.claude|\.vscode)$/.test(e.name)) look(f); continue; }
+      if (e.isDirectory()) { if (!/^(node_modules|dist|dist-electron|release|data|review|\.(?!github$).*)$/.test(e.name)) look(f); continue; }
       if (!/\.(ts|cjs|js|css|html|json|webmanifest|md|yml|ps1|cmd|svg|py|example)$/.test(e.name) || may.some((m) => m.test(f))) continue;
       read(f).split('\n').forEach((line, i) => {
         // a line about the old version may name it; the format of the edits file keeps its name
