@@ -64,11 +64,30 @@ for (const type of ['cut', 'fade', 'dip_black', 'whip', 'zoom', 'glitch'] as con
 
 test('a whip pan between two pictures of one colour shows that colour up to every edge', async () => {
   const b = await bench();
-  b.view.plain = [0.6, 0.5, 0.4, 1];
+  const colour = b.view.plain = [0.6, 0.5, 0.4, 1];
   const src = b.source(movie('whip')), { outStart, transitionIn } = src.plan.pieces[1];
   for (let p = 0.02; p < 1; p += 0.06) {
     const picture = drawn(src, outStart + p * transitionIn.duration);
-    for (let i = 0; i < picture.length; i++) assert.ok(Math.abs(picture[i] - b.view.plain[i % 4]) < 1e-6, `${p.toFixed(2)}: pixel ${(i >> 2) % W}, ${Math.floor(i / 4 / W)}`);
+    for (let i = 0; i < picture.length; i++) assert.ok(Math.abs(picture[i] - colour[i % 4]) < 1e-6, `${p.toFixed(2)}: pixel ${(i >> 2) % W}, ${Math.floor(i / 4 / W)}`);
+  }
+});
+
+test('a whip pan smears the picture up to both sides: nothing sharper than in the middle stands there', async () => {
+  const b = await bench(), wide = 192, job = movie('whip');
+  job.output.width = wide;
+  b.view.plain = (x) => (Math.floor(x / 3) % 2 ? [1, 1, 1, 1] : [0, 0, 0, 1]);
+  const src = b.source(job), { outStart, transitionIn } = src.plan.pieces[1];
+  for (let p = 0.2; p < 0.85; p += 0.01) {
+    const out = new PaintCanvas(wide, H);
+    src.draw(out.getContext() as never, wide, H, outStart + p * transitionIn.duration);
+    /** The most two neighbours are apart in these columns of the middle row. */
+    const contrast = (from: number, to: number) => {
+      let most = 0;
+      for (let x = from, i = ((H >> 1) * wide + from) * 4; x < to; x++, i += 4) most = Math.max(most, Math.abs(out.pixels[i] - out.pixels[i + 4]));
+      return most;
+    };
+    const more = Math.max(contrast(0, 12), contrast(wide - 13, wide - 1)) - contrast(60, 130);
+    assert.ok(more < 0.18, `${p.toFixed(2)}: ${more.toFixed(2)}`);
   }
 });
 

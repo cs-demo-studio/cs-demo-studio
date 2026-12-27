@@ -89,8 +89,8 @@ export class PaintViewer {
   dead = false;
   /** A model that is there, or still on its way: it covers the lower half of the picture. */
   model = true;
-  /** One plain colour instead of a picture. */
-  plain: Colour | null = null;
+  /** One plain colour instead of a picture, or one for each column of it. */
+  plain: Colour | ((x: number) => Colour) | null = null;
   /** Pictures drawn, and what each one costs (called for every one). */
   pictures = 0;
   cost: () => void = () => {};
@@ -107,7 +107,7 @@ export class PaintViewer {
     const part = (x: number) => x - Math.floor(x);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const c = this.plain ?? [part((x / w) * 2 + who * 0.37 + t * 0.9 + (opts.lens?.x ?? 0) * 0.1), part(y / h + t * 1.3), this.model && y * 2 > h ? 0.9 : 0.2, 1];
+        const c = (typeof this.plain === 'function' ? this.plain(x) : this.plain) ?? [part((x / w) * 2 + who * 0.37 + t * 0.9 + (opts.lens?.x ?? 0) * 0.1), part(y / h + t * 1.3), this.model && y * 2 > h ? 0.9 : 0.2, 1];
         for (let k = 0; k < 4; k++) pixels[(y * w + x) * 4 + k] = this.answers() ? c[k] : k === 3 ? 1 : 0;
       }
     }
