@@ -8,7 +8,7 @@ portable copy says that there is one and has to be replaced by hand.
 ## Reporting a vulnerability
 
 Please do not open a public issue for a security problem. Report it privately through GitHub:
-[Report a vulnerability](https://github.com/dungeonmasterx69420/kill-zone-studio/security/advisories/new)
+[Report a vulnerability](https://github.com/cs-demo-studio/cs-demo-studio/security/advisories/new)
 (Security tab of this repository, "Report a vulnerability").
 
 Include what you found, how to reproduce it (for example a crafted demo file), and what an attacker

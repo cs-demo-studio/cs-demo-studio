@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security problem
-    url: https://github.com/dungeonmasterx69420/kill-zone-studio/security/advisories/new
+    url: https://github.com/cs-demo-studio/cs-demo-studio/security/advisories/new
     about: Report security problems privately, not as an issue.

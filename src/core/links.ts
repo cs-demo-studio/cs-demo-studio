@@ -1,7 +1,7 @@
 // The program's pages on GitHub. The updater reads the same repository (build.publish in
 // package.json).
 
-export const REPO_URL = 'https://github.com/dungeonmasterx69420/kill-zone-studio';
+export const REPO_URL = 'https://github.com/cs-demo-studio/cs-demo-studio';
 
 /** What is new in a version, and its files to download. */
 export function releasePage(version: string): string {

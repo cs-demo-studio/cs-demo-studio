@@ -5,13 +5,13 @@
   "description": "Watch Counter-Strike 1.6 demos in 3D and cut raw clips from them, with optional editing tools",
   "license": "MIT",
   "author": "CS Demo Studio",
-  "homepage": "https://github.com/dungeonmasterx69420/kill-zone-studio#readme",
+  "homepage": "https://github.com/cs-demo-studio/cs-demo-studio#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/dungeonmasterx69420/kill-zone-studio.git"
+    "url": "git+https://github.com/cs-demo-studio/cs-demo-studio.git"
   },
   "bugs": {
-    "url": "https://github.com/dungeonmasterx69420/kill-zone-studio/issues"
+    "url": "https://github.com/cs-demo-studio/cs-demo-studio/issues"
   },
   "type": "module",
   "engines": {
@@ -103,8 +103,8 @@
     "publish": [
       {
         "provider": "github",
-        "owner": "dungeonmasterx69420",
-        "repo": "kill-zone-studio",
+        "owner": "cs-demo-studio",
+        "repo": "cs-demo-studio",
         "releaseType": "release"
       }
     ]

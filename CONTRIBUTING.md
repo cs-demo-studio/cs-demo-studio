@@ -5,7 +5,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Reporting a bug
 
-Open an [issue](https://github.com/dungeonmasterx69420/kill-zone-studio/issues/new/choose) with the
+Open an [issue](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) with the
 bug report template. In the program, Settings has "Report a problem...": it shows the version, your
 Windows, the graphics card and the last lines of the log, to read and to copy into the report. The most
 useful reports also say:
@@ -29,8 +29,8 @@ you need Counter-Strike 1.6 installed; the tests need neither the game nor a dem
 things with, `node test/made-up-demo.ts match.dem` writes a whole made-up match.
 
 ```powershell
-git clone https://github.com/dungeonmasterx69420/kill-zone-studio.git
-cd kill-zone-studio
+git clone https://github.com/cs-demo-studio/cs-demo-studio.git
+cd cs-demo-studio
 npm ci
 npm run dev        # http://127.0.0.1:5173
 ```

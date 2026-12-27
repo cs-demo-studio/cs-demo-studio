@@ -13,8 +13,8 @@ function test(name: string, fn: () => void) {
 
 test('matches what electron-builder writes for this project', () => {
   assert.equal(updateConfigText(pkg.build.publish[0], pkg.name), [
-    'owner: dungeonmasterx69420',
-    'repo: kill-zone-studio',
+    'owner: cs-demo-studio',
+    'repo: cs-demo-studio',
     'provider: github',
     'releaseType: release',
     'updaterCacheDirName: cs-demo-studio-updater',

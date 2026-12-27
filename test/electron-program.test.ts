@@ -937,7 +937,7 @@ test('with keys, a signed update is offered after its signature was fetched, and
 }, async (p) => {
   await until(() => p.told().some((m) => m.kind === 'check'));
   assert.equal(p.told().find((m) => m.kind === 'check')!.result, 'found');
-  assert.deepEqual(p.e.events.filter((x) => x.startsWith('GET')), ['latest.yml', 'latest.yml.sig'].map((f) => `GET https://github.com/dungeonmasterx69420/kill-zone-studio/releases/download/v3.3.0/${f}`));
+  assert.deepEqual(p.e.events.filter((x) => x.startsWith('GET')), ['latest.yml', 'latest.yml.sig'].map((f) => `GET https://github.com/cs-demo-studio/cs-demo-studio/releases/download/v3.3.0/${f}`));
   await p.pick('UPDATE NOW');
   const file = path.join(p.data, NAME);
   // the file was swapped after the download

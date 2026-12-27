@@ -4,7 +4,7 @@ All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [3.2.0] - 2026-12-27
 
 ### Changed
 
@@ -685,16 +685,17 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
-[3.1.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v3.1.0
-[3.0.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v3.0.0
-[2.0.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v2.0.0
-[1.7.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.7.0
-[1.6.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.6.0
-[1.5.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.5.0
-[1.4.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.4.0
-[1.3.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.3.0
-[1.2.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.2.0
-[1.1.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.1.0
-[1.0.2]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.0.2
-[1.0.1]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.0.1
-[1.0.0]: https://github.com/dungeonmasterx69420/kill-zone-studio/releases/tag/v1.0.0
+[3.2.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.2.0
+[3.1.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.1.0
+[3.0.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.0.0
+[2.0.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v2.0.0
+[1.7.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.7.0
+[1.6.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.6.0
+[1.5.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.5.0
+[1.4.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.4.0
+[1.3.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.3.0
+[1.2.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.2.0
+[1.1.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.1.0
+[1.0.2]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.0.2
+[1.0.1]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.0.1
+[1.0.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v1.0.0

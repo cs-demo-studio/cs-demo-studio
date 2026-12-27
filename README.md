@@ -65,7 +65,7 @@ their HLTV demos for you.
 ## Install
 
 Download the latest version from the
-[Releases page](https://github.com/dungeonmasterx69420/kill-zone-studio/releases/latest):
+[Releases page](https://github.com/cs-demo-studio/cs-demo-studio/releases/latest):
 
 - **Installer** (recommended): `CS-Demo-Studio-Setup-<version>.exe`. Installs for your
   Windows user only (no admin prompt), adds Start menu and desktop shortcuts, and checks this
@@ -97,7 +97,7 @@ that it was built by GitHub from the source code in this repository. That needs 
 tool, [gh](https://cli.github.com/), and a free GitHub account (sign in once with `gh auth login`):
 
 ```powershell
-gh attestation verify .\CS-Demo-Studio-Setup-3.2.0.exe --repo dungeonmasterx69420/kill-zone-studio
+gh attestation verify .\CS-Demo-Studio-Setup-3.2.0.exe --repo cs-demo-studio/cs-demo-studio
 ```
 
 Updates are checked by the program itself: from version 3.2.0 on it only takes a new version that carries
@@ -218,8 +218,8 @@ You need [Node.js](https://nodejs.org/) 22.18 or newer (24 recommended) and Git.
 Windows installer needs Windows.
 
 ```powershell
-git clone https://github.com/dungeonmasterx69420/kill-zone-studio.git
-cd kill-zone-studio
+git clone https://github.com/cs-demo-studio/cs-demo-studio.git
+cd cs-demo-studio
 npm ci
 ```
 

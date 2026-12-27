@@ -61,7 +61,7 @@ representative at an online or offline event.
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement through a private
 report on GitHub:
-[https://github.com/dungeonmasterx69420/kill-zone-studio/security/advisories/new](https://github.com/dungeonmasterx69420/kill-zone-studio/security/advisories/new)
+[https://github.com/cs-demo-studio/cs-demo-studio/security/advisories/new](https://github.com/cs-demo-studio/cs-demo-studio/security/advisories/new)
 (only the maintainers can see it; start the title with "Code of Conduct").
 All complaints will be reviewed and investigated promptly and fairly.
 
