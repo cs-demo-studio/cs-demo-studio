@@ -22,7 +22,7 @@ const spec = { kills: [...KILLS, { t: 260.111, by: 4, dies: 9, hs: true }, { t: 
 
 function randomizer(seed: number) {
   let s = seed * 7919 + 17;
-  const rnd = () => { s = (s * 1103515245 + 12345) & 0x7fffffff; return s / 0x7fffffff; };
+  const rnd = () => { s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff; return s / 0x7fffffff; };
   return { rnd, pick: <T>(a: readonly T[]): T => a[Math.floor(rnd() * a.length)], chance: (p: number) => rnd() < p };
 }
 type Random = ReturnType<typeof randomizer>;

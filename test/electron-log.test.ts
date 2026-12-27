@@ -156,7 +156,8 @@ test('nothing that is wrong with the disk reaches the program', async () => {
   rmSync(back);
   clock += 60_000;
   later.write('info', 'afterwards');
-  await until(() => existsSync(path.join(back, 'studio.log')));
+  // (the file is there a moment before its lines are)
+  await until(() => existsSync(path.join(back, 'studio.log')) && read(back).includes('afterwards'));
   assert.match(read(back), /while it was away\n.*afterwards\n$/);
   // endless lines while nothing can be written stay a small amount of memory
   for (let i = 0; i < 20_000; i++) log.start(`line ${i}`);

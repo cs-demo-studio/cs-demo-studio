@@ -307,7 +307,7 @@ test('a bad value costs what it is part of, never the rest', () => {
 
 test('random damage never throws and never takes an item that was not damaged', () => {
   let seed = 11;
-  const rnd = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const rnd = () => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
   const junk = [null, undefined, NaN, -1, 1e9, '', 'x', [], {}, [null], [{}], true];
   const rec = write(project());
   for (let n = 0; n < 3000; n++) {
