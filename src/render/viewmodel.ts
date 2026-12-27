@@ -251,7 +251,12 @@ export class ViewModelRenderer {
     const s = tl?.shots[i];
     const th = s ? shellThrow(s) : null;
     if (!tl || !s || !th) return null;
-    const snap = tl.sample(s.time);
+    // Its flight is worked out once and kept. Where it starts must not depend on how far apart the pictures of
+    // whoever asks first are (the paused view, a clip's picture, an export): no two exports would be the same.
+    const step = tl.viewStep;
+    tl.viewStep = 0;
+    let snap: Snapshot;
+    try { snap = tl.sample(s.time); } finally { tl.viewStep = step; }
     const pov = snap.pov;
     let path: string | null, origin: Vec3, angles: Vec3;
     if (pov && s.slot === tl.info.recorderSlot && !pov.spectating && pov.viewModel) {

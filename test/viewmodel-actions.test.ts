@@ -2,6 +2,7 @@
 //   node test/viewmodel-actions.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { ViewModelRenderer } from '../src/render/viewmodel.ts';
 import { actionAt, buildVmActions } from '../src/render/vmactions.ts';
 import type { PlayerAnimEvent, ShotEvent, SoundEvent } from '../src/contract/types.ts';
 
@@ -85,4 +86,16 @@ test('a long plant and a reload sent twice are one action each', () => {
     ev(8, 'ref_reload_ak47', 'models/p_ak47.mdl'), ev(8.4, 'ref_reload_ak47', 'models/p_ak47.mdl'),
   ], [], [], labels)!;
   assert.deepEqual(a.map((x) => [x.time, x.kind]), [[1, 'idle'], [2, 'plant'], [6, 'draw'], [8, 'reload']]);
+});
+
+test('where a shell leaves the weapon does not depend on the pictures of whoever asks first', () => {
+  const steps: (number | undefined)[] = [];
+  const tl = { viewStep: 1 / 60, shots: [shot(3.5, 'ak47')], info: { recorderSlot: 3 }, sample: () => { steps.push(tl.viewStep); return { pov: null, players: [] }; } };
+  const weapon = Object.assign(Object.create(ViewModelRenderer.prototype) as object, { tl }) as unknown as ViewModelRenderer;
+  for (const step of [0, 1 / 60, 1 / 240]) {
+    tl.viewStep = step;
+    weapon.shellPort(0);
+    assert.equal(tl.viewStep, step, 'and it is put back');
+  }
+  assert.deepEqual(steps, [0, 0, 0]);
 });

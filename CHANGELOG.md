@@ -156,6 +156,8 @@ Exports:
   the program said that Windows does not allow it, which was not true.
 - A size or frame rate this PC cannot make is said as that, instead of "This PC has no H.264 video encoder". A
   check that went wrong is made again and no longer greys out a format until the next start.
+- Two exports of the same movie show the shells of your own weapon flying the same way. Where they flew
+  depended on what you had looked at before.
 - A clip that you split on the Edit screen and export by itself has the transitions you put between its parts.
   They were left out, and hard cuts came instead.
 - A video that came out without sound or without its map says so, in the window and in the queue.
