@@ -15,7 +15,7 @@ const saved = new Map<string, string>();
 Object.assign(globalThis, { localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } } });
 const { DemoBrowser } = await import('../src/ui/demobrowser.ts');
 const { DownloadLines } = await import('../src/ui/downloads.ts');
-const { downloadSize } = await import('../src/ui/sitetab.ts');
+const { downloadSize, momentsOf } = await import('../src/ui/sitetab.ts');
 const { droppedFiles, watchFileDrops } = await import('../src/ui/filedrop.ts');
 
 // ------------------------------------------------------------------ the made-up sites
@@ -448,6 +448,15 @@ test('opening the window again does not read further pages, and "Read more" does
   }
   press(shown(w), 'Read more');
   await until('the next ten', () => status(w) === '20 demos on ten.test so far.');
+});
+
+test('a demo without a date that can be read stays where the site has it: "Today" is on top, not at the end', () => {
+  const sorted = (...dates: string[]) => { const all = dates.map((date, i) => ({ ...file(TEN, `d${i}`, i), date })), at = momentsOf(all); return all.sort((a, b) => (at.get(a.id)! < at.get(b.id)! ? 1 : -1)).map((d) => d.name).join(' '); };
+  assert.equal(sorted('', '', '2026-12-26 21:40', '2026-12-25', '', '2026-12-24'), 'd0 d1 d2 d3 d4 d5');
+  // the oldest first, as in a thread of a forum
+  assert.equal(sorted('', '2026-12-24', '2026-12-25', '', '2026-12-26 21:40', ''), 'd5 d4 d3 d2 d1 d0');
+  assert.equal(sorted('', '', ''), 'd0 d1 d2');
+  assert.equal(sorted('', '2026-12-26', ''), 'd0 d1 d2');
 });
 
 test('a link that may lead to the next page: the person is asked, and no page is read before', async () => {
