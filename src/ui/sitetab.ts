@@ -21,6 +21,17 @@ export interface SiteTabOptions {
 /** So many pages are read without a click. */
 const PAGES = 10;
 
+/** When each demo was recorded, for sorting. Some have no date that the program can read ("Today", "3 hours ago"): they stay where the
+ *  site has them, which is on top of a list with the newest first. */
+export function momentsOf(demos: readonly SiteDemo[]): Map<string, string> {
+  const dated = demos.filter((d) => d.date), out = new Map<string, string>();
+  const oldestFirst = dated.length > 1 && dated[0].date < dated[dated.length - 1].date ? demos : [...demos].reverse();
+  let last = ' ';
+  // ("~" stands behind every digit, and a space before them)
+  oldestFirst.forEach((d, i) => { if (d.date) last = d.date; out.set(d.id, d.date || `${last}~${String(i).padStart(6, '0')}`); });
+  return out;
+}
+
 export class SiteTab {
   readonly site: DemoSite;
   readonly panel: HTMLElement;
@@ -30,6 +41,8 @@ export class SiteTab {
   private moreBtn = button('Read more', () => void (this.maybe ? this.readMaybe(this.maybe) : this.read('more')), { title: 'Read the next pages of the list' });
   private filter: HTMLInputElement;
   private all: SiteDemo[] = [];
+  /** What the column "Date" sorts by. */
+  private moments = new Map<string, string>();
   /** The list was read, and there is more of it. */
   private loaded = false;
   private more = false;
@@ -56,7 +69,7 @@ export class SiteTab {
     ] : [
       { key: 'name', title: 'Demo', value: (d) => d.name, sort: (d) => d.name.toLowerCase(), title_: (d) => d.name },
       { key: 'map', title: 'Map', width: 130, value: (d) => d.map, sort: (d) => d.map.toLowerCase(), title_: (d) => d.map },
-      { key: 'date', title: 'Date', width: 128, value: (d) => d.date, sort: (d) => d.date },
+      { key: 'date', title: 'Date', width: 128, value: (d) => d.date, sort: (d) => this.moments.get(d.id) ?? d.date },
       { key: 'size', title: 'Size', width: 74, align: 'right', value: (d) => (d.size ? formatBytes(d.size) : ''), sort: (d) => d.size },
       state,
     ], {
@@ -111,6 +124,7 @@ export class SiteTab {
         if (next === 'refresh' || !this.pages || (next === 'known' && r.demos.length < this.all.length)) { this.pages = 1; this.limit = PAGES; } else if (next === 'more' || next === 'trust') this.pages++;
         got = this.loaded = true;
         this.all = r.demos;
+        this.moments = momentsOf(r.demos);
         this.more = r.more;
         this.maybe = r.more ? undefined : r.maybe;
         this.showRows();
