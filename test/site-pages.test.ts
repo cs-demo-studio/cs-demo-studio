@@ -191,6 +191,12 @@ test('the names of the months in other languages', () => {
   for (const said of ['5. marras 2026', '5. Runde 2026', '5 mix 2026']) assert.deepEqual(date(said), [], said);
 });
 
+test('dates as Hungary, the Czech Republic, France and Russia write them', () => {
+  for (const [said, day] of [['2026. december 27.', '2026-12-27'], ['2026. dec. 5. 21:30', '2026-12-05 21:30'], ['27. 12. 2026', '2026-12-27'], ['1er décembre 2026', '2026-12-01'], ['27 нояб. 2026', '2026-11-27'], ['5 сент. 2026', '2026-09-05'], ['1 февр. 2026 21:05', '2026-02-01 21:05']]) {
+    assert.deepEqual(readDemoPage(`<title>Demos</title><table><tr><td>${said}</td><td><a href="/letoltes.php?id=90">Letöltés</a></td></tr></table>`, HERE).demos.map((d) => d.date), [day], said);
+  }
+});
+
 test('a score is no time, the day a poster joined is no day of a demo, and a word like a map is none beside a map', () => {
   const one = (html: string) => { const [d] = readDemoPage(html, HERE).demos; return [d.map, d.date]; };
   assert.deepEqual(one('<table><tr><td>27.12.2026</td><td>16:12</td><td>de_nuke</td><td><a href="a.dem.zip">Demo</a></td></tr></table>'), ['de_nuke', '2026-12-27']);

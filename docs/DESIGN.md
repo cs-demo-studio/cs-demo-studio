@@ -149,9 +149,9 @@ server/         the local API
   server/address.ts       which addresses may be asked when a demo or a web page names them
   server/unzip.ts         the demos in a zip file
   server/sources/         web sites with demos: sites.ts (which there are, their lists), page.ts (finds the
-                          demos on any page) with html.ts (text and links of a page) and facts.ts (map, date,
-                          size), killzone.ts (the matches of kill-zone.net), web.ts (requests), downloads.ts,
-                          routes.ts
+                          demos on any page) with html.ts (text and links of a page), links.ts (what a link does)
+                          with words.ts, and facts.ts (map, date, size), killzone.ts (the matches of
+                          kill-zone.net), web.ts (requests), downloads.ts, routes.ts
   server/main.ts          the program without the installer (Edge app window)
 electron/       installed program
   main.ts                 windows, messages from the page, the local server
@@ -1403,18 +1403,23 @@ and notes the built-in ones that they removed. A site is only asked when the per
 - `page.ts` finds the demos on any other page. Links that name a demo file come first: `.dem`, `.dem.zip` and the
   like in the path, the query, the `download` attribute, or in the text or title of the link (forums); a zip whose
   name, folder or text speaks of a demo. Two links with the same file name are two demos when they lead to two
-  folders or ask one script for two things, else one. Links that name no file count when they are most of the
-  page, one for each row: they speak of a demo, or they are a download on a page about demos (in nine
-  languages). Their row must have a map. A date is enough only when the page calls itself one of demos or the link
+  folders or ask one script for two things (`server=public`, `server=mix`), else one (`a=get`, `a=view`). Links that
+  name no file count when they are most of the page, one for each row: they speak of a demo, or they are a download on
+  a page about demos. Their row must have a map. A date is enough only when the page calls itself one of demos or the link
   speaks of one, because news and forum topics have dates too. A page without any of these is searched for whole
   addresses of demos in its scripts.
+- `links.ts` decides what a link does. In the panel of an HLTV one can delete a recording or stop a server, and no list
+  of such words in all languages is ever complete. So it goes by how pages are made: a command is called the same in
+  every row and says in its address what it does, and what differs from row to row is a name. A link with a word that
+  is known for a command is never listed as a demo. ("Delete" and "stop" are one beside any other word; "kill" or "drop"
+  only alone, because servers and teams are called "Kill-Zone" and "Drop Zone".) One with an unknown word where a command can stand (`/demo/17/xyz`,
+  `/demo/xyz/17`, `?a=xyz&id=17`, `?xyz=17`) is listed when its text says that it is a demo or a download, or is a name;
+  in the last case only when the page has hardly any other demos, since a player or a cup is a name, too.
+  Without a click the program opens much less, to look for the list and for its next page: all that such a link says
+  must be known to be harmless, and its address must not tell what to do ("cmd=3"). "2" leads to the next page when "1"
+  is this page, or when the question is called "page" or the like: "Start HLTV: 1 2 3" has no pages.
 - `words.ts` knows what the words of a link are about, in the languages of such sites: a demo, a download, something
-  that only shows, or something that is done. A link can delete a recording or stop a server, as in the panel of an
-  HLTV, and no list of such words is ever complete. So it goes the other way round: the program opens a link by itself
-  (to look for the list) only when all that it says is known to be harmless; a word that nobody knows is enough to
-  leave it alone. The same goes for the next page, unless it says so by `rel` or by a usual page number, and a "2" that
-  stands in the row of a demo is about that demo. A link that does something is never listed as a demo either, and
-  one with an unknown word in the place of a command only when it says that it is a download.
+  that only shows, something new, something that is done. One that is not known can be made of others ("demolist").
 - `facts.ts` reads map, date and size, first from the name of the file (the game's own
   `HLTV-<yymmddhhmm>-<map>`), then from what stands closest to the link: its line, its card, its row. What a row
   with several demos says counts only when it is one and the same for all. A value that is not certain is left
@@ -1429,7 +1434,11 @@ and notes the built-in ones that they removed. A site is only asked when the per
   demos. When it does not, or is the front page of a site (which often has only the latest demos), up to four pages
   that it links to are read, those whose name speaks of demos, HLTV, matches or downloads, and the one with the most
   demos is taken.
-- A demo is known by its link, without what changes at every visit (session numbers and the like).
+- A demo is known by its link, without what changes at every visit: the number of a session, and a signature together
+  with the moment until which it is good. A hash without such a moment says which file it is.
+- A link that leads to a page about the demo is good for one more step, to the demo with that name or to the only one
+  there. That one may be up to three days older than the list says (a post is written after the match), not newer: many
+  sites show their newest demo where one was deleted.
 - A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 20,000
   demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has can be downloaded.
 - `address.ts` is shared with "A server's own files": only http and https, and no address of this PC or the

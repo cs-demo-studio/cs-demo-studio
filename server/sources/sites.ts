@@ -13,7 +13,8 @@ import { isPublicAddress, mayAsk } from '../address.ts';
 import { EntryFile, pause, PlainError } from '../files.ts';
 import { DATA_DIR } from '../paths.ts';
 import { parseMatchTable } from './killzone.ts';
-import { PASSING, demoAt, readDemoPage, type ReadOptions } from './page.ts';
+import { isPassing } from './links.ts';
+import { demoAt, readDemoPage, type ReadOptions } from './page.ts';
 import { type Answer, ask, connectionError, patience, refusal } from './web.ts';
 
 export interface Site extends DemoSite {
@@ -164,13 +165,20 @@ async function askPage(address: string, site: { name: string; local: string }, s
 
 interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; near: string[] }
 
-/** Questions by which a link is only good for a while: a signature, and until when. (The short ones are common names, so
- *  they need the length of one.) A link without them and without the number of a session is the same at every visit,
- *  and a demo is known by it. Anything else says which demo it is: "last.dem?v=1798331000". */
-const SIGNED = /^(?:x-[a-z]+-[\w-]+|awsaccesskeyid|googleaccessid|ossaccesskeyid|signature|expires|policy|key-pair-id|md5|hash|hmac)$/i, SIGNED_SHORT = /^(?:sig|se|sp|sv|sr|st|e|ex|is|hm)$/i;
-const isSignature = (k: string, v: string): boolean => SIGNED.test(k) || (v.length >= 8 && SIGNED_SHORT.test(k));
+/** Questions by which a link is only good for a while: until when, and a signature. A link without them and without the
+ *  number of a session is the same at every visit, and a demo is known by it. Anything else says which demo it is:
+ *  "last.dem?v=1798331000", and "?hash=..." when nothing says until when it is good. */
+const UNTIL = /^(?:x-[a-z]+-(?:expires|date|signature)|expires?|exp|e|ex|se|until|hdnts|policy|signature|sig|verify)$/i;
+const SIGNED = /^(?:x-[a-z]+-[\w-]+|awsaccesskeyid|googleaccessid|ossaccesskeyid|key-pair-id|md5|hash|hmac|sp|sv|sr|st|is|hm)$/i;
+// (the short ones are common names, so they need the length of a moment or of a signature)
+const isUntil = (k: string, v: string): boolean => UNTIL.test(k) && (v.length >= 8 || /^x-/i.test(k));
+/** What of a link's questions is only for a while. */
+function passes(u: URL): (k: string, v: string) => boolean {
+  const signed = [...u.searchParams].some(([k, v]) => isUntil(k, v));
+  return (k, v) => isPassing(k, v) || (signed && (UNTIL.test(k) || SIGNED.test(k)));
+}
 function lastingLink(href: string): string {
-  const u = new URL(href), all = [...u.searchParams], stay = all.filter(([k, v]) => !PASSING.test(k) && !isSignature(k, v));
+  const u = new URL(href), gone = passes(u), all = [...u.searchParams], stay = all.filter(([k, v]) => !gone(k, v));
   if (stay.length === all.length && !/;jsessionid=/i.test(u.pathname)) return href;
   u.search = new URLSearchParams(stay).toString();
   u.pathname = u.pathname.replace(/;jsessionid=[^/]*/i, '');
@@ -263,7 +271,7 @@ function read(site: Site, o: { refresh?: boolean; more?: boolean; stop?: AbortSi
       // Most lists have the new demos first. When the page goes over into what was read before, the rest is still
       // right, and only its end is read once more: a thread has its new demos there.
       // (not when its links are only good for a while)
-      const signed = !!before && [...before.demos.values()].some((d) => [...new URL(d.url).searchParams].some(([k, v]) => isSignature(k, v)));
+      const signed = !!before && [...before.demos.values()].some((d) => [...new URL(d.url).searchParams].some(([k, v]) => isUntil(k, v)));
       const known = before && !signed && !o.refresh && list.next ? [...before.demos.keys()] : [], from = list.demos.findIndex((d) => d.id === known[0]);
       if (before && from >= 0 && list.demos.slice(from).every((d, i) => d.id === known[i])) {
         for (const [k, d] of before.demos) if (!shelf.demos.has(k)) shelf.demos.set(k, d);

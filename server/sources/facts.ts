@@ -9,6 +9,9 @@ const KNOWN = ('as_oilrig as_tundra cs_747 35hp_2 cs_assault cs_backalley cs_est
   + 'de_clan1_mill de_contra de_cpl_fire de_cpl_mill de_cpl_strike de_dust de_dust2 de_forge de_inferno de_lite de_mirage de_nuke de_overpass de_piranesi de_prodigy de_russka de_season '
   + 'de_storm de_survivor de_torn de_train de_tuscan de_vertigo fy_iceworld fy_pool_day fy_snow awp_india awp_lego_2 awp_map aim_headshot aim_map').split(' ').sort((a, b) => b.length - a.length);
 
+/** The words that these maps are called by when nobody writes the "de_": "inferno", "dust". */
+export const MAP_WORDS = KNOWN.map((m) => m.replace(/^[a-z0-9]+_/, '').replace(/[\d_]+/g, ' ')).join(' ');
+
 /** "cs_pug", "cs_match_77": names of matches, not of maps. */
 const NO_MAP = /^[a-z0-9]+_(?:pugs?|match(?:es)?|mix|cw|war|scrim|game|final|demos?|hltv|pov|server|clan|team|public|\d+)(?![a-z\d])/;
 
@@ -53,10 +56,10 @@ export function oneMap(maps: string[]): string {
   return known.length === 1 ? known[0] : '';
 }
 
+const MAP_WORD = new RegExp(`(?<![a-z0-9_])${PREFIX}_[a-z0-9_]*[a-z0-9](?![a-z0-9_]|\\.[a-z0-9])`, 'gi');
 /** The maps in a text, each once. (Not the ones in names of files: a "de_dust2.bsp" beside a demo says nothing about it.) */
-export function mapsInText(s: string): string[] {
-  return [...new Set([...s.toLowerCase().matchAll(new RegExp(`(?<![a-z0-9_])${PREFIX}_[a-z0-9_]*[a-z0-9](?![a-z0-9_]|\\.[a-z0-9])`, 'g'))].map((m) => m[0]))];
-}
+export const mapsInText = (s: string): string[] => (s.includes('_') ? [...new Set([...s.toLowerCase().matchAll(MAP_WORD)].map((m) => m[0]))] : []);
+export const withoutMaps = (s: string): string => (s.includes('_') ? s.replace(MAP_WORD, ' ') : s);
 
 const two = (n: number): string => String(n).padStart(2, '0');
 type Num = string | number | undefined;
@@ -85,28 +88,31 @@ export function dateInName(name: string, dayFirst: () => boolean | null = () => 
  *  Danish and Swedish, Polish, Czech, Romanian, Turkish, Hungarian, Finnish, Russian. */
 const MONTHS = [
   'jan january januar janner janvier janv enero ene janeiro gennaio gen januari stycznia sty ledna led ianuarie ian ocak oca tammikuuta января янв',
-  'feb february februar fevrier fevr fev febrero fevereiro febbraio februari lutego lut unora uno februarie subat sub februar helmikuuta февраля фев',
-  'mar march marz maerz mrz mars marzo marco maart mrt marts marca brezna bre martie mart marcius maaliskuuta марта мар',
+  'feb february februar fevrier fevr fev febrero fevereiro febbraio februari lutego lut unora uno februarie subat sub februar helmikuuta февраля фев февр',
+  'mar march marz maerz mrz mars marzo marco maart mrt marts marca brezna bre martie mart marcius maaliskuuta марта мар март',
   'apr april avril avr abril abr aprile kwietnia kwi dubna dub aprilie nisan nis aprilis huhtikuuta апреля апр',
   'may mai mayo maio maggio mag mei maj maja kvetna kve mayis majus toukokuuta мая май',
   'jun june juni juin junio junho giugno giu czerwca cze cervna cer iunie iun haziran haz junius kesakuuta июня июн',
   'jul july juli juillet juil julio julho luglio lug lipca lip cervence iulie iul temmuz tem julius heinakuuta июля июл',
   'aug august aout agosto ago augustus augusti sierpnia sie srpna srp agustos agu augusztus elokuuta августа авг',
-  'sep sept september septembre septiembre setembro set settembre wrzesnia wrz zari zar septembrie eylul eyl szeptember syyskuuta сентября сен',
+  'sep sept september septembre septiembre setembro set settembre wrzesnia wrz zari zar septembrie eylul eyl szeptember syyskuuta сентября сен сент',
   'oct october oktober okt octobre octubre outubro out ottobre ott pazdziernika paz rijna rij octombrie ekim eki lokakuuta октября окт',
-  'nov november novembre noviembre novembro novembre listopada lis listopadu noiembrie noi kasim kas marraskuuta ноября ноя',
+  'nov november novembre noviembre novembro novembre listopada lis listopadu noiembrie noi kasim kas marraskuuta ноября ноя нояб',
   'dec december dezember dez decembre diciembre dic dezembro dicembre grudnia gru prosince pro decembrie aralik ara joulukuuta декабря дек',
 ];
 const MONTH_OF = new Map(MONTHS.flatMap((names, i) => names.normalize('NFD').replace(/\p{M}+/gu, '').split(' ').map((n): [string, number] => [n, i + 1])));
 const MONTH = '(\\p{L}{3,14})';
 /** 0 for a word that is no month: the Finnish "marras" is no March. */
 const month = (s: string): number => MONTH_OF.get(s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/ı/g, 'i')) ?? 0;
+/** Whether a word is one of them: "january", "grudnia". */
+export const isMonth = (word: string): boolean => month(word) > 0;
 const TIME = '(?:(?:,? | at |T)(\\d{1,2}):(\\d\\d)(?::\\d\\d)?(?: ?([ap])\\.?m\\b)?)?';
 const YEAR_FIRST = new RegExp(`(?<!\\d)(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?!\\d)${TIME}`, 'gi');
-const YEAR_MONTH_DAY = new RegExp(`(?<!\\d)(\\d{4})-${MONTH}-(\\d{1,2})(?!\\d)${TIME}`, 'giu');
-const DAY_MONTH = new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\.)?(?:[- ]| de )${MONTH}\\.?,?(?:[- ]| de )(\\d{4})(?!\\d)${TIME}`, 'giu');
+// ("2026. december 27." in Hungary, "1er décembre 2026" in France, "27. 12. 2026" in the Czech Republic)
+const YEAR_MONTH_DAY = new RegExp(`(?<!\\d)(\\d{4})(?:-|\\. )${MONTH}(?:-|\\.? )(\\d{1,2})(?!\\d)\\.?${TIME}`, 'giu');
+const DAY_MONTH = new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|er|\\.)?(?:[- ]| de )${MONTH}\\.?,?(?:[- ]| de )(\\d{4})(?!\\d)${TIME}`, 'giu');
 const MONTH_DAY = new RegExp(`(?<!\\p{L})${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)${TIME}`, 'giu');
-const YEAR_LAST = new RegExp(`(?<![\\d.])(\\d{1,2})([./-])(\\d{1,2})\\2(\\d{4})(?!\\d)${TIME}`, 'gi');
+const YEAR_LAST = new RegExp(`(?<![\\d.])(\\d{1,2})([./-]|\\. )(\\d{1,2})\\2(\\d{4})(?!\\d)${TIME}`, 'gi');
 
 /** The dates in one line of text, in their order. `dayFirst`: what 03/04/2026 means on this page, null when
  *  nobody can tell. */
@@ -118,7 +124,7 @@ export function datesInText(s: string, dayFirst: () => boolean | null): string[]
   all(DAY_MONTH, (m) => date(m[3], month(m[2]), m[1], m[4], m[5], m[6]));
   all(MONTH_DAY, (m) => date(m[3], month(m[1]), m[2], m[4], m[5], m[6]));
   all(YEAR_LAST, (m) => {
-    const first = m[2] === '.' || Number(m[1]) > 12 ? true : Number(m[3]) > 12 || m[7] ? false : dayFirst();
+    const first = m[2].startsWith('.') || Number(m[1]) > 12 ? true : Number(m[3]) > 12 || m[7] ? false : dayFirst();
     return first === null ? '' : first ? date(m[4], m[3], m[1], m[5], m[6], m[7]) : date(m[4], m[1], m[3], m[5], m[6], m[7]);
   });
   return [...new Set(found.sort((a, b) => a.at - b.at).map((f) => f.said))];

@@ -1,11 +1,11 @@
-// What the words of a link say (server/sources/words.ts), and what follows from it (page.ts): the program opens no link
-// by itself that may do something on a site, and lists none as a demo. HLTV panels have such links: they delete a
-// recording or stop the server, in any language.
+// What the words of a link say (server/sources/words.ts) and what a link does (links.ts): the program opens no link by itself
+// that may do something on a site, and lists none as a demo. HLTV panels have such links: they delete a recording or stop
+// the server, in any language. And a list is read, whatever words its links are made of.
 //   node test/link-words.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readDemoPage } from '../server/sources/page.ts';
-import { about, ACTS, DEMO, GET, LISTS, LOADS, NUMBER, PAGE, speaks, UNKNOWN } from '../server/sources/words.ts';
+import { about, ACTS, DEMO, DOES, FRESH, GET, LISTS, LOADS, NUMBER, PAGE, SHOWS, speaks, STRONG, UNKNOWN } from '../server/sources/words.ts';
 
 const SITE = 'https://site.test';
 const page = (html: string, at = '/') => { const p = readDemoPage(html, SITE + at); return { ...p, demos: p.demos.map((d) => d.url.replace(SITE, '')), near: p.near.map((n) => n.replace(SITE, '')), next: p.next?.replace(SITE, '') ?? null }; };
@@ -15,11 +15,15 @@ test('words, also joined ones, with marks on their letters, and in other languag
     ['demo', DEMO], ['Démos', DEMO], ['демо', DEMO], ['getdemo', GET | LOADS | DEMO], ['demoID', DEMO | PAGE], ['hltv_demo_list.php', DEMO | PAGE], ['HLTVDemos', DEMO], ['demo5', DEMO | NUMBER],
     ['Download', GET | LOADS], ['Pobierz', GET | LOADS], ['İndir', GET | LOADS], ['Скачать', GET | LOADS], ['file', GET], ['matches', PAGE | LISTS],
     ['delete', ACTS], ['Löschen', ACTS], ['usuń', ACTS], ['skasuj', ACTS], ['удалить', ACTS], ['deleteall', ACTS | PAGE], ['stoprecording', ACTS],
+    // (cut at its capitals only when it is no word as a whole; "forget" is not "for" and "get", "leállít" is not "le", "all" and "it")
+    ['DEMOs', DEMO], ['HLTVdemos', DEMO], ['POVs', DEMO], ['matchID', PAGE | LISTS], ['forget', UNKNOWN], ['leállít', ACTS], ['skjul', UNKNOWN], ['january', PAGE], ['grudnia', PAGE],
+    // "of the" in Spanish, and short for "delete"
+    ['Demo del partido', DEMO | PAGE], ['Del 1', PAGE | NUMBER], ['del', ACTS | PAGE], ['del_demo', ACTS | PAGE | DEMO], ['cgi-bin', PAGE | UNKNOWN],
     ['Nexus', UNKNOWN], ['törvény', UNKNOWN], ['x'.repeat(100), UNKNOWN], ['17', NUMBER], ['', 0], [' - / ', 0],
   ];
-  for (const [text, kind] of kinds) assert.equal(about(text), kind, text);
+  for (const [text, kind] of kinds) assert.equal(about(text) & ~(SHOWS | FRESH | DOES | STRONG), kind, text);
   // a word that can be turned round into a command is none that only shows something
-  for (const word of ['on', 'open', 'start', 'record', 'connect', 'run', 'post', 'order']) assert.ok(about(word) & (UNKNOWN | ACTS), word);
+  for (const word of ['on', 'off', 'an', 'aus', 'open', 'start', 'record', 'запись', 'nahrát', 'connect', 'run', 'post', 'order']) assert.ok(about(word) & (UNKNOWN | ACTS), word);
   for (const part of ['/demo/12', 'getdemo.php?id=5', '/cs16-hltv-demos/', '/HLTV Demos/', 'download_hltv_demo.php', 'index.php?site=demos']) assert.ok(speaks(part), part);
   for (const part of ['/how-to-record-a-demo/', '/files/5', '/delete-demo/5', '/demonstration/']) assert.ok(!speaks(part), part);
 });
@@ -68,4 +72,75 @@ test('a link that does something to a demo is not listed as one, also when nothi
   for (const link of ['<a href="/get.php?id=5">Kill Squad vs Stop It</a>', '<a href="/files/kill-squad_vs_ban-abu-de_nuke.dem">demo</a>', `<a href="/bucket/${N}?X-Amz-Date=1&X-Amz-Signature=2">${N}</a>`]) {
     assert.equal(page(row('27.12.2026', 'de_dust2', link), '/hltv.php').demos.length, 1, link);
   }
+});
+
+test('a command is called the same in every row, a name is not', () => {
+  const maps = ['de_dust2', 'de_nuke', 'de_train', 'de_inferno'], teams = ['Nexus', 'Kings', 'Orbit', 'Kill Squad'];
+  const list = (link: (i: number) => [string, string], title = 'Demos', at = '/demos.php', more: (i: number) => string = () => '') => page(`<title>${title}</title><table>${maps.map((m, i) => { const [href, text] = link(i); return `<tr><td>${27 - i}.12.2026</td><td>${m}</td><td><a href="${href}">${text}</a></td>${more(i)}</tr>`; }).join('')}</table>`, at).demos.length;
+  // whatever word the address has: who plays differs from row to row
+  for (const href of [(i: number) => `/demos.php?ver=${90 - i}`, (i: number) => `/demos.php?xyzzy=${90 - i}`, (i: number) => `/index.php?site=demos&action=xyzzy&id=${90 - i}`, (i: number) => `/demo/${90 - i}/${teams[i].toLowerCase().replace(' ', '-')}`,
+    (i: number) => `/demo/${90 - i}/${maps[i].slice(3)}`, (i: number) => `/index.php?f=rapid-${i}-${maps[i]}.dem`, (i: number) => `/xyzzy.php?plik=rapid-${i}-${maps[i]}.dem.zip`]) {
+    assert.equal(list((i) => [href(i), `Rapid vs ${teams[i]}`]), 4, href(0));
+    assert.equal(list((i) => [href(i), teams[i]]), 4, `${href(0)} "${teams[0]}"`);
+  }
+  for (const [href, text] of [['/descargar.php?id=', 'Descargar demo del partido'], ['/cgi-bin/get.pl?id=', 'Download'], ['/download.php?id=', 'Del 1']]) assert.equal(list((i) => [`${href}${90 - i}`, text]), 4, text);
+  // the same word in every row, and nobody knows it; or it is known
+  for (const [href, text] of [['/hltv.php?xyzzy=1#', 'Xyzzy'], ['/hltv/xyzzy/1', 'Xyzzy'], ['/hltv/start/1', 'Start'], ['/demo/hide/1', 'Hide'], ['/demo/1/private', 'Make private'], ['/hltv.php?cmd=2&id=1', 'Wyrzuć'], ['/hltv.php?cmd=2&id=1', ''], ['/hltv.php?action=stop_recording&id=1', 'Stop recording'], ['/demo/1/confirm_delete', '<img>']])
+    assert.equal(list((i) => [href.replace(/1(#?)$/, `1${i}`), text], 'HLTV', '/hltv.php'), 0, `${href} "${text}"`);
+  // one row has "Stop recording", the next ones "Delete recording"; and a row with "Get" and "Hide" for one file is one demo
+  assert.equal(list((i) => [`/hltv.php?action=${i ? 'delete' : 'stop'}_recording&id=${i}`, i ? 'Delete recording' : 'Stop recording'], 'HLTV', '/hltv.php'), 0);
+  assert.equal(list((i) => [`/rec/get/x${i}-${maps[i]}.dem`, 'Get'], 'HLTV', '/rec', (i) => `<td><a href="/rec/hide/x${i}-${maps[i]}.dem">Hide</a></td>`), 4);
+  // a player beside the demo is no demo, although his name differs, too; nor is a map that only chooses which demos are shown
+  assert.deepEqual(page(`<title>Demos</title><table>${maps.map((m, i) => `<tr><td><a href="/demos.php?xyzzy=${i}">${teams[i]}</a></td><td><a href="/demos.php?map=${m}">${m}</a></td><td>2026-12-2${i}</td><td><a href="/demo/${i}">Demo</a></td></tr>`).join('')}</table>`, '/demos.php').demos, [0, 1, 2, 3].map((i) => `/demo/${i}`));
+  // what is called by the name of the file is the file; pictures of the match are none
+  assert.equal(list((i) => [`/misc.php?a=${i}`, `pug-${i}-${maps[i]}.dem.zip`], 'Clan'), 4);
+  assert.equal(list((i) => [`/files/${90 - i}`, '<img src="dl.png">'], 'Demos', '/demos.php', (i) => `<td><a href="/files/${50 - i}">Screens</a></td>`), 4);
+});
+
+test('servers and teams have words in their names that are commands elsewhere: "Kill-Zone", "Drop Zone cup"', () => {
+  const maps = ['de_dust2', 'de_nuke', 'de_train'], file = (i: number) => `pug-${i}-${maps[i]}.dem`;
+  const list = (link: (i: number) => [string, string]) => page(`<title>Demos</title>${maps.map((m, i) => { const [href, text] = link(i); return `<li>27.12.2026 ${m} <a href="${href}">${text}</a></li>`; }).join('')}`, '/demos/').demos.length;
+  for (const link of [(i: number) => [`/files/kill-zone/${file(i)}`, 'Download'], (i: number) => [`/files/purge-gaming/${file(i)}`, '<img src="d.png">'], (i: number) => [`/get.php?server=kill-zone&id=${i}`, 'Download'], (i: number) => [`/demo/${i}`, `Kill-Zone pug ${i}`],
+    (i: number) => [`/f/${file(i)}`, 'Kill Zone'], (i: number) => [`/demo/${i}`, 'Drop Zone cup'], (i: number) => [`/f/hns-${i}.dem`, 'Hide and Seek'], (i: number) => [`/f/${file(i)}`, 'Save'], (i: number) => [`/get.php?id=${i}`, 'Speichern'],
+    (i: number) => [`/view.php?id=${i}`, 'View'], (i: number) => [`/details.php?id=${i}`, `Rapid vs Nexus ${i}`]] as ((i: number) => [string, string])[]) assert.equal(list(link), 3, link(0).join(' '));
+  for (const [href, text] of [['/demos/', 'Kill-Zone demos'], ['/kill-zone/demos/', 'Demos'], ['/kill-zone-demos/', 'Kill-Zone demos'], ['/rapid-demos/', 'Rapid demos']]) assert.deepEqual(page(`<a href="${href}">${text}</a>`).near, [href], href);
+  // but with "delete" and "stop" any word can stand
+  for (const [href, text] of [['/f/delete-zone/x', 'Delete zone'], ['/hltv/1/stop-zone', 'x'], ['/delete-zone-demos/', 'Delete zone demos']]) assert.deepEqual([page(`<title>HLTV</title><li>de_nuke 27.12.2026 <a href="${href}">${text}</a></li>`).near, page(`<title>HLTV</title><li>de_nuke 27.12.2026 <a href="${href}">${text}</a></li>`).demos], [[], []], href);
+});
+
+test('the address of a command is not taken from the source of the page either', () => {
+  const row = (verb: string) => `<title>HLTV recordings</title><li>HLTV-2612262110-de_nuke.dem <button onclick="fetchFile(17)">Download</button> <a href="/hltv/${verb}/HLTV-2612262110-de_nuke.dem">x</a></li>`;
+  for (const verb of ['delete', 'stop', 'usun']) assert.deepEqual(page(row(verb), '/hltv').demos, [], verb);
+  assert.deepEqual(page(`<title>HLTV</title><script>go("/hltv/delete/HLTV-2612262110-de_nuke.dem"); get("/f/HLTV-2612262110-de_nuke.dem")</script><a href="/rec/HLTV-2612262110-de_nuke.dem/finish"><i></i></a>`, '/hltv').demos, ['/f/HLTV-2612262110-de_nuke.dem']);
+});
+
+test('one word of a link that nobody knows is enough to leave it alone, and so is a number behind a command', () => {
+  for (const [href, text] of [['/hltv.php?s=1', 'Start HLTV'], ['/hltv.php?s=1', 'HLTV starten'], ['/hltv.php?cmd=1', 'HLTV'], ['/hltv.php?do=an', 'HLTV an'], ['/hltv.php?do=aus', 'HLTV aus'], ['/hltv.php?do=leallit', 'HLTV leállít'], ['/hltv.php?do=nahrat', 'Nahrát demo'],
+    ['/hltv/record', 'Запись'], ['/hltv/new', 'Start new recording'], ['/hltv/new', 'HLTV'], ['/hltv.php?do=newdemo', 'New demo'], ['/pug.php?cmd=newmatch', 'New match'], ['/hltv/nextmap', 'Next map'], ['/match.php?hltv=no', 'No'], ['/forums/demos.3/watch', 'Watch forum'], ['/hltv.php?start=1', 'HLTV']])
+    assert.deepEqual(page(`<title>HLTV</title><a href="${href}">${text}</a>`).near, [], `${href} "${text}"`);
+  // "1 2 3" are the pages of a list when the first one is this page, or when the question says so
+  const numbers = (ask: string, from = 1) => page(`<title>HLTV</title><a href="/rec/x-de_nuke.dem">x</a><p>${[1, 2, 3].slice(from - 1).map((n) => `<a href="/hltv.php?${ask}${n}">${n}</a>`).join(' ')}</p>`, '/hltv.php').next;
+  assert.deepEqual(['rec=', 's=', 'start=', 'do=map&n='].map((ask) => numbers(ask)), [null, null, null, null]);
+  assert.deepEqual(['rec=', 'page=', 'strona='].map((ask) => numbers(ask, 2)), ['/hltv.php?rec=2', '/hltv.php?page=2', '/hltv.php?strona=2']);
+  assert.equal(numbers('page='), '/hltv.php?page=2');
+  // the order of a list is no command, nor is one that is switched off
+  assert.deepEqual(['sort=rating&page=', 'orderby=rate&page=', 'edit=0&page=', 'del=&page='].map((ask) => numbers(ask)), ['sort=rating&page=2', 'orderby=rate&page=2', 'edit=0&page=2', 'del=&page=2'].map((s) => `/hltv.php?${s}`));
+});
+
+test('the menus of Joomla, Drupal, PHP-Nuke, uCoz and others, addresses made of the title, and folders', () => {
+  for (const [href, text] of [
+    ['/index.php?option=com_content&view=article&id=12&Itemid=45', 'Demos'], ['/index.php?option=com_docman&Itemid=26', 'Demos'], ['/?q=taxonomy/term/5', 'Demos'], ['/?q=node/12', 'Demos'], ['/index.php?site=static&staticID=5', 'Demos'], ['/modules.php?name=Content&pa=showpage&pid=5', 'Demos'],
+    ['/modules.php?op=modload&name=Downloads&file=index', 'Downloads'], ['/load/', 'Каталог файлов'], ['/index.php?menu=demos', 'Demos'], ['/index.php?xyzzy=demos', 'Demos'], ['/index.php?self-demos', 'Demos'], ['/index.php?/forum/3-demos/', 'Demos'], ['/downloads.php?id=3', 'HLTV demos'],
+    ['/unsere-demos/', 'Unsere Demos'], ['/nashi-demki/', 'Наши демки'], ['/xyzzy-demos/', 'Demos'], ['/demos-del-clan/', 'Demos del clan'], ['/demos/', 'Xyzzy demos'],
+  ]) assert.deepEqual(page(`<a href="${href}">${text}</a>`).near, [href], `${href} "${text}"`);
+  // in the listing of a folder the folders come first, and the same listing in another order comes last
+  const names = ['nexus/', 'january/', '2026/'], sorts = '<a href="?C=N;O=D">Name</a> <a href="?C=M;O=A">Last modified</a> <a href="?C=S;O=A">Size</a>';
+  assert.deepEqual(page(`<title>Index of /demos</title><pre>${sorts}<hr><a href="/">Parent Directory</a>\n${names.map((n) => `<a href="${n}">${n}</a> 2026-12-27 10:00 -`).join('\n')}</pre>`, '/demos/').near.slice(0, 3), names.map((n) => `/demos/${n}`));
+});
+
+test('demos with one file name: another server or cup is another demo, another way to hand it out is not', () => {
+  const links = (...asks: string[]) => page(`<title>Demos</title>${asks.map((a) => `<li>de_nuke <a href="/get.php?${a}">Download</a></li>`).join('')}`, '/demos').demos.length;
+  assert.equal(links('server=public&file=last.dem', 'server=mix&file=last.dem', 'server=pug&file=last.dem'), 3);
+  assert.equal(links('dir=jan&file=final.dem', 'dir=feb&file=final.dem'), 2);
+  assert.equal(links('a=get&file=last.dem', 'a=view&file=last.dem'), 1);
 });

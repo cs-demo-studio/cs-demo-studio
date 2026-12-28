@@ -49,11 +49,11 @@ export async function downloadedDemoFiles(): Promise<string[]> {
   return files.filter((f): f is string => !!f);
 }
 
-/** Whether two dates cannot be the same match: more than a day apart, or half a day when both say the time. (The clocks
- *  of a site and of its server can be some hours apart.) */
-function farApart(a: string, b: string): boolean {
-  const hours = a.length > 10 && b.length > 10, at = (s: string): number => Date.parse(hours ? `${s.replace(' ', 'T')}Z` : s.slice(0, 10));
-  return Math.abs(at(a) - at(b)) > (hours ? 14 : 24) * 60 * 60 * 1000;
+/** Whether a demo cannot be the listed one: it began later than the list says, or days before that. (The clocks of a site and of
+ *  its server can be some hours apart, and a post about a match is written after it.) */
+function otherDay(listed: string, found: string): boolean {
+  const hours = listed.length > 10 && found.length > 10, at = (s: string): number => Date.parse(hours ? `${s.replace(' ', 'T')}Z` : s.slice(0, 10)), later = (at(found) - at(listed)) / 3_600_000;
+  return later > (hours ? 14 : 24) || later < -72;
 }
 
 /** The downloaded file of each of these demos of a site, null for one that is not on this PC, or that was
@@ -368,7 +368,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
       const html = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? await fsp.readFile(got.part, 'utf8') : '';
       const { demos } = readDemoPage(html, got.url), at = new URL(got.url);
       const astray = got.url === demo.page || (/^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search) || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(demo.url).pathname);
-      const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map) || farApart(demo.date, d.date);
+      const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map) || otherDay(demo.date, d.date);
       const next = demos.find((d) => demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray && !other(demos[0]) ? demos[0] : undefined);
       if (!next) throw new PlainError(noDemo);
       got = await fetchFile(next.url, got.url);
