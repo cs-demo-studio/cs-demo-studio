@@ -666,13 +666,13 @@ function fileOf(one: NonNullable<ReadOptions['one']>, doc: Doc, links: PageLink[
   const front = /^\/(?:index\.\w+)?$/i.test(here.pathname) && !here.search, astray = here.href === one.page || front || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(one.url).pathname);
 
   // Every link that hands out something: "Download", "Demo (25 MB)", and what is attached to a topic, by the name of its file.
-  const hands = new Map<string, { l: PageLink; attached: string }>();
+  const hands = new Map<string, { l: PageLink; attached: string }>(), below = here.pathname.replace(/\/?$/, '/');
   for (const l of links) {
     const { url, link, text } = l, says = `${text} ${link.title}`, where = unescapeUrl(url.pathname + url.search);
     if (url.href === here.href || url.href === one.page || hands.has(url.href) || OTHER_FILE.test(url.pathname) || /\/maps?\//i.test(url.pathname) || about(says) & SEVERAL) continue;
     const isFile = (s: string): boolean => s.length < 200 && (DEMO_FILE.test(s) || PACKED_FILE.test(s)), itself = [link.download, unescapeUrl(url.pathname)].map(lastPart).find(isFile);
     const attached = itself ?? [text, link.title, ...url.searchParams.values()].map((s) => lastPart(s.trim())).find(isFile) ?? '';
-    const isHand = !tells(says) && !!((about(says) & (LOADS | DEMO)) | (about(where) & (LOADS | GET))) && (/\d/.test(where) || BELOW_DEMOS.test(where));
+    const isHand = !tells(says) && !!((about(says) & (LOADS | DEMO)) | (about(where) & (LOADS | GET))) && (/\d/.test(where) || BELOW_DEMOS.test(where) || (below.length > 1 && url.pathname.startsWith(below)));
     if ((attached ? beginsLikeMap(attached) : !isHand) || !judge(l, here, names, attached, !!itself).clear) continue;
     hands.set(url.href, { l, attached });
   }

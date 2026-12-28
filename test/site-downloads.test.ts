@@ -2,7 +2,7 @@
 // a web server of this PC as the site: nothing here reaches the network.
 //   node test/site-downloads.test.ts
 import assert from 'node:assert/strict';
-import { after, test, type TestContext } from 'node:test';
+import { after, test } from 'node:test';
 import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -329,6 +329,30 @@ test('the page about a match: its "Download" is found wherever it stands, and no
   // the download is a button of a form, and beside it stands something that nobody should click for a person
   for (const [href, text] of [['/hltv/#/melden', 'Melden'], ['/hltv/#/finish', 'Finish'], ['/hltv/#/ta-bort', 'Ta bort'], ['/hltv/#/melden', 'Download melden'], ['/hltv/#/flag', '<i class="flag"></i>'], ['/hltv.php?finish=#', 'Finish'], ['/hltv.php?a=5&id=#', ''], ['/hltv/#/xyzzy', 'Demo'], ['/hltv/finish/HLTV-2612272105-de_nuke.dem', 'Finish'], ['/hltv.php?x=HLTV-2612272105-de_nuke.dem', '<i></i>']]) assert.deepEqual(await open(page([href, text])), ['no'], `${href} ${text}`);
   assert.deepEqual(await open(`${page()}<script>fetch("/api/finish/HLTV-2612272105-de_nuke.dem")</script>`), ['no']);
+});
+
+test('the page about a match is read in its own letters, and a file that was only guessed must be of the map that the list says', async () => {
+  const recorded = (map: string) => { const b = Buffer.alloc(300); b.write('HLDEMO', 0, 'latin1'); b.write(map, 16, 'latin1'); return b; };
+  let id = 900;
+  const open = async (page: string | Buffer, body: Buffer, type = 'text/html; charset=utf-8') => {
+    id++;
+    Object.assign(site.pages, { '/cup/': `<title>Demos</title><li>27.12.2026 de_nuke <a href="/cup/${id}">Rapid vs Nexus</a></li>`, [`/cup/${id}`]: { headers: { 'Content-Type': type }, body: page }, '/get.php?id=5': body });
+    const found = await sites.lookAt(`${site.url}/cup/`);
+    assert.ok('site' in found);
+    await sites.addSite(found.site.id);
+    const j = await over(kz.startDownload(found.site.id, (await sites.listDemos(found.site.id)).demos[0].id));
+    await sites.removeSite(found.site.id);
+    return j.error ?? readFileSync(j.file!).toString('latin1', 16, 24).replace(/\0.*/s, '');
+  };
+  const page = (word: string) => `<title>Rapid vs Nexus</title><h1>Rapid vs Nexus</h1><p>de_nuke, 27.12.2026</p><p><a href="/get.php?id=5">${word}</a></p>`;
+  assert.equal(await open(page('Download'), recorded('de_nuke')), 'de_nuke');
+  assert.match(await open(page('Download'), recorded('de_train')), /^The page about this demo has another one, on de_train\. /);
+  // (what is no whole demo, or says nothing that can be a map, is left to the program that opens it)
+  assert.equal(await open(page('Download'), recorded('')), '');
+  // "\u0421\u043a\u0430\u0447\u0430\u0442\u044c" in windows-1251, which the page says itself, and "\u0130ndir" in iso-8859-9, which only its server says
+  const cyrillic = Buffer.concat([Buffer.from('<meta http-equiv="Content-Type" content="text/html; charset=windows-1251">'), Buffer.from(page('#').split('#')[0]), Buffer.from([0xd1, 0xea, 0xe0, 0xf7, 0xe0, 0xf2, 0xfc]), Buffer.from(page('#').split('#')[1])]);
+  assert.equal(await open(cyrillic, recorded('de_nuke'), 'text/html'), 'de_nuke');
+  assert.equal(await open(Buffer.from(page('\u00ddndir'), 'latin1'), recorded('de_nuke'), 'text/html; charset=iso-8859-9'), 'de_nuke');
 });
 
 test('a dead link that leads to the front page or a page of its own does not bring another demo', async () => {
