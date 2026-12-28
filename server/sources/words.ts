@@ -14,6 +14,8 @@ export const OTHER = 4096, STRONG = 8192;
 export const MATCH = 16384;
 /** "Demos": a link that is called so leads to a page with them. */
 export const SEVERAL = 32768;
+/** Maps, movies, tools: what has a column or a part of the page for itself beside the demos. */
+export const APART = 65536;
 /** The Spanish "of the", and short for "delete". */
 const DEL = 2048;
 
@@ -67,7 +69,11 @@ add(PAGE, MAP_WORDS);
 add(PAGE | OTHER, `screenshot screenshots screen screens pic pics picture pictures image images photo photos foto fotos bild bilder zdjecie zdjecia obrazek gallery galerie galeria скриншот скриншоты фото
   comment comments kommentar kommentare komentarz komentarze comentario comentarios commentaire commentaires комментарий комментарии
   csv pdf ics xml json rss calendar kalender anticheat log logs config configs cfg spray sprays logo logos model models wad plugin plugins addon addons client setup installer patch
-  profile profiles profil profilu profili profilo perfil perfiles профиль профиля`);
+  profile profiles profil profilu profili profilo perfil perfiles профиль профиля
+  share bookmark bookmarks favourite favourites favorite favorites copy print embed qr teilen drucken favoriten lesezeichen udostepnij drukuj ulubione compartir imprimir favoritos partager imprimer favoris
+  condividi stampa preferiti paylas yazdir sdilet tisk megosztas nyomtatas поделиться печать избранное закладки`);
+add(PAGE | APART, `map maps karte karten mapa mapy mapas carte cartes harta harti harita haritalar карта карты video videos movie movies film filme filmy films wideo видео фильм фильмы tool tools software programme programy
+  stat stats statistics statystyki statystyka statistik statistiken estadisticas estatisticas statistiques istatistik statistici статистика`);
 add(PAGE | DEL, 'del');
 /** What only stands between other words. ("forget" is not made of "for" and "get".) */
 const SMALL = `the a of and for from by in with to at as is here this und der die das dem den von vom mit im zu i z w na dla od de la el los las les des du le et y e o os dei delle della degli dello
@@ -94,7 +100,7 @@ add(ACTS | STRONG, `delete deletes deleting remove removes erase prune cleanup t
   kustuta istrinti dzest fshij hapus xoa изтрий видалити διαγραφη limpiar nettoyer bereinigen torlese kaldir vycistit reiniciar neustart neustarten redemarrer rotate
   verstecken verbergen ausblenden masquer ocultar ukryj skryt ascunde gizle nascondi`);
 
-add(DOES | UNKNOWN, `start starts starten starte begin beginnen run launch record rec aufnehmen pause resume activate connect reconnect join enter login signin register signup upload submit send add
+add(DOES | UNKNOWN, `request requests anfordern anfragen start starts starten starte begin beginnen run launch record rec aufnehmen pause resume activate connect reconnect join enter login signin register signup upload submit send add
   create aktivieren verbinden beitreten hochladen hinzufugen erstellen anlegen senden anmelden registrieren demarrer lancer ajouter creer envoyer connexion rejoindre enregistrer
   iniciar empezar anadir agregar crear subir enviar conectar entrar grabar adicionar criar gravar uruchom wlacz dodaj utworz stworz wyslij polacz dolacz nagraj zaloguj
   spustit zapnout pridat vytvorit odeslat pripojit nahrat prihlasit porneste adauga creeaza trimite conecteaza baslat ekle olustur gonder baglan katil giris yukle

@@ -6,7 +6,7 @@
 // A word that nobody knows makes it doubtful, no more: such a link counts when there is hardly a better one.
 import { mapsInText, withoutMaps } from './facts.ts';
 import type { Link } from './html.ts';
-import { about, ACTS, DEMO, DOES, GET, LISTS, LOADS, MATCH, NUMBER, OTHER, SHOWS, STRONG, UNKNOWN, unknownWords, wordsOf } from './words.ts';
+import { about, ACTS, APART, DEMO, DOES, GET, LISTS, LOADS, MATCH, NUMBER, OTHER, SHOWS, STRONG, UNKNOWN, unknownWords, wordsOf } from './words.ts';
 
 export interface PageLink {
   link: Link;
@@ -60,20 +60,21 @@ const PLAIN_KEY = /^(?:[a-z]|[a-z]id|offset|limit|start|start_?from|per_?page|pe
 
 /** What a link asks for, without the numbers and names: "a=get&id" is not "a=view&id", but "server=public" is "server=mix". */
 export const asksOf = (url: URL): string => [...url.searchParams].map(([k, v]) => (v && v.length < 30 && !(about(v) & (UNKNOWN | NUMBER)) && (chooses(k) || about(v) & GET) ? `${k}=${v}` : k)).join('&');
-/** Links of one kind differ only in the last part of their path and in the numbers and names they ask for. */
-export const kindOf = (u: URL): string => `${u.origin}${folderOf(u.pathname).replace(/\d+/g, '#')}?${asksOf(u)}`;
+/** Links of one kind differ only in the last part of their path, in the numbers and titles of their folders, and in the numbers and
+ *  names they ask for. */
+export const kindOf = (u: URL): string => `${u.origin}${folderOf(u.pathname).replace(/[^/]*(?:\d[^/]*[-_]|[-_][^/]*\d|[^/_-][-_]+[^/_-]+[-_]+[^/_-])[^/]*|\d+/g, '#')}?${asksOf(u)}`;
 /** (A script is the same one in every row.) */
 export const formOf = (u: URL): string => (u.search ? `${u.origin}${u.pathname.replace(/\d+/g, '#')}?${asksOf(u)}` : kindOf(u));
 /** Links of the rows of one list: they differ in the numbers, titles and names of their path, and in the numbers and names that
  *  they ask for. */
 export const rowForm = (u: URL): string => `${u.origin}${u.pathname.split('/').map((p) => (/[\d_-]/.test(p) || about(unescapeUrl(p)) & UNKNOWN ? '#' : p)).join('/')}?${asksOf(u)}`;
 /** The parts of a path, as many as are read. */
-const pathOf = (u: URL): string[] => endOf(u.pathname).split('/').filter(Boolean);
+export const pathOf = (u: URL): string[] => endOf(u.pathname).split('/').filter(Boolean);
 
 // ------------------------------------------------------------------ names and commands
 
 /** "Rapid vs Nexus". */
-const MATCH_OF = /[\p{L}\d][\s_-]+(?:vs?|versus|x|gegen|kontra|contra|против)\.?[\s_-]+[\p{L}\d]/iu;
+const MATCH_OF = /[\p{L}\d][\s_-]+(?:vs?|versus|x|gegen|kontra|contra|contre|proti|tegen|против)\.?[\s_-]+[\p{L}\d]/iu;
 export const isMatch = (s: string): boolean => MATCH_OF.test(s);
 /** That, "Rapid - Nexus", a map, a day: nobody calls a command so. */
 const VERSUS = new RegExp(`${MATCH_OF.source}|\\p{L}\\d*\\s+[-:\\u2013\\u2014]\\s+(?:\\d*\\p{L}|\\d{3,})`, 'iu');
@@ -100,8 +101,10 @@ function isCommand(s: string): boolean {
   return how === 'likely' || (how === 'sure' && (words.length === 1 || !!(all & STRONG) || (!!(all & DEMO) && words.length < 3) || (!!(all & (DEMO | LISTS)) && !!(about(words[0]) & ACTS))));
 }
 
+/** A link that is called by its own address, as forums make them, says nothing: "https://host.test/file/x7kq2 ... sharing". */
+export const textOf = (l: PageLink): string => (/^(?:https?:\/\/|www\.)\S+(?:\s?\.{3}\s?\S*)?$/i.test(l.text) ? '' : l.text);
 /** What a link says: its text, or the title of its picture. */
-export const saysOf = (l: PageLink): string => (/\p{L}{2}/u.test(l.text) ? l.text : l.link.title || l.text);
+export const saysOf = (l: PageLink): string => { const text = textOf(l); return /\p{L}{2}/u.test(text) ? text : l.link.title || text; };
 
 /** Which words of the links on a page are names: those that differ from row to row. A command is the same in every row, and
  *  where one row has "get", another one can have "finish". */
@@ -236,23 +239,26 @@ export function judge(l: PageLink, here: URL, names: Names, file = '', itself = 
   const ofPage = (p: string): boolean => `${here.pathname}/`.includes(`/${p}/`);
   const said = (p: string): boolean => { const [w, more] = /\d/.test(p) ? [] : wordsOf(p.replace(/\.\w{2,5}$/, '')); return !!w && !more && !!(about(w) & UNKNOWN) && words.includes(w); };
   const echoes = !name && !told && words.length < 3 && unknownWords(says) === 1 && (path.some((p, i) => said(p) && !ofPage(p) && !names.at(l, i)) || asks.some(([k, v]) => said(k) || (said(v) && !names.at(l, `?${k}`))));
-  // "/demo/17/xyz", "/demo/xyz/17", "?a=xyz&id=17", "?action=xyz_abc", "?xyz=17", and "?cmd=3" where the text does not help
+  // "/demo/17/xyz", "/demo/xyz/17", "?a=xyz&id=17", "?action=xyz_abc", "?xyz=17", and "?cmd=3" where the text does not help.
+  // (File hosts ask for a lot: "?usp=sharing".)
   const silent = !!(what & UNKNOWN) || !(what & ~NUMBER);
   const strange = path.some((p, i) => atNumber(i) && (isStrange(p) || about(p) & ACTS) && !ofPage(p) && !names.at(l, i)) || asks.some(([k, v]) => {
     const key = about(k), known = !(key & UNKNOWN) || !!(key & (GET | DEMO)) || PLAIN_KEY.test(k), a = about(v);
     const odd = isStrange(v) ? !known || chooses(k) : TO_DO.test(k) && !!(a & (UNKNOWN | ACTS)) && !(a & (GET | DEMO));
     return (odd && !names.at(l, `?${k}`)) || (!known && (!v || isNumber(v))) || (silent && TO_DO.test(k) && isNumber(v));
   });
-  // ("Clear all", "Upload demo")
-  const doubtful = echoes || (!itself && !told && (strange || (!name && (text === 'sure' || (!!(what & DOES) && !unknownWords(says))))));
+  // ("Clear all", "Upload demo", and "Send to a friend" with the address "send.php?demo=17")
+  const address = about([...path.slice(first), ...asks.flat()].join(' ')), started = path.some((p, i) => i >= first && begins(p.replace(/\.\w{2,5}$/, '')));
+  const doubtful = echoes || (!itself && !told && ((strange && l.url.host === here.host) || (!name && (text === 'sure' || (!!(what & DOES) && (!unknownWords(says) || started))))));
 
-  const t = about(withoutMaps(says)), address = about([...path.slice(first), ...asks.flat()].join(' ')), folders = about(path.slice(0, -1).join(' '));
+  const t = about(withoutMaps(says)), folders = about(path.slice(0, -1).join(' '));
   const plainly = !(t & UNKNOWN), download = plainly && !!(t & LOADS), demo = (plainly && !!(t & (DEMO | GET))) || isNamed(says), picture = !(t & ~NUMBER) || (alone && words[0].length === 1);
   // "/demo/17", "/match/17/demo", "?id=17", "?demo=17", "?f=a.dem": the number or the file is all that it is about
   const last = path.findLastIndex((p) => /\d/.test(p)), straight = path.slice(last + 1).every((p) => last < 0 || (!!(about(p) & (DEMO | GET)) && !(about(p) & (UNKNOWN | ACTS)))) && asks.every(([k]) => /^(?:\w*id|nr|no|num|n|f|name)$/i.test(k) || !!(about(k) & (DEMO | GET | MATCH)));
-  const clear = !doubtful && !(t & (ACTS | DOES | OTHER)) && !(address & DOES && !download && !itself && !called) && (download || called || (itself && (demo || !(folders & (UNKNOWN | ACTS | DOES | OTHER))))
+  // ("Map 2" is the second demo of a match, "Download map" is none)
+  const clear = !doubtful && !(t & (ACTS | DOES | OTHER)) && !(t & APART && !(t & NUMBER)) && !(address & DOES && !download && !itself && !called) && (download || called || (itself && (demo || !(folders & (UNKNOWN | ACTS | DOES | OTHER))))
     || (!strange && ((demo && !!(address & (LOADS | GET | DEMO) || (t & DEMO))) || ((picture || (plainly && !!(t & SHOWS))) && !!(address & (LOADS | GET) || (straight && address & DEMO))))));
-  return { verdict: doubtful ? 'doubtful' : 'fine', clear, vague: picture && !clear && !itself && !called && !straight };
+  return { verdict: doubtful ? 'doubtful' : 'fine', clear, vague: picture && !clear && !itself && !called && !straight && !(l.url.host !== here.host && address & (LOADS | GET)) };
 }
 
 // ------------------------------------------------------------------ the next page

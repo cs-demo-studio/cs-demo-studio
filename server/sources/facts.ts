@@ -44,8 +44,9 @@ export function mapInName(file: string): string {
   return best;
 }
 
-/** "de_dust2-winter.zip" is a map to download, "cup-de_dust2.zip" is not. */
-export const beginsLikeMap = (file: string): boolean => new RegExp(`^${PREFIX}_`, 'i').test(file);
+/** "de_dust2-winter.zip" is a map to download, "cup-de_dust2.zip" is not. (Some sites put a number before the name of every file,
+ *  and demos have their day there: "1293847_de_tuscan.zip", "20261227_de_nuke.zip".) */
+export const beginsLikeMap = (file: string): boolean => new RegExp(`^(?:\\d{5,}[_-]+)?${PREFIX}_`, 'i').test(file) && !dateInName(file);
 
 /** Whether a word is sure to be a map: "cs_match" only looks like one. */
 export const isMap = (word: string): boolean => word.startsWith('de_') || KNOWN.includes(word);

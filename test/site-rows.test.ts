@@ -1,0 +1,115 @@
+// What belongs to one demo on a page of any site, and what is something else: rows without a day or a map, demos with two links,
+// boxes beside each other, columns and parts of a page, and pages that only lead to lists (server/sources/page.ts).
+//   node test/site-rows.test.ts
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readDemoPage } from '../server/sources/page.ts';
+
+const SITE = 'https://site.test';
+const page = (html: string, at = '/demos.php') => readDemoPage(html, SITE + at).demos.map((d) => ({ ...d, url: d.url.replace(SITE, '') }));
+const urls = (html: string, at?: string) => page(html, at).map((d) => d.url);
+const link = (href: string, text: string) => `<a href="${href}">${text}</a>`;
+
+const TEAMS = ['Nexus', 'Kings', 'Orbit', '4Fun', 'Red Dragons', 'Titans'], MAPS = ['de_dust2', 'de_nuke', 'de_train', 'de_inferno', 'de_dust2', 'de_nuke'], ALL = [0, 1, 2, 3, 4, 5];
+const slug = (i: number) => `rapid-vs-${TEAMS[i].toLowerCase().replace(' ', '-')}`, day = (i: number) => `${27 - i}.12.2026`;
+/** A table with a row for each match. */
+const table = (cells: (i: number) => string[], head: string[] = [], rows = ALL) => `<table>${head.length ? `<tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr>` : ''}${rows.map((i) => `<tr>${cells(i).map((c) => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+const match = (i: number) => [day(i), `Rapid vs ${TEAMS[i]}`, MAPS[i]];
+
+test('a demo with an address that has no number: the title of the match, or letters at random', () => {
+  const keys = ['KMjSKgkM', 'hNxyWPZq', 'x7kq2vRt', 'Doxclogg', 'bAzTuuQe', 'OokVDCyO'];
+  for (const make of [(i: number) => `/match/${slug(i)}`, (i: number) => `/files/${slug(i)}/`, (i: number) => `/${slug(i)}/`, (i: number) => `https://host.test/file/${keys[i]}`, (i: number) => `/get.php?f=${slug(i)}`])
+    assert.deepEqual(urls(`<title>Demos</title>${table((i) => [...match(i), link(make(i), 'Download')])}`), ALL.map(make), make(0));
+  assert.deepEqual(urls(`<title>Matches</title>${table((i) => [...match(i), link(`/files/${slug(i)}.zip`, 'Download')])}`, '/matches'), ALL.map((i) => `/files/${slug(i)}.zip`));
+  // called by its own address, as forums make links, and file hosts ask for something, too
+  const drive = (i: number) => `https://drive.test/file/d/1${keys[i]}${keys[5 - i]}/view?usp=sharing`;
+  assert.deepEqual(urls(`<title>HLTV demos</title>${ALL.map((i) => `<div class="post"><h3>${link(`/viewtopic.php?p=${i + 30}#p${i + 30}`, 'Re: HLTV demos')}</h3><p>Rapid vs ${TEAMS[i]} ${MAPS[i]}</p><p>${link(drive(i), `${drive(i).slice(0, 30)} ... ${drive(i).slice(-10)}`)}</p></div>`).join('')}`, '/viewtopic.php?t=8'), ALL.map(drive));
+});
+
+test('rows whose day and map cannot be read stay when their links plainly hand out demos', () => {
+  const get = (i: number) => link(`/download.php?id=${90 - i}`, 'Download'), want = ALL.map((i) => `/download.php?id=${90 - i}`);
+  const list = (cells: (i: number) => string[], title = 'Demos') => assert.deepEqual(urls(`<title>${title}</title>${table(cells)}`), want, cells(0).join(' '));
+  // the newest ones say "Today", the others have a day
+  list((i) => [`Rapid vs ${TEAMS[i]}`, 'Dust2', i < 4 ? 'Today, 21:40' : `${27 - i}.12.2026 21:40`, get(i)]);
+  list((i) => [`Rapid vs ${TEAMS[i]}`, 'Dust2', `${i + 2} hours ago`, get(i)]);
+  list((i) => ['kix', `Rapid vs ${TEAMS[i]}`, '43 MB', get(i)], 'POV demos');
+  // the match in one row, its button in the next
+  assert.deepEqual(urls(`<title>Demos</title><table>${ALL.map((i) => `<tr><td>${match(i).join('</td><td>')}</td></tr><tr><td colspan="3">${get(i)}</td></tr>`).join('')}</table>`), want);
+  // the title is the link
+  assert.equal(page(`<title>Dema</title>${ALL.map((i) => `<div class="item"><h3>${link(`/dema/${90 - i}-${slug(i)}.html`, `Rapid kontra ${TEAMS[i]}`)}</h3><p>${i < 4 ? 'Dzisiaj, 21:40' : day(i)} | kix</p><p>Liga, dust2, 16:12</p></div>`).join('')}`, '/dema/').length, 6);
+  // one or two of them are no list
+  assert.deepEqual(urls(`<title>Demos</title><p>Our demo player ${get(0)}</p>`), []);
+});
+
+test('beside its demo a match can have its map, movies, screenshots or other files to download', () => {
+  const demo = (i: number) => link(`/demo.php?id=${90 - i}`, 'Demo'), want = ALL.map((i) => `/demo.php?id=${90 - i}`), others: [string, (i: number) => string][] = [
+    ['its map', (i) => link(`/download.php?id=${4 + (i % 4)}`, 'Download')], ['the name of its map', (i) => link(`/download.php?id=${4 + (i % 4)}`, MAPS[i])], ['Download map', (i) => link(`/files/get/${4 + (i % 4)}`, 'Download map')],
+    ['Download AC files', (i) => link(`/ac/${90 - i}/download`, 'Download AC files')], ['screenshots', (i) => link(`/screens/${90 - i}.zip`, 'Download')], ['a movie', (i) => link(`/video/${90 - i}/download`, 'Download video')],
+    ['its config', (i) => link(`/configs/${90 - i}/download`, 'Download')], ['favourites', (i) => link(`/fav.php?demo=${90 - i}`, 'Add to favourites')], ['a star', (i) => link(`/demo/${90 - i}/favourite`, '<i></i>')], ['a friend', (i) => link(`/send.php?demo=${90 - i}`, 'Send to a friend')],
+    ['information', (i) => link(`/info.php?demo=${90 - i}`, 'Info')],
+  ];
+  for (const [what, other] of others) for (const [title, at] of [['Matches', '/matches.php'], ['Demos', '/demos.php']]) for (const last of ['Demo', '']) {
+    const html = `<title>${title}</title>${table((i) => [day(i), `Rapid vs ${TEAMS[i]}`, `${MAPS[i]} ${other(i)}`, `16:${i}`, demo(i)], ['Date', 'Match', 'Map', 'Score', last])}`;
+    assert.deepEqual(urls(html, at), want, `${what}, ${title}, "${last}"`);
+  }
+  // without a "Demo" the "Download" of a match is its demo, whatever the button says, but not the one that several matches share
+  for (const text of ['Download', 'Play', 'Details', '45 MB']) assert.equal(page(`<title>Matches</title>${table((i) => [...match(i), link(`/match/${90 - i}/download`, text)])}`, '/matches.php').length, 6, text);
+  assert.deepEqual(urls(`<title>Matches</title>${table((i) => [...match(i), link(`/download.php?id=${4 + (i % 4)}`, 'Download')])}`, '/matches.php'), []);
+});
+
+test('columns: what stands over them counts, also when a cell goes over several rows, but no server and no person is a demo', () => {
+  const head = ['Date', 'Match', 'Map', 'Demo'], size = (i: number) => link(`/files/${90 - i}`, '43 MB');
+  const rows = ALL.map((i) => `<tr>${i % 3 ? '' : `<td rowspan="3">${day(i)}</td>`}<td>Rapid vs ${TEAMS[i]}</td><td>${MAPS[i]}</td><td>${size(i)}</td></tr>`).join('');
+  assert.deepEqual(urls(`<title>Results</title><table><tr><th colspan="4">Season 9</th></tr><tr>${head.map((h) => `<th>${h}</th>`).join('')}</tr>${rows}</table>`, '/results.php'), ALL.map((i) => `/files/${90 - i}`));
+  for (const [what, cell] of [['a server', (i: number) => link(`/servers/${i % 3}`, `192.0.2.${i % 3}:27020`)], ['who recorded it', (i: number) => link(`/user/${i}`, 'kix')], ['how many there are', (i: number) => link(`/event/${i}`, String(20 + i))]] as [string, (i: number) => string][])
+    assert.deepEqual(urls(`<title>Results</title>${table((i) => [...match(i), cell(i)], ['Date', 'Match', 'Map', what.startsWith('how') ? 'Demos' : 'HLTV'])}`, '/results.php'), [], what);
+});
+
+test('a page of maps is none of demos, whatever the site is called', () => {
+  const maps = table((i) => [['de_tuscan', 'de_forge', 'de_cbble', 'de_mirage', 'de_train', 'de_aztec'][i], day(i), link(`/download.php?id=${40 + i}`, 'Download')], ['Map', 'Added', '']);
+  for (const [title, at] of [['Maps - Rapid PUGs', '/maps.php'], ['Rapid pugs | Maps', '/pugs/maps.php'], ['Maps', '/matches/?page=maps']]) assert.deepEqual(urls(`<title>${title}</title><h1>Maps</h1>${maps}`, at), [], title);
+  assert.deepEqual(urls(`<title>Winter Cup</title><h2>Rounds and matches</h2>${table((i) => [`Round ${i + 1}`, day(i), MAPS[i], link(`/download.php?id=${40 + i}`, 'Download')])}`, '/cup/winter'), []);
+  // the site puts a number before the name of each file
+  assert.deepEqual(urls(`<title>Files</title>${table((i) => [link(`/uploads/129384${i}_${MAPS[i]}_winter.zip`, 'Get')])}`, '/files.php'), []);
+  assert.equal(page(`<title>Files</title>${table((i) => [link(`/uploads/2026122${i}_${MAPS[i]}.zip`, 'Get')])}`, '/files.php').length, 6);
+});
+
+test('the parts of a page: only what stands below "Demos"', () => {
+  const part = (name: string, from: number, titles: string[]) => `<h2>${name}</h2>${table((i) => [titles[i], day(i), '2 MB', link(`/download.php?id=${from + i}`, 'Download')], [], titles.map((_, i) => i))}`;
+  const demos = part('Demos', 80, ALL.map((i) => `Rapid vs ${TEAMS[i]} (${MAPS[i]})`)), rest = part('Configs', 60, ['kix config', 'autoexec']) + part('Maps', 40, ['de_tuscan', 'cs_assault_2k']) + part('Tools', 20, ['HLTV 1.1.2.7', 'TeamSpeak 3']), want = ALL.map((i) => `/download.php?id=${80 + i}`);
+  for (const body of [demos + rest, rest + demos, part('Configs', 60, ['kix config']) + demos + part('Maps', 40, ['de_tuscan'])]) assert.deepEqual(urls(`<title>Downloads</title><h1>Downloads</h1>${body}`, '/downloads'), want);
+  // "December" and "November" in the size of "Demos" are parts of it, and so are smaller headings
+  const month = (tag: string, name: string, some: number[]) => `<${tag}>${name}</${tag}>${table((i) => [...match(i), link(`/download.php?id=${80 + i}`, 'Download')], [], some)}`;
+  for (const tag of ['h2', 'h3']) assert.deepEqual(urls(`<title>Rapid</title><h2>Demos</h2>${month(tag, 'December 2026', [0, 1, 2])}${month(tag, 'Winter Cup', [3, 4, 5])}`, '/page/3'), want, tag);
+  // movies say themselves what they are
+  assert.deepEqual(urls(`<title>Demos and movies</title>${ALL.map((i) => `<p>${match(i).join(' ')} ${link(i < 4 ? `/files/pug-${i}-${MAPS[i]}.dem.zip` : `/files/rapid_movie_${i}.${i % 2 ? 'avi' : 'mp4'}`, 'Download')}</p>`).join('')}`).length, 4);
+});
+
+test('a page that only leads to lists of demos has none itself', () => {
+  const boards = ['HLTV demos', 'POV demos', 'Demos 2025', 'Demos 2024'].map((name, i) => `<li>${link(`/viewforum.php?f=${31 + i}`, name)} 113 topics, last post ${day(i)}</li>`).join('');
+  assert.deepEqual(urls(`<title>Demos</title><ul>${boards}</ul>`, '/viewforum.php?f=30'), []);
+  for (const [what, cell] of [['a cup', (i: number) => link(`/demos.php?event=${12 + i}`, `Cup #${i + 3}`)], ['a team', (i: number) => link(`/demos.php?team=${50 + i}`, TEAMS[i])], ['the number of its demos', (i: number) => link(`/event/${12 + i}/demos`, `${20 + i} demos`)], ['how many a player has', (i: number) => link(`/player/${12 + i}/demos`, String(20 + i))]] as [string, (i: number) => string][])
+    assert.deepEqual(urls(`<title>Demos</title>${table((i) => [day(i), cell(i)])}`), [], what);
+  // but a match can be called "Rapid vs Nexus demos", and every row can have the same "Demos"
+  assert.equal(page(`<title>Demos</title>${table((i) => [day(i), link(`/view.php?id=${90 - i}`, `Rapid vs ${TEAMS[i]} demos`)])}`).length, 6);
+  assert.equal(page(`<title>Matches</title>${table((i) => [...match(i), link(`/match/${90 - i}/demos`, 'Demos')])}`, '/matches.php').length, 6);
+});
+
+test('two links to one demo are one: the title of a box and the "Download" below it, a list for phones and one for all others', () => {
+  const one = (html: string, n = 6) => { const found = page(`<title>Demos</title>${html}`); assert.deepEqual([found.length, found.filter((d) => d.map && d.date).length, found.every((d, i) => d.map === MAPS[i] && d.name.includes(TEAMS[i]))], [n, n, true], html.slice(0, 160)); return found; };
+  const title = (i: number) => link(`/demos/${90 - i}`, `Rapid vs ${TEAMS[i]} (${MAPS[i]})`), get = (i: number) => link(`/demos/${90 - i}/download`, 'Download');
+  assert.equal(one(ALL.map((i) => `<h3>${title(i)}</h3><p>${day(i)}, 43 MB ${get(i)}</p>`).join(''))[0].url, '/demos/90/download');
+  one(`<dl>${ALL.map((i) => `<dt>${title(i)}</dt><dd>${day(i)} ${get(i)}</dd>`).join('')}</dl>`);
+  one(`<table>${ALL.map((i) => `<tr><td>${link(`/downloads.php?cat=3&download_id=${90 - i}`, `Rapid vs ${TEAMS[i]} ${MAPS[i]}`)}</td></tr><tr><td>...</td></tr><tr><td>Date added: ${day(i)} ${link(`/downloads.php?cat=3&file_id=${90 - i}`, 'Download')}</td></tr>`).join('')}</table>`);
+  one(`<div class="phones">${ALL.map((i) => `<a href="/demos/${90 - i}"><h5>Rapid vs ${TEAMS[i]}</h5><p>${MAPS[i]} ${day(i)}</p></a>`).join('')}</div>${table((i) => [...match(i), get(i)])}`);
+  // the year in every address is no number of a demo, and "HLTV" and "POV" of a match are two
+  assert.equal(page(`<title>Demos</title>${ALL.map((i) => `<p>${i % 2 ? day(i) : MAPS[i]} Rapid vs ${TEAMS[i]} ${link(`/2026/${slug(i)}/`, 'Download')}</p>`).join('')}`).length, 6);
+  assert.equal(page(`<title>Matches</title><h2>HLTV</h2>${table((i) => [...match(i), link(`/hltv/${90 - i}`, 'HLTV')])}<h2>POV</h2>${table((i) => [...match(i), link(`/pov/${90 - i}`, 'POV')])}`, '/matches.php').length, 12);
+});
+
+test('boxes beside each other in one row of a table: each has its own map and day', () => {
+  const boxes = (box: (i: number) => string) => `<title>Demos</title><table>${[0, 3].map((from) => `<tr>${[0, 1, 2].map((k) => `<td>${box(from + k)}</td>`).join('')}</tr>`).join('')}</table>`;
+  const get = (i: number) => link(`/demos/${90 - i}/download`, 'Download');
+  for (const box of [(i: number) => `<img src="m.jpg" alt="${MAPS[i]}"><br><b>Rapid vs ${TEAMS[i]}</b><br>${day(i)}<br>${get(i)}`, (i: number) => `${day(i)}<br>Rapid vs ${TEAMS[i]}<br>${MAPS[i]}<br>${get(i)}`, (i: number) => `<div>${get(i)}</div><div>${MAPS[i]}</div><div>${day(i)}</div>`])
+    assert.deepEqual(page(boxes(box)).map((d) => [d.map, d.date]), ALL.map((i) => [MAPS[i], `2026-12-${27 - i}`]), box(0));
+});

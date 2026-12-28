@@ -21,7 +21,7 @@ export function parseMatchTable(html: string, address: string): KzMatch[] {
   if (!html.includes('/stats/match/')) return [];
   const doc = readDoc(html, address), out: KzMatch[] = [], rows = new Map<El, El[]>(), done = new Set<El>();
   const rowOf = (el: El): El | null => { for (let e: El | null = el; e; e = e.up) if (e.tag === 'tr') return e; return null; };
-  for (const c of doc.cells) { const row = rowOf(c); if (row) { const cells = rows.get(row); if (cells) cells.push(c); else rows.set(row, [c]); } }
+  for (const { el: c } of doc.cells) { const row = rowOf(c); if (row) { const cells = rows.get(row); if (cells) cells.push(c); else rows.set(row, [c]); } }
   const links = doc.links.flatMap((link) => { try { const url = new URL(link.href, doc.base), row = rowOf(link.el); return row ? [{ link, url, row }] : []; } catch { return []; } });
   const demos = new Map<El, string>();
   for (const { url, row } of links) if (!demos.has(row) && /^\/stats\/match\/\d{1,9}\/demo\/\d+\/?$/.test(url.pathname)) demos.set(row, url.href);
