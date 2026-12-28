@@ -17,7 +17,8 @@ for (const d of [data, demos, marks]) mkdirSync(d);
 process.env.KZDS_DATA_DIR = data;
 process.env.KZDS_KZ_OFFLINE = '0';
 const demo = (id: number) => path.join(demos, `match${id}.dem`);
-const noted = () => JSON.parse(readFileSync(list, 'utf8')) as Record<string, string>;
+/** The list of downloads on the disk, without what the site said about each. (Older versions read the list too.) */
+const noted = () => Object.fromEntries(Object.entries(JSON.parse(readFileSync(list, 'utf8')) as Record<string, string>).filter(([k]) => !k.endsWith(' as listed')));
 
 // what a program that was closed by force in the middle of a download left (no process has this number)
 const left = path.join(demos, 'left.dem.zip.part'), foreign = path.join(demos, 'mine.txt');
@@ -34,9 +35,9 @@ after(async () => { await site.close(); await tidy(root); });
 const kz = await import('../server/sources/downloads.ts');
 const sites = await import('../server/sources/sites.ts');
 const { patience } = await import('../server/sources/web.ts');
-Object.assign(sites.BUILT_IN[0], { url: `${site.url}/stats/`, local: true });
+Object.assign(sites.BUILT_IN[0], { url: `${site.url}/stats/`, local: '127.0.0.1' });
 kz.setDownloadDir(demos);
-const onThisPc = async () => { const all = await sites.listDemos('nyc'), files = await kz.localFiles('nyc', all.demos.map((d) => d.id)); return all.demos.filter((_, i) => files[i]).map((d) => Number(d.id)); };
+const onThisPc = async () => { const all = await sites.listDemos('nyc'), files = await kz.localFiles('nyc', all.demos); return all.demos.filter((_, i) => files[i]).map((d) => Number(d.id)); };
 const over = async (job: SiteJob): Promise<SiteJob> => { for (let i = 0; i < 1000 && job.state !== 'done' && job.state !== 'error'; i++) await new Promise((r) => { setTimeout(r, 10); }); return job; };
 
 test('two downloads that end while another program has the list open: both count at once, and no older one is lost', async (t) => {
@@ -185,6 +186,41 @@ test('a site that calls every file the same: each demo keeps its own, and the sa
   assert.equal(readdirSync(folder).length, 3);
 });
 
+test('a demo that was deleted does not come back as another one with its name', async () => {
+  const at = '/same/', folder = mkdtempSync(path.join(root, 'gone-'));
+  site.pages[at] = '<li>de_nuke <a href="a.zip">demo a</a></li><li>de_train <a href="b.zip">demo b</a></li>';
+  Object.assign(site.pages, { '/same/a.zip': zipOf([['match.dem', DEM('a')]]), '/same/b.zip': zipOf([['match.dem', DEM('b')]]) });
+  const found = await sites.lookAt(site.url + at);
+  assert.ok('site' in found);
+  const { id } = found.site;
+  await sites.addSite(id);
+  kz.setDownloadDir(folder);
+  const list = (await sites.listDemos(id)).demos, get = async (i: number) => { const f = (await over(kz.startDownload(id, list[i].id))).file!; return [path.basename(f), readFileSync(f, 'utf8')]; };
+  const here = async () => (await kz.localFiles(id, list)).map((f) => f && path.basename(f));
+  assert.deepEqual(await get(0), ['match.dem', DEM('a')]);
+  rmSync(path.join(folder, 'match.dem'));
+  assert.deepEqual([await get(1), await here()], [['match.dem', DEM('b')], [null, 'match.dem']]);
+  assert.deepEqual([await get(0), await here()], [['match (2).dem', DEM('a')], ['match (2).dem', 'match.dem']]);
+  kz.setDownloadDir(demos);
+  await sites.removeSite(id);
+});
+
+test('a site that puts a new demo behind the same link: the new one is downloaded, the same one is not', async () => {
+  const at = '/last/', folder = mkdtempSync(path.join(root, 'last-')), page = (date: string) => `<li>${date} <a href="last.dem">last demo</a></li>`;
+  Object.assign(site.pages, { [at]: page('2026-12-01 20:00'), '/last/last.dem': DEM('one') });
+  const found = await sites.lookAt(site.url + at);
+  assert.ok('site' in found);
+  const { id } = found.site;
+  await sites.addSite(id);
+  kz.setDownloadDir(folder);
+  const get = async () => { const { demos } = await sites.listDemos(id, { refresh: true }), here = (await kz.localFiles(id, demos))[0], f = (await over(kz.startDownload(id, demos[0].id))).file!; return [here && path.basename(here), path.basename(f), readFileSync(f, 'utf8')]; };
+  assert.deepEqual([await get(), await get()], [[null, 'last.dem', DEM('one')], ['last.dem', 'last.dem', DEM('one')]]);
+  Object.assign(site.pages, { [at]: page('2026-12-01 21:00'), '/last/last.dem': DEM('two') });
+  assert.deepEqual([await get(), await get()], [[null, 'last (2).dem', DEM('two')], ['last (2).dem', 'last (2).dem', DEM('two')]]);
+  kz.setDownloadDir(demos);
+  await sites.removeSite(id);
+});
+
 test('several demos in one zip are all unpacked, and names that lead out of the folder do not', async () => {
   const folder = mkdtempSync(path.join(root, 'many-'));
   assert.deepEqual(await fromSite({
@@ -195,10 +231,29 @@ test('several demos in one zip are all unpacked, and names that lead out of the 
   assert.deepEqual(readdirSync(folder).sort(), ['_con.dem', 'a_b__c_.dem', `${'long'.repeat(45)}.dem`, 'map1-de_nuke.dem', 'map2-de_train.dem', 'out.dem']);
 });
 
+test('a name made to keep the program busy does not', async () => {
+  const zip = zipOf(Array.from({ length: 20 }, (_, i) => [`${'.'.repeat(60_000)}a${i}.dem`, DEM('x')] as [string, string]));
+  let last = performance.now(), worst = 0;
+  const watch = setInterval(() => { worst = Math.max(worst, performance.now() - last); last = performance.now(); }, 5);
+  await fromSite({ 'dots.dem.zip': zip });
+  clearInterval(watch);
+  assert.ok(worst < 1_000, `stood still for ${Math.round(worst)} ms`);
+});
+
 test('a link to a page about the demo: the demo on it, when there is exactly one', async () => {
-  const link = (f: string) => `<!doctype html><title>x</title><a href="${f}">Download</a>`;
+  const link = (f: string) => `<!-- header --><title>x</title><a href="${f}">Download</a>`;
   assert.deepEqual(await fromSite({ 'one.php?f=one.dem': link('_file/one.dem'), '_file/one.dem': DEM('1'), 'two.php?f=two.dem': `${link('_file/one.dem')}<a href="_file/b.dem">b</a>`, 'none.php?f=none.dem': '<html>Please sign in', 'round.php?f=round.dem': link('_again.php?f=round.dem'), '_again.php?f=round.dem': link('_file/one.dem') }),
     ['one.dem', ...['two', 'none', 'round'].map(() => ({ error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` }))]);
+});
+
+test('a dead link that leads to the front page or a page of its own does not bring another demo', async () => {
+  const latest = '<title>x</title><a href="/files/latest-de_inferno.dem">Latest demo</a>', no = { error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` };
+  Object.assign(site.pages, { '/': latest, '/files/latest-de_inferno.dem': DEM('latest') });
+  assert.deepEqual(await fromSite({ 'old-de_nuke.dem': { status: 302, headers: { Location: '/' } }, 'soft-de_nuke.dem': latest, 'get.php?file=lost.dem': { status: 302, headers: { Location: '/index.php' } } }), [no, no, { error: `${site.host} has no demo file for lost.` }]);
+  site.pages['/index.php'] = latest;
+  assert.deepEqual(await fromSite({ 'get.php?file=lost.dem': { status: 302, headers: { Location: '/index.php' } } }), [no]);
+  // the page of a file host has other files too: the one with the name is meant
+  assert.deepEqual(await fromSite({ 'share.php?file=mine.dem': `${latest}<a href="_d/mine.dem">Download</a>`, '_d/mine.dem': DEM('mine') }), ['mine.dem']);
 });
 
 test('what is no demo is said in words, and nothing of it stays', async (t) => {
@@ -218,6 +273,9 @@ test('what is no demo is said in words, and nothing of it stays', async (t) => {
     'locked.dem.zip': [zipOf([['a.dem', DEM('a')]], 1), 'The zip file is locked with a password.'],
     'damaged.dem.zip': [bad, 'The downloaded zip file is damaged. Try again.'],
     'cut.dem.zip': [good.subarray(0, good.length - 30), 'The downloaded zip file is damaged. Try again.'],
+    'demos.dem.gz': [gzipSync('demos/a.dem and more of a tar file'), `${site.host} sent something that is neither a zip file nor a demo.`],
+    'called.dem.zip': [zipOf([['a.dem', 'not a demo']]), 'The zip file from the site holds no demo.'],
+    'switch.dem': [(_req, res) => { res.socket!.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n'); }, 'The download was interrupted. Try again.'],
     'packed.dem.gz': [gzipSync(DEM('a')).subarray(0, 20), 'The downloaded zip file is damaged. Try again.'],
     'huge.dem': [(_req, res) => { res.writeHead(200, { 'Content-Length': String(2 ** 31) }); res.write('HLDEMO'); }, 'The demo file on the site is too big to be a match demo.'],
     'half.dem': [(_req, res) => { res.writeHead(200, { 'Content-Length': '1000' }); res.write('HLDEMO'); setTimeout(() => res.destroy(), 30); }, 'The download was interrupted. Try again.'],

@@ -139,8 +139,9 @@ server/         the local API
   server/address.ts       which addresses may be asked when a demo or a web page names them
   server/unzip.ts         the demos in a zip file
   server/sources/         web sites with demos: sites.ts (which there are, their lists), page.ts (finds the
-                          demos on any page), killzone.ts (the matches of kill-zone.net), web.ts (requests),
-                          downloads.ts, routes.ts
+                          demos on any page) with html.ts (text and links of a page) and facts.ts (map, date,
+                          size), killzone.ts (the matches of kill-zone.net), web.ts (requests), downloads.ts,
+                          routes.ts
   server/main.ts          the program without the installer (Edge app window)
 electron/       installed program
   main.ts                 windows, messages from the page, the local server
@@ -1366,16 +1367,19 @@ settings and in `/api/reveal`.
 Downloads from web sites: what a file is, is read from its first bytes, never from its name. A zip is
 streamed to `<download folder>\<name>.<pid>-<n>.part`, its `.dem` entries are inflated as a stream and
 checked against the size and CRC in the zip, then the zip is deleted; a `.dem` is taken as it is and a `.gz`
-unpacked. When a link leads to a page instead, and that page has exactly one demo, the program goes on to
-that one. A demo keeps the name it came with; when another demo has that name already, it becomes
-"name (2).dem", and when it is the same demo, the one that is there is used. Any failure or a stop deletes the partial files, and so does quitting (the installed program's
+unpacked, and what does not begin like a demo in the end is not kept. When a link leads to a page instead, the
+program goes on to the demo with that name on it, or to the only one there; not when the link was one to a file,
+because a dead one often leads to the front page of a site, which has other demos. A demo keeps the name it
+came with; when another demo has that name already, it becomes "name (2).dem", and when it is the same demo,
+the one that is there is used. Any failure or a stop deletes the partial files, and so does quitting (the installed program's
 `will-quit` and update restart, `server/main.ts` when the window is gone or on Ctrl+C:
 `stopAllDownloads()`). Each running download names its `.part` files in
 `<data>/kz-parts/<pid>-<job>.json`; the next start (`cleanStaleDownloads()`) deletes the files of
 markers whose program is no longer running. Two downloads of the same demo share one job.
 `SitesApi.fetchDemo(site, demo, onProgress, signal)` calls `/api/sites/cancel` when `signal` aborts.
 `<data>/killzone-downloads.json` maps `nyc/<match>` or `<site>/<link>` to the `.dem` path (the name is from
-when there was one site; older versions read the file too).
+when there was one site; older versions read the file too). Beside each stands what the list said about the demo
+("... as listed"): when a site puts another demo behind the same link, that one is downloaded.
 
 ### Web sites with demos (`server/sources/`)
 
@@ -1384,21 +1388,30 @@ and notes the built-in ones that they removed. A site is only asked when the per
 
 - `killzone.ts` reads the table of matches of kill-zone.net, with score and server. It is tried first on
   every page, so another site with the same stats pages gets the same list.
-- `page.ts` finds the demos on any other page. It makes a small tree of the HTML and looks at the links: a
-  name that ends in `.dem` or `.dem.zip`, in the path, the query or the `download` attribute; a zip whose name
-  or folder speaks of a demo or a map; when there is none of those, whole addresses of demos in the page's
-  scripts; and at last links that only say "demo" in a row with a map or a date. Map, date and size come from
-  the name of the file (the game's own `HLTV-<yymmddhhmm>-<map>`) and from the row the link stands in. A date
-  that can be read in two ways is left out unless another date on the page tells which one is meant.
-- The next page is the link that says so (`rel="next"`, "Next", the number after this one). The window reads
-  ten pages by itself and then has "Read more".
-- For a new site the page itself is read, and when it has no links to files up to four pages it links to
-  whose name speaks of demos, HLTV, matches or downloads.
-- A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 5,000
+- `page.ts` finds the demos on any other page. Links that name a demo file come first: `.dem`, `.dem.zip` and the
+  like in the path, the query, the `download` attribute, or in the text or title of the link (forums); a zip whose
+  name, folder or text speaks of a demo. Two links with the same file name are two demos when they lead to two
+  folders or ask one script for two things, else one. Links that name no file count when they are most of the
+  page: they speak of a demo, or they are a download on a page about demos, and their row has a map, a date or
+  the name of a demo; one for each row. A page without any of these is searched for whole addresses of demos in
+  its scripts.
+- `facts.ts` reads map, date and size, first from the name of the file (the game's own
+  `HLTV-<yymmddhhmm>-<map>`), then from what stands closest to the link: its line, its card, its row. What a row
+  with several demos says counts only when it is one and the same for all. A value that is not certain is left
+  out, such as a date that can be read in two ways when no other date on the page tells which one is meant.
+- The next page is the link that says so (`rel="next"`, "Next", "Older posts", the number after the one that was
+  read). A list ends when it leads back, or after three pages in a row without a new demo. The window reads ten
+  pages by itself and then has "Read more". A list that is read again after a while is looked at from the top:
+  once the first page reaches demos that are known, the rest is taken as it was.
+- For a new site the page that was typed is the one when it has demos. When it has none, or is the front page
+  of a site (which often has only the latest demos), up to four pages that it links to are read, those whose name
+  speaks of demos, HLTV, matches or downloads, and the one with the most demos is taken.
+- A demo is known by its link, without what changes at every visit (session numbers and the like).
+- A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 20,000
   demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has can be downloaded.
 - `address.ts` is shared with "A server's own files": only http and https, and no address of this PC or the
   local network, also not after a redirect or by a name that resolves to one. A site that is itself in the
-  person's network when they add it may use such addresses.
+  person's network when they add it may be asked, but nothing else there.
 - `KZDS_KZ_OFFLINE=1` (set by the installed program's test runs) keeps the server off all of them: lists are
   empty and downloads fail.
 

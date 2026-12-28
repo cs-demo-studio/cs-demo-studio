@@ -33,6 +33,9 @@ export class SiteTab {
   /** The list was read, and there is more of it. */
   private loaded = false;
   private more = false;
+  /** Pages that were read since the list was read anew, and so many are read without another click. */
+  private pages = 0;
+  private limit = PAGES;
   /** Tells the reading that goes on from one that is over. */
   private turn = 0;
   private reading = false;
@@ -42,10 +45,10 @@ export class SiteTab {
     this.o = o;
     const state: Column<SiteDemo> = { key: 'local', title: 'Download', width: 96, value: (d) => this.stateOf(d), sort: (d) => (d.localFile ? 1 : 0), title_: (d) => this.progressOf(d) };
     this.list = new ListView<SiteDemo>(site.matches ? [
-      { key: 'id', title: 'Match', width: 62, value: (d) => `#${d.match?.id}`, sort: (d) => d.match?.id ?? 0, title_: (d) => d.page },
+      { key: 'id', title: 'Match', width: 62, value: (d) => (d.match ? `#${d.match.id}` : ''), sort: (d) => d.match?.id ?? 0, title_: (d) => d.page },
       { key: 'date', title: 'Date', width: 128, value: (d) => d.date, sort: (d) => d.date },
       { key: 'map', title: 'Map', value: (d) => d.map, sort: (d) => d.map.toLowerCase() },
-      { key: 'score', title: 'Score', width: 70, align: 'center', value: (d) => `${d.match?.scoreA} : ${d.match?.scoreB}`, sort: (d) => (d.match ? d.match.scoreA + d.match.scoreB : 0) },
+      { key: 'score', title: 'Score', width: 70, align: 'center', value: (d) => (d.match ? `${d.match.scoreA} : ${d.match.scoreB}` : ''), sort: (d) => (d.match ? d.match.scoreA + d.match.scoreB : 0) },
       { key: 'server', title: 'Server', width: 110, value: (d) => d.match?.server ?? '', sort: (d) => (d.match?.server ?? '').toLowerCase() },
       state,
     ] : [
@@ -82,23 +85,26 @@ export class SiteTab {
   shown(): void { if (!this.reading && (!this.loaded || (this.more && this.moreBtn.hidden))) void this.read(); }
 
   /** Reads the list, page by page. `refresh`: also when it was read a moment ago; `more`: goes on behind
-   *  what is there. */
+   *  what is there, also after so many pages. */
   async read(how: 'known' | 'refresh' | 'more' = 'known'): Promise<void> {
     const mine = ++this.turn;
     this.reading = true;
     this.moreBtn.hidden = true;
+    if (how === 'more') this.limit = this.pages + PAGES;
     let got = false;
     try {
       this.say(how === 'more' ? `${this.count()} so far. Reading on...` : 'Reading the list...');
-      for (let page = 1, next = how; ; page++, next = 'more') {
+      for (let next = how; ; next = 'more') {
         const r = await this.o.api.demos(this.site.id, next);
         if (mine !== this.turn) return;
+        // (a list that got shorter begins anew)
+        if (next === 'refresh' || !this.pages || (next === 'known' && r.demos.length < this.all.length)) { this.pages = 1; this.limit = PAGES; } else if (next === 'more') this.pages++;
         got = this.loaded = true;
         this.all = r.demos;
         this.more = r.more;
         this.showRows();
         if (!r.more || !this.o.inView()) break;
-        if (page >= PAGES) { this.moreBtn.hidden = false; break; }
+        if (this.pages >= this.limit) { this.moreBtn.hidden = false; break; }
         this.say(`${this.count()} so far. Reading on...`);
       }
       this.reading = false;

@@ -229,19 +229,20 @@ export class Tabs {
     this.paint();
   }
   setTitle(key: string, title: string): void { const t = this.tabs.get(key); if (t) t.button.textContent = title; }
-  /** Takes a tab away. The one before it shows when it was the active one. */
+  /** Takes a tab away. The first one shows when it was the active one. */
   remove(key: string): void {
-    const t = this.tabs.get(key), keys = [...this.tabs.keys()];
+    const t = this.tabs.get(key);
     if (!t) return;
     t.button.remove();
     t.panel.remove();
     this.tabs.delete(key);
-    if (this.active === key) this.show(keys[Math.max(0, keys.indexOf(key) - 1)]);
+    if (this.active === key) this.show([...this.tabs.keys()][0]);
   }
+  /** Shows a tab without telling it so: nobody has clicked it. */
+  turnTo(key: string): void { this.active = key; this.paint(); }
   /** Show a tab (a click on it does the same) and tell it so. */
   show(key: string): void {
-    this.active = key;
-    this.paint();
+    this.turnTo(key);
     this.tabs.get(key)?.onShow?.();
   }
   private paint(): void {

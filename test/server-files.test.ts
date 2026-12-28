@@ -172,16 +172,20 @@ test('why a file was not fetched, as a line of the list', () => {
 
 test('addresses of this PC and of the local network are refused', () => {
   for (const ip of ['127.0.0.1', '10.1.2.3', '192.168.1.10', '172.16.0.1', '172.31.255.255', '169.254.1.1', '100.64.0.1', '0.0.0.0',
-    '224.0.0.1', '255.255.255.255', '::1', '::', 'fe80::1', 'fc00::1', 'fd12:3456::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:192.168.0.1']) {
+    '224.0.0.1', '255.255.255.255', '::1', '::', 'fe80::1', 'fc00::1', 'fd12:3456::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '::ffff:192.168.0.1',
+    // (reached through IPv6)
+    '64:ff9b::a00:1', '64:ff9b::192.168.0.1', '64:ff9b::1', '64:ff9b:1::808:808']) {
     assert.equal(content.isPublicAddress(ip), false, ip);
   }
-  for (const ip of ['8.8.8.8', '74.91.113.117', '172.32.0.1', '2606:4700::1111', '::ffff:8.8.8.8']) assert.equal(content.isPublicAddress(ip), true, ip);
+  // (the last one is what a program that leads all traffic through a proxy gives every site)
+  for (const ip of ['8.8.8.8', '74.91.113.117', '172.32.0.1', '2606:4700::1111', '::ffff:8.8.8.8', '64:ff9b::808:808', '64:ff9b::8.8.8.8', '198.18.0.7']) assert.equal(content.isPublicAddress(ip), true, ip);
   for (const a of ['http://127.0.0.1:8080/cstrike', 'http://localhost/cstrike', 'http://x.localhost/', 'http://192.168.0.5/fastdl', 'http://[::1]/x',
     'ftp://example.net/', 'file:///c:/windows', 'http://user:pw@example.net/', 'not an address', 'http://example.net:25/', 'https://example.net:22/x']) {
     assert.equal(typeof content.checkAddress(a), 'string', a);
   }
   assert.ok(content.checkAddress('http://nyc.example.net:6942/cstrike') instanceof URL);
   assert.ok(content.checkAddress('https://example.net:443/cstrike') instanceof URL);
+  assert.ok(content.checkAddress('http://example.net:81/cstrike') instanceof URL);
 });
 
 test('a fetched file can only be saved under its own game path inside the folder', () => {
@@ -520,6 +524,13 @@ test('a front that answers without ever handing over a file is given up as soon 
     const b = await fetchModels(s.url, 40, {}, 1500);
     assert.ok(b.job.failed.length === 40 && b.ms < next + 700, `${what}, the next time: took ${b.ms} ms`);
   }
+});
+
+test('an answer that is none, such as "101 Switching Protocols", does not keep the job waiting', async (t) => {
+  const s = await serve(t, (_req, res) => { res.socket!.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n'); });
+  const { job, ms } = await fetchModels(s.url, 3);
+  assert.deepEqual([job.state, job.failed.length], ['done', 3]);
+  assert.ok(ms < 5_000, `${Math.round(ms)} ms`);
 });
 
 test('"not found" between silent files does not make a dead server wait for ever', async (t) => {

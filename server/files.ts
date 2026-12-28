@@ -122,6 +122,8 @@ export class EntryFile<T> {
   private waiting: Change<T>[] = [];
   private turn: Promise<unknown> = Promise.resolve();
   private later: ReturnType<typeof setTimeout> | null = null;
+  /** The file could not be read the last time, so nobody knows whether there is more in it. */
+  held = false;
 
   constructor(file: string, tryAgainMs = 5_000) { this.file = file; this.tryAgainMs = tryAgainMs; }
 
@@ -154,6 +156,7 @@ export class EntryFile<T> {
   /** Reads the file and writes the changes that wait. `newest`: the one that is not in `known` yet. */
   private async settle(newest?: Change<T>): Promise<void> {
     const r = await this.read();
+    this.held = !r;
     if (!r) { newest?.(this.known); this.tryLater('it could not be read'); return; }
     const now = r.entries;
     let changed = r.lost && Object.keys(now).length > 0;
