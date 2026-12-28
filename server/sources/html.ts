@@ -10,6 +10,10 @@ export interface El {
   from: number;
   to: number;
 }
+/** A cell of a table, and over how many columns and rows it goes. */
+export interface Cell { el: El; wide: number; high: number }
+/** A heading: h1 to h3. */
+export interface Heading { at: number; size: number; text: string }
 export interface Link {
   el: El;
   href: string;
@@ -28,11 +32,11 @@ export interface Doc {
   /** <time datetime="...">, by its place in the text. */
   times: { at: number; value: string }[];
   /** The cells of its tables. */
-  cells: El[];
-  /** Its title and first heading, and the headings of its parts. (Not one that is a link to another page and nothing
-   *  else, such as the title of a news item.) */
+  cells: Cell[];
   title: string;
-  heads: string;
+  /** Its first heading and those of its parts. (Not one that is a link to another page and nothing else, such as the title of a
+   *  news item.) */
+  heads: Heading[];
   /** Where all its headings stand. */
   headsAt: number[];
   base: string;
@@ -42,6 +46,7 @@ const MAX_LINKS = 50_000;
 const MAX_DEPTH = 200;
 const MAX_HREF = 2_000;
 const MAX_BASE = 500;
+const MAX_HEADINGS = 500;
 
 const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'frame', 'hr', 'img', 'input', 'link', 'meta', 'param', 'source', 'track', 'wbr']);
 /** A line ends where one of these begins or ends. */
@@ -92,8 +97,11 @@ function addressOf(at: Attributes): string {
   return script.split(/['"]/).find((q, i) => i % 2 === 1 && goes.test(q) && !/\s/.test(q)) ?? '';
 }
 
+/** "colspan=3". */
+const spanOf = (said: string | undefined, most: number): number => Math.min(most, Math.max(1, Number(said) || 1));
+
 export function readDoc(html: string, address: string): Doc {
-  const links: Link[] = [], times: Doc['times'] = [], cells: El[] = [], heads: El[] = [], open = new Map<string, number>();
+  const links: Link[] = [], times: Doc['times'] = [], cells: Cell[] = [], heads: El[] = [], open = new Map<string, number>();
   const root: El = { tag: '', up: null, depth: 0, from: 0, to: 0 };
   // (`text` is only added to: looking into it on the way would copy all of it each time)
   let text = '', said = '', title = '', now = root, base = '', pre = 0, i = 0;
@@ -173,26 +181,25 @@ export function readDoc(html: string, address: string): Doc {
     now = { tag, up: now, depth: now.depth + 1, from: text.length, to: text.length };
     open.set(tag, (open.get(tag) ?? 0) + 1);
     if (tag === 'pre') pre++;
-    if (tag === 'td' || tag === 'th') cells.push(now);
+    if (tag === 'td' || tag === 'th') cells.push({ el: now, wide: spanOf(at.colspan, 50), high: spanOf(at.rowspan, 500) });
     if (/^h[1-3]$/.test(tag)) heads.push(now);
     if (tag === 'a' || tag === 'button') addLink(now, addressOf(at), at, 'link');
   }
   for (let e: El | null = now; e; e = e.up) e.to = text.length;
   // the headings that are no links
-  const textOf = (el: El): string => plain(text.slice(el.from, Math.min(el.to, el.from + 300))), here = address.split('#')[0], own: El[] = [];
+  const textOf = (el: El): string => plain(text.slice(el.from, Math.min(el.to, el.from + 300))), here = address.split('#')[0], own: Heading[] = [];
   let l = 0;
   for (const h of heads) {
-    if (own.length >= 20) break;
+    if (own.length >= MAX_HEADINGS) break;
     let inside = false;
     for (let e = h.up, n = 0; e && n < 6; e = e.up, n++) inside ||= e.tag === 'a';
     while (l < links.length && links[l].el.from < h.from) l++;
     const link = links[l], all = textOf(h);
     let elsewhere = false;
     if (link && link.el.from < h.to && textOf(link.el) === all) { try { elsewhere = new URL(link.href, base || address).href.split('#')[0] !== here; } catch { elsewhere = true; } }
-    if (all && !inside && !elsewhere) own.push(h);
+    if (all && !inside && !elsewhere) own.push({ at: h.from, size: Number(h.tag[1]), text: all });
   }
-  const first = own.find((h) => h.tag === 'h1');
-  return { text, links, times, cells, title: `${title} | ${first ? textOf(first) : ''}`, heads: own.map(textOf).join(' | '), headsAt: heads.map((h) => h.from), base: base || address };
+  return { text, links, times, cells, title, heads: own, headsAt: heads.map((h) => h.from), base: base || address };
 }
 
 /** Web browsers write the letters in the query of a link the way the page is encoded. */

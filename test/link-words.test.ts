@@ -155,7 +155,7 @@ test('no row of a list is left out because its title, its date or its map is wri
   // the only link of a row is called after the map
   all((i) => [link(`/match.php?id=${90 - i}`, MAPS[i])], { map: () => '' });
   // files in a folder for each team or player, zips that people have named, and only names in the address
-  for (const who of [TEAMS, ['kix', 'n0thing', 'kix', 'n0thing', 'kix', 'zorro']]) all((i) => [link(`/files/${slug(who[i])}/${FILES[i]}`, who[i])]);
+  for (const who of [TEAMS, ['kix', 'm1ster', 'kix', 'm1ster', 'kix', 'zorro']]) all((i) => [link(`/files/${slug(who[i])}/${FILES[i]}`, who[i])]);
   all((i) => [link(`/files/${['rapid_vs_nexus-de_dust2', 'rapid_kings', 'wintercup-final', 'cup-de_inferno', 'x', 'lan2026'][i]}.zip`, 'Download')], { title: 'HLTV demos' });
   all((i) => [link(`/demo.php?opponent=${slug(TEAMS[i])}&map=${MAPS[i]}`, 'Watch')]);
   // pictures in the link, and names in the address of a match
