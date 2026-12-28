@@ -155,6 +155,26 @@ test('a list on a full disk keeps the old file and tries again', async (t) => {
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { a: 'one', b: 'two' });
 });
 
+test('a list that cannot be written, a read-only one for example, holds nothing up: it is tried once each time', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const file = path.join(dir, 'list5.json'), { rename } = fs.promises;
+  let tries = 0, refused = true;
+  fs.promises.rename = ((a: string, b: string) => { if (b !== file) return rename(a, b); tries++; return refused ? Promise.reject(Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM', syscall: 'rename' })) : rename(a, b); }) as typeof rename;
+  t.after(() => { fs.promises.rename = rename; });
+  const list = new EntryFile<string>(file, 60_000);
+  await list.change((all) => { all.a = 'one'; return true; });
+  // (the first time a program can have it open for a moment only)
+  assert.ok(tries > 3, `${tries}`);
+  tries = 0;
+  const t0 = Date.now();
+  for (let i = 0; i < 10; i++) await list.entries();
+  assert.deepEqual([tries, await list.entries()], [10, { a: 'one' }]);
+  assert.ok(Date.now() - t0 < 1_000, `${Date.now() - t0} ms`);
+  refused = false;
+  await list.change((all) => { all.b = 'two'; return true; });
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { a: 'one', b: 'two' });
+});
+
 test('changes of a list at the same moment all arrive, a damaged list is put aside, and it can be cleared', async (t) => {
   t.mock.method(console, 'warn', () => {});
   const file = path.join(dir, 'list4.json'), list = new EntryFile<number>(file);

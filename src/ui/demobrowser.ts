@@ -86,7 +86,10 @@ export class DemoBrowser {
   private sites = new Map<string, SiteTab>();
   /** Their tabs are there. */
   private ready: Promise<void>;
+  private shownBefore = false;
   private downloads = new Map<string, Download>(); // by keyOf
+  /** "Add a site" is open. */
+  private adding: AbortController | null = null;
   private downloadLines = new DownloadLines();
 
   constructor(opts: DemoBrowserOptions) {
@@ -130,7 +133,7 @@ export class DemoBrowser {
     this.ready = this.loadSites();
 
     this.openBtn = button('Open', () => this.activate(), { isDefault: true, cls: 'dlg-btn' });
-    this.pageBtn = button('Web page', () => this.showPage(), { cls: 'dlg-btn', title: 'Open the page about it in your web browser' });
+    this.pageBtn = button('Web page', () => this.showPage(), { cls: 'dlg-btn' });
     this.browseBtn = button('Browse...', () => fileInput.click(), { cls: 'dlg-btn', title: 'Open a .dem file from anywhere' });
     this.dlg.body.classList.add('demobrowser-body');
     this.dlg.body.insertBefore(this.tabs.el, this.dlg.buttons);
@@ -160,7 +163,8 @@ export class DemoBrowser {
       this.opts.onShown?.();
       this.showDownloads();
       // (at the start another program can have had the list of sites open)
-      void this.ready.then(() => { if (!this.sites.size) void this.loadSites(); });
+      if (this.shownBefore) void this.ready.then(() => this.loadSites());
+      this.shownBefore = true;
     }
     await this.ready;
     const site = this.siteTab;
@@ -184,6 +188,7 @@ export class DemoBrowser {
   private closed(chosen: boolean): void {
     // downloads go on, but none of them opens its demo by itself any more
     for (const d of this.downloads.values()) if (d.job) d.leftAlone = true;
+    this.adding?.abort();
     this.showDownloads();
     this.opts.onClosed?.(chosen);
   }
@@ -209,14 +214,15 @@ export class DemoBrowser {
   }
 
   private async loadSites(): Promise<void> {
-    try { this.setSites(await this.api.sites()); } catch (err) { console.warn('[sites]', errorText(err)); this.setSites([]); }
+    try { this.setSites(await this.api.sites()); } catch (err) { console.warn('[sites]', errorText(err)); if (!this.sites.size) this.setSites([]); }
   }
 
   /** One tab for each site. */
   private setSites(sites: DemoSite[]): void {
     for (const id of [...this.sites.keys()]) if (!sites.some((s) => s.id === id)) { this.sites.delete(id); this.tabs.remove(id); }
     for (const site of sites) {
-      if (this.sites.has(site.id)) { this.tabs.setTitle(site.id, site.name); continue; }
+      const there = this.sites.get(site.id);
+      if (there) { there.rename(site.name); this.tabs.setTitle(site.id, site.name); continue; }
       const tab = new SiteTab(site, {
         api: this.api,
         inView: () => this.dlg.isOpen && this.tabs.active === site.id,
@@ -224,7 +230,7 @@ export class DemoBrowser {
         onSelect: () => this.updateButtons(),
         // a demo on this PC opens at once; a download is a deliberate choice
         onActivate: (d) => void (d.localFile ? this.openSiteDemo(d) : this.askDownload(d)),
-        onRemove: () => void this.removeSite(site),
+        onRemove: () => void this.removeSite(tab.site),
       });
       this.sites.set(site.id, tab);
       this.tabs.add(site.id, site.name, tab.panel, () => this.tabShown(site.id), site.url);
@@ -234,17 +240,21 @@ export class DemoBrowser {
   }
 
   private async addSite(): Promise<void> {
-    const added = await askForSite(this.api);
+    this.adding = new AbortController();
+    const added = await askForSite(this.api, this.adding.signal);
+    this.adding = null;
     if (!added) return;
     if ('demo' in added) { await this.openSiteDemo(added.demo); return; }
     this.setSites(added.sites);
     this.tabs.show(added.site.id);
+    if (this.dlg.isOpen) this.siteTab?.focus();
   }
 
   private async removeSite(site: DemoSite): Promise<void> {
     const text = `Remove ${site.name} from this window? The demos you downloaded stay on this PC, and "Add a site..." brings the site back.`;
     if (await messageBox('Open Demo', text, ['Remove', 'Cancel']) !== 0) return;
-    try { this.setSites(await this.api.remove(site.id)); } catch (err) { this.sites.get(site.id)?.say(errorText(err)); }
+    try { this.setSites(await this.api.remove(site.id)); } catch (err) { this.sites.get(site.id)?.say(errorText(err)); return; }
+    if (this.dlg.isOpen) this.list.el.focus();
   }
 
   private updateButtons(): void {
@@ -254,6 +264,7 @@ export class DemoBrowser {
     if (site) {
       const d = site.selected;
       setText(this.pageBtn, site.site.matches ? 'Match page' : 'Web page');
+      this.pageBtn.title = site.site.matches ? 'Open the page about the match in your web browser' : 'Open the page of the site that has this demo in its list, in your web browser';
       setText(this.openBtn, d && !d.localFile ? 'Download and open' : 'Open');
       this.openBtn.disabled = !d || !!this.downloads.get(keyOf(d))?.job;
       this.pageBtn.disabled = !d;
@@ -315,12 +326,14 @@ export class DemoBrowser {
   private async openSiteDemo(of: SiteDemo): Promise<void> {
     if (this.downloads.get(keyOf(of))?.job) return;
     if (of.localFile) {
-      void this.open(await this.entryFor(of.localFile, of));
+      const entry = await this.entryFor(of.localFile, of);
+      // (looking for it can take a while, and the window may have been closed meanwhile)
+      if (this.dlg.isOpen) void this.open(entry);
       return;
     }
     const d: Download = {
       of, stop: new AbortController(), leftAlone: !this.dlg.isOpen,
-      job: { id: '', site: of.site, demo: of.id, state: 'downloading', received: 0, total: 0, file: null, others: 0, error: null },
+      job: { id: '', site: of.site, demo: of.id, state: 'downloading', received: 0, total: 0, file: null, fresh: false, others: 0, error: null },
     };
     // (what was left of an earlier try is over)
     this.downloads.set(keyOf(of), d);
@@ -329,13 +342,14 @@ export class DemoBrowser {
     const tab = () => this.sites.get(of.site);
     let stopped = false;
     try {
-      const { file, others } = await this.api.fetchDemo(of.site, of.id, (job) => {
+      const { file, fresh, others } = await this.api.fetchDemo(of.site, of.id, (job) => {
         if (d.stop.signal.aborted) return; // it says that it is being stopped until it is
         d.job = job;
         this.showDownloads();
         tab()?.update(of);
       }, d.stop.signal);
       of.localFile = file;
+      if (fresh) for (const t of this.sites.values()) t.lost(file, of);
       tab()?.update(of, file);
       await this.refresh();
       d.demo = await this.entryFor(file, of);
@@ -364,7 +378,7 @@ export class DemoBrowser {
     this.list.sortBy('date', false);
     this.applyFilter();
     this.list.select(this.all.find((x) => x.path === d.demo!.path) ?? null, true);
-    setText(this.status, `${Called(d.of)} had ${d.others + 1} demos in it. They are the newest ones in this list.`);
+    setText(this.status, `${Called(d.of)} had ${d.others + 1} demos in it. One of them is marked, the others are in this list too.`);
   }
 
   private forget(d: Download): void {

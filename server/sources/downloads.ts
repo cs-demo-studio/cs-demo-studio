@@ -30,6 +30,12 @@ const downloads = new EntryFile<string>(INDEX_FILE);
 const keyOf = (site: string, demo: string): string => `${site}/${demo}`;
 const noteOf = (key: string): string => `${key} as listed`;
 const saidOf = (d: { date: string; size: number }): string => `${d.date} ${d.size}`;
+/** Whether a note can be about this demo. What the list left out then or leaves out now is no difference: "Today,
+ *  21:05" is a date two days later. */
+function agrees(note: string, d: { date: string; size: number }): boolean {
+  const at = note.lastIndexOf(' '), date = note.slice(0, at), size = Number(note.slice(at + 1));
+  return (date.startsWith(d.date) || d.date.startsWith(date)) && (!size || !d.size || size === d.size);
+}
 
 async function existing(file: unknown): Promise<string | null> {
   if (typeof file !== 'string' || !file.toLowerCase().endsWith('.dem')) return null;
@@ -49,7 +55,7 @@ export async function localFiles(site: string, demos: { id: string; date: string
   const all = await downloads.entries();
   return Promise.all(demos.map((d) => {
     const key = keyOf(site, d.id), said = all[noteOf(key)];
-    return all[key] && (said === undefined || said === saidOf(d)) ? existing(all[key]) : null;
+    return all[key] && (said === undefined || agrees(said, d)) ? existing(all[key]) : null;
   }));
 }
 
@@ -86,7 +92,7 @@ function safeName(name: string): string {
   // (Windows drops dots and spaces at the end, and a name like "con.dem" is a device)
   let end = base.length;
   while (end && '. '.includes(base[end - 1])) end--;
-  const clean = base.slice(0, end).replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, '_$1');
+  const clean = base.slice(0, end).replace(/[<>:"|?*\x00-\x1f\u202a-\u202e\u2066-\u2069]/g, '_').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, '_$1');
   if (!clean) throw new PlainError('The demo has an unusable file name.');
   // (180 letters leave room for " (2)" and the ending)
   const ending = /(?:\.dem)?(?:\.\w{2,4})?$/i.exec(clean)![0];
@@ -112,7 +118,7 @@ export function startDownload(site: string, demo: string): SiteJob {
   // a second request for the same demo gets the running job (unless that one is being stopped)
   const running = [...jobs.values()].find((j) => j.site === site && j.demo === demo && (j.state === 'downloading' || j.state === 'unpacking') && !runs.get(j.id)?.stopped);
   if (running) return running;
-  const job: SiteJob = { id: `d${jobs.size + 1}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, others: 0, error: null };
+  const job: SiteJob = { id: `d${jobs.size + 1}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, fresh: false, others: 0, error: null };
   jobs.set(job.id, job);
   const folder = downloadDir;
   const run: Run = { ctrl: new AbortController(), stopped: false, done: Promise.resolve(), marker: path.join(PART_MARKS, `${process.pid}-${job.id}.json`), parts: [] };
@@ -252,7 +258,7 @@ function nameOfFile(a: Answer, listed: string): string {
   const coded = /filename\*\s*=\s*utf-8''([^;]+)/i.exec(said)?.[1], quoted = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/i.exec(said);
   const last = a.url.pathname.split('/').pop() ?? '';
   for (const n of [coded && plainPart(coded), quoted?.[1] ?? quoted?.[2]?.trim(), plainPart(last)]) if (n && /\.(?:dem|zip|gz)$/i.test(n)) return n;
-  return listed;
+  return listed.replace(/[\\/]/g, '-');
 }
 function plainPart(s: string): string { try { return decodeURIComponent(s); } catch { return s; } }
 
@@ -276,7 +282,10 @@ let placing: Promise<unknown> = Promise.resolve();
  *  "name (2).dem" when that is the one of another demo. Many sites call every file the same. `fresh`: it was
  *  not there yet. */
 function place(part: string, dir: string, name: string, signal: AbortSignal): Promise<{ file: string; fresh: boolean }> {
+  let begun = false;
   const mine = placing.then(async () => {
+    begun = true;
+    if (signal.aborted) throw new PlainError(STOPPED);
     for (let n = 1; ; n++) {
       const file = path.join(dir, n > 1 ? name.replace(/\.dem$/i, (e) => ` (${n})${e}`) : name);
       const there = await fsp.stat(file).then((s) => s, (err) => { if (codeOf(err) === 'ENOENT') return null; throw err; });
@@ -285,7 +294,9 @@ function place(part: string, dir: string, name: string, signal: AbortSignal): Pr
     }
   });
   placing = mine.catch(() => {});
-  return mine;
+  // (the one before can wait long for a file that another program holds: Stop does not wait with it)
+  const stopped = new Promise<never>((_, no) => { signal.addEventListener('abort', () => { if (!begun) no(new PlainError(STOPPED)); }, { once: true }); });
+  return Promise.race([mine, stopped]);
 }
 
 // ------------------------------------------------------------------ one download
@@ -344,12 +355,14 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     const noDemo = `${site} sent a web page instead of a demo. ${BY_HAND}`;
     if (kind === 'page') {
       // The link led to a page about the demo. That is good for one more step: to the demo with that name, or
-      // to the only one there. (Not from a dead link to a file: many sites answer it with their front page,
-      // and that has other demos.)
+      // to the only one there when nothing speaks against it. (Many sites answer a dead link with their front page
+      // or with "deleted", and show their newest demo there.)
       const html = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? await fsp.readFile(got.part, 'utf8') : '';
       const { demos } = readDemoPage(html, got.url), at = new URL(got.url);
       const astray = got.url === demo.page || (/^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search) || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(demo.url).pathname);
-      const next = demos.find((d) => demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray ? demos[0] : undefined);
+      const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map)
+        || Math.abs(Date.parse(demo.date.slice(0, 10)) - Date.parse(d.date.slice(0, 10))) > 3 * 24 * 60 * 60 * 1000;
+      const next = demos.find((d) => demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray && !other(demos[0]) ? demos[0] : undefined);
       if (!next) throw new PlainError(noDemo);
       got = await fetchFile(next.url, got.url);
       kind = await kindOf(got.part);
@@ -399,14 +412,20 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
       for (const [k, f] of Object.entries(all)) if (fresh.has(plain(f))) { delete all[k]; delete all[noteOf(k)]; }
       all[key] = placed[0].file;
       all[noteOf(key)] = saidOf(demo);
+      // (the others are known too, also when the download folder is another one later)
+      placed.forEach((p, i) => { if (i) all[`${key} +${i}`] = p.file; });
       return true;
     });
     job.others = placed.length - 1;
+    job.fresh = placed[0].fresh;
     job.file = placed[0].file;
     job.state = 'done';
   } catch (err) {
     if (stalled && !run.stopped) throw new PlainError(stalled);
-    throw err instanceof PlainError ? err : new PlainError(plainError(err, dir, site));
+    if (err instanceof PlainError) throw err;
+    const said = plainError(err, dir, site);
+    if (!run.stopped) console.warn(`[sites] download of ${key} failed: ${String((err as Error)?.message ?? err)} -> ${said}`);
+    throw new PlainError(said);
   } finally {
     if (timer) clearTimeout(timer);
     // the zip is not kept, and nothing half-written stays in the download folder; the marker stays

@@ -336,6 +336,8 @@ textarea.vg-input { height: auto; padding: 3px 4px; resize: none; line-height: 1
 }
 .vg-list:focus { outline: none; }
 table.vg-list { border-collapse: collapse; border-spacing: 0; display: table; overflow: visible; }
+/* (a row that is scrolled to does not end up under the headers) */
+.vg-list { scroll-padding-top: 21px; }
 .vg-list-header, .vg-list-row { display: flex; align-items: stretch; min-width: 0; }
 .vg-list-header {
   position: sticky;

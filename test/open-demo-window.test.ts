@@ -29,6 +29,9 @@ let sites: DemoSite[] = [];
 let pages: Record<string, (string[] | Error)[]> = {};
 /** What `look` finds at an address; it can take its time. */
 let looks: Record<string, () => object | Promise<object>> = {};
+/** What is on this PC already (the id of a demo: its file), and what adding a site waits for. */
+let local: Record<string, string> = {};
+let adding: Promise<Error | null> | null = null;
 let read: Record<string, number> = {};
 const match = (id: number): SiteDemo => ({ site: 'nyc', id: String(id), name: `match #${id}`, map: id === 11 ? 'de_dust2' : 'de_nuke', date: '2026-12-05 23:46', size: 0, page: `https://kz.test/${id}`, localFile: null, match: { id, scoreA: 16, scoreB: 10, server: 'x' } });
 const file = (site: string, name: string, i: number): SiteDemo => ({ site, id: `https://${site}/${name}`, name, map: name.split('-')[1] ?? '', date: `2026-12-${10 + i}`, size: (i + 1) * MB, page: `https://${site}/demos/`, localFile: null });
@@ -44,12 +47,14 @@ globalThis.fetch = (async (input: string) => {
       if (q('refresh') || !read[site]) read[site] = 1; else if (q('more')) read[site]++;
       const got = pages[site].slice(0, read[site]), bad = got.find((x) => x instanceof Error);
       if (bad) { read[site]--; return json({ error: (bad as Error).message }, 502); }
-      return json({ demos: (got as string[][]).flat().map((n, i) => file(site, n, i)), more: read[site] < pages[site].length });
+      return json({ demos: (got as string[][]).flat().map((n, i) => file(site, n, i)).map((d) => ({ ...d, localFile: local[d.id] ?? null })), more: read[site] < pages[site].length });
     }
     case '/api/sites/look': { const r = await looks[q('address')](); return r instanceof Error ? json({ error: r.message }, 502) : json(r); }
-    case '/api/sites/add': return json(sites = [...sites, { id: q('site'), name: q('site'), url: `https://${q('site')}/`, matches: false }]);
+    case '/api/sites/leave': return json({});
+    case '/api/sites/add': { const bad = await adding; if (bad) return json({ error: bad.message }, 502); }
+      return json(sites = [...sites, { id: q('site'), name: q('site'), url: `https://${q('site')}/`, matches: false }]);
     case '/api/sites/remove': return json(sites = sites.filter((s) => s.id !== q('site')));
-    case '/api/sites/download': return json(jobs[q('demo')] = { id: q('demo'), site: q('site'), demo: q('demo'), state: 'downloading', received: MB, total: 100 * MB, file: null, others: 0, error: null });
+    case '/api/sites/download': return json(jobs[q('demo')] = { id: q('demo'), site: q('site'), demo: q('demo'), state: 'downloading', received: MB, total: 100 * MB, file: null, fresh: false, others: 0, error: null });
     case '/api/sites/job': return json(jobs[q('id')]);
     // (one that has ended stays as it is)
     case '/api/sites/cancel': if (jobs[q('id')].state !== 'done') jobs[q('id')] = { ...jobs[q('id')], state: 'error', error: 'Stopped.' }; return json(jobs[q('id')]);
@@ -59,7 +64,7 @@ globalThis.fetch = (async (input: string) => {
 /** Requests that make the server ask a site. */
 const contacts = () => asked.filter((u) => /^\/api\/sites\/(?:demos|look|download)/.test(u));
 const fileOf = (id: number) => `D:\\demos\\match${id}.dem`;
-const ends = (id: number | string, file = fileOf(Number(id)), others = 0) => { jobs[id] = { ...jobs[id], state: 'done', received: 100 * MB, file, others }; };
+const ends = (id: number | string, file = fileOf(Number(id)), others = 0, fresh = true) => { jobs[id] = { ...jobs[id], state: 'done', received: 100 * MB, file, fresh, others }; };
 const fails = (id: number, error: string) => { jobs[id] = { ...jobs[id], state: 'error', error }; };
 
 const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
@@ -81,11 +86,11 @@ interface Window_ {
   main: InstanceType<typeof DownloadLines>;
   closed: boolean[];
 }
-function program(demos: DemoEntry[] = []): Window_ {
+function program(demos: DemoEntry[] = [], slow?: () => Promise<void>): Window_ {
   const opened: string[] = [], closed: boolean[] = [], main = new DownloadLines();
   const ending: Window_['ending'] = { result: 'open' };
   const browser = new DemoBrowser({
-    api: { demos: async () => demos } as unknown as ServerApiClient,
+    api: { demos: async () => { await slow?.(); return demos; } } as unknown as ServerApiClient,
     onOpen: async (d) => { opened.push(d.path); await ending.wait; return ending.result; },
     onFile: () => {}, onSettings: () => {},
     onClosed: (chosen) => { closed.push(chosen); },
@@ -123,7 +128,7 @@ async function onKz(w: Window_): Promise<void> {
 }
 
 beforeEach(() => {
-  saved.clear(); jobs = {}; asked = []; read = {}; looks = {};
+  saved.clear(); jobs = {}; asked = []; read = {}; looks = {}; local = {}; adding = null;
   sites = [{ id: 'nyc', name: KZ, url: 'https://nyc.kill-zone.net/stats/', matches: true }, { id: TEN, name: TEN, url: `https://${TEN}/demos/`, matches: false }];
   pages = { [TEN]: [['a-de_nuke', 'b-de_train']] };
 });
@@ -393,7 +398,8 @@ test('a site that lists files: name, map, date and size, newest first, and what 
   // only this site was asked
   assert.deepEqual(contacts(), [`/api/sites/demos?site=${TEN}`]);
   shown(w).querySelectorAll('.vg-list-row')[0].dispatchEvent(new SmallEvent('mousedown'));
-  assert.ok(buttons(w.el).some((b) => b.textContent === 'Web page' && !b.disabled));
+  // (there is no page about this demo alone, and the button does not promise one)
+  assert.ok(buttons(w.el).some((b) => b.textContent === 'Web page' && !b.disabled && b.title === 'Open the page of the site that has this demo in its list, in your web browser'));
   press(w.el, 'Download and open');
   const id = `https://${TEN}/b-de_train`;
   await until('its line', () => inWindow(w)[0]?.includes('of 100.0 MB'));
@@ -505,6 +511,87 @@ test('Cancel while the program looks at the site: nothing is added', async () =>
   assert.deepEqual([addWindow(), tab(w), tabs(w), asked.filter((u) => u.startsWith('/api/sites/add'))], [undefined, PC, [PC, KZ, TEN], []]);
 });
 
+const left = () => asked.filter((u) => u === '/api/sites/leave').length;
+
+test('"Add a site" closes with the window below it, and the site is asked no further', async () => {
+  looks = { 'slow.test': () => new Promise(() => {}) };
+  const w = program();
+  for (const [what, times] of [['', 0], ['slow.test', 1]] as [string, number][]) {
+    await w.browser.show();
+    press(w.el, 'Add a site...');
+    if (what) type(what);
+    // (a demo was dropped on the window, for example)
+    w.browser.close(true);
+    assert.deepEqual([addWindow(), left(), w.browser.isOpen], [undefined, times, false]);
+  }
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  press(addWindow()!, 'Cancel');
+  press(w.el, 'Add a site...');
+  type('slow.test');
+  press(addWindow()!, 'Cancel');
+  assert.deepEqual([addWindow(), left(), w.browser.isOpen], [undefined, 2, true]);
+});
+
+test('once a site is found it is being added: there is nothing to cancel until that has ended', async () => {
+  let answer!: (e: Error | null) => void;
+  adding = new Promise((r) => { answer = r; });
+  looks = { 'new.test': () => ({ site: { id: 'new.test', name: 'new.test', url: 'https://new.test/', matches: false } }) };
+  pages['new.test'] = [['x-de_cbble']];
+  const w = program(), cancel = () => buttons(addWindow()!).find((b) => b.textContent === 'Cancel')!;
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  type('new.test');
+  await until('the site to be added', () => asked.some((u) => u.startsWith('/api/sites/add')));
+  page.key('Escape');
+  assert.deepEqual([!!addWindow(), cancel().disabled, addWindow()!.querySelector('.vg-frame-close')!.hidden], [true, true, true]);
+  // a full disk, for example
+  answer(new Error('Your list of sites cannot be saved.'));
+  await until('the reason', () => said() === 'Your list of sites cannot be saved.');
+  assert.deepEqual([cancel().disabled, addWindow()!.querySelector('.vg-frame-close')!.hidden, tabs(w)], [false, false, [PC, KZ, TEN]]);
+  adding = null;
+  type('new.test');
+  await until('its tab', () => tab(w) === 'new.test');
+  assert.equal(left(), 0);
+});
+
+test('the keyboard is back in the window below when "Add a site" or a question closes', async () => {
+  const at = () => (globalThis as unknown as { document: { activeElement: SmallElement } }).document.activeElement;
+  looks = { 'new.test': () => ({ site: { id: 'new.test', name: 'new.test', url: 'https://new.test/', matches: false } }) };
+  pages['new.test'] = [['x-de_cbble']];
+  const w = program(), add = () => buttons(w.el).find((b) => b.textContent === 'Add a site...')!;
+  await w.browser.show();
+  add().focus();
+  add().click();
+  assert.ok(addWindow()!.contains(at()));
+  press(addWindow()!, 'Cancel');
+  assert.equal(at(), add());
+  add().click();
+  type('new.test');
+  await until('its list', () => status(w) === '1 demo on new.test.');
+  assert.equal(at(), shown(w).querySelector('.vg-list'));
+  press(shown(w), 'Remove site');
+  press(body().querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Remove new.test'))!, 'Remove');
+  await until('the end of the tab', () => tabs(w).length === 3);
+  await wait(5);
+  assert.deepEqual([tab(w), at() === shown(w).querySelector('.vg-list')], [PC, true]);
+});
+
+test('a site gets another name when a second list of it is added: in the tab, under the list and in the question', async () => {
+  looks = { 'ten.test/cup': () => { sites = sites.map((s) => (s.id === TEN ? { ...s, name: 'ten.test/pug' } : s)); return { site: { id: 'ten.test/cup', name: 'ten.test/cup', url: 'https://ten.test/cup/', matches: false } }; } };
+  pages['ten.test/cup'] = [['x-de_cbble']];
+  const w = program();
+  await onTen(w);
+  press(w.el, 'Add a site...');
+  type('ten.test/cup');
+  await until('its tab', () => tab(w) === 'ten.test/cup');
+  clickTab(w, 'ten.test/pug');
+  assert.deepEqual([tabs(w), status(w)], [[PC, KZ, 'ten.test/pug', 'ten.test/cup'], '2 demos on ten.test/pug.']);
+  press(shown(w), 'Remove site');
+  const question = body().querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Remove ten.test/pug from this window?'));
+  press(question!, 'Cancel');
+});
+
 test('the address of a single demo: it is downloaded and opened, and no site is added', async () => {
   const demo = { ...file('link', 'cup-de_nuke', 0), site: 'link', map: '' };
   looks = { 'https://far.test/cup-de_nuke.dem.zip': () => ({ demo }) };
@@ -545,6 +632,56 @@ test('the list of sites that could not be read at the start is asked for when th
   await w.browser.show();
   await until('the tabs', () => tabs(w).length === 3);
   assert.deepEqual([tab(w), saved.get('kzds.openDemoTab.used'), contacts()], [PC, TEN, []]);
+  // a second window of the program has added one and removed another meanwhile
+  press(w.el, 'Cancel');
+  sites = [all[1], { id: 'new.test', name: 'new.test', url: 'https://new.test/', matches: false }];
+  await w.browser.show();
+  await until('the other tabs', () => tabs(w).includes('new.test'));
+  assert.deepEqual([tabs(w), contacts()], [[PC, TEN, 'new.test'], []]);
+  // a server that does not answer takes none of them away
+  const real = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => (url === '/api/sites' ? new Response('{"error":"busy"}', { status: 500 }) : real(url))) as typeof fetch;
+  try { press(w.el, 'Cancel'); await w.browser.show(); await wait(20); } finally { globalThis.fetch = real; }
+  assert.deepEqual(tabs(w), [PC, TEN, 'new.test']);
+});
+
+test('no demo opens after the window was closed while the program looked for its file', async () => {
+  let go: (() => void) | null = null, hold = false;
+  local = { [`https://${TEN}/b-de_train`]: 'D:\\demos\\b.dem' };
+  const w = program([], () => (hold ? new Promise<void>((r) => { go = r; }) : Promise.resolve()));
+  await onTen(w);
+  shown(w).querySelectorAll('.vg-list-row')[0].dispatchEvent(new SmallEvent('mousedown'));
+  hold = true;
+  press(w.el, 'Open');
+  await until('the search', () => !!go);
+  press(w.el, 'Cancel');
+  go!();
+  await wait(20);
+  assert.deepEqual([w.opened, w.closed], [[], [false]]);
+});
+
+test('a new demo that took the name of an old one: only it is "On this PC", in every tab', async () => {
+  const path = 'D:\\demos\\hltv.dem';
+  sites = [...sites, { id: 'other.test', name: 'other.test', url: 'https://other.test/', matches: false }];
+  pages['other.test'] = [['c-de_aztec']];
+  local = { [`https://${TEN}/a-de_nuke`]: path, 'https://other.test/c-de_aztec': path.toUpperCase() };
+  const w = program(), states = () => shown(w).querySelectorAll('.vg-list-row').map((r) => r.children[4].textContent);
+  await w.browser.show();
+  clickTab(w, 'other.test');
+  await until('its list', () => rows(w).length === 1);
+  clickTab(w, TEN);
+  await until('the list', () => rows(w).length === 2);
+  assert.deepEqual(states(), ['', 'On this PC']);
+  shown(w).querySelectorAll('.vg-list-row')[0].dispatchEvent(new SmallEvent('mousedown'));
+  press(w.el, 'Download and open');
+  await until('its line', () => inWindow(w).some((l) => l.includes('of 100.0 MB')));
+  // (the window is closed, so that no list is read again)
+  w.browser.close();
+  ends(`https://${TEN}/b-de_train`, path);
+  await until('the demo', () => inMain(w)[0]?.startsWith('b-de_train is downloaded.'));
+  assert.deepEqual(states(), ['On this PC', '']);
+  clickTab(w, 'other.test');
+  assert.deepEqual(states(), ['']);
 });
 
 test('a site of matches whose page says less than it did: what is there is shown, and nothing else', async () => {
@@ -565,6 +702,6 @@ test('a file with several demos opens none by itself: they are shown in the list
   ends(`https://${TEN}/b-de_train`, 'D:\\demos\\map2.dem', 1);
   await until('the list of this PC', () => tab(w) === PC);
   await wait(20);
-  assert.deepEqual([w.opened, inWindow(w), rows(w), status(w)], [[], [], ['map3', 'map2', 'map1'], 'b-de_train had 2 demos in it. They are the newest ones in this list.']);
+  assert.deepEqual([w.opened, inWindow(w), rows(w), status(w)], [[], [], ['map3', 'map2', 'map1'], 'b-de_train had 2 demos in it. One of them is marked, the others are in this list too.']);
   assert.equal(shown(w).querySelectorAll('.vg-list-row').find((r) => r.classList.contains('is-selected'))!.children[0].textContent, 'map2');
 });

@@ -29,7 +29,9 @@ export interface Doc {
   times: { at: number; value: string }[];
   /** The cells of its tables. */
   cells: El[];
-  /** The title and the big headings. */
+  /** Its title and first heading, and the headings of its parts. (Not one that is a link, such as the title of a
+   *  news item.) */
+  title: string;
   heads: string;
   base: string;
 }
@@ -55,13 +57,17 @@ const ENDS = new Map<string, { these: string[]; within: string[] }>([
   ['a', { these: ['a'], within: ['td', 'th', 'table'] }],
 ]);
 
-const NAMED = new Map(Object.entries({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', middot: '·', bull: '·', ndash: '-', mdash: '-', hellip: '...',
-  raquo: '»', laquo: '«', rsaquo: '›', lsaquo: '‹', rarr: '→', larr: '←' }));
+/** The letters from 0xC0 on, as older pages write them. */
+const LETTERS = ('Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute '
+  + 'Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash '
+  + 'ugrave uacute ucirc uuml yacute thorn yuml').split(' ');
+const NAMED = new Map([...LETTERS.map((n, i): [string, string] => [n, String.fromCharCode(0xc0 + i)]), ...Object.entries({ amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', middot: '·', bull: '·', ndash: '-', mdash: '-', hellip: '...',
+  raquo: '»', laquo: '«', rsaquo: '›', lsaquo: '‹', rarr: '→', larr: '←' })]);
 
 export function decodeEntities(s: string): string {
   if (!s.includes('&')) return s;
   return s.replace(/&(?:#(\d{1,7})|#x([0-9a-f]{1,6})|([a-z]{2,8}));/gi, (all, dec?: string, hex?: string, name?: string) => {
-    if (name) return NAMED.get(name.toLowerCase()) ?? all;
+    if (name) return NAMED.get(name) ?? NAMED.get(name.toLowerCase()) ?? all;
     const code = dec ? Number(dec) : parseInt(hex!, 16);
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : all;
   });
@@ -162,10 +168,14 @@ export function readDoc(html: string, address: string): Doc {
     if (tag === 'pre') pre++;
     if (tag === 'td' || tag === 'th') cells.push(now);
     if (/^h[1-3]$/.test(tag)) heads.push(now);
-    if (tag === 'a' || tag === 'button') addLink(now, addressOf(at), at, 'link');
+    if (tag === 'a' || tag === 'button') {
+      addLink(now, addressOf(at), at, 'link');
+      for (let e = now.up, n = 0; e && n < 4; e = e.up, n++) if (e === heads.at(-1)) heads.pop();
+    }
   }
   for (let e: El | null = now; e; e = e.up) e.to = text.length;
-  return { text, links, times, cells, heads: [title, ...heads.slice(0, 20).map((h) => plain(text.slice(h.from, Math.min(h.to, h.from + 300))))].join(' | '), base: base || address };
+  const said = heads.slice(0, 20).map((h) => plain(text.slice(h.from, Math.min(h.to, h.from + 300)))), first = heads[0]?.tag === 'h1' ? said[0] : '';
+  return { text, links, times, cells, title: `${title} | ${first}`, heads: said.join(' | '), base: base || address };
 }
 
 /** Web browsers write the letters in the query of a link the way the page is encoded. */

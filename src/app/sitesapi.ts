@@ -33,6 +33,9 @@ export class SitesApi {
     return getJson(await post(`/api/sites/look?address=${encodeURIComponent(address)}`), 'Looking for demos');
   }
 
+  /** Nobody waits for `look` any more: the site is asked no further. */
+  async leave(): Promise<void> { await post('/api/sites/leave'); }
+
   /** Adds a site that `look` has found, or takes one away. Both answer with the sites there are then. */
   async add(site: string): Promise<DemoSite[]> { return getJson(await post(`/api/sites/add?site=${encodeURIComponent(site)}`), 'Adding the site'); }
   async remove(site: string): Promise<DemoSite[]> { return getJson(await post(`/api/sites/remove?site=${encodeURIComponent(site)}`), 'Removing the site'); }
