@@ -89,6 +89,9 @@ export function bodyShots(tr: TrackData, ft: ArrayLike<number>, models: readonly
         if (behind > AGAIN && frame <= tr.frame[q] && tr.animtime[f] - tr.animtime[q] > AGAIN) start = tr.animtime[f] - age;
         continue;
       }
+      // The later bullets of a burst started it anew before this picture, so it began after `start`, and its clock goes in hundredths of a
+      // second: that looks like one bullet more. But one that began since the picture before cannot have run for longer than that.
+      if (frame > tr.frame[q] && age > tr.animtime[f] - tr.animtime[q] + AGAIN) { start = tr.animtime[f] - age; continue; }
     }
     start = tr.animtime[f] - age;
     // (who comes into view may have shot long ago; and nobody knows when an animation began that is over)
@@ -116,16 +119,34 @@ export interface LostShotInput {
   recorderSlot: number;
 }
 
+/** The names of the models. Some servers have guns with models of their own, "p_awp-1.mdl": such a one gets the name of the gun that
+ *  the demo has shots of while it is in the hands. */
+export function gunModels(inp: LostShotInput): readonly string[] {
+  const names = [...inp.models], tracks = new Map(inp.tracks.map((tr) => [tr.slot, tr])), seen = new Map<number, Map<string, number>>();
+  for (const s of inp.shots) {
+    const tr = tracks.get(s.slot), f = bsearchLE(inp.frameTime, s.time + 0.001);
+    // (who puts it away at once holds something else in the picture that has the shot)
+    if (!tr || f < 1 || !tr.present[f] || !GUNS[s.weapon] || tr.wmodel[f - 1] !== tr.wmodel[f]) continue;
+    const guns = seen.get(tr.wmodel[f]) ?? new Map<string, number>();
+    seen.set(tr.wmodel[f], guns.set(s.weapon, (guns.get(s.weapon) ?? 0) + 1));
+  }
+  for (const [model, guns] of seen) {
+    const name = (weaponShort(names[model]) ?? '').replace(/^shield_/, ''), [gun, shots] = [...guns].sort((a, b) => b[1] - a[1])[0];
+    if (name && name !== 'mp5' && !GUNS[name] && shots > 1 && shots > 0.8 * [...guns.values()].reduce((a, b) => a + b, 0)) names[model] = `models/p_${gun}.mdl`;
+  }
+  return names;
+}
+
 /**
  * The shots that are missing in the demo, in no order. When it has few pictures a second, the shots it has get their
  * exact time, too: they are stored with the next picture, and a burst of both would sound uneven.
  */
 export function findLostShots(inp: LostShotInput): ShotEvent[] {
-  const ft = inp.frameTime, n = ft.length, bySlot = new Map<number, ShotEvent[]>();
+  const ft = inp.frameTime, n = ft.length, bySlot = new Map<number, ShotEvent[]>(), models = gunModels(inp);
   for (const s of inp.shots) { const l = bySlot.get(s.slot); if (l) l.push(s); else bySlot.set(s.slot, [s]); }
   // Each stored shot and its animation: they come in the same picture. (Several with one time: a connection that got stuck.)
   const lags: number[] = [], players = inp.tracks.filter((tr) => tr.slot !== inp.recorderSlot).map((tr) => {
-    const seen = bodyShots(tr, ft, inp.models), own = bySlot.get(tr.slot) ?? [], stored = new Map<BodyShot, ShotEvent>(), alone: ShotEvent[] = [];
+    const seen = bodyShots(tr, ft, models), own = bySlot.get(tr.slot) ?? [], stored = new Map<BodyShot, ShotEvent>(), alone: ShotEvent[] = [];
     let from = 0;
     for (const s of own) {
       while (from < seen.length && seen[from].seen < s.time - 0.001) from++;
@@ -193,7 +214,8 @@ function fromOthers(own: readonly ShotEvent[], lost: readonly ShotEvent[]): void
     if (!mine.has(s)) continue;
     if (s.weapon === 'm4a1' || s.weapon === 'usp') {
       const says = (o: ShotEvent): boolean => o.silenced !== undefined, a = nearest(i, -1, says), b = nearest(i, 1, says), o = !a || (b && b.time - s.time < s.time - a.time) ? b : a;
-      if (o) s.silenced = o.silenced;
+      // (where nobody can tell: hardly one USP in ten has its silencer on, and most M4A1 do)
+      s.silenced = o ? o.silenced : s.weapon === 'm4a1';
     }
     // the first shot of a burst is straight, and each one after it kicks a bit more
     const before = i > 0 && all[i - 1].weapon === s.weapon && s.time - all[i - 1].time < SPRAY ? all[i - 1] : null;
