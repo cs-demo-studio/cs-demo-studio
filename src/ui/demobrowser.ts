@@ -49,8 +49,9 @@ interface Download {
   opening?: boolean;
 }
 
-/** The tab used last: 'pc', or the id of a site. (Up to 3.3 there was one site, kept as 'kz'. Versions
- *  before 3.2 kept a number under "kzds.openDemoTab" that was always the one of its tab.) */
+/** The tab used last: 'pc', or the id of a site. (Up to 3.3 there was one site, kept as 'kz'; it still is, for
+ *  who goes back to such a version. Versions before 3.2 kept a number under "kzds.openDemoTab" that was
+ *  always the one of its tab.) */
 const TAB_KEY = 'kzds.openDemoTab.used';
 const PC = 'pc';
 
@@ -126,7 +127,7 @@ export class DemoBrowser {
     this.tabs = new Tabs('demobrowser-tabs', button('Add a site...', () => void this.addSite(), { cls: 'demobrowser-add', title: 'Add another web site that has demos' }));
     this.tabs.active = savedTab();
     this.tabs.add(PC, 'On this PC', localPanel, () => this.tabShown(PC));
-    this.ready = this.api.sites().catch((err: unknown) => { console.warn('[sites]', errorText(err)); return []; }).then((sites) => this.setSites(sites));
+    this.ready = this.loadSites();
 
     this.openBtn = button('Open', () => this.activate(), { isDefault: true, cls: 'dlg-btn' });
     this.pageBtn = button('Web page', () => this.showPage(), { cls: 'dlg-btn', title: 'Open the page about it in your web browser' });
@@ -158,6 +159,8 @@ export class DemoBrowser {
       this.dlg.open();
       this.opts.onShown?.();
       this.showDownloads();
+      // (at the start another program can have had the list of sites open)
+      void this.ready.then(() => { if (!this.sites.size) void this.loadSites(); });
     }
     await this.ready;
     const site = this.siteTab;
@@ -200,9 +203,13 @@ export class DemoBrowser {
 
   /** A tab was clicked: it is the one the window opens on from now on. */
   private tabShown(key: string): void {
-    try { localStorage.setItem(TAB_KEY, key); } catch { /* storage off */ }
+    try { localStorage.setItem(TAB_KEY, key === 'nyc' ? 'kz' : key); } catch { /* storage off */ }
     if (this.dlg.isOpen) this.siteTab?.shown();
     this.updateButtons();
+  }
+
+  private async loadSites(): Promise<void> {
+    try { this.setSites(await this.api.sites()); } catch (err) { console.warn('[sites]', errorText(err)); this.setSites([]); }
   }
 
   /** One tab for each site. */
@@ -222,7 +229,8 @@ export class DemoBrowser {
       this.sites.set(site.id, tab);
       this.tabs.add(site.id, site.name, tab.panel, () => this.tabShown(site.id), site.url);
     }
-    if (!this.tabs.has(this.tabs.active)) { this.tabs.active = PC; this.tabs.show(PC); }
+    if (!this.tabs.has(this.tabs.active)) this.tabs.turnTo(PC);
+    this.updateButtons();
   }
 
   private async addSite(): Promise<void> {
@@ -350,8 +358,8 @@ export class DemoBrowser {
     if (!d.others) { await this.open(d.demo!); return; }
     this.forget(d);
     this.showDownloads();
-    if (!this.dlg.isOpen) await this.show();
     this.tabs.show(PC);
+    if (!this.dlg.isOpen) await this.show();
     this.filter.value = '';
     this.list.sortBy('date', false);
     this.applyFilter();

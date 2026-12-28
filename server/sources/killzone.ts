@@ -1,6 +1,7 @@
 // The list of matches on the stats pages of kill-zone.net (https://nyc.kill-zone.net/stats/): it says the
 // score and the server too. (Other sites are read by page.ts.)
-import { decodeEntities } from './page.ts';
+import { mapsInText } from './facts.ts';
+import { type El, plain, readDoc } from './html.ts';
 
 export interface KzMatch {
   id: number;
@@ -13,35 +14,32 @@ export interface KzMatch {
   pageUrl: string;
 }
 
-const textIn = (s: string): string => decodeEntities(s.replace(/<[^<>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
-
-/** A row of the table is far shorter. (The page can be one of any site, and one made to hang the program.) */
-const MAX_ROW = 10_000;
+const MATCH = /^\/stats\/match\/(\d{1,9})\/?$/;
 
 /** The "Recent matches" table of a stats page; none on any other page. */
 export function parseMatchTable(html: string, address: string): KzMatch[] {
-  const out: KzMatch[] = [];
-  if (!html.includes('"/stats/match/')) return out;
-  for (let end = 0, at = html.indexOf('<tr>'); at >= 0; at = html.indexOf('<tr>', end)) {
-    end = html.indexOf('</tr>', at);
-    if (end < 0) break;
-    const row = html.slice(at + 4, end);
-    if (row.length > MAX_ROW) continue;
-    const link = /<a href="(\/stats\/match\/(\d+))">([^<]+)<\/a>/.exec(row);
-    if (!link) continue;
-    const cells = [...row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1]);
-    if (cells.length < 4) continue;
-    const scores = /(\d+)\s*<\/span>\s*-\s*<span[^>]*>\s*(\d+)/.exec(cells[2]) ?? /(\d+)\s*-\s*(\d+)/.exec(textIn(cells[2]));
+  if (!html.includes('/stats/match/')) return [];
+  const doc = readDoc(html, address), out: KzMatch[] = [], rows = new Map<El, El[]>(), done = new Set<El>();
+  const rowOf = (el: El): El | null => { for (let e: El | null = el; e; e = e.up) if (e.tag === 'tr') return e; return null; };
+  for (const c of doc.cells) { const row = rowOf(c); if (row) { const cells = rows.get(row); if (cells) cells.push(c); else rows.set(row, [c]); } }
+  const links = doc.links.flatMap((link) => { try { const url = new URL(link.href, doc.base), row = rowOf(link.el); return row ? [{ link, url, row }] : []; } catch { return []; } });
+  const demos = new Map<El, string>();
+  for (const { url, row } of links) if (!demos.has(row) && /^\/stats\/match\/\d{1,9}\/demo\/\d+\/?$/.test(url.pathname)) demos.set(row, url.href);
+  for (const { link, url, row } of links) {
+    const id = MATCH.exec(url.pathname)?.[1], cells = rows.get(row)?.slice(0, 12).map((c) => plain(doc.text.slice(c.from, Math.min(c.to, c.from + 200)))) ?? [];
+    if (!id || done.has(row) || cells.length < 4) continue;
+    done.add(row);
+    const at = cells.findIndex((c) => /^\d{1,3} ?[-:] ?\d{1,3}$/.test(c)), [a, b] = at < 0 ? [0, 0] : cells[at].split(/[-:]/).map(Number);
     out.push({
-      id: Number(link[2]),
-      date: textIn(link[3]),
-      map: textIn(cells[1]),
-      scoreA: scores ? Number(scores[1]) : 0,
-      scoreB: scores ? Number(scores[2]) : 0,
-      server: textIn(cells[3]),
+      id: Number(id),
+      date: plain(doc.text.slice(link.el.from, Math.min(link.el.to, link.el.from + 100))),
+      map: cells.find((c) => mapsInText(c)[0] === c.toLowerCase()) ?? cells[1],
+      scoreA: a,
+      scoreB: b,
+      server: cells[at < 0 ? 3 : at + 1] ?? '',
       // (a match has its first demo at this address, also when the page does not link it)
-      demoUrl: new URL(/href="(\/stats\/match\/\d+\/demo\/\d+)"/.exec(row)?.[1] ?? `${link[1]}/demo/1`, address).href,
-      pageUrl: new URL(link[1], address).href,
+      demoUrl: demos.get(row) ?? new URL(`/stats/match/${id}/demo/1`, url).href,
+      pageUrl: new URL(url.pathname, url).href,
     });
   }
   return out;

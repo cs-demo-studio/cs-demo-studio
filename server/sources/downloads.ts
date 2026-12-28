@@ -14,7 +14,7 @@ import { codeOf, EntryFile, heldByAnother, makeFolder, plainFileError, PlainErro
 import { DATA_DIR, DEFAULT_DOWNLOAD_DIR } from '../paths.ts';
 import { BROKEN_ZIP, unpackEntry, zipEntries } from '../unzip.ts';
 import { readDemoPage } from './page.ts';
-import { findDemo, siteOff } from './sites.ts';
+import { findDemo, listed, siteOff } from './sites.ts';
 import { type Answer, ask, BY_HAND, connectionError, headerText, ofConnecting, patience, refusal } from './web.ts';
 
 // (the names are from when kill-zone.net was the only site; older versions read these too)
@@ -24,9 +24,12 @@ const PART_MARKS = path.join(DATA_DIR, 'kz-parts');
 let downloadDir = DEFAULT_DOWNLOAD_DIR;
 export function setDownloadDir(dir: string): void { downloadDir = dir; }
 
-/** Where each downloaded demo is: "nyc/12" -> absolute .dem path. */
+/** Where each downloaded demo is: "nyc/12" -> absolute .dem path. Next to it is what the list said about it at
+ *  the time: a site can put another demo behind the same link later ("last.dem"). */
 const downloads = new EntryFile<string>(INDEX_FILE);
 const keyOf = (site: string, demo: string): string => `${site}/${demo}`;
+const noteOf = (key: string): string => `${key} as listed`;
+const saidOf = (d: { date: string; size: number }): string => `${d.date} ${d.size}`;
 
 async function existing(file: unknown): Promise<string | null> {
   if (typeof file !== 'string' || !file.toLowerCase().endsWith('.dem')) return null;
@@ -40,10 +43,14 @@ export async function downloadedDemoFiles(): Promise<string[]> {
   return files.filter((f): f is string => !!f);
 }
 
-/** The downloaded file of each of these demos of a site, null for one that is not on this PC. */
-export async function localFiles(site: string, demos: string[]): Promise<(string | null)[]> {
+/** The downloaded file of each of these demos of a site, null for one that is not on this PC, or that was
+ *  another one when it was downloaded. */
+export async function localFiles(site: string, demos: { id: string; date: string; size: number }[]): Promise<(string | null)[]> {
   const all = await downloads.entries();
-  return Promise.all(demos.map((d) => { const file = all[keyOf(site, d)]; return file ? existing(file) : null; }));
+  return Promise.all(demos.map((d) => {
+    const key = keyOf(site, d.id), said = all[noteOf(key)];
+    return all[key] && (said === undefined || said === saidOf(d)) ? existing(all[key]) : null;
+  }));
 }
 
 /** HLTV demos of a whole match are about 100 MB; anything far bigger is not a match demo. */
@@ -77,7 +84,9 @@ function plainError(err: unknown, folder: string, site: string): string {
 function safeName(name: string): string {
   const base = name.replace(/\\/g, '/').split('/').pop() ?? '';
   // (Windows drops dots and spaces at the end, and a name like "con.dem" is a device)
-  const clean = base.replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/[. ]+$/, '').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, '_$1');
+  let end = base.length;
+  while (end && '. '.includes(base[end - 1])) end--;
+  const clean = base.slice(0, end).replace(/[<>:"|?*\x00-\x1f]/g, '_').replace(/^(con|prn|aux|nul|com\d|lpt\d)(?=\.|$)/i, '_$1');
   if (!clean) throw new PlainError('The demo has an unusable file name.');
   // (180 letters leave room for " (2)" and the ending)
   const ending = /(?:\.dem)?(?:\.\w{2,4})?$/i.exec(clean)![0];
@@ -234,7 +243,7 @@ async function kindOf(file: string): Promise<Kind> {
   if (/^PK(?:\x03\x04|\x05\x06)/.test(s)) return 'zip';
   if (s.startsWith('\x1f\x8b')) return 'gz';
   if (/^(?:Rar!|7z\xbc\xaf|BZh|\xfd7zXZ)/.test(s)) return 'packed';
-  return /^(?:\xef\xbb\xbf)?\s*<(?:!doctype|!--|\?xml|html|head|body|script|meta|title|br|b|p|div|h\d|table|font|center)\b/i.test(s) ? 'page' : 'other';
+  return /^(?:\xef\xbb\xbf)?\s*<(?:!--|(?:!doctype|\?xml|html|head|body|script|style|link|meta|title|br|b|p|a|div|span|h\d|ul|table|font|center)\b)/i.test(s) ? 'page' : 'other';
 }
 
 /** What the site calls the file. */
@@ -264,14 +273,15 @@ async function sameContent(a: string, b: string): Promise<boolean> {
 
 let placing: Promise<unknown> = Promise.resolve();
 /** Gives a demo its name in the download folder, one demo after the other: the name that it came with, or
- *  "name (2).dem" when that is the one of another demo. Many sites call every file the same. */
-function place(part: string, dir: string, name: string, signal: AbortSignal): Promise<string> {
+ *  "name (2).dem" when that is the one of another demo. Many sites call every file the same. `fresh`: it was
+ *  not there yet. */
+function place(part: string, dir: string, name: string, signal: AbortSignal): Promise<{ file: string; fresh: boolean }> {
   const mine = placing.then(async () => {
     for (let n = 1; ; n++) {
       const file = path.join(dir, n > 1 ? name.replace(/\.dem$/i, (e) => ` (${n})${e}`) : name);
       const there = await fsp.stat(file).then((s) => s, (err) => { if (codeOf(err) === 'ENOENT') return null; throw err; });
-      if (!there) { await renameWithRetry(part, file, undefined, signal); return file; }
-      if (there.isFile() && await sameContent(file, part)) { await removePart(part); return file; }
+      if (!there) { await renameWithRetry(part, file, undefined, signal); return { file, fresh: true }; }
+      if (there.isFile() && await sameContent(file, part)) { await removePart(part); return { file, fresh: false }; }
     }
   });
   placing = mine.catch(() => {});
@@ -285,7 +295,8 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
   const checkStop = () => { if (run.stopped) throw new PlainError(STOPPED); };
   checkStop();
   const key = keyOf(job.site, job.demo);
-  const have = await existing((await downloads.entries())[key]);
+  const known = listed(job.site, job.demo);
+  const have = known ? (await localFiles(job.site, [known]))[0] : await existing((await downloads.entries())[key]);
   if (have) { job.file = have; job.state = 'done'; return; }
   if (siteOff()) throw new PlainError('Test run: no site is asked.');
   const { ctrl } = run;
@@ -332,17 +343,21 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     let got = await fetchFile(demo.url, demo.page), kind = await kindOf(got.part);
     const noDemo = `${site} sent a web page instead of a demo. ${BY_HAND}`;
     if (kind === 'page') {
-      // the link led to a page about the demo. That is good for one more step when it has exactly one demo.
+      // The link led to a page about the demo. That is good for one more step: to the demo with that name, or
+      // to the only one there. (Not from a dead link to a file: many sites answer it with their front page,
+      // and that has other demos.)
       const html = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? await fsp.readFile(got.part, 'utf8') : '';
-      const { demos } = readDemoPage(html, got.url);
-      if (demos.length !== 1) throw new PlainError(noDemo);
-      got = await fetchFile(demos[0].url, got.url);
+      const { demos } = readDemoPage(html, got.url), at = new URL(got.url);
+      const astray = got.url === demo.page || (/^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search) || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(demo.url).pathname);
+      const next = demos.find((d) => demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray ? demos[0] : undefined);
+      if (!next) throw new PlainError(noDemo);
+      got = await fetchFile(next.url, got.url);
       kind = await kindOf(got.part);
     }
 
     job.state = 'unpacking';
     // the demos in it, still under the name of a partial file
-    const made: { part: string; name: string }[] = [];
+    let made: { part: string; name: string }[] = [];
     if (kind === 'zip') {
       const entries = (await zipEntries(got.part)).filter((e) => /\.dem$/i.test(e.name) && !/(?:^|\/)(?:__MACOSX\/|\._)/.test(e.name));
       if (!entries.length) throw new PlainError('The zip file from the site holds no demo.');
@@ -368,15 +383,26 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     } else {
       throw new PlainError(kind === 'page' ? noDemo : `${site} sent something that is neither a zip file nor a demo.`);
     }
-    for (const m of made) if (await kindOf(m.part) === 'newer') throw new PlainError('This is a demo of a newer Counter-Strike (Source, CS:GO or CS2). The program opens demos of Counter-Strike 1.6.');
+    // (a "demos.tar.gz" is packed too, and a name that ends in ".dem" is no proof)
+    const kinds = await Promise.all(made.map((m) => kindOf(m.part)));
+    if (kinds.includes('newer')) throw new PlainError('This is a demo of a newer Counter-Strike (Source, CS:GO or CS2). The program opens demos of Counter-Strike 1.6.');
+    made = made.filter((_, i) => kinds[i] === 'demo');
+    if (!made.length) throw new PlainError(kind === 'zip' ? 'The zip file from the site holds no demo.' : `${site} sent something that is neither a zip file nor a demo.`);
 
     // a stop counts until the demos have their names; after that they are complete and kept
     checkStop();
-    const files: string[] = [];
-    for (const m of made) files.push(await place(m.part, dir, m.name, ctrl.signal));
-    await downloads.change((all) => { all[key] = files[0]; return true; });
-    job.others = files.length - 1;
-    job.file = files[0];
+    const placed: { file: string; fresh: boolean }[] = [];
+    for (const m of made) placed.push(await place(m.part, dir, m.name, ctrl.signal));
+    const plain = (p: unknown): string => path.normalize(String(p)).toLowerCase(), fresh = new Set(placed.filter((p) => p.fresh).map((p) => plain(p.file)));
+    await downloads.change((all) => {
+      // a demo that had this name before is gone: what was noted for it is another demo now
+      for (const [k, f] of Object.entries(all)) if (fresh.has(plain(f))) { delete all[k]; delete all[noteOf(k)]; }
+      all[key] = placed[0].file;
+      all[noteOf(key)] = saidOf(demo);
+      return true;
+    });
+    job.others = placed.length - 1;
+    job.file = placed[0].file;
     job.state = 'done';
   } catch (err) {
     if (stalled && !run.stopped) throw new PlainError(stalled);

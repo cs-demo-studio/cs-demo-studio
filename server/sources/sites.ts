@@ -10,19 +10,23 @@ import path from 'node:path';
 import { domainToUnicode } from 'node:url';
 import type { DemoSite } from '../../src/contract/sites.ts';
 import { isPublicAddress, mayAsk } from '../address.ts';
-import { EntryFile, PlainError } from '../files.ts';
+import { EntryFile, pause, PlainError } from '../files.ts';
 import { DATA_DIR } from '../paths.ts';
 import { parseMatchTable } from './killzone.ts';
-import { demoAt, readDemoPage } from './page.ts';
+import { demoAt, readDemoPage, type ReadOptions } from './page.ts';
 import { type Answer, ask, connectionError, patience, refusal } from './web.ts';
 
-/** `local`: a site in the person's own network. */
-export interface Site extends DemoSite { local: boolean }
+export interface Site extends DemoSite {
+  /** The host of a site in the person's own network, else ''. */
+  local: string;
+}
 
 /** A demo as its site lists it. */
 export interface Listed {
   id: string;
   name: string;
+  /** The name is the one of the file. */
+  file: boolean;
   map: string;
   date: string;
   size: number;
@@ -34,8 +38,8 @@ export interface Listed {
 
 /** (The ids are in the list of downloaded demos of older versions: "nyc/69".) */
 export const BUILT_IN: Site[] = [
-  { id: 'nyc', name: 'kill-zone.net', url: 'https://nyc.kill-zone.net/stats/', matches: true, local: false },
-  { id: 'the10man.net', name: 'the10man.net', url: 'https://the10man.net/demos/', matches: false, local: false },
+  { id: 'nyc', name: 'kill-zone.net', url: 'https://nyc.kill-zone.net/stats/', matches: true, local: '' },
+  { id: 'the10man.net', name: 'the10man.net', url: 'https://the10man.net/demos/', matches: false, local: '' },
 ];
 /** Demos whose own address was typed in. They belong to no site. */
 export const LINK = 'link';
@@ -48,6 +52,8 @@ const saved = new EntryFile<Saved>(path.join(DATA_DIR, 'demo-sites.json'));
 const FRESH_MS = 60_000;
 const MAX_PAGE_BYTES = 4 * 1024 * 1024;
 const MAX_LISTED = 20_000;
+/** Pages in a row without a new demo, after which a list is over. */
+const EMPTY_PAGES = 3;
 
 /** Test runs of the installed program: no site is asked, lists are empty and downloads fail. */
 export function siteOff(): boolean { return process.env.KZDS_KZ_OFFLINE === '1'; }
@@ -60,7 +66,7 @@ const idOf = (u: URL): string => withoutWww(u.host) + u.pathname + u.search;
 
 /** What the tabs of two lists of one host say: "nasgamers.com/pug-demos" and "nasgamers.com/dm-demos". */
 function tellApart(sites: Site[]): Site[] {
-  const parts = sites.map((s) => new URL(s.url).pathname.split('/').filter(Boolean));
+  const parts = sites.map((s) => { const u = new URL(s.url); return [...u.pathname.split('/'), ...u.search.slice(1).split('&')].filter(Boolean); });
   return sites.map((s, i) => {
     const same = parts.filter((_, j) => sites[j].name === s.name);
     if (same.length < 2) return s;
@@ -77,9 +83,17 @@ export async function allSites(): Promise<Site[]> {
   const out = BUILT_IN.filter((s) => !entries[s.id]?.removed);
   for (const [id, e] of Object.entries(entries)) {
     const url = typeof e?.url === 'string' ? mayAsk(e.url, e.local === true) : null;
-    if (url instanceof URL) out.push({ id, name: nameOf(url), url: url.href, matches: e.matches === true, local: e.local === true });
+    if (url instanceof URL) out.push({ id, name: nameOf(url), url: url.href, matches: e.matches === true, local: e.local === true ? url.hostname : '' });
   }
   return tellApart(out);
+}
+
+/** Waits a moment while another program has the list of sites open, so no tab is missing at the start. */
+export async function sitesRead(waitMs = 3_000): Promise<void> {
+  for (const until = performance.now() + waitMs; ; await pause(200)) {
+    await saved.entries();
+    if (!saved.held || performance.now() >= until) return;
+  }
 }
 
 async function siteById(id: string): Promise<Site> {
@@ -101,8 +115,15 @@ export async function removeSite(id: string): Promise<void> {
 /** What a file that is no page begins with: demos, zip and other packed files. */
 const FILE_START = /^(?:HLDEMO|HL2DEMO|PBDEMS2|PK\x03\x04|\x1f\x8b|Rar!|7z\xbc\xaf|BZh)/;
 
+interface Page {
+  url: string;
+  /** null when the address is that of a file. */
+  html: string | null;
+  charset?: string;
+}
+
 /** The page as text; null when it is a file. Older sites write in the letters of their country. */
-async function textOf(a: Answer): Promise<string | null> {
+async function textOf(a: Answer): Promise<Omit<Page, 'url'>> {
   const chunks: Buffer[] = [];
   let bytes = 0, start = '';
   for await (const c of a.body as AsyncIterable<Buffer>) {
@@ -110,23 +131,25 @@ async function textOf(a: Answer): Promise<string | null> {
     bytes += c.length;
     if (start.length < 8) {
       start = Buffer.concat(chunks).toString('latin1', 0, 8);
-      if (FILE_START.test(start)) return null;
+      if (FILE_START.test(start)) return { html: null };
     }
     if (bytes > MAX_PAGE_BYTES) break;
   }
-  const all = Buffer.concat(chunks);
+  const all = Buffer.concat(chunks).subarray(0, MAX_PAGE_BYTES);
   const said = /charset\s*=\s*["']?([\w-]+)/i;
   const charset = said.exec(String(a.headers['content-type'] ?? ''))?.[1] ?? said.exec(all.toString('latin1', 0, 2048))?.[1];
-  try { return new TextDecoder(charset ?? 'utf-8', { fatal: !charset }).decode(all); } catch { return all.toString(charset ? 'utf8' : 'latin1'); }
+  try { return { html: new TextDecoder(charset ?? 'utf-8', { fatal: !charset }).decode(all), charset }; } catch {
+    return charset ? { html: all.toString('utf8') } : { html: all.toString('latin1'), charset: 'windows-1252' };
+  }
 }
 
-/** Asks for a page. `html` is null when the address is that of a file. */
-async function askPage(address: string, site: { name: string; local: boolean }, stop?: AbortSignal, waitMs = patience.page): Promise<{ url: string; html: string | null }> {
+/** Asks for a page. */
+async function askPage(address: string, site: { name: string; local: string }, stop?: AbortSignal, waitMs = patience.page): Promise<Page> {
   const timeout = AbortSignal.timeout(waitMs);
   try {
     const a = await ask(address, { signal: stop ? AbortSignal.any([timeout, stop]) : timeout, local: site.local });
     if (a.status !== 200) { a.body.destroy(); throw new PlainError(refusal(a.status, site.name, `${site.name} has no page at this address.`)); }
-    return { url: a.url.href, html: await textOf(a) };
+    return { url: a.url.href, ...await textOf(a) };
   } catch (err) {
     if (err instanceof PlainError) throw err;
     if (timeout.aborted) throw new PlainError(`${site.name} did not answer. Check your internet connection and try again.`);
@@ -134,27 +157,47 @@ async function askPage(address: string, site: { name: string; local: boolean }, 
   }
 }
 
-interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; near: string[] }
+interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; near: string[] }
 
-export function readList(html: string, address: string): List {
+/** What a link has that is another one at every visit. A demo keeps its id without it. */
+const PASSING = /^(?:sid|phpsessid|session_?id|_?wpnonce|nonce|token|expires|signature)$/i;
+function lastingLink(href: string): string {
+  const u = new URL(href), passing = [...u.searchParams.keys()].filter((k) => PASSING.test(k));
+  if (!passing.length && !/;jsessionid=/i.test(u.pathname)) return href;
+  for (const k of passing) u.searchParams.delete(k);
+  u.pathname = u.pathname.replace(/;jsessionid=[^/]*/i, '');
+  return u.href;
+}
+
+export function readList(html: string, address: string, o: ReadOptions = {}): List {
   const matches = parseMatchTable(html, address);
   if (matches.length) {
     return {
-      matches: true, files: true, next: null, near: [],
+      matches: true, files: true, next: null, number: 1, near: [],
       demos: matches.map((m) => ({
-        id: String(m.id), name: `match #${m.id}`, map: m.map, date: m.date, size: 0, url: m.demoUrl, page: m.pageUrl,
+        id: String(m.id), name: `match #${m.id}`, file: false, map: m.map, date: m.date, size: 0, url: m.demoUrl, page: m.pageUrl,
         match: { id: m.id, scoreA: m.scoreA, scoreB: m.scoreB, server: m.server },
       })),
     };
   }
-  const p = readDemoPage(html, address);
-  return { ...p, matches: false, demos: p.demos.map((d) => ({ ...d, id: d.url, page: address })) };
+  const p = readDemoPage(html, address, o), ids = p.demos.map((d) => lastingLink(d.url)), times = new Map<string, number>();
+  for (const id of ids) times.set(id, (times.get(id) ?? 0) + 1);
+  return { ...p, matches: false, demos: p.demos.map((d, i) => ({ ...d, id: times.get(ids[i]) === 1 ? ids[i] : d.url, page: address })) };
 }
 
 // ------------------------------------------------------------------ the lists
 
 /** What was read of a site's list so far. */
-interface Shelf { at: number; demos: Map<string, Listed>; next: string | null; pages: Set<string> }
+interface Shelf {
+  at: number;
+  demos: Map<string, Listed>;
+  next: string | null;
+  /** The addresses that were read, the number of the last page, and how many brought nothing new in a row. */
+  pages: Set<string>;
+  number: number;
+  empty: number;
+}
+const newShelf = (address: string): Shelf => ({ at: Date.now(), demos: new Map(), next: null, pages: new Set([address]), number: 1, empty: 0 });
 const shelves = new Map<string, Shelf>();
 /** One request after the other for each site. */
 const turns = new Map<string, Promise<unknown>>();
@@ -164,13 +207,14 @@ function inTurn<R>(id: string, work: () => Promise<R>): Promise<R> {
   return mine;
 }
 
-function shelve(shelf: Shelf, page: { url: string; list: List }): void {
+function shelve(shelf: Shelf, address: string, list: List): void {
   const before = shelf.demos.size;
-  shelf.pages.add(page.url);
-  for (const d of page.list.demos) if (!shelf.demos.has(d.id) && shelf.demos.size < MAX_LISTED) shelf.demos.set(d.id, d);
-  const { next } = page.list;
-  // (a page that brings nothing new, or leads back, is the last one)
-  shelf.next = next && shelf.demos.size > before && !shelf.pages.has(next) ? next : null;
+  shelf.pages.add(address);
+  shelf.number = list.number;
+  for (const d of list.demos) if (!shelf.demos.has(d.id) && shelf.demos.size < MAX_LISTED) shelf.demos.set(d.id, d);
+  // (a blog has pages without a demo in between; a list that leads back is over)
+  shelf.empty = shelf.demos.size > before ? 0 : shelf.empty + 1;
+  shelf.next = list.next && !shelf.pages.has(list.next) && shelf.empty < EMPTY_PAGES ? list.next : null;
 }
 
 /** The demos of a site as far as they were read. `more`: read one more page of the list. */
@@ -180,16 +224,15 @@ export async function listDemos(id: string, o: { refresh?: boolean; more?: boole
   return inTurn(id, async () => {
     let shelf = shelves.get(id);
     if (o.more && shelf?.next) {
-      const at = shelf.next;
-      const page = await askPage(at, site, o.stop);
+      const at = shelf.next, page = await askPage(at, site, o.stop);
       shelf.pages.add(at);
-      if (page.html === null) shelf.next = null; else shelve(shelf, { url: page.url, list: readList(page.html, page.url) });
+      if (page.html === null) shelf.next = null; else shelve(shelf, page.url, readList(page.html, page.url, { charset: page.charset, number: shelf.number + 1 }));
     } else if (!shelf || o.refresh || (!o.more && Date.now() - shelf.at > FRESH_MS)) {
       const page = await askPage(site.url, site, o.stop);
       if (page.html === null) throw new PlainError(`${site.name} sent a file instead of a page.`);
-      const list = readList(page.html, page.url), before = o.refresh ? undefined : shelf;
-      shelf = { at: Date.now(), demos: new Map(), next: null, pages: new Set([site.url]) };
-      shelve(shelf, { url: page.url, list });
+      const list = readList(page.html, page.url, { charset: page.charset }), before = o.refresh ? undefined : shelf;
+      shelf = newShelf(site.url);
+      shelve(shelf, page.url, list);
       // new demos come first: when the first page reaches those that were read before, the rest is still right
       if (before && list.next && list.demos.some((d) => before.demos.has(d.id))) {
         for (const [k, d] of before.demos) if (!shelf.demos.has(k)) shelf.demos.set(k, d);
@@ -201,11 +244,17 @@ export async function listDemos(id: string, o: { refresh?: boolean; more?: boole
   });
 }
 
+/** What the list says about a demo, when it was read already. */
+export function listed(id: string, demo: string): Listed | undefined { return shelves.get(id)?.demos.get(demo); }
+
+/** The hosts of demos by their own address that are in the person's network. */
+const localLinks = new Map<string, string>();
+
 /** A demo that a site lists, to download it. */
-export async function findDemo(id: string, demo: string, stop: AbortSignal): Promise<{ demo: Listed; name: string; local: boolean }> {
+export async function findDemo(id: string, demo: string, stop: AbortSignal): Promise<{ demo: Listed; name: string; local: string }> {
   if (id !== LINK && !shelves.has(id)) await listDemos(id, { stop });
   const hit = shelves.get(id)?.demos.get(demo);
-  if (id === LINK && hit) { const u = new URL(hit.url); return { demo: hit, name: nameOf(u), local: await isLocal(u.hostname) }; }
+  if (id === LINK && hit) return { demo: hit, name: nameOf(new URL(hit.url)), local: localLinks.get(hit.id) ?? '' };
   const site = await siteById(id);
   if (!hit) throw new PlainError(`${site.name} does not list this demo any more. Press Refresh.`);
   return { demo: hit, name: site.name, local: site.local };
@@ -213,12 +262,13 @@ export async function findDemo(id: string, demo: string, stop: AbortSignal): Pro
 
 // ------------------------------------------------------------------ adding a site
 
-/** Whether a host is this PC or one of the local network. */
-async function isLocal(hostname: string): Promise<boolean> {
+/** Whether a host is this PC or one of the local network. (One with an address on the internet, too, is not.) */
+export async function isLocal(hostname: string): Promise<boolean> {
   const host = hostname.replace(/^\[|\]$/g, '');
   if (net.isIP(host)) return !isPublicAddress(host);
+  if (/(?:^|\.)localhost$/i.test(host)) return true;
   const found = await dns.promises.lookup(host, { all: true }).catch(() => []);
-  return found.some((a) => !isPublicAddress(a.address));
+  return found.length > 0 && found.every((a) => !isPublicAddress(a.address));
 }
 
 /** What was typed as addresses to try: without "https://" the site may still be one without it. */
@@ -237,6 +287,9 @@ function typedAddresses(typed: string): URL[] {
 /** What lookAt has found, until it is added. */
 const lookedAt = new Map<string, { entry: Saved; shelf: Shelf }>();
 
+/** How good a page is as the list of a site: one that goes on is the whole list, not just the latest demos. */
+const worth = (l: List): number => (l.demos.length + (l.next && l.demos.length ? 1_000 : 0)) * (l.files ? 10 : 1);
+
 /** Looks for a list of demos at an address. Nothing is added yet (addSite), so the person can still change
  *  their mind. When it is the address of a demo itself, the answer is that demo. */
 export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo: Listed }> {
@@ -249,33 +302,34 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
   if (mine) return { site: mine };
   if (siteOff()) throw new PlainError('Test run: no site is asked.');
 
-  const where = { name: nameOf(first), local: await isLocal(first.hostname) };
-  let page: { url: string; html: string | null };
+  const where = { name: nameOf(first), local: await isLocal(first.hostname) ? first.hostname : '' };
+  let page: Page;
   // (a firewall can swallow what is asked of the "https" that a site does not have)
   try { page = await askPage(first.href, where, undefined, tries[1] ? Math.min(8_000, patience.page) : patience.page); } catch (err) {
     if (!tries[1]) throw err;
     page = await askPage(tries[1].href, where).catch(() => { throw err; });
   }
-  if (page.html === null) return { demo: shelveLink(page.url) };
+  if (page.html === null) return { demo: shelveLink(page.url, where.local) };
 
-  let found = { url: page.url, list: readList(page.html, page.url) };
-  // not the page with the demos: one that it links to may be
-  if (!found.list.files) {
-    for (const address of found.list.near) {
+  let best = { url: page.url, list: readList(page.html, page.url, { charset: page.charset }) };
+  // The page that was typed counts when it has demos. Without any, one that it links to may have them. The
+  // front page of a site often has only the latest ones: then the whole list is better.
+  const at = new URL(page.url), front = /^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search;
+  if (!best.list.demos.length || (front && !best.list.next && best.list.demos.length < 30)) {
+    for (const address of best.list.near) {
       const near = await askPage(address, where).catch(() => null);
       if (!near?.html) continue;
-      const list = readList(near.html, near.url);
-      if (list.files || (list.demos.length && !found.list.demos.length)) found = { url: near.url, list };
-      if (list.files) break;
+      const list = readList(near.html, near.url, { charset: near.charset });
+      if (worth(list) > worth(best.list)) best = { url: near.url, list };
     }
   }
-  if (!found.list.demos.length) throw new PlainError(`No demos were found on ${where.name}. Try the address of the page that has the links to the demos.`);
-  const url = new URL(found.url), own = builtIn(url);
+  if (!best.list.demos.length) throw new PlainError(`No demos were found on ${where.name}. Try the address of the page that has the links to the demos.`);
+  const url = new URL(best.url), own = builtIn(url);
   if (own) return { site: own };
-  const id = idOf(url), shelf: Shelf = { at: Date.now(), demos: new Map(), next: null, pages: new Set([found.url]) };
-  shelve(shelf, found);
-  lookedAt.set(id, { entry: { url: url.href, matches: found.list.matches, local: where.local }, shelf });
-  return { site: { id, name: nameOf(url), url: url.href, matches: found.list.matches } };
+  const id = idOf(url), shelf = newShelf(best.url);
+  shelve(shelf, best.url, best.list);
+  lookedAt.set(id, { entry: { url: url.href, matches: best.list.matches, local: !!where.local && url.hostname === where.local }, shelf });
+  return { site: { id, name: nameOf(url), url: url.href, matches: best.list.matches } };
 }
 
 /** Adds a site that lookAt has found. (A built-in one that was removed comes back.) */
@@ -283,16 +337,18 @@ export async function addSite(id: string): Promise<void> {
   const found = lookedAt.get(id), own = BUILT_IN.some((s) => s.id === id);
   if (!found && !own) throw new PlainError('Look at the site first.');
   await saved.change((all) => { if (own) delete all[id]; else all[id] = found!.entry; return true; });
-  if (found) shelves.set(id, found.shelf);
+  // (one that was there already has read more of its list)
+  if (found && !shelves.has(id)) shelves.set(id, found.shelf);
   lookedAt.delete(id);
 }
 
-/** A demo by its own address. */
-function shelveLink(address: string): Listed {
+/** A demo by its own address. `local`: the host, when it is in the person's network. */
+function shelveLink(address: string, local: string): Listed {
   const url = new URL(address), said = demoAt(url);
   const demo: Listed = { ...said, name: said.name || nameOf(url), id: url.href, page: url.href };
-  const shelf = shelves.get(LINK) ?? { at: 0, demos: new Map<string, Listed>(), next: null, pages: new Set<string>() };
+  const shelf = shelves.get(LINK) ?? newShelf('');
   shelves.set(LINK, shelf);
   shelf.demos.set(demo.id, demo);
+  if (local && url.hostname === local) localLinks.set(demo.id, local);
   return demo;
 }

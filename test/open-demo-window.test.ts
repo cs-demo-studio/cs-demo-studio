@@ -203,7 +203,10 @@ test('the tab used last is there again at the next start, and its site is contac
   const w = program();
   clickTab(w, PC);
   assert.equal(tab(program()), PC);
-  // (up to version 3.3 there was one site; and one that is gone has no tab)
+  // (up to version 3.3 there was one site, which such a version still finds; and one that is gone has no tab)
+  await until('the tabs', () => tabs(w).length === 3);
+  clickTab(w, KZ);
+  assert.equal(saved.get('kzds.openDemoTab.used'), 'kz');
   for (const [key, name] of [['kz', KZ], [TEN, TEN], ['gone.test', PC]]) {
     saved.set('kzds.openDemoTab.used', key);
     const again = program();
@@ -422,6 +425,20 @@ test('a list of several pages: the first demos are there at once, and the rest f
   await until('all of it', () => /on ten\.test/.test(status(w)) && rows(w).length >= 10);
 });
 
+test('opening the window again does not read further pages, and "Read more" does', async () => {
+  pages[TEN] = Array.from({ length: 30 }, (_, i) => [`m${i}`]);
+  const w = program();
+  await onTen(w);
+  for (let i = 0; i < 3; i++) {
+    asked = [];
+    press(w.el, 'Cancel');
+    await w.browser.show();
+    assert.deepEqual([rows(w).length, contacts().length, buttons(shown(w)).map((b) => b.textContent)], [10, 1, ['Remove site', 'Read more']]);
+  }
+  press(shown(w), 'Read more');
+  await until('the next ten', () => status(w) === '20 demos on ten.test so far.');
+});
+
 test('a site that does not answer says so, and the demos that were read stay', async () => {
   pages[TEN] = [new Error('ten.test did not answer.')];
   const w = program();
@@ -501,7 +518,7 @@ test('the address of a single demo: it is downloaded and opened, and no site is 
   assert.deepEqual([w.opened, tabs(w)], [['D:\\demos\\cup.dem'], [PC, KZ, TEN]]);
 });
 
-test('removing a site asks first, and the tab before it shows', async () => {
+test('removing a site asks first, and no other site is contacted by it', async () => {
   const w = program(), question = () => body().querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Remove ten.test from this window?'));
   await onTen(w);
   press(shown(w), 'Remove site');
@@ -510,8 +527,31 @@ test('removing a site asks first, and the tab before it shows', async () => {
   assert.deepEqual([tab(w), tabs(w)], [TEN, [PC, KZ, TEN]]);
   press(shown(w), 'Remove site');
   press(question()!, 'Remove');
+  asked = [];
   await until('the end of the tab', () => tabs(w).length === 2);
-  assert.deepEqual([tab(w), tabs(w), sites.map((s) => s.id)], [KZ, [PC, KZ], ['nyc']]);
+  await wait(20);
+  assert.deepEqual([tab(w), tabs(w), sites.map((s) => s.id), contacts()], [PC, [PC, KZ], ['nyc'], []]);
+});
+
+test('the list of sites that could not be read at the start is asked for when the window opens again', async () => {
+  const all = sites;
+  sites = [];
+  saved.set('kzds.openDemoTab.used', TEN);
+  const w = program();
+  await w.browser.show(true);
+  assert.deepEqual([tabs(w), tab(w)], [[PC], PC]);
+  press(w.el, 'Cancel');
+  sites = all;
+  await w.browser.show();
+  await until('the tabs', () => tabs(w).length === 3);
+  assert.deepEqual([tab(w), saved.get('kzds.openDemoTab.used'), contacts()], [PC, TEN, []]);
+});
+
+test('a site of matches whose page says less than it did: what is there is shown, and nothing else', async () => {
+  const w = program(), real = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => (url.startsWith('/api/sites/demos') ? new Response(JSON.stringify({ demos: [{ ...match(11), match: undefined }], more: false })) : real(url))) as typeof fetch;
+  try { await w.browser.show(); clickTab(w, KZ); await until('the row', () => rows(w).length === 1); } finally { globalThis.fetch = real; }
+  assert.deepEqual(shown(w).querySelectorAll('.vg-list-row')[0].children.map((c) => c.textContent), ['', '2026-12-05 23:46', 'de_dust2', '', '', '']);
 });
 
 test('a file with several demos opens none by itself: they are shown in the list of this PC', async () => {

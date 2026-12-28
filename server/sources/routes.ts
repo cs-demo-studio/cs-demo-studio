@@ -2,7 +2,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { DemoSite, SiteDemo, SiteList } from '../../src/contract/sites.ts';
 import { getJob, localFiles, startDownload, stopDownload } from './downloads.ts';
-import { addSite, allSites, LINK, listDemos, type Listed, lookAt, removeSite } from './sites.ts';
+import { addSite, allSites, LINK, listDemos, type Listed, lookAt, removeSite, sitesRead } from './sites.ts';
 
 function json(res: ServerResponse, code: number, body: unknown): true {
   res.statusCode = code;
@@ -15,7 +15,7 @@ function json(res: ServerResponse, code: number, body: unknown): true {
 const forPage = ({ id, name, url, matches }: DemoSite): DemoSite => ({ id, name, url, matches });
 
 async function withFiles(site: string, demos: Listed[]): Promise<SiteDemo[]> {
-  const files = await localFiles(site, demos.map((d) => d.id));
+  const files = await localFiles(site, demos);
   return demos.map(({ id, name, map, date, size, page, match }, i) => ({ site, id, name, map, date, size, page, localFile: files[i], ...(match ? { match } : {}) }));
 }
 
@@ -34,6 +34,7 @@ export async function siteRoutes(req: IncomingMessage, res: ServerResponse, url:
   try {
     switch (url.pathname) {
       case '/api/sites':
+        await sitesRead();
         return json(res, 200, (await allSites()).map(forPage));
       case '/api/sites/demos': {
         const { site, demos, more } = await listDemos(q('site'), { refresh: q('refresh') === '1', more: q('more') === '1' });

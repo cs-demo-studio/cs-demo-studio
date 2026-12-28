@@ -450,6 +450,8 @@ async function answerTo(target: URL, call: Call, a: Asking): Promise<IncomingMes
           headers: { ...GAME_REQUEST_HEADERS, Accept: '*/*', 'Accept-Encoding': 'identity' },
         }, resolve);
         req.on('error', reject);
+        // (an answer that is none, such as "101 Switching Protocols", ends without an error)
+        req.on('close', () => reject(new FetchError('closed', 'closed')));
         req.on('socket', (s) => { if (s.connecting) s.once('connect', () => { connected = true; }); else connected = true; });
         call.cut = (why) => { req!.destroy(why); };
       });

@@ -18,8 +18,8 @@ export interface Answer { status: number; headers: http.IncomingHttpHeaders; url
 
 export interface AskOptions {
   signal: AbortSignal;
-  /** The site is one of this PC or the local network: such addresses are fine then. */
-  local?: boolean;
+  /** The host of a site on this PC or in the local network. It may be asked, but nothing else there. */
+  local?: string;
   /** The page that has the link. */
   from?: string;
 }
@@ -33,10 +33,11 @@ export function headerText(value: string): string {
 
 export async function ask(address: string, o: AskOptions): Promise<Answer> {
   let from = o.from;
+  const isLocal = (a: string): boolean => { try { return !!o.local && new URL(a).hostname === o.local; } catch { return false; } };
   for (let hops = 0; ; hops++) {
-    const url = mayAsk(address, o.local);
+    const local = isLocal(address), url = mayAsk(address, local);
     if (typeof url === 'string') throw new PlainError(`The address ${address.slice(0, 200)} ${url}`);
-    const res = await once(url, o, from);
+    const res = await once(url, local, o.signal, from);
     const status = res.statusCode ?? 0, to = res.headers.location;
     if (![301, 302, 303, 307, 308].includes(status) || !to) return { status, headers: res.headers, url, body: unpacked(res) };
     // (a short answer is read to its end, so the connection can be used again)
@@ -48,17 +49,19 @@ export async function ask(address: string, o: AskOptions): Promise<Answer> {
   }
 }
 
-function once(url: URL, o: AskOptions, from: string | undefined): Promise<http.IncomingMessage> {
+function once(url: URL, local: boolean, signal: AbortSignal, from: string | undefined): Promise<http.IncomingMessage> {
   return new Promise((resolve, reject) => {
     // like a web browser: the page itself for the same site, only its host for another one
     const page = from ? new URL(from) : null;
     const referer = !page || (page.protocol === 'https:' && url.protocol === 'http:') ? {} : { Referer: page.origin === url.origin ? page.href : `${page.origin}/` };
     const req = (url.protocol === 'https:' ? https : http).get(url, {
-      lookup: guardedLookup(o.local),
-      signal: o.signal,
+      lookup: guardedLookup(local),
+      signal,
       headers: { 'User-Agent': USER_AGENT, Accept: '*/*', 'Accept-Encoding': 'identity', ...referer },
     }, resolve);
     req.on('error', reject);
+    // (an answer that is none, such as "101 Switching Protocols", ends without an error)
+    req.on('close', () => reject(Object.assign(new Error('no answer'), { code: 'ECONNRESET' })));
   });
 }
 

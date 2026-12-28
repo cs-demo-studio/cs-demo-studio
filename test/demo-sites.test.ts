@@ -7,7 +7,7 @@ import dns from 'node:dns';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, beforeEach, test } from 'node:test';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import fs, { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { SiteList } from '../src/contract/sites.ts';
@@ -72,6 +72,18 @@ test('a front page that only links to pages about demos: the page with the files
   assert.ok('site' in only && only.site.url === `${site.url}/`);
 });
 
+test('the page that was typed stays the one when it has demos, whatever it links to', async () => {
+  const row = (i: number) => `<tr><td><a href="/match.php?id=${i}">Red vs Blue</a></td><td>de_nuke</td><td><a href="/demo.php?id=${i}">demo</a></td></tr>`;
+  site.pages = { '/demos.php': `<a href="/downloads.php">Downloads</a><table>${[1, 2, 3].map(row).join('')}</table>`, '/match.php?id=1': '<a href="/files/x-1.dem.zip">demo</a>', '/downloads.php': list(0, 9) };
+  const found = await sites.lookAt(`${site.url}/demos.php`);
+  assert.ok('site' in found);
+  assert.deepEqual([found.site.url, site.asked], [`${site.url}/demos.php`, ['/demos.php']]);
+  // a front page often has only the latest ones
+  site.pages = { '/': `${list(0, 2)}<a href="/all">All demos</a><a href="/files">Files</a>`, '/all': list(0, 9, '<a rel="next" href="/all?p=2">Next</a>'), '/files': list(20, 40) };
+  const all = await sites.lookAt(site.host);
+  assert.ok('site' in all && all.site.url === `${site.url}/all`);
+});
+
 test('the sites of the program are known by their name, and come back after they were removed', async () => {
   Object.assign(sites.BUILT_IN[0], { url: 'https://nyc.kz.test/stats/' });
   Object.assign(sites.BUILT_IN[1], { url: 'https://ten.test/demos/' });
@@ -124,13 +136,37 @@ test('a site on the internet does not lead the program to this PC or the local n
   site.pages = { '/': list(0, 1) };
   const signal = AbortSignal.timeout(5_000);
   await assert.rejects(ask(`${site.url}/`, { signal }), /points at this PC or the local network/);
-  assert.equal((await ask(`${site.url}/`, { signal, local: true })).status, 200);
+  assert.equal((await ask(`${site.url}/`, { signal, local: '127.0.0.1' })).status, 200);
+  // a site in the person's own network may be asked itself, and nothing else there
+  site.pages['/on'] = { status: 302, headers: { Location: `http://localhost:${site.host.split(':')[1]}/` } };
+  await assert.rejects(ask(`${site.url}/on`, { signal, local: '127.0.0.1' }), /points at this PC/);
   // a name can lead there too
   t.mock.method(dns, 'lookup', (_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) => cb(null, [{ address: '127.0.0.1', family: 4 }]));
   t.mock.method(dns.promises, 'lookup', async () => [{ address: '8.8.8.8', family: 4 }]);
   site.asked = [];
   assert.equal(await fails(sites.lookAt(`http://rebind.test:${site.host.split(':')[1]}/`)), `rebind.test:${site.host.split(':')[1]} leads to this PC or the local network, where the program does not follow.`);
   assert.deepEqual(site.asked, []);
+});
+
+test('a site is one of the local network only when all its addresses are', async (t) => {
+  let answer: string[] = [];
+  t.mock.method(dns.promises, 'lookup', async () => answer.map((address) => ({ address, family: address.includes(':') ? 6 : 4 })));
+  for (const [addresses, local] of [[['192.168.1.5'], true], [['10.0.0.1', 'fe80::1'], true], [['8.8.8.8', '10.0.0.1'], false], [['64:ff9b::a00:1', '8.8.8.8'], false], [['64:ff9b::808:808'], false], [[], false]] as [string[], boolean][]) {
+    answer = addresses;
+    assert.equal(await sites.isLocal('name.test'), local, addresses.join());
+  }
+  assert.deepEqual(await Promise.all(['localhost', 'x.localhost', '[::1]', '192.168.1.5', '8.8.8.8'].map((h) => sites.isLocal(h))), [true, true, true, true, false]);
+});
+
+test('an answer that is none, such as "101 Switching Protocols", ends the wait, and the site can be read again', async () => {
+  site.pages = { '/l': list(0, 1) };
+  const found = await sites.lookAt(`${site.url}/l`);
+  assert.ok('site' in found);
+  await sites.addSite(found.site.id);
+  site.pages['/l'] = (_req, res) => { res.socket!.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n'); };
+  for (const p of [() => sites.lookAt(`${site.url}/l`), () => sites.listDemos(found.site.id, { refresh: true })]) assert.equal(await fails(p()), `The connection to ${site.host} was interrupted. Try again.`);
+  site.pages['/l'] = list(0, 2);
+  assert.equal((await sites.listDemos(found.site.id, { refresh: true })).demos.length, 2);
 });
 
 test('a list of several pages is read page by page, each page once, and a page that leads back is the last', async () => {
@@ -155,9 +191,10 @@ test('a list of several pages is read page by page, each page once, and a page t
   // two at once do not read the same page twice
   site.pages['/l?p=2'] = list(2, 5, next('/l?p=3'));
   assert.deepEqual(await Promise.all([read({ more: true }), read({ more: true })]), [['01234', true], ['012345', false]]);
-  // a page without anything new is the last one, wherever it leads
-  site.pages = { '/l': list(0, 3, next('/l?p=2')), '/l?p=2': list(0, 3, next('/l?p=3')) };
-  assert.deepEqual([await read({ refresh: true }), await read({ more: true })], [['012', true], ['012', false]]);
+  // a blog has pages without a demo in between; after three pages without anything new the list is over
+  site.pages = { '/l': list(0, 3, next('/l?p=2')), '/l?p=2': `<p>news</p>${next('/l?p=3')}`, '/l?p=3': list(3, 4, next('/l?p=4')), '/l?p=4': next('/l?p=5'), '/l?p=5': next('/l?p=6'), '/l?p=6': next('/l?p=7') };
+  assert.deepEqual([await read({ refresh: true }), await read({ more: true }), await read({ more: true })], [['012', true], ['012', true], ['0123', true]]);
+  assert.deepEqual([await read({ more: true }), await read({ more: true }), await read({ more: true })], [['0123', true], ['0123', true], ['0123', false]]);
 });
 
 test('a list that was read a while ago: one look at its top brings the new demos, and the rest stays', async (t) => {
@@ -182,10 +219,56 @@ test('a list that was read a while ago: one look at its top brings the new demos
   assert.deepEqual(await read({ refresh: true }), ['0 1', true]);
 });
 
+test('links with a session number: the demos stay the same ones, and two that differ only there stay two', async () => {
+  let visit = 0;
+  site.pages = {
+    '/named': (_req, res) => { visit++; res.end(`<li><a href="/get.php?PHPSESSID=${visit}&file=a.dem">a</a></li><li><a href="/get.php;jsessionid=${visit}?file=b.dem">b</a></li>`); },
+    '/unnamed': (_req, res) => { visit++; res.end(`<li><a href="/x.php?token=${visit}1">demo de_nuke</a></li><li><a href="/x.php?token=${visit}2">demo de_train</a></li>`); },
+  };
+  const twice = async (at: string) => {
+    const found = await sites.lookAt(site.url + at);
+    assert.ok('site' in found);
+    await sites.addSite(found.site.id);
+    visit = 1;
+    const ids = async () => (await sites.listDemos(found.site.id, { refresh: true })).demos.map((d) => [d.id.replace(site.url, ''), d.url.replace(site.url, '')]);
+    return [await ids(), await ids()];
+  };
+  assert.deepEqual(await twice('/named'), [2, 3].map((v) => [['/get.php?file=a.dem', `/get.php?PHPSESSID=${v}&file=a.dem`], ['/get.php?file=b.dem', `/get.php;jsessionid=${v}?file=b.dem`]]));
+  assert.deepEqual(await twice('/unnamed'), [2, 3].map((v) => [1, 2].map((n) => [`/x.php?token=${v}${n}`, `/x.php?token=${v}${n}`])));
+});
+
+test('adding a site that is there already does not lose what was read of it', async () => {
+  site.pages = { '/l': list(0, 3, '<a rel="next" href="/l?p=2">Next</a>'), '/l?p=2': list(3, 5) };
+  for (let i = 0; i < 2; i++) {
+    const found = await sites.lookAt(`${site.url}/l`);
+    assert.ok('site' in found);
+    await sites.addSite(found.site.id);
+    assert.equal((await sites.listDemos(found.site.id, { more: true })).demos.length, 5);
+  }
+  assert.equal((await names()).length, 3);
+});
+
+test('another program has the list of sites open while the program starts: it is waited for', async (t) => {
+  writeFileSync(file, JSON.stringify({ 'a.test/': { url: 'https://a.test/' } }));
+  const later = await import(`../server/sources/sites.ts?${Date.now()}`) as typeof sites, { readFile } = fs.promises;
+  let held = true;
+  fs.promises.readFile = ((f: string, ...a: []) => (held && f === file ? Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY', syscall: 'open' })) : readFile(f, ...a))) as typeof readFile;
+  t.after(() => { fs.promises.readFile = readFile; });
+  setTimeout(() => { held = false; }, 700);
+  await later.sitesRead();
+  assert.equal((await later.allSites()).length, 3);
+});
+
 test('pages in the letters of another country', async () => {
   const cyrillic = (s: string) => Buffer.from([...s].map((c) => (c >= 'а' && c <= 'я' ? c.charCodeAt(0) - 0x430 + 0xe0 : c.charCodeAt(0))));
   site.pages = { '/said': { headers: { 'Content-Type': 'text/html; charset=windows-1251' }, body: cyrillic('<a href="финал.dem">x</a>') }, '/in-the-page': { headers: { 'Content-Type': 'text/html' }, body: cyrillic('<meta charset="windows-1251"><a href="финал.dem">x</a>') },
     '/utf8': '<a href="финал.dem">x</a>', '/not-said': { headers: { 'Content-Type': 'text/html' }, body: Buffer.from('<a href="fin\xe9.dem">x</a>', 'latin1') }, '/wrong': { headers: { 'Content-Type': 'text/html; charset=klingon' }, body: '<a href="финал.dem">x</a>' } };
+  // (a web browser asks with the letters of the page)
+  site.pages['/query'] = { headers: { 'Content-Type': 'text/html; charset=windows-1251' }, body: cyrillic('<a href="/get.php?f=финал.dem">x</a>') };
+  const asks = await sites.lookAt(`${site.url}/query`);
+  assert.ok('site' in asks);
+  await sites.addSite(asks.site.id);
+  assert.deepEqual((await sites.listDemos(asks.site.id)).demos.map((d) => d.url), [`${site.url}/get.php?f=%F4%E8%ED%E0%EB.dem`]);
   for (const [at, name] of [['/said', 'финал'], ['/in-the-page', 'финал'], ['/utf8', 'финал'], ['/not-said', 'finé'], ['/wrong', 'финал']]) {
     const found = await sites.lookAt(site.url + at);
     assert.ok('site' in found);
@@ -201,6 +284,8 @@ test('two lists of one host are told apart, and what is wrong in the file is lef
   }));
   assert.deepEqual(await names(), ['kill-zone.net', 'a.test/dm-demos', 'a.test/pug-demos', 'a.test', 'b.test', 'c.test/a-name-that-is-far-too...', 'c.test/b', '192.168.1.5']);
   assert.equal((await sites.allSites()).every((s) => typeof s.matches === 'boolean'), true);
+  writeFileSync(file, JSON.stringify({ a: { url: 'https://f.test/viewforum.php?f=2' }, b: { url: 'https://f.test/viewforum.php?f=3' }, c: { url: 'http://d.test:8080/' }, d: { url: 'http://e.test:81/' } }));
+  assert.deepEqual((await names()).slice(2), ['f.test/f=2', 'f.test/f=3', 'd.test:8080', 'e.test:81']);
 });
 
 test('the routes: what the page gets, and only a page that sends JSON changes anything', async (t) => {
