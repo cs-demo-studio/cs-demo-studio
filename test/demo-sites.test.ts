@@ -342,7 +342,17 @@ test('links with a session number: the demos stay the same ones, and two that di
 test('what stands behind the name of a file: a signature says nothing, anything else says which demo it is', async () => {
   const id = async (href: string) => { site.pages = { '/l': `<li><a href="${href}">a</a></li>` }; const f = await sites.lookAt(`${site.url}/l`); assert.ok('site' in f); await sites.addSite(f.site.id); const [d] = (await sites.listDemos(f.site.id, { refresh: true })).demos; await sites.removeSite(f.site.id); return d.id.replace(site.url, ''); };
   for (const q of ['X-Amz-Date=1&X-Amz-Expires=900&X-Amz-Signature=ab', 'Expires=1798331000&Signature=ab&Key-Pair-Id=K1', 'md5=0123456789abcdef&expires=1798331000', 'ex=658c1a2b&is=6579a52b&hm=0f3a9b11&', 'sv=2024-01-01&sr=blobblob&sig=abcdefgh']) assert.equal(await id(`/f/a.dem.zip?${q}`), '/f/a.dem.zip', q);
-  for (const q of ['v=1798331000', '1798331000', 'match=12', 'id=5', 't=1798331000']) assert.match(await id(`/f/last.dem?${q}`), new RegExp(`^/f/last\\.dem\\?${q}=?$`), q);
+  for (const q of ['st=ab12&e=1798331000', 'verify=ab&expire=1798331000', 'hdnts=exp=1798331000~hmac=ab', 's=0123456789abcdef0123456789abcdef']) assert.equal(await id(`/f/a.dem.zip?${q}`), '/f/a.dem.zip', q);
+  // (a hash says which file it is, when nothing says until when it is good)
+  for (const q of ['v=1798331000', '1798331000', 'match=12', 'id=5', 't=1798331000', 'hash=0123456789abcdef', 'md5=0123456789abcdef', 'hash=ab12&e=17', 's=17']) assert.match(await id(`/f/last.dem?${q}`), new RegExp(`^/f/last\\.dem\\?${q}=?$`), q);
+});
+
+test('a front page has the latest demos, and its menu the whole list: the list is what is added, also with Joomla', async () => {
+  const at = '/index.php?option=com_content&view=article&id=12&Itemid=45';
+  site.pages = { '/': `<ul class="menu"><li><a href="${at.replaceAll('&', '&amp;')}">Demos</a></li><li><a href="/index.php?option=com_users&amp;task=logout">Logout</a></li></ul>${list(0, 3)}`, [at]: list(0, 25) };
+  const found = await sites.lookAt(`${site.url}/`);
+  assert.ok('site' in found && found.site.url === site.url + at);
+  assert.deepEqual(site.asked, ['/', at]);
 });
 
 test('links that are only good for a while: the whole list is read anew when it was read long ago', async (t) => {

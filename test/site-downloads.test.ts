@@ -330,10 +330,13 @@ test('a dead link that leads to the front page or a page of its own does not bri
   assert.equal(await matches('01.11.2026 de_nuke', own), 'no', 'another day');
   assert.equal(await matches('26.12.2026 de_nuke', own), DEM('the match'));
   assert.equal(await matches('25.12.2026 de_nuke', own), 'no', 'two days before');
-  // with a time of day on both sides it has to be the same evening, but the clocks can differ
+  // (a post is written after the match)
+  assert.equal(await matches('29.12.2026 de_nuke', own), DEM('the match'), 'put up two days later');
+  assert.equal(await matches('31.12.2026 de_nuke', own), 'no', 'four days later');
+  // with a time of day on both sides it cannot be a later evening, but the clocks can differ
   site.pages['/files/pug_20261227_2105-de_nuke.dem'] = DEM('the pug');
   const pug = '<title>x</title>Newest demo: <a href="/files/pug_20261227_2105-de_nuke.dem">pug_20261227_2105-de_nuke.dem</a>';
-  for (const [row, right] of [['2026-12-27 21:05', true], ['2026-12-28 03:05', true], ['2026-12-26 19:00', false], ['2026-12-27 04:00', false]] as [string, boolean][]) assert.equal(await matches(`${row} de_nuke`, pug), right ? DEM('the pug') : 'no', row);
+  for (const [row, right] of [['2026-12-27 21:05', true], ['2026-12-28 03:05', true], ['2026-12-28 19:30', true], ['2026-12-31 22:00', false], ['2026-12-26 19:00', false], ['2026-12-27 04:00', false]] as [string, boolean][]) assert.equal(await matches(`${row} de_nuke`, pug), right ? DEM('the pug') : 'no', row);
   // the page of a file host has other files too: the one with the name is meant
   assert.deepEqual(await fromSite({ 'share.php?file=mine.dem': `${latest}<a href="_d/mine.dem">Download</a>`, '_d/mine.dem': DEM('mine') }), ['mine.dem']);
 });
