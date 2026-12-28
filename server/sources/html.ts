@@ -29,8 +29,8 @@ export interface Doc {
   times: { at: number; value: string }[];
   /** The cells of its tables. */
   cells: El[];
-  /** Its title and first heading, and the headings of its parts. (Not one that is a link, such as the title of a
-   *  news item.) */
+  /** Its title and first heading, and the headings of its parts. (Not one that is a link to another page and nothing
+   *  else, such as the title of a news item.) */
   title: string;
   heads: string;
   base: string;
@@ -168,14 +168,24 @@ export function readDoc(html: string, address: string): Doc {
     if (tag === 'pre') pre++;
     if (tag === 'td' || tag === 'th') cells.push(now);
     if (/^h[1-3]$/.test(tag)) heads.push(now);
-    if (tag === 'a' || tag === 'button') {
-      addLink(now, addressOf(at), at, 'link');
-      for (let e = now.up, n = 0; e && n < 4; e = e.up, n++) if (e === heads.at(-1)) heads.pop();
-    }
+    if (tag === 'a' || tag === 'button') addLink(now, addressOf(at), at, 'link');
   }
   for (let e: El | null = now; e; e = e.up) e.to = text.length;
-  const said = heads.slice(0, 20).map((h) => plain(text.slice(h.from, Math.min(h.to, h.from + 300)))), first = heads[0]?.tag === 'h1' ? said[0] : '';
-  return { text, links, times, cells, title: `${title} | ${first}`, heads: said.join(' | '), base: base || address };
+  // the headings that are no links
+  const textOf = (el: El): string => plain(text.slice(el.from, Math.min(el.to, el.from + 300))), here = address.split('#')[0], own: El[] = [];
+  let l = 0;
+  for (const h of heads) {
+    if (own.length >= 20) break;
+    let inside = false;
+    for (let e = h.up, n = 0; e && n < 6; e = e.up, n++) inside ||= e.tag === 'a';
+    while (l < links.length && links[l].el.from < h.from) l++;
+    const link = links[l], all = textOf(h);
+    let elsewhere = false;
+    if (link && link.el.from < h.to && textOf(link.el) === all) { try { elsewhere = new URL(link.href, base || address).href.split('#')[0] !== here; } catch { elsewhere = true; } }
+    if (all && !inside && !elsewhere) own.push(h);
+  }
+  const said = own.map(textOf), first = own.find((h) => h.tag === 'h1');
+  return { text, links, times, cells, title: `${title} | ${first ? textOf(first) : ''}`, heads: said.join(' | '), base: base || address };
 }
 
 /** Web browsers write the letters in the query of a link the way the page is encoded. */

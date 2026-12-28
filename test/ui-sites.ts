@@ -46,7 +46,7 @@ async function answer(path: string, q: (k: string) => string): Promise<[number, 
     case '/add': return [200, sites = [...sites.filter((s) => s.id !== site), siteOf(site)]];
     case '/remove': return [200, sites = sites.filter((s) => s.id !== site)];
     case '/download': {
-      const demo = q('demo'), job: SiteJob = { id: `${site} ${demo}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, fresh: true, others: 0, error: null };
+      const demo = q('demo'), job: SiteJob = { id: `${site} ${demo}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, made: [], others: 0, error: null };
       jobs.set(job.id, job);
       return [200, job];
     }

@@ -5,12 +5,12 @@ const PREFIX = '(?:de|cs|cs2|css|csgo|as|aim|awp|fy|ka|he|gg|dm|cg|hns|kz|bkz|bh
 /** The game's own way to name a recording: "HLTV-2612270232-de_dust2". */
 const HLTV_NAME = /(?:^|[^\d])(\d\d)(\d\d)(\d\d)(\d\d)(\d\d)-([a-z0-9][\w-]*)$/i;
 /** Maps that everybody plays. They tell "cs_pug" from "cs_italy", and where a name ends. */
-const KNOWN = ('as_oilrig as_tundra cs_747 cs_assault cs_backalley cs_estate cs_havana cs_italy cs_mansion cs_militia cs_office cs_siege de_airstrip de_aztec de_cache de_cbble de_chateau '
+const KNOWN = ('as_oilrig as_tundra cs_747 35hp_2 cs_assault cs_backalley cs_estate cs_havana cs_italy cs_mansion cs_militia cs_office cs_siege de_airstrip de_aztec de_cache de_cbble de_chateau '
   + 'de_clan1_mill de_contra de_cpl_fire de_cpl_mill de_cpl_strike de_dust de_dust2 de_forge de_inferno de_lite de_mirage de_nuke de_overpass de_piranesi de_prodigy de_russka de_season '
   + 'de_storm de_survivor de_torn de_train de_tuscan de_vertigo fy_iceworld fy_pool_day fy_snow awp_india awp_lego_2 awp_map aim_headshot aim_map').split(' ').sort((a, b) => b.length - a.length);
 
 /** "cs_pug", "cs_match_77": names of matches, not of maps. */
-const NO_MAP = /^[a-z0-9]+_(?:pugs?|match(?:es)?|mix|cw|war|scrim|game|final|demos?|hltv|pov|server|clan|team|public|\d+)(?![a-z])/;
+const NO_MAP = /^[a-z0-9]+_(?:pugs?|match(?:es)?|mix|cw|war|scrim|game|final|demos?|hltv|pov|server|clan|team|public|\d+)(?![a-z\d])/;
 
 const startsWithMap = (s: string, map: string): boolean => s.startsWith(map) && !/^[a-z0-9]/.test(s.slice(map.length));
 
@@ -29,7 +29,7 @@ export function mapInName(file: string): string {
   let best = '', mark = -1;
   for (const m of name.matchAll(new RegExp(`(?<![a-z0-9])${PREFIX}_[a-z0-9]`, 'g'))) {
     const rest = name.slice(m.index, m.index + 80), known = KNOWN.find((k) => startsWithMap(rest, k));
-    if (NO_MAP.test(rest)) continue;
+    if (!known && NO_MAP.test(rest)) continue;
     const mine = known ? 2 : rest.startsWith('de_') ? 1 : 0;
     if (mine <= mark) continue;
     mark = mine;
@@ -81,15 +81,31 @@ export function dateInName(name: string, dayFirst: () => boolean | null = () => 
   return (m && date(m[1], m[2], m[3], m[4], m[5])) || (datesInText(name.replace(/_/g, ' '), dayFirst)[0] ?? '');
 }
 
-const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-// (whole names: the Finnish "marras" is no March)
-const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])';
-const month = (s: string): number => MONTHS.indexOf(s.slice(0, 3).toLowerCase()) + 1;
+/** The names of the months, without marks on the letters: English, German, French, Spanish, Portuguese, Italian, Dutch,
+ *  Danish and Swedish, Polish, Czech, Romanian, Turkish, Hungarian, Finnish, Russian. */
+const MONTHS = [
+  'jan january januar janner janvier janv enero ene janeiro gennaio gen januari stycznia sty ledna led ianuarie ian ocak oca tammikuuta января янв',
+  'feb february februar fevrier fevr fev febrero fevereiro febbraio februari lutego lut unora uno februarie subat sub februar helmikuuta февраля фев',
+  'mar march marz maerz mrz mars marzo marco maart mrt marts marca brezna bre martie mart marcius maaliskuuta марта мар',
+  'apr april avril avr abril abr aprile kwietnia kwi dubna dub aprilie nisan nis aprilis huhtikuuta апреля апр',
+  'may mai mayo maio maggio mag mei maj maja kvetna kve mayis majus toukokuuta мая май',
+  'jun june juni juin junio junho giugno giu czerwca cze cervna cer iunie iun haziran haz junius kesakuuta июня июн',
+  'jul july juli juillet juil julio julho luglio lug lipca lip cervence iulie iul temmuz tem julius heinakuuta июля июл',
+  'aug august aout agosto ago augustus augusti sierpnia sie srpna srp agustos agu augusztus elokuuta августа авг',
+  'sep sept september septembre septiembre setembro set settembre wrzesnia wrz zari zar septembrie eylul eyl szeptember syyskuuta сентября сен',
+  'oct october oktober okt octobre octubre outubro out ottobre ott pazdziernika paz rijna rij octombrie ekim eki lokakuuta октября окт',
+  'nov november novembre noviembre novembro novembre listopada lis listopadu noiembrie noi kasim kas marraskuuta ноября ноя',
+  'dec december dezember dez decembre diciembre dic dezembro dicembre grudnia gru prosince pro decembrie aralik ara joulukuuta декабря дек',
+];
+const MONTH_OF = new Map(MONTHS.flatMap((names, i) => names.normalize('NFD').replace(/\p{M}+/gu, '').split(' ').map((n): [string, number] => [n, i + 1])));
+const MONTH = '(\\p{L}{3,14})';
+/** 0 for a word that is no month: the Finnish "marras" is no March. */
+const month = (s: string): number => MONTH_OF.get(s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/ı/g, 'i')) ?? 0;
 const TIME = '(?:(?:,? | at |T)(\\d{1,2}):(\\d\\d)(?::\\d\\d)?(?: ?([ap])\\.?m\\b)?)?';
 const YEAR_FIRST = new RegExp(`(?<!\\d)(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?!\\d)${TIME}`, 'gi');
-const YEAR_MONTH_DAY = new RegExp(`(?<!\\d)(\\d{4})-${MONTH}-(\\d{1,2})(?!\\d)${TIME}`, 'gi');
-const DAY_MONTH = new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\.)?[- ]${MONTH}\\.?,?[- ](\\d{4})(?!\\d)${TIME}`, 'gi');
-const MONTH_DAY = new RegExp(`(?<![a-z])${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)${TIME}`, 'gi');
+const YEAR_MONTH_DAY = new RegExp(`(?<!\\d)(\\d{4})-${MONTH}-(\\d{1,2})(?!\\d)${TIME}`, 'giu');
+const DAY_MONTH = new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|\\.)?(?:[- ]| de )${MONTH}\\.?,?(?:[- ]| de )(\\d{4})(?!\\d)${TIME}`, 'giu');
+const MONTH_DAY = new RegExp(`(?<!\\p{L})${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)${TIME}`, 'giu');
 const YEAR_LAST = new RegExp(`(?<![\\d.])(\\d{1,2})([./-])(\\d{1,2})\\2(\\d{4})(?!\\d)${TIME}`, 'gi');
 
 /** The dates in one line of text, in their order. `dayFirst`: what 03/04/2026 means on this page, null when

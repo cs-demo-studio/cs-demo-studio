@@ -329,8 +329,26 @@ test('a dead link that leads to the front page or a page of its own does not bri
   const own = '<title>x</title><a href="/files/2026-12-27-de_nuke.dem">demo</a>';
   assert.equal(await matches('01.11.2026 de_nuke', own), 'no', 'another day');
   assert.equal(await matches('26.12.2026 de_nuke', own), DEM('the match'));
+  assert.equal(await matches('25.12.2026 de_nuke', own), 'no', 'two days before');
+  // with a time of day on both sides it has to be the same evening, but the clocks can differ
+  site.pages['/files/pug_20261227_2105-de_nuke.dem'] = DEM('the pug');
+  const pug = '<title>x</title>Newest demo: <a href="/files/pug_20261227_2105-de_nuke.dem">pug_20261227_2105-de_nuke.dem</a>';
+  for (const [row, right] of [['2026-12-27 21:05', true], ['2026-12-28 03:05', true], ['2026-12-26 19:00', false], ['2026-12-27 04:00', false]] as [string, boolean][]) assert.equal(await matches(`${row} de_nuke`, pug), right ? DEM('the pug') : 'no', row);
   // the page of a file host has other files too: the one with the name is meant
   assert.deepEqual(await fromSite({ 'share.php?file=mine.dem': `${latest}<a href="_d/mine.dem">Download</a>`, '_d/mine.dem': DEM('mine') }), ['mine.dem']);
+});
+
+test('a script that prints something behind the demo, and one that does not say how long it is', async () => {
+  const demo = DEM('x').repeat(3000);
+  for (const [name, close] of [['a', true], ['b', false]] as [string, boolean][]) {
+    assert.deepEqual(await fromSite({ [`${name}.dem`]: (_req, res) => { res.socket!.write(`HTTP/1.1 200 OK\r\nContent-Length: ${demo.length}\r\n${close ? 'Connection: close\r\n' : ''}\r\n${demo}\n</body>\n</html>\n`); if (close) res.socket!.end(); } }), [`${name}.dem`]);
+  }
+  // typed by its address: nobody can tell whether it is still the same demo, so it is downloaded again
+  const folder = mkdtempSync(path.join(root, 'unsaid-'));
+  kz.setDownloadDir(folder);
+  const get = async (what: string) => { site.pages['/live'] = (_req, res) => { res.writeHead(200, { 'Content-Disposition': 'attachment; filename="live.dem"' }); res.write(DEM(what)); res.end(); }; const r = await sites.lookAt(`${site.url}/live`); assert.ok('demo' in r); const j = await over(kz.startDownload(sites.LINK, r.demo.id)); return [path.basename(j.file!), j.made.length]; };
+  assert.deepEqual([await get('one'), await get('one'), await get('two')], [['live.dem', 1], ['live.dem', 0], ['live (2).dem', 1]]);
+  kz.setDownloadDir(demos);
 });
 
 test('what is no demo is said in words, and nothing of it stays', async (t) => {

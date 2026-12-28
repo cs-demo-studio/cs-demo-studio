@@ -47,8 +47,8 @@ export interface SiteJob {
   /** Bytes in all once known, 0 before (or when the site does not say). */
   total: number;
   file: string | null;
-  /** The file is new. (The same demo can have been there already, from another link.) */
-  fresh: boolean;
+  /** The new files on this PC. (The same demo can have been there already, from another link.) */
+  made: string[];
   /** How many demos the file held besides this one. They are in the download folder too. */
   others: number;
   /** A plain sentence; "Stopped." when the download was stopped. */

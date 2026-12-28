@@ -339,6 +339,35 @@ test('links with a session number: the demos stay the same ones, and two that di
   assert.deepEqual(await twice('/unnamed'), [2, 3].map((v) => [1, 2].map((n) => [`/x.php?token=${v}${n}`, `/x.php?token=${v}${n}`])));
 });
 
+test('what stands behind the name of a file: a signature says nothing, anything else says which demo it is', async () => {
+  const id = async (href: string) => { site.pages = { '/l': `<li><a href="${href}">a</a></li>` }; const f = await sites.lookAt(`${site.url}/l`); assert.ok('site' in f); await sites.addSite(f.site.id); const [d] = (await sites.listDemos(f.site.id, { refresh: true })).demos; await sites.removeSite(f.site.id); return d.id.replace(site.url, ''); };
+  for (const q of ['X-Amz-Date=1&X-Amz-Expires=900&X-Amz-Signature=ab', 'Expires=1798331000&Signature=ab&Key-Pair-Id=K1', 'md5=0123456789abcdef&expires=1798331000', 'ex=658c1a2b&is=6579a52b&hm=0f3a9b11&', 'sv=2024-01-01&sr=blobblob&sig=abcdefgh']) assert.equal(await id(`/f/a.dem.zip?${q}`), '/f/a.dem.zip', q);
+  for (const q of ['v=1798331000', '1798331000', 'match=12', 'id=5', 't=1798331000']) assert.match(await id(`/f/last.dem?${q}`), new RegExp(`^/f/last\\.dem\\?${q}=?$`), q);
+});
+
+test('links that are only good for a while: the whole list is read anew when it was read long ago', async (t) => {
+  let now = Date.now(), visit = 1;
+  t.mock.method(Date, 'now', () => now);
+  const page = (n: number) => (_req: unknown, res: http.ServerResponse) => { res.end(`<li><a href="/f/m${n}.dem?X-Amz-Expires=900&X-Amz-Signature=${visit}">m${n}</a></li>${n < 3 ? `<a rel="next" href="/l?p=${n + 1}">Next</a>` : ''}`); };
+  site.pages = { '/l': page(1), '/l?p=2': page(2), '/l?p=3': page(3) };
+  const found = await sites.lookAt(`${site.url}/l`);
+  assert.ok('site' in found);
+  const { id } = found.site, all = async () => { let r = await sites.listDemos(id); while (r.more) r = await sites.listDemos(id, { more: true }); return r.demos.map((d) => d.url.at(-1)); };
+  await sites.addSite(id);
+  await all();
+  now += 20 * 60_000;
+  visit = 2;
+  assert.deepEqual(await all(), ['2', '2', '2']);
+});
+
+test('a list with a single match stays the list, also when the page about it has the file', async () => {
+  for (const row of ['de_nuke', '']) {
+    site.pages = { '/matches/': `<title>Matches</title><table><tr><td>20.12.2026</td><td>Red vs Blue</td><td>${row}</td><td><a href="/match/7">Demo</a></td></tr></table>`, '/match/7': '<a href="/f/a.dem">a.dem</a>' };
+    const found = await sites.lookAt(`${site.url}/matches/`);
+    assert.ok('site' in found && found.site.url === `${site.url}/matches/`, row);
+  }
+});
+
 test('adding a site that is there already does not lose what was read of it', async () => {
   site.pages = { '/l': list(0, 3, '<a rel="next" href="/l?p=2">Next</a>'), '/l?p=2': list(3, 5) };
   for (let i = 0; i < 2; i++) {

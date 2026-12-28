@@ -155,12 +155,40 @@ test('a page about demos with plain zips, or with words in its links: every one 
   assert.deepEqual(readDemoPage('<h1>Red vs Blue</h1><a href="/files/5521.zip">Download demo</a>', 'https://site.test/match/7').demos.map((d) => d.url), ['https://site.test/files/5521.zip']);
 });
 
+test('a list of matches with a "Demo" in each row, whatever else the site links in the same way', () => {
+  const maps = ['de_dust2', 'de_nuke', 'de_train'], list = (match: string, demo: string, more = '', menu = '') => `<title>Rapid - Matches</title>${menu}<h1>Matches</h1><table>${maps.map((m, i) => `<tr><td>${27 - i}.12.2026</td><td><a href="${match}${50 - i}">Rapid vs Nexus</a></td><td>${m}</td><td><a href="${demo}${90 - i}">Demo</a>${more.replace('#', String(190 - i))}</td></tr>`).join('')}</table>`;
+  for (const [match, demo, more, menu] of [
+    ['/index.php?page=match&id=', '/index.php?page=download&id='], ['/match.php?id=', '/download.php?id=', '', '<a href="/download.php?id=3">Server config</a>'],
+    ['/match.php?id=', '/download.php?id=', ' <a href="/download.php?id=#">Log</a>'], ['/match/', '/files/', ' <a href="/files/#">Screenshot</a>'],
+  ]) assert.deepEqual(readDemoPage(list(match, demo, more, menu), 'https://site.test/matches.php').demos.map((d) => [d.url.replace('https://site.test', ''), d.map]), maps.map((m, i) => [`${demo}${90 - i}`, m]), demo);
+});
+
+test('a heading says what a page is about, also with a link in it, unless it is the title of something else', () => {
+  const rows = '<table><tr><td>27.12.2026</td><td>de_nuke</td><td><a href="/download.php?id=90">Download</a></td></tr><tr><td>26.12.2026</td><td>de_train</td><td><a href="/download.php?id=89">Download</a></td></tr></table>';
+  const count = (heading: string) => readDemoPage(`<title>Rapid clan</title>${heading}${rows}`, 'https://site.test/downloads.php?cat_id=3').demos.length;
+  for (const h of ['<h2>HLTV demos</h2>', '<h2><a href="/downloads.php">Downloads</a> &raquo; HLTV demos</h2>', '<h1>HLTV demos <a href="/rss.php"><img src="/rss.png"></a></h1>', '<h2><a href="/downloads.php?cat_id=3">HLTV demos</a></h2>']) assert.equal(count(h), 2, h);
+  for (const h of ['<h2>Plugins</h2>', '<h2><a href="/news/5">How to record a demo</a></h2>', '<a href="/news/5"><h3>How to record a demo</h3></a>']) assert.equal(count(h), 0, h);
+});
+
 test('pages in Polish, Russian, Turkish, German, French, Spanish, Portuguese and Romanian', () => {
   for (const [page, href, text] of [['dema.php', 'pobierz.php?id=5', 'Pobierz'], ['load/demki/', '/load/0-0-5', 'Скачать демо'], ['demolar.php', 'indir.php?id=5', 'İndir'], ['demos.php', 'laden.php?id=5', 'Herunterladen'],
     ['demos.php', 'dl.php?id=5', 'T&eacute;l&eacute;charger'], ['demos.php', 'descargar.php?id=5', 'Descargar'], ['demos.php', 'baixar.php?id=5', 'Baixar'], ['demo.php', 'descarca.php?id=5', 'Descarcă']]) {
     assert.deepEqual(readDemoPage(`<table><tr><td>27.12.2026</td><td>de_nuke</td><td><a href="${href}">${text}</a></td></tr></table>`, `https://site.test/${page}`).demos.map((d) => [d.map, d.date]), [['de_nuke', '2026-12-27']], text);
   }
   assert.deepEqual(read('<li>de_nuke <a href="M&uuml;ller-K&ouml;ln.dem.zip">M&Uuml;LLER vs K&ouml;ln</a></li>'), ['Müller-Köln | de_nuke |  |  | https://site.test/demos/M%C3%BCller-K%C3%B6ln.dem.zip']);
+});
+
+test('"Download demo" in other languages is enough for a zip that says nothing itself', () => {
+  for (const text of ['Download demo', 'Demo herunterladen', 'Pobierz demo', 'Скачать HLTV демо', 'Demo indir', 'Descargar demo', 'Baixar demo', 'Descarcă demo']) {
+    assert.deepEqual(readDemoPage(`<h1>Red vs Blue</h1><p>de_nuke, 16:12</p><p><a href="/files/5521.zip">${text}</a></p>`, 'https://site.test/match/7').demos.map((d) => d.url), ['https://site.test/files/5521.zip'], text);
+  }
+});
+
+test('the names of the months in other languages', () => {
+  const date = (said: string) => readDemoPage(`<title>HLTV demos</title><li>${said} - Red vs Blue - <a href="/get/90/">Download</a></li>`, HERE).demos.map((d) => d.date);
+  for (const [said, day] of [['5. Juli 2026', '07-05'], ['5. Januar 2026', '01-05'], ['5. März 2026', '03-05'], ['5 novembre 2026', '11-05'], ['5 août 2026', '08-05'], ['5 de julio de 2026', '07-05'], ['5 dezembro 2026', '12-05'], ['5 maart 2026', '03-05'],
+    ['5 maja 2026', '05-05'], ['5. června 2026', '06-05'], ['5 octombrie 2026', '10-05'], ['5 Ağustos 2026', '08-05'], ['5 июля 2026', '07-05'], ['5. marraskuuta 2026', '11-05'], ['Jul 5, 2026', '07-05'], ['July 5th 2026', '07-05']]) assert.deepEqual(date(said), [`2026-${day}`], said);
+  for (const said of ['5. marras 2026', '5. Runde 2026', '5 mix 2026']) assert.deepEqual(date(said), [], said);
 });
 
 test('a score is no time, the day a poster joined is no day of a demo, and a word like a map is none beside a map', () => {
@@ -246,6 +274,11 @@ test('the next page: by its word in other languages, never this page, another si
   for (const href of ['?delete=', '?weg=', '?page=1&del=', '?do=stop&id=']) assert.equal(recordings((i) => href + i), null, href);
   assert.equal(recordings((i) => `?weg=${i}`, '<a href="?x=2">2</a>'), 'https://site.test/?x=2');
   assert.equal(recordings((i) => `?weg=${i}`, '<a href="?do=list&page=2">2</a>'), 'https://site.test/?do=list&page=2');
+  // a page number with a name of its own, on a page whose address speaks of demos, too
+  for (const at of ['/demos.php', '/hltv.php', '/index.php?site=demos', '/files.php']) for (const key of ['strona', 'sayfa', 'currentpage', 's', 'PAGEN_1', 'cstart', 'start_from', 'pageNum_rsDemos']) {
+    const more = `${at}${at.includes('?') ? '&' : '?'}${key}=2`;
+    assert.equal(next(`<ul><li><a href="/f/a-de_nuke.dem">a</a></li><li><a href="/f/b-de_nuke.dem">b</a></li></ul><p><a href="${at}">1</a> <a href="${more}">2</a></p>`, `https://site.test${at}`), `https://site.test${more}`);
+  }
   // the "Next" of a gallery is not the one of the list, and a number in another place is not the page
   assert.equal(next('<a href="/gallery/4">Next</a><a href="?page=2">2</a>'), 'https://site.test/demos/?page=2');
   assert.equal(next('<a href="?map=5&page=2">2</a><a href="?map=5&page=6">6</a>', `${HERE}?map=5&page=1`), 'https://site.test/demos/?map=5&page=2');
@@ -283,7 +316,7 @@ test('maps and dates in the names of files', () => {
     ['PUG_PUG1_20261220_212834_de_inferno_PUG2_ID14', 'de_inferno', '2026-12-20 21:28'], ['pug_de_cpl_mill_final', 'de_cpl_mill', ''], ['de_dust2_2026-12-27', 'de_dust2', '2026-12-27'],
     ['de_nuke-20261227-1830', 'de_nuke', '2026-12-27 18:30'], ['red_vs_blue-de_dust2_2x2', 'de_dust2_2x2', ''], ['2026-12-27 18.05 cs_italy', 'cs_italy', '2026-12-27 18:05'], ['20261340_9999-de_aztec', 'de_aztec', ''],
     ['HLTV-2612270232-de_dust2-1', 'de_dust2', '2026-12-27 02:32'], ['x-2612270232-de_nuke_half2', 'de_nuke', '2026-12-27 02:32'], ['x-2612270232-de_nuke-red_vs_blue', 'de_nuke', '2026-12-27 02:32'],
-    ['cs_pug_2026-12-27_de_nuke', 'de_nuke', '2026-12-27'], ['cs_mix_1', '', ''], ['final_cs_rio', 'cs_rio', ''], ['mix_27-12-2026_20-1_de_lite', 'de_lite', '2026-12-27'], ['mix_05-12-2026_de_lite', 'de_lite', ''], ['x-20260231-de_nuke', 'de_nuke', ''],
+    ['cs_pug_2026-12-27_de_nuke', 'de_nuke', '2026-12-27'], ['cs_mix_1', '', ''], ['final_cs_rio', 'cs_rio', ''], ['PUG_20261227_2130-de_clan1_mill', 'de_clan1_mill', '2026-12-27 21:30'], ['PUG_20261227_2130-cs_747', 'cs_747', '2026-12-27 21:30'], ['mix-surf_10x_reloaded', 'surf_10x_reloaded', ''], ['cup-35hp_2', '35hp_2', ''], ['mix_27-12-2026_20-1_de_lite', 'de_lite', '2026-12-27'], ['mix_05-12-2026_de_lite', 'de_lite', ''], ['x-20260231-de_nuke', 'de_nuke', ''],
     // (a Unix time is no date, and "decade" no map)
     ['1798335186-379226', '', ''], ['decade_of_frags', '', ''], ['match', '', ''],
   ]) assert.deepEqual([mapInName(name), dateInName(name)], [map, date], name);
