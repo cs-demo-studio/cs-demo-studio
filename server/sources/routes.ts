@@ -1,6 +1,6 @@
 // /api/sites: the web sites with demos, their lists, and downloads from them.
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import type { DemoSite, SiteDemo, SiteList } from '../../src/contract/sites.ts';
+import type { DemoSite, Looked, SiteDemo, SiteList } from '../../src/contract/sites.ts';
 import { getJob, localFiles, startDownload, stopDownload } from './downloads.ts';
 import { addSite, allSites, LINK, listDemos, type Listed, lookAt, removeSite, sitesRead, stopLooking } from './sites.ts';
 
@@ -42,7 +42,7 @@ export async function siteRoutes(req: IncomingMessage, res: ServerResponse, url:
       }
       case '/api/sites/look': {
         const r = await lookAt(q('address'));
-        return json(res, 200, 'site' in r ? { site: forPage(r.site) } : { demo: (await withFiles(LINK, [r.demo]))[0] });
+        return json(res, 200, ('demo' in r ? { demo: (await withFiles(LINK, [r.demo]))[0] } : r) satisfies Looked);
       }
       case '/api/sites/leave':
         stopLooking();

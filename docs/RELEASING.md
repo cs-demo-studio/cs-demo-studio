@@ -45,6 +45,8 @@ PC.
    npm version 3.3.0 --no-git-tag-version
    ```
 
+   Two commands under "Check the file" in the README name the installer: give them the new number, too.
+
 3. Write the release notes into `docs/release-notes/v3.3.0.md`. They become the text of the GitHub
    Release.
 4. Commit and push, without a tag yet:

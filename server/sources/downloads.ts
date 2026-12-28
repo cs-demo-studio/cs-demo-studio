@@ -30,6 +30,8 @@ const downloads = new EntryFile<string>(INDEX_FILE);
 const keyOf = (site: string, demo: string): string => `${site}/${demo}`;
 const noteOf = (key: string): string => `${key} as listed`;
 const saidOf = (d: { date: string; size: number }): string => `${d.date} ${d.size}`;
+/** A demo in the log, which people send with a report: without its address, because that can have a key in it. */
+const inLog = (site: string, demo: string): string => `${listed(site, demo)?.name ?? 'a demo'} from ${site.split(/[/?]/)[0]}`;
 /** Whether a note can be about this demo. What the list left out then or leaves out now is no difference: "Today,
  *  21:05" is a date two days later. */
 function agrees(note: string, d: { date: string; size: number }): boolean {
@@ -134,7 +136,7 @@ export function startDownload(site: string, demo: string): SiteJob {
   run.done = cleanStaleDownloads().then(() => runDownload(job, run, folder)).catch((err) => {
     job.state = 'error';
     job.error = run.stopped ? STOPPED : plainError(err, folder, 'The site');
-    if (!run.stopped && !(err instanceof PlainError)) console.warn(`[sites] download of ${keyOf(job.site, job.demo)} failed: ${String((err as Error)?.message ?? err)} -> ${job.error}`);
+    if (!run.stopped && !(err instanceof PlainError)) console.warn(`[sites] download of ${inLog(job.site, job.demo)} failed: ${String((err as Error)?.message ?? err)} -> ${job.error}`);
   }).finally(() => { runs.delete(job.id); });
   return job;
 }
@@ -319,8 +321,12 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
   if (have) { job.file = have; job.state = 'done'; return; }
   if (siteOff()) throw new PlainError('Test run: no site is asked.');
   const { ctrl } = run;
-  const { demo, name: site, local } = await findDemo(job.site, job.demo, ctrl.signal);
+  const { demo, name, local } = await findDemo(job.site, job.demo, ctrl.signal);
   checkStop();
+  // Who is asked: the site, or the other host where its files lie.
+  let site = name;
+  const hostOf = (address: string): string => new URL(address).host.replace(/^www\./, '');
+  const asks = (address: string): void => { const host = hostOf(address); site = host === hostOf(demo.page) ? name : host; };
 
   // no answer, or no more data once the file is on its way: give up
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -331,9 +337,11 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
   };
   /** Fetches one file into the download folder. */
   const fetchFile = async (url: string, from: string): Promise<{ part: string; name: string; url: string }> => {
-    const silent = `The download stopped: ${site} sent nothing for ${patience.stall / 1000} seconds. Try again.`;
+    asks(url);
     arm(patience.answer, `${site} did not answer. Check your internet connection and try again.`);
     const a = await ask(url, { signal: ctrl.signal, local, from });
+    asks(a.url.href);
+    const silent = `The download stopped: ${site} sent nothing for ${patience.stall / 1000} seconds. Try again.`;
     if (a.status !== 200) { a.body.destroy(); throw new PlainError(refusal(a.status, site, `${site} has no demo file for ${demo.name}.`)); }
     // with a Content-Encoding the length is that of the packed bytes, not of what arrives here
     job.received = 0;
@@ -360,7 +368,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
   try {
     await makeFolder(dir);
     let got = await fetchFile(demo.url, demo.page), kind = await kindOf(got.part);
-    const noDemo = `${site} sent a web page instead of a demo. ${BY_HAND}`;
+    const noDemo = (): string => `${site} sent a web page instead of a demo. ${BY_HAND}`;
     if (kind === 'page') {
       // The link led to a page about the demo. That is good for one more step: to the demo with that name, or
       // to the only one there when nothing speaks against it. (Many sites answer a dead link with their front page
@@ -370,7 +378,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
       const astray = got.url === demo.page || (/^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search) || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(demo.url).pathname);
       const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map) || otherDay(demo.date, d.date);
       const next = demos.find((d) => demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray && !other(demos[0]) ? demos[0] : undefined);
-      if (!next) throw new PlainError(noDemo);
+      if (!next) throw new PlainError(noDemo());
       got = await fetchFile(next.url, got.url);
       kind = await kindOf(got.part);
     }
@@ -401,7 +409,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     } else if (kind === 'packed') {
       throw new PlainError(`${site} sent a file that the program cannot unpack. ${BY_HAND}`);
     } else {
-      throw new PlainError(kind === 'page' ? noDemo : `${site} sent something that is neither a zip file nor a demo.`);
+      throw new PlainError(kind === 'page' ? noDemo() : `${site} sent something that is neither a zip file nor a demo.`);
     }
     // (a "demos.tar.gz" is packed too, and a name that ends in ".dem" is no proof)
     const kinds = await Promise.all(made.map((m) => kindOf(m.part)));
@@ -431,7 +439,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     if (stalled && !run.stopped) throw new PlainError(stalled);
     if (err instanceof PlainError) throw err;
     const said = plainError(err, dir, site);
-    if (!run.stopped) console.warn(`[sites] download of ${key} failed: ${String((err as Error)?.message ?? err)} -> ${said}`);
+    if (!run.stopped) console.warn(`[sites] download of ${inLog(job.site, job.demo)} failed: ${String((err as Error)?.message ?? err)} -> ${said}`);
     throw new PlainError(said);
   } finally {
     if (timer) clearTimeout(timer);

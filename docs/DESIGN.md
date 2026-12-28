@@ -1360,7 +1360,7 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
 | GET / DELETE | `/api/content/cache` | | `{ files, bytes }` of the folder of fetched files; DELETE empties it (409 while a job runs) |
 | GET | `/api/sites` | | `DemoSite[]` in the order of the tabs |
 | GET | `/api/sites/demos?site=[&refresh=1][&more=1]` | | `SiteList`: the demos as far as the list was read (`localFile` when downloaded), and whether there is `more`; the list stays for 60 s unless `refresh`, `more` reads its next page |
-| POST | `/api/sites/look?address=` | JSON `{}` | `{ site }` with demos at that address, not added yet, or `{ demo }` when it is the address of a demo |
+| POST | `/api/sites/look?address=` | JSON `{}` | `{ site }` with demos at that address, not added yet, `{ demo }` when it is the address of a demo, or `{ pages }` to pick from when the demos are on another page |
 | POST | `/api/sites/leave` | JSON `{}` | `{}`; nobody waits for `look` any more, and the site is asked no further |
 | POST | `/api/sites/add?site=` / `/api/sites/remove?site=` | JSON `{}` | `DemoSite[]` afterwards; only a site that `look` has found can be added |
 | POST | `/api/sites/download?site=&demo=` | JSON `{}` | `SiteJob`; downloads and unpacks a demo that the site lists |
@@ -1410,18 +1410,17 @@ and notes the built-in ones that they removed. A site is only asked when the per
   addresses of demos in its scripts. A list that a script draws later in the web browser cannot be read; the message
   for a page about demos without one says so.
 - `links.ts` decides what a link does. In the panel of an HLTV one can delete a recording or stop a server, and no list
-  of such words in all languages is ever complete. So it goes by how pages are made: a command is called the same in
-  every row and says in its address what it does, and what differs from row to row is a name. A link with a word that
-  is known for a command is never listed as a demo. ("Delete" and "stop" are one beside any other word; "kill" or "drop"
-  only alone, because servers and teams are called "Kill-Zone" and "Drop Zone".) One with an unknown word where a
-  command can stand (`/demo/17/xyz`, `/demo/xyz/17`, `?a=xyz&id=17`, `?xyz=17`) is listed when its text says that it is
-  a demo or a download, or is a name; in the last case only when the page has hardly any other demos, since a player or
-  a cup is a name, too.
-  Without a click the program opens much less, to look for the list and for its next page: all that such a link says
-  must be known to be harmless, and its address must not tell what to do ("cmd=3"). "2" leads to the next page when "1"
-  is this page, or when the question is called "page" or the like: "Start HLTV: 1 2 3" has no pages.
+  of such words in all languages is ever complete. So the program never opens a link by itself, but for the next page
+  of a list: a person clicks a demo, or picks a page in "Add a site". The words only decide what is listed. A link with
+  a word that is known for a command is not. ("Delete" is one beside any other word; "stop", "kill" or "drop" only alone
+  or beside a known word, because servers and teams are called "Non-Stop", "Kill-Zone" and "Drop Zone".) An unknown word
+  where a command can stand (`/demo/17/xyz`, `/demo/xyz/17`, `?a=xyz&id=17`, `?xyz=17`) makes a link doubtful, unless
+  the words in that place differ from row to row: then they are names, of teams or servers for example. Doubtful links
+  are listed when the page has hardly any others.
+  "2" leads to the next page when "1" is this page, or when the question is called "page" or the like: "Start HLTV:
+  1 2 3" has no pages.
 - `words.ts` knows what the words of a link are about, in the languages of such sites: a demo, a download, something
-  that only shows, something new, something that is done. One that is not known can be made of others ("demolist").
+  that only shows, something that is done. One that is not known can be made of others ("demolist").
 - `facts.ts` reads map, date and size, first from the name of the file (the game's own
   `HLTV-<yymmddhhmm>-<map>`), then from what stands closest to the link: its line, its card, its row. What a row
   with several demos says counts only when it is one and the same for all. A value that is not certain is left
@@ -1432,10 +1431,11 @@ and notes the built-in ones that they removed. A site is only asked when the per
   when the first page goes over into what is known, the rest is taken as it was, and only the last page is read once
   more (a thread has its new demos there). Refresh begins anew; until it has come to the end again, what was listed
   before can still be downloaded.
-- For a new site the page that was typed is the one when it links to files, or to three things that seem to be
-  demos. When it does not, or is the front page of a site (which often has only the latest demos), up to four pages
-  that it links to are read, those whose name speaks of demos, HLTV, matches or downloads, and the one with the most
-  demos is taken.
+- For a new site only the address that was typed is asked, with what a web browser shows inside that page (frames, a
+  refresh to another address). When it has no demos, the window lists the pages it links to, those that speak of demos
+  first and without the ones that are known to do something, and the person picks one. The same goes for a page with one
+  or two links that may be demos, and for a front page with a few, which are often only the latest ones: these two can
+  also be added as they are.
 - A demo is known by its link, without what changes at every visit: the number of a session, and a signature together
   with the moment until which it is good. A hash without such a moment says which file it is.
 - A link that leads to a page about the demo is good for one more step, to the demo with that name or to the only one

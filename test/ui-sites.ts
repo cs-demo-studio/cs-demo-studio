@@ -4,7 +4,8 @@
 //   ten.test         files on four pages
 //   slow.test        two seconds for each page
 //   shut.test        does not let programs in
-// "Add a site..." finds one at any address with a dot in it, and nothing at "none.test".
+// "Add a site..." finds one at any address with a dot in it, nothing at "none.test", pages to pick from at "clan.test", and
+// three demos and such pages at "front.test".
 import '../src/ui/vgui.css';
 import '../src/ui/app.css';
 import type { DemoEntry, ServerApiClient } from '../src/contract/modules.ts';
@@ -40,6 +41,11 @@ async function answer(path: string, q: (k: string) => string): Promise<[number, 
     case '/look': {
       await wait(1500);
       const host = q('address').replace(/^https?:\/\//, '').split('/')[0];
+      if (/^(?:clan|front)\.test\/?$/.test(q('address'))) {
+        const names = ['HLTV demos', 'Demos of the public server', 'Matches', 'Forum', 'Clan', 'Servers', 'Ranking', 'Guestbook', 'A page with a very long name that does not fit into its column', 'Contact'];
+        const pages = names.map((name, i) => ({ name, url: `https://${host}/${i ? `index.php?site=${name.toLowerCase().replace(/ /g, '-')}` : 'hltv/'}` }));
+        return [200, { pages: { name: host, about: false, demos: host === 'front.test' ? 3 : 0, site: host === 'front.test' ? siteOf(host) : null, pages } }];
+      }
       return host.includes('.') && host !== 'none.test' ? [200, { site: siteOf(host) }] : [502, { error: `No demos were found on ${host}. Try the address of the page that has the links to the demos.` }];
     }
     case '/leave': return [200, {}];

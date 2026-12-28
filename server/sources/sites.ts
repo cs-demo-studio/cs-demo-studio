@@ -8,13 +8,13 @@ import dns from 'node:dns';
 import net from 'node:net';
 import path from 'node:path';
 import { domainToUnicode } from 'node:url';
-import type { DemoSite } from '../../src/contract/sites.ts';
+import type { DemoSite, SitePages } from '../../src/contract/sites.ts';
 import { isPublicAddress, mayAsk } from '../address.ts';
 import { EntryFile, pause, PlainError } from '../files.ts';
 import { DATA_DIR } from '../paths.ts';
 import { parseMatchTable } from './killzone.ts';
 import { isPassing } from './links.ts';
-import { demoAt, readDemoPage, type ReadOptions } from './page.ts';
+import { demoAt, type OtherPage, readDemoPage, type ReadOptions } from './page.ts';
 import { type Answer, ask, BY_HAND, connectionError, patience, refusal } from './web.ts';
 
 export interface Site extends DemoSite {
@@ -163,7 +163,7 @@ async function askPage(address: string, site: { name: string; local: string }, s
   }
 }
 
-interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; near: string[]; about: boolean }
+interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; pages: OtherPage[]; inside: string[]; about: boolean }
 
 /** Questions by which a link is only good for a while: until when, and a signature. A link without them and without the
  *  number of a session is the same at every visit, and a demo is known by it. Anything else says which demo it is:
@@ -189,7 +189,7 @@ export function readList(html: string, address: string, o: ReadOptions = {}): Li
   const matches = parseMatchTable(html, address);
   if (matches.length) {
     return {
-      matches: true, files: true, next: null, number: 1, near: [], about: true,
+      matches: true, files: true, next: null, number: 1, pages: [], inside: [], about: true,
       demos: matches.map((m) => ({
         id: String(m.id), name: `match #${m.id}`, file: false, map: m.map, date: m.date, size: 0, url: m.demoUrl, page: m.pageUrl,
         match: { id: m.id, scoreA: m.scoreA, scoreB: m.scoreB, server: m.server },
@@ -334,15 +334,16 @@ export function stopLooking(): void { looking?.abort(); looking = null; }
 const worth = (l: List): number => (l.demos.length + (l.next && l.demos.length ? 1_000 : 0)) * (l.files ? 10 : 1);
 
 /** Looks for a list of demos at an address. Nothing is added yet (addSite), so the person can still change
- *  their mind. When it is the address of a demo itself, the answer is that demo. */
-export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo: Listed }> {
+ *  their mind. When it is the address of a demo itself, the answer is that demo. When the demos are on another page, the
+ *  answer has the pages to pick from: the program opens none of them by itself. */
+export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo: Listed } | { pages: SitePages }> {
   const tries = typedAddresses(typed), first = tries[0];
   const builtIn = (u: URL): Site | undefined => BUILT_IN.find((s) => {
     const own = new URL(s.url), [a, b] = [withoutWww(own.host), withoutWww(u.host)];
     return (a === b || (b.includes('.') && a.endsWith(`.${b}`))) && (u.pathname === '/' || `${u.pathname}/`.replace('//', '/') === own.pathname);
   });
   const mine = builtIn(first);
-  if (mine) return { site: mine };
+  if (mine) return { site: { id: mine.id, name: mine.name, url: mine.url, matches: mine.matches } };
   if (siteOff()) throw new PlainError('Test run: no site is asked.');
   stopLooking();
   const { signal } = looking = new AbortController();
@@ -358,32 +359,37 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
   if (page.html === null) return { demo: shelveLink(page.url, where.local, page.size) };
 
   let best = { url: page.url, list: readList(page.html, page.url, { charset: page.charset }) }, about = best.list.about;
-  // The page that was typed counts when it has demos. Without any, or when it has just one or two links that may
-  // be demos, one that it links to can have them. The front page of a site often has only the latest ones: then
-  // the whole list is better.
-  const at = new URL(page.url), front = /^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search, n = best.list.demos.length;
-  if (!n || (!best.list.files && n < 3) || (front && !best.list.next && n < 30)) {
-    for (const address of best.list.near) {
-      const near = await askPage(address, where, signal).catch(() => null);
-      if (signal.aborted) throw new PlainError('Stopped.');
-      if (!near?.html) continue;
-      const list = readList(near.html, near.url, { charset: near.charset });
-      about ||= list.about;
-      // (the page about the only match of a list is no better list)
-      if (best.list.demos.some((d) => d.url === address || d.url === near.url) && list.demos.length <= best.list.demos.length) continue;
-      if (worth(list) > worth(best.list)) best = { url: near.url, list };
-    }
+  const pages = [...best.list.pages];
+  // What a web browser shows inside the page, or goes on to from it, belongs to it: old sites are made of frames.
+  for (const address of best.list.inside) {
+    const near = await askPage(address, where, signal).catch(() => null);
+    if (signal.aborted) throw new PlainError('Stopped.');
+    if (!near?.html) continue;
+    const list = readList(near.html, near.url, { charset: near.charset });
+    about ||= list.about;
+    pages.push(...list.pages);
+    if (worth(list) > worth(best.list)) best = { url: near.url, list };
   }
-  if (!best.list.demos.length) {
+  // The front page of a site often has only the latest demos, and one or two links that may be demos are no list: then a page
+  // that speaks of demos can have more.
+  const n = best.list.demos.length, at = new URL(best.url), front = /^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search, few = (!best.list.files && n < 3) || (front && !best.list.next && n < 30);
+  const others = [...new Map(pages.filter((p) => p.url !== best.url).map((p) => [p.url, p])).values()].filter((p) => !n || (few && p.likely)).sort((a, b) => Number(b.likely) - Number(a.likely));
+  if (!n && !others.length) {
     throw new PlainError(about ? `${where.name} has a page about demos, but the program finds none on it. Some sites draw their list with a script, which only a web browser can do. ${BY_HAND}`
       : `No demos were found on ${where.name}. Try the address of the page that has the links to the demos.`);
   }
-  const url = new URL(best.url), own = builtIn(url);
-  if (own) return { site: own };
-  const id = idOf(url), shelf = newShelf(best.url);
-  shelve(shelf, best.url, best.list);
-  lookedAt.set(id, { entry: { url: url.href, matches: best.list.matches, local: !!where.local && url.hostname === where.local }, shelf });
-  return { site: { id, name: nameOf(url), url: url.href, matches: best.list.matches } };
+  const site = n ? remember(best.url, best.list, where.local, builtIn) : null;
+  return site && !others.length ? { site } : { pages: { name: where.name, about: about && !n, demos: n, site, pages: others.map(({ name, url }) => ({ name, url })) } };
+}
+
+/** Keeps what was found until it is added. */
+function remember(address: string, list: List, local: string, builtIn: (u: URL) => Site | undefined): DemoSite {
+  const url = new URL(address), own = builtIn(url);
+  if (own) { const { id, name, matches } = own; return { id, name, url: own.url, matches }; }
+  const id = idOf(url), shelf = newShelf(address);
+  shelve(shelf, address, list);
+  lookedAt.set(id, { entry: { url: url.href, matches: list.matches, local: !!local && url.hostname === local }, shelf });
+  return { id, name: nameOf(url), url: url.href, matches: list.matches };
 }
 
 /** Adds a site that lookAt has found. (A built-in one that was removed comes back.) */

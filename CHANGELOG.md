@@ -10,9 +10,10 @@ All notable changes to this project are listed here. The format is based on
 
 - Demos from the10man.net. Open Demo has a tab for each web site with demos, and the10man.net is there next
   to kill-zone.net, with the map, date and size of every demo.
-- "Add a site..." in Open Demo gives any other web site with demos a tab. Enter the address of its list, or
-  just of its front page. The program finds the links to `.dem`, `.zip` and `.gz` files and reads lists of
-  several pages. The address of a single demo is downloaded and opened. "Remove site" takes a tab away.
+- "Add a site..." in Open Demo gives any other web site with demos a tab. Enter the address of its list. If
+  the demos are on another page of the site, the program shows you its pages and you pick the right one. The
+  program finds the links to `.dem`, `.zip` and `.gz` files and reads lists of several pages. The address of a
+  single demo is downloaded and opened. "Remove site" takes a tab away.
 
 ### Changed
 

@@ -29,6 +29,23 @@ export interface SiteDemo {
   match?: { id: number; scoreA: number; scoreB: number; server: string };
 }
 
+/** What there is at an address: a site with a list of demos (nothing is added yet), a demo, or other pages. */
+export type Looked = { site: DemoSite } | { demo: SiteDemo } | { pages: SitePages };
+
+/** A page without the list of demos, and the pages it links to: the person picks the one that has it. No link of a site is
+ *  opened without a click. */
+export interface SitePages {
+  /** What the site is called: "clan.test". */
+  name: string;
+  /** Its page calls itself one of demos, but the program finds none on it. */
+  about: boolean;
+  /** The likeliest first. */
+  pages: { name: string; url: string }[];
+  /** The page has some demos, as front pages have the latest ones: the site with them, and how many they are. */
+  site: DemoSite | null;
+  demos: number;
+}
+
 /** The demos of a site as far as its pages were read. */
 export interface SiteList {
   demos: SiteDemo[];
