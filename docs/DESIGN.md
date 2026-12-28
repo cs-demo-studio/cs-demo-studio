@@ -1406,17 +1406,23 @@ and notes the built-in ones that they removed. A site is only asked when the per
   folders or ask one script for two things (`server=public`, `server=mix`), else one (`a=get`, `a=view`).
   Links that name no file count when they speak of a demo, are a download on a page about demos, or are the download
   of a match ("/pugs/99910/download", "Download" on a page of clanwars). What stands over the column of a table counts
-  like the text of its links. Of each row the best link is taken, first by what it is known to do, then by what it says.
+  like the text of its links, and a heading counts for what stands below it, up to the next one of its size: below
+  "Demos" on a page of downloads, not below "Maps". (The title and the address of a page count for all of it.)
+  Of each row the best link is taken, first by what it is known to do, then by what it says. "Download AC files", the
+  "Download" in "/configs/17/" and a link that several rows share (the map of three matches) lose against any other.
   A row needs a map; a date is enough only when the page calls itself one of demos or the link speaks of one, because
   news and forum topics have dates too. But what holds for most rows of a list holds for all links of the same form in
-  it: a row with "Today" or "dust2" is no gap in the list.
+  it: a row with "Today" or "dust2" is no gap in the list. And three rows or more that plainly hand out demos need
+  neither: "Download" on a page about demos, or the names of two teams that lead to "/demos/17".
+  Two links to one demo are one row in the list, such as the title of a box and the "Download" below it. They have the
+  same numbers in addresses of two forms, and nothing that they say differs. A page that only leads to lists ("HLTV demos",
+  "Demos 2025", "24 demos", a cup or a team in each row) has no demos itself.
   A page without any of these is searched for whole addresses of demos in its scripts. A list that a script draws later
   in the web browser cannot be read; the message for a page about demos without one says so.
 - `links.ts` decides what a link does. In the panel of an HLTV one can delete a recording or stop a server, and no list
   of such words in all languages is ever complete. So the program opens a link by itself only in two places, and only
-  when the link leaves no doubt: the next page of a list, whose address has to call it a page or an offset that fits
-  ("Start HLTV: 1 (running) 2 3" has no pages), and the file on the page about a demo (below). For everything else a
-  person clicks a demo, or picks a page in "Add a site".
+  when the link leaves no doubt: the next page of a list, and the file on the page about a demo (both below). For
+  everything else a person clicks a demo, or picks a page in "Add a site".
   The words decide what is listed. A link with a word that is known for a command is not. ("Delete" is one beside any
   other word; "stop", "kill" or "drop" only alone or beside a known word, because servers and teams are called
   "Non-Stop", "Kill-Zone" and "Drop Zone".) An unknown word where a command can stand (`/demo/17/xyz`, `/demo/xyz/17`,
@@ -1429,12 +1435,17 @@ and notes the built-in ones that they removed. A site is only asked when the per
   `HLTV-<yymmddhhmm>-<map>`), then from what stands closest to the link: its line, its card, its row. What a row
   with several demos says counts only when it is one and the same for all. A value that is not certain is left
   out, such as a date that can be read in two ways when no other date on the page tells which one is meant.
-- The next page is the link that says so (`rel="next"`, "Next", "Older posts", the number after the one that was
-  read), when its address says so too: "Next" can be the next map, and "2" the second server. A list ends when it
-  leads back, or after three pages in a row without a new demo. The window reads ten pages by itself and then has
-  "Read more". A list that is read again after a while is looked at from the top: when the first page goes over into
-  what is known, the rest is taken as it was, and only the last page is read once more (a thread has its new demos
-  there). Refresh begins anew; until it has come to the end again, what was listed before can still be downloaded.
+- The next page is the link that says so. `rel="next"`, "Next page" and "Older posts" are taken at their word, unless
+  the address is known for a command. "Next" alone can be the next map, and "2" the second server or, in "Start HLTV:
+  1 (running) 2 3", a command. So the address has to say it too: it is called a page (`?page=2`, `/page/2`, `?page2`),
+  it goes on by as many demos as the page has, or by 25 for "2" and 50 for "3". Or the "1" right before the "2" is this
+  very page. For a "2" that may be the next page, only that its address does not tell (`?nr=2`), "Read more" asks the
+  person, and the name of that question is kept with the site (`paging` in `demo-sites.json`).
+  A list ends when it leads back, or after three pages in a row without a new demo. The window reads ten pages by
+  itself and then has "Read more". A list that is read again after a while is looked at from the top: when the first
+  page goes over into what is known, the rest is taken as it was, and only the last page is read once more (a thread has
+  its new demos there). Refresh begins anew; until it has come to the end again, what was listed before can still be
+  downloaded.
 - For a new site only the address that was typed is asked, with what a web browser shows inside that page (frames, a
   refresh to another address). When it has no demos, the window lists the pages it links to, those that speak of demos
   first and without the ones that are known to do something, and the person picks one. A link to another site is among
@@ -1444,10 +1455,13 @@ and notes the built-in ones that they removed. A site is only asked when the per
   unless the site is there itself.
 - A demo is known by its link, without what changes at every visit: the number of a session, and a signature together
   with the moment until which it is good. A hash without such a moment says which file it is.
-- A link that leads to a page about the demo is good for one more step: to the demo with that name, to the only one
-  there, or to a "Download" with the number of the match. Only a link that says nothing but that it hands out the file
-  is taken, because such a page can also have "Report" or "Finish". The demo may be up to three days older than the
-  list says (a post is written after the match), not newer: many sites show their newest demo where one was deleted.
+- A link that leads to a page about the demo is good for one more step (`fileOf` in `page.ts`): to the demo with that
+  name, to the "Download" with the number or the title of the match in its address, to the only demo or the only packed file
+  there, or to the only "Download" when it follows the map and the day of the demo without a heading in between. Only
+  a link that says nothing but that it hands out the file is taken, because such a page can also have "Report" or
+  "Finish". The demo may be up to three days older than the list says (a post is written after the match), not newer:
+  many sites show their newest demo where one was deleted. A file that was found without its name or number must have
+  been recorded on the map that the list says.
 - A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 20,000
   demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has can be downloaded.
 - `address.ts` is shared with "A server's own files": only http and https, and no address of this PC or the
