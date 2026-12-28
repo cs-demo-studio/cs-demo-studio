@@ -63,7 +63,7 @@ export class SiteTab {
     });
     this.list.el.classList.add('demobrowser-list');
     this.filter = h('input.vg-input.demobrowser-filter', { type: 'text', placeholder: site.matches ? 'Map or match #' : 'Name, map or date' });
-    this.filter.addEventListener('input', () => { if (this.loaded) this.showRows(); else if (!this.reading) void this.read(); });
+    this.filter.addEventListener('input', () => { if (this.loaded || this.all.length) this.showRows(); else if (!this.reading) void this.read(); });
     this.panel = h('div.demobrowser-main', null,
       h('div.demobrowser-row', null,
         h('div.vg-field', null, h('label.vg-label', { style: 'width:auto' }, 'Find:'), this.filter),
