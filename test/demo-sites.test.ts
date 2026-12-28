@@ -148,6 +148,28 @@ test('a page that a site offers does not lead into the own network, also when th
   assert.ok('site' in await sites.lookAt(`${inside}?`));
 });
 
+test('a "2" whose address does not say that it is a page: it is only opened when the person says so, and then remembered', async () => {
+  const at = (n: number) => `/demos.php${n > 1 ? `?nr=${n}` : ''}`, pager = (n: number) => `<p>${[1, 2, 3].map((i) => (i === n ? `<b>${i}</b>` : `<a href="/demos.php?nr=${i}">${i}</a>`)).join(' ')}</p>`;
+  site.pages = Object.fromEntries([1, 2, 3].map((n) => [at(n), `<title>Demos</title>${list(n * 10, n * 10 + 10, pager(n))}`]));
+  const found = await sites.lookAt(`${site.url}/demos.php`);
+  assert.ok('site' in found);
+  const { id } = found.site, short = (r: { demos: unknown[]; more: boolean; maybe: { name: string; url: string } | null }) => [r.demos.length, r.more, r.maybe && [r.maybe.name, r.maybe.url.replace(site.url, '')]];
+  await sites.addSite(id);
+  assert.deepEqual(short(await sites.listDemos(id)), [10, false, ['2', '/demos.php?nr=2']]);
+  assert.deepEqual(short(await sites.listDemos(id, { more: true })), [10, false, ['2', '/demos.php?nr=2']]);
+  assert.deepEqual(site.asked, ['/demos.php']);
+  assert.deepEqual(short(await sites.listDemos(id, { more: true, trust: true })), [20, true, null]);
+  assert.deepEqual(short(await sites.listDemos(id, { more: true })), [30, false, null]);
+  assert.equal(JSON.parse(readFileSync(file, 'utf8'))[id].paging, 'nr');
+  assert.deepEqual(short(await sites.listDemos(id, { refresh: true })), [10, true, null]);
+  // what is known to do something is not even asked about
+  site.pages = { '/hltv.php': `<title>HLTV</title><p>Start HLTV: 1 (running) <a href="?start=2">2</a> <a href="?start=3">3</a></p><p>Slots: <a href="?cmd=2">2</a></p>${list(0, 10)}` };
+  const panel = await sites.lookAt(`${site.url}/hltv.php`);
+  assert.ok('site' in panel);
+  await sites.addSite(panel.site.id);
+  assert.deepEqual(short(await sites.listDemos(panel.site.id)), [10, false, null]);
+});
+
 test('looking at a site follows no link that does something: a panel keeps its recordings', async () => {
   let kept = ['HLTV-2612270232-de_dust2', 'HLTV-2612262110-de_nuke', 'HLTV-2612251915-de_train'];
   const panel = () => `<table>${kept.map((n, i) => `<tr><td>${n}.dem</td><td><a href="/rec/${n}.dem">Download</a></td><td><a href="/?delete=${n}.dem">Delete</a> <a href="/hltv.php?weg=${i}">x</a></td></tr>`).join('')}</table><a href="/hltv.php?do=stop">Stop HLTV</a>`;

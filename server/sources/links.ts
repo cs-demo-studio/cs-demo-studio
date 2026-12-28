@@ -54,7 +54,7 @@ const TO_DO = /^(?:a|act|action|do|cmd|command|op|opt|task|func|function|method|
 const CHOOSES = /^(?:[a-z]|page|site|mode|type|view|section|module?|area|tab|content|load|display|pa)$/i;
 const chooses = (k: string): boolean => TO_DO.test(k) || CHOOSES.test(k);
 /** The answers of these only put a list in another order. */
-export const SORTS = /^(?:sort|order)(?:_?(?:by|order|dir))?$|^(?:by|dir|direction|ordering)$/i;
+export const SORTS = /^(?:sort|order)(?:_?(?:by|order|dir|key))?$|^(?:by|dir|direction|ordering|prune_?days?|topicfilter)$/i;
 /** Names of questions that say nothing by themselves: it is the answer that counts. */
 const PLAIN_KEY = /^(?:[a-z]|[a-z]id|offset|limit|start|start_?from|per_?page|per|step|count|do|act|action|op|opt|option|com|task|cmd|func|item_?id|mod|module?|set|go|inc|include|content|plugin|app|controller|method|display|layout|site|area|tab|node|load|order(?:_?(?:by|dir))?|ordering|direction|where|pa|d_op|req)$/i;
 
@@ -264,40 +264,56 @@ export const PAGE_BEHIND = new RegExp(`^[/_.,:-]?(?:${PAGE_WORDS}[/_.,:-]?)?\\d+
 /** (Also "pageNumber" and "currentpage".) */
 const PAGE_KEY = new RegExp(`^${PAGE_WORDS}$|page|pagin|seite|stran|sayfa`, 'i');
 const PAGE_NUMBER = new RegExp(`[?&;]${PAGE_WORDS}=(\\d{1,5})(?!\\d)|/(?:page|seite|strona|strana|pagina)[/_-]?(\\d{1,5})(?!\\d)`, 'i');
-/** At which demo a list goes on. (The second ones can be something else, so their number has to fit.) */
-const OFFSET = /^(?:offset|(?:row|limit)start|start_?from|skip|min)$/i, MAYBE_OFFSET = /^(?:start|from|st|off|begin|first|index|limit|board|topic|[of])$/i;
+/** At which demo a list goes on. The second ones can be something else, too: "Start HLTV: 1 2 3" with "?start=2". */
+const OFFSET = /^(?:offset|(?:row|limit)start|start_?from)$/i, MAYBE_OFFSET = /^(?:start|from|skip|min|st|off|begin|first|index|limit|board|topic|[a-z])$/i;
+/** A page as a question without an answer: "?page2" (uCoz), "?10.list.3.10.download_datestamp.DESC." (e107). */
+const PAGE_FLAG = new RegExp(`^${PAGE_WORDS}[_-]?(\\d{1,4})$|^(\\d+)\\.[a-z]+\\.\\d`, 'i');
 /** Which page of a list this is. */
 export const numberOf = (url: URL): number => { const m = PAGE_NUMBER.exec(url.pathname + url.search); return Number(m?.[1] ?? m?.[2]) || 1; };
 
-/** What the address of a link says about being another page of a list. `page`: it is called so ("?page=2", "/page/2"), or goes
- *  on some demos further ("?start=25"). `other`: it asks for something that nobody knows, or that may be the number of a server.
- *  `command`: it does something. The program opens the next page without a click, and a panel can have "Start HLTV: 1 (running)
- *  2 3" with the address "?start=2". `count`: how many demos this page has. */
-export function pagingOf(l: PageLink, here: URL, number: number, count: number): 'page' | 'plain' | 'other' | 'command' {
-  const { url } = l, parts = within(url, here).split('/').filter(Boolean), flags = new Set(url.search.slice(1).split(/[&;]/).filter((q) => !q.includes('=')).map(unescapeUrl));
-  if (commandIn(parts.at(-1) ?? '') || parts.some((p, i) => commandIn(p) === 'sure' || (begins(p) && isNumber(parts[i + 1] ?? '')) || (i > 0 && begins(p) && isNumber(parts[i - 1])))) return 'command';
-  // `exact`: "page=2" on the first page. `filter` and `total`: questions that nobody knows, with a word and with a number.
-  let page = PAGE_LINK.test(url.pathname), exact = false, other = false, filter = false, total = false;
-  for (const [k, v] of asked(url, here)) {
-    // ("?delete&id=2", but "del=&page=2" is only empty)
-    if (!v && flags.has(k)) { if (commandIn(k) || begins(k)) return 'command'; other ||= !!(about(k) & UNKNOWN); }
-    if (!v || (v === '0' && !TO_DO.test(k)) || SORTS.test(k)) continue;
-    if ((k !== 'off' && commandIn(k)) || commandIn(v) || (chooses(k) && begins(v))) return 'command';
-    const a = about(v), n = /^(?:(\d+)\.)?(\d+)(?:,\d+)?$/.exec(v), before = /^(?:(\d+)\.)?(\d+)/.exec(here.searchParams.get(k) ?? '');
-    if (!n) { if (TO_DO.test(k)) other ||= !!(a & UNKNOWN) || !(a & (SHOWS | DEMO | LISTS)); else filter ||= !!(about(k) & a & UNKNOWN); continue; }
-    // ("board=3.20": the 20 that follows the number of a board)
-    const further = Number(n[2]) - (before && before[1] === n[1] ? Number(before[2]) : 0);
-    if (PAGE_KEY.test(k) || OFFSET.test(k) || (MAYBE_OFFSET.test(k) && further > 4 && further <= 500 && Number(n[2]) !== number + 1)) { page = true; exact ||= Number(n[2]) === number + 1; }
-    // ("s=50" on a page with some 50 demos)
-    else if (k.length === 1 && further >= 10 && further % 5 === 0 && further >= count && further <= 4 * count + 5) page = true;
-    // ("page=1&xyz=2" that is called "2" is about the second xyz, "page=1&total=80" is a page)
-    else if (MAYBE_OFFSET.test(k) || TO_DO.test(k) || begins(k) || (about(k) & UNKNOWN && Number(n[2]) === number + 1)) other = true;
-    else if (about(k) & UNKNOWN) total = true;
+/** What the address of a link says about being another page of a list. The next page is opened without a click, and the panel of
+ *  an HLTV can have "Start HLTV: 1 (running) 2 3" with the address "?start=2". */
+export interface Paging {
+  /** It does something, or tells what to do in a way that nobody knows: it is never the next page. */
+  acts: boolean;
+  /** It is called a page: "?page=2", "/page/2", "?page2". And it is the one behind this one. */
+  page: boolean;
+  next: boolean;
+  /** The numbers that it asks for, and how much further each goes on than on this page: "?start=50" from 25 by 25. */
+  steps: { key: string; from: number; by: number }[];
+  /** It asks for something that nobody knows. */
+  strange: boolean;
+}
+
+/** `number`: which page this is, `trusted`: a question that the person has called the one for the page. */
+export function pagingOf(l: PageLink, here: URL, number: number, trusted = ''): Paging {
+  const { url } = l, parts = within(url, here).split('/').filter(Boolean), out: Paging = { acts: false, page: PAGE_LINK.test(url.pathname), next: false, steps: [], strange: false }, never: Paging = { ...out, acts: true, page: false };
+  if (commandIn(parts.at(-1) ?? '') || parts.some((p, i) => commandIn(p) === 'sure' || (begins(p) && isNumber(parts[i + 1] ?? '')) || (i > 0 && begins(p) && isNumber(parts[i - 1])))) return never;
+  // (`filter`: a question that nobody knows with such an answer)
+  let filter = false;
+  const isNext = (n: number): boolean => n === number + 1;
+  for (const f of url.search.slice(1).split(/[&;]/).filter((q) => q && !q.includes('=')).map(unescapeUrl)) {
+    const flag = PAGE_FLAG.exec(f);
+    if (flag) { out.page = true; out.next ||= isNext(Number(flag[1])); } else if (commandIn(f) || begins(f)) return never; else out.strange ||= !!(about(f) & UNKNOWN);
   }
-  return other || (filter && !exact) || (total && !page) ? 'other' : page ? 'page' : 'plain';
+  for (const [k, v] of asked(url, here)) {
+    if (!v || (v === '0' && !TO_DO.test(k)) || SORTS.test(k)) continue;
+    if ((k !== 'off' && commandIn(k)) || commandIn(v) || (chooses(k) && begins(v))) return never;
+    const a = about(v), n = /^(?:(\d+)\.)?(\d+)(?:,\d+)?$/.exec(v), before = /^(?:(\d+)\.)?(\d+)/.exec(here.searchParams.get(k) ?? '');
+    if (!n) { if (TO_DO.test(k)) { if (a & UNKNOWN || !(a & (SHOWS | DEMO | LISTS))) return never; } else filter ||= !!(about(k) & a & UNKNOWN); continue; }
+    if (k === trusted || PAGE_KEY.test(k)) { out.page = true; out.next ||= isNext(Number(n[2])); continue; }
+    if (TO_DO.test(k)) return never;
+    // ("board=3.20": the 20 that follows the number of a board)
+    const from = before && before[1] === n[1] ? Number(before[2]) : 0;
+    out.steps.push({ key: k, from, by: Number(n[2]) - from });
+    // ("page=1&xyz=2" that is called "2" is about the second xyz, "page=1&total=80" is a page)
+    if (about(k) & UNKNOWN && isNext(Number(n[2]))) out.strange = true;
+  }
+  return { ...out, strange: out.strange || (filter && !out.next) };
 }
-/** Whether a link asks for something with this number, and this page did not: "?s=2", "/demos/all/2". (But not "/weiter.php?id=2".) */
-export function asksFor(url: URL, here: URL, number: number): boolean {
-  const parts = within(url, here).split('/').filter(Boolean), known = url.pathname === here.pathname || !(about(parts.join(' ')) & (UNKNOWN | ACTS));
-  return known && (asked(url, here).some(([, v]) => v === String(number)) || parts.at(-1) === String(number));
-}
+
+/** Whether a number of a question is a place in the list. `count`: how many demos this page has (some rows may have none). */
+export const isOffset = (key: string, by: number, count: number): boolean =>
+  by > 0 && (OFFSET.test(key) || (by === count && count > 4) || (MAYBE_OFFSET.test(key) && by >= 5 && by % 5 === 0 && by >= count && by <= 10 * count + 5));
+/** Whether a question may be the one for the page, only that the program cannot tell: "?nr=2". */
+export const mayCount = (key: string): boolean => !commandIn(key) && !begins(key) && !TO_DO.test(key);

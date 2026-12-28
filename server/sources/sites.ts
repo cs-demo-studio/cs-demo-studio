@@ -14,12 +14,13 @@ import { EntryFile, pause, PlainError } from '../files.ts';
 import { DATA_DIR } from '../paths.ts';
 import { parseMatchTable } from './killzone.ts';
 import { isPassing } from './links.ts';
-import { demoAt, type OtherPage, readDemoPage, type ReadOptions } from './page.ts';
+import { demoAt, type MaybeNext, type OtherPage, readDemoPage, type ReadOptions } from './page.ts';
 import { type Answer, ask, BY_HAND, connectionError, patience, refusal } from './web.ts';
 
 export interface Site extends DemoSite {
   /** The host of a site in the person's own network, else ''. */
   local: string;
+  paging?: string;
 }
 
 /** A demo as its site lists it. */
@@ -45,8 +46,9 @@ export const BUILT_IN: Site[] = [
 /** Demos whose own address was typed in. They belong to no site. */
 export const LINK = 'link';
 
-/** An added site by its id, or a built-in one that the person removed. */
-interface Saved { url?: string; matches?: boolean; local?: boolean; removed?: boolean }
+/** An added site by its id, or a built-in one that the person removed. `paging`: the question of its addresses that the person
+ *  has called the one for the next page. */
+interface Saved { url?: string; matches?: boolean; local?: boolean; removed?: boolean; paging?: string }
 const saved = new EntryFile<Saved>(path.join(DATA_DIR, 'demo-sites.json'));
 
 /** A list stays as it is for so long, unless the person presses Refresh. */
@@ -84,7 +86,7 @@ export async function allSites(): Promise<Site[]> {
   const out = BUILT_IN.filter((s) => !entries[s.id]?.removed);
   for (const [id, e] of Object.entries(entries)) {
     const url = typeof e?.url === 'string' ? mayAsk(e.url, e.local === true) : null;
-    if (url instanceof URL) out.push({ id, name: nameOf(url), url: url.href, matches: e.matches === true, local: e.local === true ? url.hostname : '' });
+    if (url instanceof URL) out.push({ id, name: nameOf(url), url: url.href, matches: e.matches === true, local: e.local === true ? url.hostname : '', paging: typeof e.paging === 'string' ? e.paging : '' });
   }
   return tellApart(out);
 }
@@ -163,7 +165,7 @@ async function askPage(address: string, site: { name: string; local: string }, s
   }
 }
 
-interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; pages: OtherPage[]; inside: string[]; about: boolean }
+interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; maybe: MaybeNext | null; number: number; pages: OtherPage[]; inside: string[]; about: boolean }
 
 /** Questions by which a link is only good for a while: until when, and a signature. A link without them and without the
  *  number of a session is the same at every visit, and a demo is known by it. Anything else says which demo it is:
@@ -189,7 +191,7 @@ export function readList(html: string, address: string, o: ReadOptions = {}): Li
   const matches = parseMatchTable(html, address);
   if (matches.length) {
     return {
-      matches: true, files: true, next: null, number: 1, pages: [], inside: [], about: true,
+      matches: true, files: true, next: null, maybe: null, number: 1, pages: [], inside: [], about: true,
       demos: matches.map((m) => ({
         id: String(m.id), name: `match #${m.id}`, file: false, map: m.map, date: m.date, size: 0, url: m.demoUrl, page: m.pageUrl,
         match: { id: m.id, scoreA: m.scoreA, scoreB: m.scoreB, server: m.server },
@@ -208,6 +210,8 @@ interface Shelf {
   at: number;
   demos: Map<string, Listed>;
   next: string | null;
+  /** A link that may lead to the next page: only the person can tell. */
+  maybe: MaybeNext | null;
   /** The addresses that were read, the number of the last page, and how many brought nothing new in a row. */
   pages: Set<string>;
   number: number;
@@ -215,7 +219,7 @@ interface Shelf {
   /** What the list had before it was read anew, until it is read to its end again: these demos can still be downloaded. */
   old?: Map<string, Listed>;
 }
-const newShelf = (address: string): Shelf => ({ at: Date.now(), demos: new Map(), next: null, pages: new Set([address]), number: 1, empty: 0 });
+const newShelf = (address: string): Shelf => ({ at: Date.now(), demos: new Map(), next: null, maybe: null, pages: new Set([address]), number: 1, empty: 0 });
 const shelves = new Map<string, Shelf>();
 /** One request after the other for each site. */
 const turns = new Map<string, Promise<unknown>>();
@@ -233,17 +237,25 @@ function shelve(shelf: Shelf, address: string, list: List): void {
   // (a blog has pages without a demo in between; a list that leads back is over)
   shelf.empty = shelf.demos.size > before ? 0 : shelf.empty + 1;
   shelf.next = list.next && !shelf.pages.has(list.next) && shelf.empty < EMPTY_PAGES ? list.next : null;
+  shelf.maybe = !shelf.next && list.maybe && !shelf.pages.has(list.maybe.url) ? list.maybe : null;
   if (!shelf.next) shelf.old = undefined;
 }
 
-type Read = { site: Site; demos: Listed[]; more: boolean };
+type Read = { site: Site; demos: Listed[]; more: boolean; maybe: MaybeNext | null };
 /** Refresh was pressed and is not answered yet: who presses it again gets the same answer. */
 const refreshing = new Map<string, Promise<Read>>();
 
-/** The demos of a site as far as they were read. `more`: read one more page of the list. */
-export async function listDemos(id: string, o: { refresh?: boolean; more?: boolean; stop?: AbortSignal } = {}): Promise<Read> {
-  const site = await siteById(id);
-  if (siteOff()) return { site, demos: [], more: false };
+/** The demos of a site as far as they were read. `more`: read one more page of the list. `trust`: the person says that the link
+ *  that may be the next page is it. */
+export async function listDemos(id: string, o: { refresh?: boolean; more?: boolean; trust?: boolean; stop?: AbortSignal } = {}): Promise<Read> {
+  let site = await siteById(id);
+  if (siteOff()) return { site, demos: [], more: false, maybe: null };
+  const shelf = shelves.get(id), maybe = shelf?.maybe;
+  if (o.trust && shelf && maybe) {
+    await saved.change((all) => { if (all[id]) all[id] = { ...all[id], paging: maybe.key }; return !!all[id]; });
+    site = { ...site, paging: maybe.key };
+    Object.assign(shelf, { next: maybe.url, maybe: null });
+  }
   if (!o.refresh) return read(site, o);
   let mine = refreshing.get(id);
   if (!mine) {
@@ -261,11 +273,11 @@ function read(site: Site, o: { refresh?: boolean; more?: boolean; stop?: AbortSi
     if (o.more && shelf?.next) {
       const at = shelf.next, page = await askPage(at, site, o.stop);
       shelf.pages.add(at);
-      if (page.html === null) shelf.next = null; else shelve(shelf, page.url, readList(page.html, page.url, { charset: page.charset, number: shelf.number + 1 }));
+      if (page.html === null) shelf.next = null; else shelve(shelf, page.url, readList(page.html, page.url, { charset: page.charset, number: shelf.number + 1, trusted: site.paging }));
     } else if (!shelf || o.refresh || (!o.more && Date.now() - shelf.at > FRESH_MS)) {
       const page = await askPage(site.url, site, o.stop);
       if (page.html === null) throw new PlainError(`${site.name} sent a file instead of a page.`);
-      const list = readList(page.html, page.url, { charset: page.charset }), before = shelf;
+      const list = readList(page.html, page.url, { charset: page.charset, trusted: site.paging }), before = shelf;
       shelf = { ...newShelf(site.url), old: before?.demos };
       shelve(shelf, page.url, list);
       // Most lists have the new demos first. When the page goes over into what was read before, the rest is still
@@ -279,7 +291,7 @@ function read(site: Site, o: { refresh?: boolean; more?: boolean; stop?: AbortSi
       }
       shelves.set(id, shelf);
     }
-    return { site, demos: [...shelf.demos.values()], more: !!shelf.next };
+    return { site, demos: [...shelf.demos.values()], more: !!shelf.next, maybe: shelf.maybe };
   });
 }
 
