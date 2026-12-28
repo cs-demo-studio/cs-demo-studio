@@ -157,6 +157,8 @@ export function readDoc(html: string, address: string): Doc {
     if (tag === 'link' && /\bnext\b/i.test(at.rel ?? '')) addLink(root, at.href ?? '', at, 'link');
     if (tag === 'meta' && /^refresh$/i.test(at['http-equiv'] ?? '')) addLink(root, /url\s*=\s*['"]?([^'"\s]+)/i.exec((at.content ?? '').slice(0, 500))?.[1] ?? '', at, 'refresh');
     if (tag === 'frame' || tag === 'iframe') addLink(root, at.src ?? '', at, 'frame');
+    // (a menu that is one picture)
+    if (tag === 'area') addLink({ tag, up: now, depth: now.depth + 1, from: text.length, to: text.length }, addressOf(at), { ...at, title: at.title || at.alt }, 'link');
     if (VOID.has(tag)) continue;
     const rule = ENDS.get(tag);
     if (rule?.these.some((t) => open.get(t))) {

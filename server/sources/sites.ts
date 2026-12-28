@@ -326,6 +326,11 @@ function typedAddresses(typed: string): URL[] {
 /** What lookAt has found, until it is added. */
 const lookedAt = new Map<string, { entry: Saved; shelf: Shelf }>();
 
+/** The addresses that pages have offered, each with the host of its site when that is in the person's network, else ''. The
+ *  person picks one by its name, so it is not one that they know: it may not lead into their network. */
+const offered = new Map<string, string>();
+const isFront = (u: URL): boolean => /^\/(?:index\.\w+)?$/i.test(u.pathname) && !u.search;
+
 /** "Add a site" looks at one address at a time, and at none once its window is closed. */
 let looking: AbortController | null = null;
 export function stopLooking(): void { looking?.abort(); looking = null; }
@@ -348,7 +353,7 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
   stopLooking();
   const { signal } = looking = new AbortController();
 
-  const where = { name: nameOf(first), local: await isLocal(first.hostname) ? first.hostname : '' };
+  const by = offered.get(first.href), where = { name: nameOf(first), local: (by === undefined || by === first.hostname) && await isLocal(first.hostname) ? first.hostname : '' };
   let page: Page;
   // (a firewall can swallow what is asked of the "https" that a site does not have)
   try { page = await askPage(first.href, where, signal, tries[1] ? Math.min(8_000, patience.page) : patience.page); } catch (err) {
@@ -371,15 +376,20 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
     if (worth(list) > worth(best.list)) best = { url: near.url, list };
   }
   // The front page of a site often has only the latest demos, and one or two links that may be demos are no list: then a page
-  // that speaks of demos can have more.
-  const n = best.list.demos.length, at = new URL(best.url), front = /^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search, few = (!best.list.files && n < 3) || (front && !best.list.next && n < 30);
-  const others = [...new Map(pages.filter((p) => p.url !== best.url).map((p) => [p.url, p])).values()].filter((p) => !n || (few && p.likely)).sort((a, b) => Number(b.likely) - Number(a.likely));
+  // of demos, matches or files can have more.
+  const n = best.list.demos.length, few = (!best.list.files && n < 3) || (n < 30 && (isFront(first) || isFront(new URL(best.url))));
+  const others = [...new Map(pages.filter((p) => p.url !== best.url && typeof mayAsk(p.url, new URL(p.url).hostname === where.local) !== 'string').map((p) => [p.url, p])).values()].filter((p) => !n || (few && p.mark > 1)).sort((a, b) => b.mark - a.mark);
   if (!n && !others.length) {
     throw new PlainError(about ? `${where.name} has a page about demos, but the program finds none on it. Some sites draw their list with a script, which only a web browser can do. ${BY_HAND}`
       : `No demos were found on ${where.name}. Try the address of the page that has the links to the demos.`);
   }
   const site = n ? remember(best.url, best.list, where.local, builtIn) : null;
-  return site && !others.length ? { site } : { pages: { name: where.name, about: about && !n, demos: n, site, pages: others.map(({ name, url }) => ({ name, url })) } };
+  if (site && !others.length) return { site };
+  if (offered.size > 5_000) offered.clear();
+  for (const p of others) offered.set(p.url, where.local);
+  // (a list that goes on is more likely the whole one than a page of files)
+  const pick = site && best.list.next && n >= 10 && others[0].mark < 3 ? -1 : 0;
+  return { pages: { name: where.name, about: about && !n, demos: n, site, pages: others.map(({ name, url }) => ({ name, url })), pick } };
 }
 
 /** Keeps what was found until it is added. */

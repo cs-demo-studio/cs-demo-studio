@@ -80,8 +80,9 @@ export function dateInName(name: string, dayFirst: () => boolean | null = () => 
   const hltv = HLTV_NAME.exec(name);
   const said = hltv ? date(2000 + Number(hltv[1]), hltv[2], hltv[3], hltv[4], hltv[5]) : '';
   if (said) return said;
-  const m = /(?<!\d)(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_. T]{0,3}([0-2]\d)[-_.:h]?([0-5]\d)(?:[-_.:m]?[0-5]\d)?)?(?!\d)/.exec(name);
-  return (m && date(m[1], m[2], m[3], m[4], m[5])) || (datesInText(name.replace(/_/g, ' '), dayFirst)[0] ?? '');
+  // (not the "2026_02-17" of "26-12-2026_02-17", which is a day and a time)
+  const m = /(?<!\d)(?<!\d[-_.][01]?\d[-_.])(20\d\d)[-_.]?([01]\d)[-_.]?([0-3]\d)(?:[-_. T]{0,3}([0-2]\d)[-_.:h]?([0-5]\d)(?:[-_.:m]?[0-5]\d)?)?(?!\d)/.exec(name);
+  return (m && date(m[1], m[2], m[3], m[4], m[5])) || (datesInText(name.replace(/_/g, ' ').replace(/(\d{4}) (\d\d)[-.](\d\d)(?![\d-])/, '$1 $2:$3'), dayFirst)[0] ?? '');
 }
 
 /** The names of the months, without marks on the letters: English, German, French, Spanish, Portuguese, Italian, Dutch,
@@ -114,11 +115,13 @@ const DAY_MONTH = new RegExp(`(?<!\\d)(\\d{1,2})(?:st|nd|rd|th|er|\\.)?(?:[- ]| 
 const MONTH_DAY = new RegExp(`(?<!\\p{L})${MONTH}\\.? (\\d{1,2})(?:st|nd|rd|th)?,? (\\d{4})(?!\\d)${TIME}`, 'giu');
 const YEAR_LAST = new RegExp(`(?<![\\d.])(\\d{1,2})([./-]|\\. )(\\d{1,2})\\2(\\d{4})(?!\\d)${TIME}`, 'gi');
 
+/** What stands before a day that is about something else: when a file was downloaded last, or since when its writer is a member. */
+const ELSE = /(?:zuletzt|last (?:download(?:ed)?|post|reply|visit|seen|login)|ostatnie pobranie|dernier t[ée]l[ée]chargement|registered|joined|join date|registriert(?: seit)?|dabei seit|mitglied seit|member since|do[łl][ąa]czy[łl]|zarejestrowany|регистрация|зарегистрирован|inscrit(?: le)?|registrado(?: el)?|iscritto(?: il)?|kay[ıi]t tarihi|csatlakozott)\s*:?\s*$/iu;
 /** The dates in one line of text, in their order. `dayFirst`: what 03/04/2026 means on this page, null when
  *  nobody can tell. */
 export function datesInText(s: string, dayFirst: () => boolean | null): string[] {
   const found: { at: number; said: string }[] = [];
-  const all = (re: RegExp, read: (m: RegExpMatchArray) => string) => { for (const m of s.matchAll(re)) { const said = read(m); if (said) found.push({ at: m.index!, said }); } };
+  const all = (re: RegExp, read: (m: RegExpMatchArray) => string) => { for (const m of s.matchAll(re)) { const said = read(m); if (said && !ELSE.test(s.slice(Math.max(0, m.index - 30), m.index))) found.push({ at: m.index, said }); } };
   all(YEAR_FIRST, (m) => date(m[1], m[2], m[3], m[4], m[5], m[6]));
   all(YEAR_MONTH_DAY, (m) => date(m[1], month(m[2]), m[3], m[4], m[5], m[6]));
   all(DAY_MONTH, (m) => date(m[3], month(m[2]), m[1], m[4], m[5], m[6]));

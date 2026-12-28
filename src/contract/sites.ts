@@ -44,6 +44,8 @@ export interface SitePages {
   /** The page has some demos, as front pages have the latest ones: the site with them, and how many they are. */
   site: DemoSite | null;
   demos: number;
+  /** Which of `pages` is suggested, -1 for the page itself. */
+  pick: number;
 }
 
 /** The demos of a site as far as its pages were read. */

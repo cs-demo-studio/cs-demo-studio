@@ -59,7 +59,7 @@ test('a site is added by its front page: the person picks the page with the demo
   site.pages = { '/': '<a href="/forum">Forum</a><a href="/downloads">Files</a><a href="/hltv">HLTV demos</a>', '/downloads': '<a href="/anticheat.zip">x</a>', '/hltv': { status: 301, headers: { Location: '/hltv/' } }, '/hltv/': list(0, 3) };
   // (without "http://": the site has no https)
   const front = await sites.lookAt(` ${site.host} `);
-  assert.deepEqual(front, { pages: { name: site.host, about: false, demos: 0, site: null, pages: [{ name: 'HLTV demos', url: `${site.url}/hltv` }, { name: 'Files', url: `${site.url}/downloads` }, { name: 'Forum', url: `${site.url}/forum` }] } });
+  assert.deepEqual(front, { pages: { name: site.host, about: false, demos: 0, site: null, pages: [{ name: 'HLTV demos', url: `${site.url}/hltv` }, { name: 'Files', url: `${site.url}/downloads` }, { name: 'Forum', url: `${site.url}/forum` }], pick: 0 } });
   assert.deepEqual(site.asked, ['/']);
   const found = await walk(site.host, 'HLTV demos');
   assert.ok('site' in found);
@@ -101,10 +101,51 @@ test('the page that was typed stays the one when it has demos, whatever it links
   site.pages = { '/': `${list(0, 2)}<a href="/all">All demos</a><a href="/files">Files</a>`, '/all': list(0, 9, '<a rel="next" href="/all?p=2">Next</a>'), '/files': list(20, 40) };
   const front = await sites.lookAt(site.host);
   assert.ok('pages' in front);
-  assert.deepEqual([front.pages.demos, front.pages.site?.url, front.pages.pages.map((x) => x.name)], [2, `${site.url}/`, ['All demos']]);
+  assert.deepEqual([front.pages.demos, front.pages.site?.url, front.pages.pages.map((x) => x.name)], [2, `${site.url}/`, ['All demos', 'Files']]);
   // the few that it has can be added all the same
   await sites.addSite(front.pages.site!.id);
   assert.equal((await sites.listDemos(front.pages.site!.id)).demos.length, 2);
+});
+
+test('the front page of a forum: its board "Demos" is a page to pick, not a demo with the day of its last post', async () => {
+  const board = (href: string, name: string, last: string) => `<div class="node"><h3><a href="${href}">${name}</a></h3><dl><dt>Threads</dt><dd>12</dd></dl><a href="/threads/x.69/post-96">${last}</a> <time datetime="2026-12-27T21:40:00">Dec 27, 2026</time> <a href="/members/kix.6/">kix</a></div>`;
+  for (const [href, name] of [['/forums/demos.6/', 'Demos'], ['/forum/6-hltv-demos/', 'HLTV demos'], ['/forumdisplay.php?6-Demos', 'Demos'], ['/hltv-demki-f6.html', 'Демки']]) {
+    site.pages = { '/': `<title>Rapid - Forum</title>${board('/forums/news.2/', 'News', 'New server')}${board(href, name, 'Final vs Nexus de_nuke')}${board('/forums/talk.3/', 'Talk', 'Mix')}` };
+    const r = await sites.lookAt(site.host);
+    assert.ok('pages' in r, name);
+    assert.deepEqual([r.pages.demos, r.pages.pages[0]], [0, { name, url: site.url + encodeURI(href) }]);
+  }
+});
+
+test('a front page with the latest demos: the page of matches or files can have them all, also behind a refresh', async () => {
+  site.pages = { '/': '<meta http-equiv="refresh" content="0; url=/news.php">', '/news.php': `<title>Rapid</title><nav><a href="/matches">Matches</a> <a href="/team">Team</a></nav>${list(0, 5, '<a href="/page/2/">Older posts</a>')}`, '/matches': list(0, 40) };
+  const r = await sites.lookAt(site.host);
+  assert.ok('pages' in r);
+  assert.deepEqual([r.pages.demos, r.pages.site?.url, r.pages.pages.map((p) => p.name), r.pages.pick], [5, `${site.url}/news.php`, ['Matches'], 0]);
+  // (a list that goes on is more likely the whole one)
+  site.pages = { '/': `<title>Demos</title><a href="/files">Files</a>${list(0, 20, '<a rel="next" href="/?page=2">Next</a>')}` };
+  const long = await sites.lookAt(site.host);
+  assert.deepEqual('pages' in long && [long.pages.demos, long.pages.pick], [20, -1]);
+});
+
+test('a page that a site offers does not lead into the own network, also when the person picks it', async (t) => {
+  site.pages = { '/': `<a href="http://localhost:${site.host.split(':')[1]}/hltv/">HLTV demos</a> <a href="http://192.168.1.1/hltv/">Demos of the LAN</a> <a href="/forum">Forum</a>`, '/hltv/': list(0, 3) };
+  const r = await sites.lookAt(site.host);
+  assert.deepEqual('pages' in r && r.pages.pages.map((p) => p.name), ['Forum']);
+  // that a name leads there is only known when it is asked for
+  const { lookup } = dns, promised = dns.promises.lookup, here = [{ address: '127.0.0.1', family: 4 }];
+  t.after(() => { dns.lookup = lookup; dns.promises.lookup = promised; });
+  dns.lookup = ((_host: string, _o: object, done: (e: null, a: object[]) => void) => { done(null, here); }) as unknown as typeof lookup;
+  dns.promises.lookup = (async () => here) as unknown as typeof promised;
+  const inside = `http://intern.rapid.test:${site.host.split(':')[1]}/hltv/`;
+  site.pages['/'] = `<a href="${inside}">HLTV demos</a>`;
+  const named = await sites.lookAt(site.host);
+  assert.deepEqual('pages' in named && named.pages.pages.map((p) => p.url), [inside]);
+  site.asked = [];
+  assert.match(await fails(sites.lookAt(inside)), /leads to this PC or the local network/);
+  assert.deepEqual(site.asked, []);
+  // (typed in by hand the same host may be asked)
+  assert.ok('site' in await sites.lookAt(`${inside}?`));
 });
 
 test('looking at a site follows no link that does something: a panel keeps its recordings', async () => {

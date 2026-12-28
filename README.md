@@ -225,10 +225,11 @@ these network requests only:
 - each web site in Open Demo (nyc.kill-zone.net, the10man.net and the ones you added) is asked for its
   public list when you click its tab, open the window on it, press **Refresh** or **Read more**, or search in
   a list that was not read yet. A list on several pages is read up to ten pages at a time. When you add a site,
-  the program asks for the address you enter and for the pages you pick, with the frames in them, and then
-  reads its list. When you download a demo, it is fetched from where its link leads, which can be
-  another place than the site; as with a web browser, that place is told which site has the link. When the
-  program starts, it does not ask any of them for anything by itself;
+  the program asks for the address you enter and for the pages you pick, with the frames in them or the page
+  they lead on to, and then reads its list. When you download a demo, it is fetched from where its link leads,
+  which can be another place than the site; as with a web browser, that place is told which site has the link.
+  If the link leads to a page about the demo, the program takes the download from there. When the program
+  starts, it does not ask any of them for anything by itself;
 - opening a demo fetches the server files that are in none of your game folders (maps with their
   textures and sky pictures, models, sounds and sprites, nothing else) from the download address that
   server gave its players. The address is written in the demo, and it is asked without a question. The

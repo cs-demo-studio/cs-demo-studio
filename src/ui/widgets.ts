@@ -445,7 +445,8 @@ export class ListView<T> {
     } else if (ev.key === 'Enter' && this.selected) {
       ev.preventDefault();
       ev.stopPropagation();
-      this.opts.onActivate?.(this.selected);
+      // (not again and again while the key is held down)
+      if (!ev.repeat) this.opts.onActivate?.(this.selected);
     }
   }
 }
