@@ -20,6 +20,13 @@ All notable changes to this project are listed here. The format is based on
   first one was taken.
 - A download never replaces another demo that has the same file name: the new one gets a number.
 
+### Fixed
+
+- Silent guns in HLTV demos. An HLTV that records few pictures a second, like the one of the10man.net, leaves out more
+  than half of all shots, and most other HLTV demos lack some. The program now finds these shots by the movement of
+  the players and plays them like all others: the sound, the flash, the gun in hand, the shell and the bullet hole.
+  The puffs that a smoke grenade gives off are filled in as well.
+
 ## [3.3.0] - 2026-12-27
 
 ### Changed
