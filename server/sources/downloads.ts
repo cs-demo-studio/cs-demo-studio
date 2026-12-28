@@ -49,13 +49,21 @@ export async function downloadedDemoFiles(): Promise<string[]> {
   return files.filter((f): f is string => !!f);
 }
 
+/** Whether two dates cannot be the same match: more than a day apart, or half a day when both say the time. (The clocks
+ *  of a site and of its server can be some hours apart.) */
+function farApart(a: string, b: string): boolean {
+  const hours = a.length > 10 && b.length > 10, at = (s: string): number => Date.parse(hours ? `${s.replace(' ', 'T')}Z` : s.slice(0, 10));
+  return Math.abs(at(a) - at(b)) > (hours ? 14 : 24) * 60 * 60 * 1000;
+}
+
 /** The downloaded file of each of these demos of a site, null for one that is not on this PC, or that was
  *  another one when it was downloaded. */
 export async function localFiles(site: string, demos: { id: string; date: string; size: number }[]): Promise<(string | null)[]> {
   const all = await downloads.entries();
   return Promise.all(demos.map((d) => {
     const key = keyOf(site, d.id), said = all[noteOf(key)];
-    return all[key] && (said === undefined || agrees(said, d)) ? existing(all[key]) : null;
+    // (an address that was typed, of something that does not say how long it is: nobody knows whether it is still the same)
+    return all[key] && !(site === 'link' && !d.size) && (said === undefined || agrees(said, d)) ? existing(all[key]) : null;
   }));
 }
 
@@ -118,7 +126,7 @@ export function startDownload(site: string, demo: string): SiteJob {
   // a second request for the same demo gets the running job (unless that one is being stopped)
   const running = [...jobs.values()].find((j) => j.site === site && j.demo === demo && (j.state === 'downloading' || j.state === 'unpacking') && !runs.get(j.id)?.stopped);
   if (running) return running;
-  const job: SiteJob = { id: `d${jobs.size + 1}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, fresh: false, others: 0, error: null };
+  const job: SiteJob = { id: `d${jobs.size + 1}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, made: [], others: 0, error: null };
   jobs.set(job.id, job);
   const folder = downloadDir;
   const run: Run = { ctrl: new AbortController(), stopped: false, done: Promise.resolve(), marker: path.join(PART_MARKS, `${process.pid}-${job.id}.json`), parts: [] };
@@ -360,8 +368,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
       const html = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? await fsp.readFile(got.part, 'utf8') : '';
       const { demos } = readDemoPage(html, got.url), at = new URL(got.url);
       const astray = got.url === demo.page || (/^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search) || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(demo.url).pathname);
-      const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map)
-        || Math.abs(Date.parse(demo.date.slice(0, 10)) - Date.parse(d.date.slice(0, 10))) > 3 * 24 * 60 * 60 * 1000;
+      const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map) || farApart(demo.date, d.date);
       const next = demos.find((d) => demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray && !other(demos[0]) ? demos[0] : undefined);
       if (!next) throw new PlainError(noDemo);
       got = await fetchFile(next.url, got.url);
@@ -417,7 +424,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
       return true;
     });
     job.others = placed.length - 1;
-    job.fresh = placed[0].fresh;
+    job.made = placed.filter((p) => p.fresh).map((p) => p.file);
     job.file = placed[0].file;
     job.state = 'done';
   } catch (err) {

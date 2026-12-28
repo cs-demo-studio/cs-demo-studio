@@ -96,7 +96,8 @@ export class SiteTab {
     const mine = ++this.turn;
     this.reading = true;
     this.moreBtn.hidden = true;
-    if (how === 'more') this.limit = this.pages + PAGES;
+    // (the end of a list that is known is only looked at once more)
+    if (how === 'more' || (how === 'known' && this.loaded && !this.more)) this.limit = this.pages + PAGES;
     let got = false;
     try {
       this.say(how === 'more' ? `${this.count()} so far. Reading on...` : 'Reading the list...');
@@ -153,8 +154,8 @@ export class SiteTab {
   }
 
   /** A new file has this name now: the demos that were in it before are gone. */
-  lost(file: string, but: SiteDemo): void {
-    for (const d of this.all) if (d.localFile?.toLowerCase() === file.toLowerCase() && (d.site !== but.site || d.id !== but.id)) { d.localFile = null; this.list.refreshRow(d); }
+  lost(file: string, but: SiteDemo | null): void {
+    for (const d of this.all) if (d.localFile?.toLowerCase() === file.toLowerCase() && (d.site !== but?.site || d.id !== but?.id)) { d.localFile = null; this.list.refreshRow(d); }
   }
 
   private stateOf(d: SiteDemo): string {

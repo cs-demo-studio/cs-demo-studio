@@ -333,7 +333,7 @@ export class DemoBrowser {
     }
     const d: Download = {
       of, stop: new AbortController(), leftAlone: !this.dlg.isOpen,
-      job: { id: '', site: of.site, demo: of.id, state: 'downloading', received: 0, total: 0, file: null, fresh: false, others: 0, error: null },
+      job: { id: '', site: of.site, demo: of.id, state: 'downloading', received: 0, total: 0, file: null, made: [], others: 0, error: null },
     };
     // (what was left of an earlier try is over)
     this.downloads.set(keyOf(of), d);
@@ -342,14 +342,14 @@ export class DemoBrowser {
     const tab = () => this.sites.get(of.site);
     let stopped = false;
     try {
-      const { file, fresh, others } = await this.api.fetchDemo(of.site, of.id, (job) => {
+      const { file, made, others } = await this.api.fetchDemo(of.site, of.id, (job) => {
         if (d.stop.signal.aborted) return; // it says that it is being stopped until it is
         d.job = job;
         this.showDownloads();
         tab()?.update(of);
       }, d.stop.signal);
       of.localFile = file;
-      if (fresh) for (const t of this.sites.values()) t.lost(file, of);
+      for (const m of made) for (const t of this.sites.values()) t.lost(m, m === file ? of : null);
       tab()?.update(of, file);
       await this.refresh();
       d.demo = await this.entryFor(file, of);

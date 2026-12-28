@@ -64,8 +64,9 @@ function once(url: URL, local: boolean, signal: AbortSignal, from: string | unde
       headers: { 'User-Agent': USER_AGENT, Accept: '*/*', 'Accept-Encoding': 'identity', ...referer },
     }, (res) => { answer = res; resolve(res); });
     let answer: http.IncomingMessage | null = null;
-    // (an answer that does not say its length looks complete when the connection breaks: only the request hears of it)
-    req.on('error', (err) => { reject(err); answer?.destroy(err); });
+    // (An answer that does not say its length looks complete when the connection breaks: only the request hears of it.
+    // One that came whole stays, also when the script of the site prints something behind it.)
+    req.on('error', (err) => { reject(err); if (!answer?.complete) answer?.destroy(err); });
     // (an answer that is none, such as "101 Switching Protocols", ends without an error)
     req.on('close', () => reject(Object.assign(new Error('no answer'), { code: 'ECONNRESET' })));
   });

@@ -1377,8 +1377,8 @@ Downloads from web sites: what a file is, is read from its first bytes, never fr
 streamed to `<download folder>\<name>.<pid>-<n>.part`, its `.dem` entries are inflated as a stream and
 checked against the size and CRC in the zip, then the zip is deleted; a `.dem` is taken as it is and a `.gz`
 unpacked, and what does not begin like a demo in the end is not kept. When a link leads to a page instead, the
-program goes on to the demo with that name on it. The only demo there is taken too, but not when its name, map or
-day is another one, and not when the link was one to a file: a dead link often leads to the front page of a site
+program goes on to the demo with that name on it. The only demo there is taken too, but not when its name or map is
+another one or its time is far off (14 hours, or a day when one of them has no time), and not when the link was one to a file: a dead link often leads to the front page of a site
 or to "deleted", with the newest demo below. A demo keeps the name it came with; when another demo has that name already, it becomes "name (2).dem", and when it is the same demo,
 the one that is there is used. Any failure or a stop deletes the partial files, and so does quitting (the installed program's
 `will-quit` and update restart, `server/main.ts` when the window is gone or on Ctrl+C:
@@ -1406,10 +1406,13 @@ and notes the built-in ones that they removed. A site is only asked when the per
   languages). Their row must have a map. A date is enough only when the page calls itself one of demos or the link
   speaks of one, because news and forum topics have dates too. A page without any of these is searched for whole
   addresses of demos in its scripts.
-- Nobody has clicked the links that the program follows by itself, to look for the list or for its next page. So it
-  leaves alone what may do something: links whose address or text says delete, edit, upload, log out and the like,
-  links that hand out a file, and those with a number that stand in the row of a demo, as in the panel of an
-  HLTV.
+- `words.ts` knows what the words of a link are about, in the languages of such sites: a demo, a download, something
+  that only shows, or something that is done. A link can delete a recording or stop a server, as in the panel of an
+  HLTV, and no list of such words is ever complete. So it goes the other way round: the program opens a link by itself
+  (to look for the list) only when all that it says is known to be harmless; a word that nobody knows is enough to
+  leave it alone. The same goes for the next page, unless it says so by `rel` or by a usual page number, and a "2" that
+  stands in the row of a demo is about that demo. A link that does something is never listed as a demo either, and
+  one with an unknown word in the place of a command only when it says that it is a download.
 - `facts.ts` reads map, date and size, first from the name of the file (the game's own
   `HLTV-<yymmddhhmm>-<map>`), then from what stands closest to the link: its line, its card, its row. What a row
   with several demos says counts only when it is one and the same for all. A value that is not certain is left

@@ -54,7 +54,7 @@ globalThis.fetch = (async (input: string) => {
     case '/api/sites/add': { const bad = await adding; if (bad) return json({ error: bad.message }, 502); }
       return json(sites = [...sites, { id: q('site'), name: q('site'), url: `https://${q('site')}/`, matches: false }]);
     case '/api/sites/remove': return json(sites = sites.filter((s) => s.id !== q('site')));
-    case '/api/sites/download': return json(jobs[q('demo')] = { id: q('demo'), site: q('site'), demo: q('demo'), state: 'downloading', received: MB, total: 100 * MB, file: null, fresh: false, others: 0, error: null });
+    case '/api/sites/download': return json(jobs[q('demo')] = { id: q('demo'), site: q('site'), demo: q('demo'), state: 'downloading', received: MB, total: 100 * MB, file: null, made: [], others: 0, error: null });
     case '/api/sites/job': return json(jobs[q('id')]);
     // (one that has ended stays as it is)
     case '/api/sites/cancel': if (jobs[q('id')].state !== 'done') jobs[q('id')] = { ...jobs[q('id')], state: 'error', error: 'Stopped.' }; return json(jobs[q('id')]);
@@ -64,7 +64,7 @@ globalThis.fetch = (async (input: string) => {
 /** Requests that make the server ask a site. */
 const contacts = () => asked.filter((u) => /^\/api\/sites\/(?:demos|look|download)/.test(u));
 const fileOf = (id: number) => `D:\\demos\\match${id}.dem`;
-const ends = (id: number | string, file = fileOf(Number(id)), others = 0, fresh = true) => { jobs[id] = { ...jobs[id], state: 'done', received: 100 * MB, file, fresh, others }; };
+const ends = (id: number | string, file = fileOf(Number(id)), others = 0, made = [file]) => { jobs[id] = { ...jobs[id], state: 'done', received: 100 * MB, file, made, others }; };
 const fails = (id: number, error: string) => { jobs[id] = { ...jobs[id], state: 'error', error }; };
 
 const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
@@ -660,6 +660,28 @@ test('no demo opens after the window was closed while the program looked for its
   assert.deepEqual([w.opened, w.closed], [[], [false]]);
 });
 
+test('a list that was read to its end stays complete, however often the window is opened', async () => {
+  pages[TEN] = [['a-de_nuke'], ['b-de_train']];
+  const w = program(), real = globalThis.fetch;
+  await onTen(w);
+  // (after a while the server offers the last page once more: a thread has its new demos there)
+  let last = false;
+  globalThis.fetch = (async (url: string) => {
+    if (!url.startsWith('/api/sites/demos')) return real(url);
+    const { demos } = await (await real(`/api/sites/demos?site=${TEN}`)).json() as { demos: SiteDemo[] };
+    last = !last;
+    return new Response(JSON.stringify({ demos, more: last }));
+  }) as typeof fetch;
+  try {
+    for (let i = 0; i < 14; i++) {
+      press(w.el, 'Cancel');
+      await w.browser.show();
+      await until('the end of the list', () => /on ten\.test/.test(status(w)));
+      assert.deepEqual([status(w), buttons(shown(w)).map((b) => b.textContent)], ['2 demos on ten.test.', ['Remove site']], `opening ${i + 2}`);
+    }
+  } finally { globalThis.fetch = real; }
+});
+
 test('a new demo that took the name of an old one: only it is "On this PC", in every tab', async () => {
   const path = 'D:\\demos\\hltv.dem';
   sites = [...sites, { id: 'other.test', name: 'other.test', url: 'https://other.test/', matches: false }];
@@ -682,6 +704,17 @@ test('a new demo that took the name of an old one: only it is "On this PC", in e
   assert.deepEqual(states(), ['On this PC', '']);
   clickTab(w, 'other.test');
   assert.deepEqual(states(), ['']);
+  // also when it is the second one of a zip
+  const v = program();
+  local = { [`https://${TEN}/a-de_nuke`]: 'D:\\demos\\map2.dem' };
+  await onTen(v);
+  shown(v).querySelectorAll('.vg-list-row')[0].dispatchEvent(new SmallEvent('mousedown'));
+  press(v.el, 'Download and open');
+  await until('its line', () => inWindow(v).some((l) => l.includes('of 100.0 MB')));
+  v.browser.close();
+  ends(`https://${TEN}/b-de_train`, 'D:\\demos\\map1.dem', 1, ['D:\\demos\\map1.dem', 'D:\\demos\\map2.dem']);
+  await until('the demo', () => inMain(v)[0]?.startsWith('b-de_train is downloaded.'));
+  assert.deepEqual(shown(v).querySelectorAll('.vg-list-row').map((r) => r.children[4].textContent), ['On this PC', '']);
 });
 
 test('a site of matches whose page says less than it did: what is there is shown, and nothing else', async () => {
