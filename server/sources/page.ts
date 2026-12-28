@@ -5,7 +5,7 @@
 import { beginsLikeMap, dateInName, dateOfTime, datesInText, dayIsFirst, isMap, mapInHltvName, mapInName, mapsInText, oneMap, sizeInText, withoutMaps } from './facts.ts';
 import { decodeEntities, type Doc, type El, type Link, plain, queryEncoder, readDoc } from './html.ts';
 import { asked, asksOf, countsSomethingElse, endOf, folderOf, formOf, harmless, isNamed, judge, kindOf, mayBePage, namesOn, numberOf, pageFolder, PAGE_LINK, type PageLink, unescapeUrl, within } from './links.ts';
-import { about, DEMO, GET, LISTS, OTHER, SHOWS, speaks, UNKNOWN } from './words.ts';
+import { about, DEMO, GET, LISTS, LOADS, MATCH, OTHER, SHOWS, speaks, UNKNOWN } from './words.ts';
 
 export interface PageDemo {
   url: string;
@@ -27,6 +27,8 @@ export interface DemoPage {
   number: number;
   /** Other pages of the site that may have the demos, the likeliest first. */
   near: string[];
+  /** It calls itself a page of demos. */
+  about: boolean;
 }
 
 const MAX_DEMOS = 20_000;
@@ -44,6 +46,10 @@ const EMPTY_WORDS = new Set('it click here watch view show open link zip rar dem
 /** Whether a text says something about the demo: "Red vs Blue", but not "Download demo 1". */
 const tells = (s: string): boolean => (s.toLowerCase().match(/[\p{L}\d]+/gu) ?? []).some((w) => !EMPTY_WORDS.has(w) && !(about(w) & (DEMO | GET)) && !/^\d+$/.test(w));
 
+/** A topic of a forum: one about demos is no demo, unless it names a map. */
+const TOPIC = /(?:^|[/?&=_-])(?:view|show)?(?:topics?|threads?|posts?)(?=[/.?&=_-]|$)|find(?:comment|post)/i;
+/** Somebody's page: who played, or who wrote about it. */
+const PERSON = /(?:^|[/?&=])(?:profiles?|profil\p{L}{0,2}|members?|users?|players?|gracz|spieler|jugador|jogador)(?=[/.=?&-]|$)/iu;
 /** Another version of a page, as wikis have them. */
 const OTHER_VERSION = /[?&;](?:oldid|diff|printable)=|action=history|(?:^|[^a-z])(?:permalink|permanent link)(?:[^a-z]|$)/i;
 
@@ -142,8 +148,10 @@ function factsOf(doc: Doc, el: El, name: string, file: boolean, near: Near[], da
     if (date || n.own !== own) continue;
     // (the border between two cells stays: "27.12.2026 | 16:12" is a day and a score)
     const times = timesIn(doc, n.from, n.to), said = times.length ? times : datesInText(plain(n.text.replace(/\t/g, ' | ')), dayFirst);
-    // the first day in the line of a link is its own; a card or a row with several days says nothing
-    if ((own && n.line) || new Set(said.map((d) => d.slice(0, 10))).size === 1) date = said[0] ?? '';
+    // the first day in the line of a link is its own; a card or a row with several days says nothing, unless they are the
+    // begin and the end of a match: "Dec 27 2026 11:51PM - Dec 28 2026 12:31AM"
+    const [a, b] = said.map((d) => Date.parse(`${d.replace(' ', 'T')}Z`)), match = said.length === 2 && said.every((d) => d.length > 10) && b >= a && b - a < 12 * 3_600_000;
+    if ((own && n.line) || match || new Set(said.map((d) => d.slice(0, 10))).size === 1) date = said[0] ?? '';
   }
 
   // "Map 1 (45 MB), Map 2 (38 MB)": what follows a link in brackets is about that link
@@ -268,7 +276,9 @@ function likelyDemos(doc: Doc, links: PageLink[], here: URL, named: Found[], isN
     if (taken.has(key) || url.href === here.href || byHref.has(url.href) || judged.has(url.href)) continue;
     // (every link of a page in "/demos/" has that word)
     const path = within(url, here) + unescapeUrl(url.search), says = `${text} ${link.title}`;
-    const address = speaks(path), words = !!(about(says) & DEMO), packed = PACKED_FILE.test(url.pathname);
+    // (what a site hands out for a match is its demo, also when nothing says so: "/pugs/99910/download". Its row has the map.)
+    const match = !!(about(path) & MATCH) && /\d/.test(path) && !!((about(path) | about(says)) & LOADS);
+    const address = speaks(path) || match, words = !!(about(says) & DEMO), packed = PACKED_FILE.test(url.pathname);
     const gets = about(says) & GET ? 4 : packed || about(path) & GET ? 3 : 0;
     // (on a page about demos a match counts, too: "/match/69", "view.php?id=69" that is called "View" or by who played)
     const shows = /[?&;][\w-]+=\d+(?:[&;]|$)/.test(url.search) && (isNamed(text) || (about(text) & (SHOWS | UNKNOWN)) === SHOWS);
@@ -278,11 +288,11 @@ function likelyDemos(doc: Doc, links: PageLink[], here: URL, named: Found[], isN
     if (mark < 0 || !(packed || /\d/.test(withoutMaps(path)) || /(?:demos?|downloads?)\/[^/?#]{3,}/i.test(path))) continue;
     if (OTHER_VERSION.test(`${path} ${text.slice(0, 40)}`) || (words && !address && !page && oneOfMany(formOf(url))) || (packed && !surely && beginsLikeMap(lastPart(path)))) continue;
     const verdict = judge(l, here, isName);
-    if (verdict === 'command' || (about(says) & (OTHER | DEMO | GET)) === OTHER) continue;
+    if (verdict === 'command' || (about(says) & (OTHER | DEMO | GET)) === OTHER || (PERSON.test(path) && !gets && !words)) continue;
     byHref.add(url.href);
     // a row can link the demo, its match and its players: the best one counts, or several of the same kind
     // (a post of a blog has a date and speaks of demos, too)
-    const rest = best.get(key), it: Likely = { el: link.el, url, mark, needsMap: !mark || !(surely || (address || (words && (page || !tells(text)))) && !packed), maybe: verdict === 'maybe' };
+    const rest = best.get(key), it: Likely = { el: link.el, url, mark, needsMap: !mark || TOPIC.test(path) || !(surely || (speaks(path) || (words && (page || !tells(text)))) && !packed), maybe: verdict === 'maybe' };
     if (!rest || (rest[0].maybe && !it.maybe) || (rest[0].maybe === it.maybe && mark > rest[0].mark)) best.set(key, [it]);
     else if (rest[0].maybe === it.maybe && mark === rest[0].mark && kindOf(it.url) === kindOf(rest[0].url)) rest.push(it);
   }
@@ -302,7 +312,7 @@ export interface ReadOptions {
 
 export function readDemoPage(html: string, address: string, o: ReadOptions = {}): DemoPage {
   // (every link would carry a page's endless address along)
-  if (address.length > MAX_ADDRESS) return { demos: [], files: false, next: null, number: 1, near: [] };
+  if (address.length > MAX_ADDRESS) return { demos: [], files: false, next: null, number: 1, near: [], about: false };
   const doc = readDoc(html, address), here = new URL(address), encode = queryEncoder(o.charset);
   here.hash = '';
   for (const { el } of doc.links) el.to = Math.min(el.to, el.from + MAX_ROW);
@@ -316,7 +326,8 @@ export function readDemoPage(html: string, address: string, o: ReadOptions = {})
     if (url.search.split('&', MAX_QUESTIONS + 1).length > MAX_QUESTIONS) continue;
     if (url.protocol === 'http:' || url.protocol === 'https:') all.push({ link, url, text: plain(doc.text.slice(link.el.from, Math.min(link.el.to, link.el.from + MAX_ROW))) });
   }
-  const links = all.filter((l) => l.link.kind === 'link' && l.link.el.tag);
+  // (a link that the page itself calls disabled is none)
+  const links = all.filter((l) => l.link.kind === 'link' && l.link.el.tag && !/(?:^|\s)disabled(?:\s|$)/i.test(l.link.cls));
 
   const isName = namesOn(links, (l) => groupOf(doc, l.link.el)), judged = new Set<string>(), named = namedDemos(doc, links, here, isName, judged);
   const likely = likelyDemos(doc, links, here, named, isName, judged);
@@ -351,7 +362,7 @@ export function readDemoPage(html: string, address: string, o: ReadOptions = {})
   for (const d of demos) if (d.map) called.delete(d.url);
   const besideDemo = ({ link, url }: PageLink): boolean => (!!url.search || /\d/.test(url.pathname)) && rows.has(groupOf(doc, link.el));
   const near = others.filter((l) => called.has(l.url.href) || (!known.has(l.url.href) && !besideDemo(l)));
-  return { demos, files, number, next: nextPage(others.filter((l) => !known.has(l.url.href) && mayBePage(l, here, besideDemo(l))), here, number), near: nearPages(near, here, /^\s*index of\b/i.test(doc.title)) };
+  return { demos, files, number, next: nextPage(others.filter((l) => !known.has(l.url.href) && mayBePage(l, here, besideDemo(l))), here, number), near: nearPages(near, here, /^\s*index of\b/i.test(doc.title)), about: speaks(endOf(here.pathname + here.search)) || !!((about(doc.title) | about(doc.heads)) & DEMO) };
 }
 
 /** What to call a demo when nothing names its file: what its row says, without the "Download" of the link. */

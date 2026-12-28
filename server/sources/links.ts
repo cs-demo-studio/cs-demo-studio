@@ -184,7 +184,9 @@ export function harmless(l: PageLink, here: URL): boolean {
   if (last & (GET | LISTS) && !(last & DEMO) && asks.some(([k, v]) => /\d/.test(v) && (last & GET ? !/cat|dir|folder|section|forum/i.test(k) : !demos && /^(?:[a-z]?id|file_?id)$/i.test(k)))) return false;
   // ("/rapid-demos/" with the text "Rapid demos": the title of a page)
   if (says & DEMO && says & UNKNOWN && !(says & (DOES | FRESH)) && several(l.text) && !url.search && wordsOf(parts.at(-1) ?? '').join(' ') === wordsOf(l.text).join(' ')) return true;
-  if (says & UNKNOWN) return !(path & (UNKNOWN | NUMBER)) && (!!(last & (DEMO | LISTS)) || asks.some(([, v]) => aboutDemos(v))) && asks.every(([, v]) => !/\d/.test(v));
+  // (a number behind a word like "server" only chooses which demos are shown)
+  const only = (k: string): boolean => !(about(k) & (UNKNOWN | DEMO | GET)) && !chooses(k) && !PLAIN_KEY.test(k);
+  if (says & UNKNOWN) return !(path & (UNKNOWN | NUMBER)) && (!!(last & (DEMO | LISTS)) || asks.some(([, v]) => aboutDemos(v))) && asks.every(([k, v]) => !/\d/.test(v) || (only(k) && !(says & DOES)));
   // ("Next map", "/hltv/new", "/newmatch": what comes then is something else on a server. "/load/" with the files is a page of uCoz.)
   if (((says & FRESH && !(says & (DEMO | LISTS))) || (last & FRESH && !(says & LISTS))) && !several(parts.at(-1) ?? '') && !asks.some(([, v]) => aboutDemos(v))) return false;
   // (what the text says may stand in the address in other words, "/nashi-demki/", "/start.php?page=demos", but not as one of its

@@ -149,6 +149,9 @@ test('what does not work is said in words', async (t) => {
   site.pages = { '/': 'nothing here', '/shut': { status: 403 }, '/gone': { status: 404 }, '/broken': { status: 500 }, '/in': { status: 401 }, '/round': { status: 302, headers: { Location: '/round' } }, '/to-a-file': { status: 302, headers: { Location: 'ftp://site.test/' } } };
   const look = (at: string) => fails(sites.lookAt(at)), byHand = 'Download the demo with your web browser, unpack it, and drop the .dem on this window.';
   assert.equal(await look(`${site.url}/`), `No demos were found on ${site.host}. Try the address of the page that has the links to the demos.`);
+  // (a list that a script draws in the web browser)
+  Object.assign(site.pages, { '/hltv/demos': '<title>HLTV demos</title><div id="demos">Loading...</div><script src="app.js"></script>', '/front': '<a href="/hltv/demos">Demos</a>' });
+  for (const at of ['/hltv/demos', '/front']) assert.equal(await look(site.url + at), `${site.host} has a page about demos, but the program finds none on it. Some sites draw their list with a script, which only a web browser can do. ${byHand}`);
   assert.equal(await look(`${site.url}/shut`), `${site.host} does not let programs in (HTTP 403). ${byHand}`);
   assert.equal(await look(`${site.url}/gone`), `${site.host} has no page at this address.`);
   assert.equal(await look(`${site.url}/broken`), `${site.host} answered with an error (HTTP 500). Try again later.`);
