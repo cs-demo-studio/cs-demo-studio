@@ -4,7 +4,7 @@
 // What a link does is in links.ts.
 import { beginsLikeMap, dateInName, dateOfTime, datesInText, dayIsFirst, isMap, isMonth, mapInHltvName, mapInName, mapsInText, oneMap, sizeInText, withoutMaps } from './facts.ts';
 import { decodeEntities, type Doc, type El, type Heading, type Link, plain, queryEncoder, readDoc } from './html.ts';
-import { asked, asksOf, asksToDo, doesSomething, endOf, folderOf, formOf, isMatch, isNamed, isOffset, judge, type Judged, kindOf, mayCount, namesOn, type Names, numberOf, pageFolder, PAGE_BEHIND, PAGE_LINK, type PageLink, type Paging, pagingOf, pathOf, rowForm, saysOf, SORTS, textOf, unescapeUrl, within } from './links.ts';
+import { asked, asksOf, asksToDo, doesSomething, endOf, folderOf, formOf, isAlone, isMatch, isNamed, isOffset, judge, type Judged, kindOf, mayCount, namesOn, type Names, numberOf, pageFolder, PAGE_BEHIND, PAGE_LINK, type PageLink, type Paging, pagingOf, pathOf, rowForm, saysOf, SORTS, textOf, unescapeUrl, within } from './links.ts';
 import { about, ACTS, APART, DEMO, DOES, GET, LISTS, LOADS, MATCH, NUMBER, OTHER, SEVERAL, SHOWS, speaks, UNKNOWN, wordsOf } from './words.ts';
 
 export interface PageDemo {
@@ -759,37 +759,53 @@ function nextPage(all: PageLink[], here: URL, number: number, count: number, bes
   // this page with another number in its path, or a number behind it: "/demos/2", "/demos-2.html"
   const byPath = (url: URL): boolean => (url.pathname.startsWith(base) && PAGE_BEHIND.test(url.pathname.slice(base.length))) || (/\d/.test(url.pathname) && url.pathname !== here.pathname && stem(url) === stem(here));
   const known = new Map<PageLink, Paging>(), how = (l: PageLink): Paging => { let p = known.get(l); if (!p) known.set(l, p = pagingOf(l, here, number, trusted)); return p; };
+  // "?page=1&xyz=30" that is called "2" is about xyz, unless another link with that xyz leads to another page. ("?pageNum=1&totalRows=80"
+  // is the second page where they are counted from 0.)
+  const pages = new Map<string, Set<number>>(), rest = (l: PageLink): string => `${l.url.pathname} ${how(l).steps.map((s) => `${s.key} ${s.from + s.by}`).join(' ')}`, counted = mine.filter((l) => how(l).at !== null && how(l).steps.length > 0);
+  for (const l of counted) { const all = pages.get(rest(l)); if (all) all.add(how(l).at!); else pages.set(rest(l), new Set([how(l).at!])); }
+  for (const l of counted) if (!how(l).next && pages.get(rest(l))!.size < 2) how(l).strange = true;
   // (a "2" in the row of a demo is about that demo, a "Next" is not)
   const isPage = (l: PageLink, word = false): boolean => { const p = how(l); return !p.acts && !p.strange && (p.page || (byPath(l.url) && (word || !beside(l)) && !p.steps.length)); };
-  const isAhead = (l: PageLink): boolean => { const p = how(l); return !p.acts && !p.strange && p.steps.some((s) => isOffset(s.key, s.by, count)); };
+  const isAhead = (l: PageLink): boolean => { const p = how(l); return !p.acts && !p.strange && p.steps.some((s) => isOffset(s.key, s.by, count) && isAlone(p, s.key)); };
   const again = (l: PageLink): boolean => (l.url.pathname === here.pathname && l.url.search !== here.search) || byPath(l.url) || how(l).page;
   const said = (l: PageLink): string => [l.text, l.link.title].map((s) => (s.length > 40 ? '' : bare(s))).find((s) => NEXT.test(s)) ?? '';
   const digits = (s: string): string => (s.length > 40 ? '' : bare(s).replace(new RegExp(`^${PAGE_WORD} (?=\\d+$)`, 'i'), '')), says = (l: PageLink, n: number): boolean => digits(l.text) === String(n);
   // "Next page" and "Older posts" leave no doubt. "Next" can be the next map, and "Weiter" can go on with a recording.
   const plainly = (l: PageLink): boolean => / \D*$/.test(said(l)) && !how(l).acts, next = (l: PageLink): boolean => !!said(l) && (isPage(l, true) || isAhead(l));
-  // "2" leads to the second page when it is called "Page 2", also in its address, when "2" goes on by 25 and "3" by 50, or when
-  // "1" stands right before it and is this very page. (The numbers of servers and days do none of that.)
+  // "2" leads to the second page when it is called "Page 2", also in its address, or when "2" goes on by 25 and "3" by 50. (The
+  // numbers of servers and days do none of that. That "1" is this very page says nothing: it can be the HLTV that runs.)
   const called = (l: PageLink): boolean => new RegExp(`^${PAGE_WORD} ${number + 1}$`, 'i').test(bare(l.text));
-  const behind = new Set(all.filter((_, i) => i > 0 && all[i - 1].url.href === here.href && says(all[i - 1], number)));
-  const evenly = (l: PageLink): boolean => {
-    const after = mine.find((m) => says(m, number + 2) && m.url.pathname === l.url.pathname), steps = how(l).steps;
-    return after ? steps.some((s) => s.by > 1 && (s.by > 4 || s.by === count) && how(after).steps.some((t) => t.key === s.key && t.by === 2 * s.by))
-      : steps.some((s) => (number > 1 && s.by > 1 && s.from === (number - 1) * s.by) || (isOffset(s.key, s.by, count) && !(s.by !== count && /^(?:start|begin|first)$/i.test(s.key))));
-  };
+  // What "1" and "3" ask for, by the path and the name of the question. ("1" with "?id=11" is not this page, so "2" with "?id=12" is
+  // not the next one. And a page can have several rows of numbers.)
+  const nameOf = (l: PageLink, key: string): string => `${l.url.pathname} ${key}`, elsewhere = new Set<string>(), after = new Map<string, Set<number>>();
+  for (const l of mine) {
+    if (says(l, number)) for (const s of how(l).steps) if (s.by) elsewhere.add(nameOf(l, s.key));
+    if (says(l, number + 2)) for (const s of how(l).steps) { const name = nameOf(l, s.key), all = after.get(name); if (all) all.add(s.by); else after.set(name, new Set([s.by])); }
+  }
+  const evenly = (l: PageLink): boolean => how(l).steps.some((s) => {
+    const name = nameOf(l, s.key), more = after.get(name);
+    if (elsewhere.has(name) || !isAlone(how(l), s.key)) return false;
+    if (more) return s.by > 1 && (s.by > 4 || s.by === count) && more.has(2 * s.by);
+    return (number > 1 && s.by > 1 && s.from === (number - 1) * s.by) || isOffset(s.key, s.by, count, true);
+  });
   const counts = (l: PageLink): boolean => says(l, number + 1) && !how(l).acts && (l.url.pathname === here.pathname || byPath(l.url) || !l.url.search)
-    && (isPage(l) || called(l) || (!beside(l) && (evenly(l) || (behind.has(l) && !how(l).steps.some((s) => FILTER.test(s.key))))));
+    && (isPage(l) || called(l) || (!beside(l) && !how(l).strange && evenly(l)));
   const hit = mine.find((l) => /(?:^|\s)next(?:\s|$)/i.test(l.link.rel) && !how(l).acts) ?? mine.find((l) => plainly(l) && again(l)) ?? mine.find(next) ?? mine.find((l) => /(?:^|[\s_-])next(?:[\s_-]|$)/i.test(l.link.cls) && (isPage(l) || isAhead(l)))
     ?? mine.find(counts) ?? mine.find((l) => MORE.test(l.text.length > 40 ? '' : bare(l.text)) && (isPage(l) || isAhead(l))) ?? mine.find((l) => /^[\u203a\u2192>]$/.test(l.text) && (isPage(l) || isAhead(l))) ?? mine.find(plainly)
     ?? mine.find((l) => /^(?:\u00bb|>>)$/.test(l.text) && (isPage(l) || isAhead(l)))
     // (whatever it says, in whatever language: "/page/2/" and "?paged=2" are the page behind this one)
     ?? mine.find((l) => isPage(l) && (how(l).next || (byPath(l.url) && Number(/(\d+)\D*$/.exec(l.url.pathname)?.[1]) === number + 1)));
   if (hit) return { next: hit.url.href, maybe: null };
-  // One that the program does not dare to open by itself: "2" with "?nr=2", "Next" with "?s=2".
+  // One that the program does not dare to open by itself: "2" with "?nr=2", "Next" with "?s=2", or "?xyz=1&start=25".
+  const step = (steps: Paging['steps']): string | undefined => {
+    const places = steps.filter((s) => isOffset(s.key, s.by, count));
+    return (places.length || steps.length > 1 ? places : steps.filter((s) => mayCount(s.key))).find((s) => !FILTER.test(s.key))?.key;
+  };
   const doubt = mine.find((l) => {
     const p = how(l), steps = p.steps.filter((s) => s.by > 0);
-    return !p.acts && !beside(l) && l.url.pathname === here.pathname && (says(l, number + 1) || !!said(l)) && steps.length === 1 && mayCount(steps[0].key) && !FILTER.test(steps[0].key);
+    return !p.acts && !beside(l) && l.url.pathname === here.pathname && (says(l, number + 1) || !!said(l)) && !!step(steps);
   });
-  return { next: null, maybe: doubt ? { name: bare(doubt.text) || doubt.link.title, url: doubt.url.href, key: how(doubt).steps.find((s) => s.by > 0)!.key } : null };
+  return { next: null, maybe: doubt ? { name: bare(doubt.text) || doubt.link.title, url: doubt.url.href, key: step(how(doubt).steps.filter((s) => s.by > 0))! } : null };
 }
 
 const NO_PAGE = /\.(?:css|js|png|jpe?g|gif|ico|svg|webp|xml|rss|json|pdf|exe|msi|dem|mp4|avi|mp3|wav|zip|rar|7z|gz|bz2|bsp|wad)$/i;
