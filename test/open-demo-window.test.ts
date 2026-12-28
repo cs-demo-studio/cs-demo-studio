@@ -78,6 +78,9 @@ const tab = (w: Window_) => w.el.querySelectorAll('.vg-tab').find((t) => t.class
 const clickTab = (w: Window_, name: string) => w.el.querySelectorAll('.vg-tab').find((t) => t.textContent === name)!.click();
 const buttons = (el: SmallElement) => el.querySelectorAll('.vg-button').filter((b) => !b.hidden);
 const press = (el: SmallElement, name: string) => { const b = buttons(el).find((x) => x.textContent === name); assert.ok(b, `no button "${name}"`); b.click(); };
+/** What a double click gives a row, and what it gets when only the second click comes to it. */
+const secondClick = (r: SmallElement): void => { for (const type of ['mousedown', 'mouseup', 'click', 'dblclick']) r.dispatchEvent(new SmallEvent(type, { detail: 2 })); };
+const twice = (r: SmallElement): void => { for (const type of ['mousedown', 'mouseup', 'click']) r.dispatchEvent(new SmallEvent(type, { detail: 1 })); secondClick(r); };
 const row = (w: Window_, id: number) => w.el.querySelectorAll('.vg-list-row').find((r) => r.children[0]?.textContent === `#${id}`)!;
 const status = (w: Window_) => w.el.querySelectorAll('.demobrowser-status')[tab(w) === KZ ? 1 : 0].textContent;
 /** The lines about downloads in this element, with their buttons. */
@@ -278,7 +281,7 @@ test('a question about a download that is still there when another one has opene
   const w = program(), body = (globalThis as unknown as { document: { body: SmallElement } }).document.body;
   await onKz(w);
   await start(w, 11);
-  row(w, 12).dispatchEvent(new SmallEvent('dblclick'));
+  twice(row(w, 12));
   const question = () => body.querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Download the demo of match #12'));
   assert.ok(question());
   ends(11);
@@ -306,7 +309,23 @@ test('a demo opened from the list uses up its offer too', async () => {
   await until('the offer', () => inMain(w)[0]?.includes('is downloaded'));
   await w.browser.show();
   clickTab(w, PC);
-  w.el.querySelectorAll('.vg-list-row').find((r) => r.children[0].textContent === 'match11')!.dispatchEvent(new SmallEvent('dblclick'));
+  twice(w.el.querySelectorAll('.vg-list-row').find((r) => r.children[0].textContent === 'match11')!);
   await wait(20);
   assert.deepEqual([w.opened, inMain(w), w.closed.at(-1)], [[fileOf(11)], [], true]);
+});
+
+test('the second click of the double click that opened the window opens no demo', async () => {
+  const w = program([{ name: 'match11.dem', path: fileOf(11), size: 5, mtime: 1, map: 'de_dust2' }]);
+  await onKz(w);
+  clickTab(w, PC);
+  const demo = () => w.el.querySelectorAll('.vg-list-row').find((r) => r.children[0].textContent === 'match11')!;
+  // the browser gives it to the row that lies under the mouse by then, also when that row was clicked some time before
+  demo().dispatchEvent(new SmallEvent('mousedown', { detail: 1 }));
+  await wait(1_050);
+  secondClick(demo());
+  await wait(20);
+  assert.deepEqual([w.opened, w.browser.isOpen], [[], true]);
+  twice(demo());
+  await wait(20);
+  assert.deepEqual(w.opened, [fileOf(11)]);
 });

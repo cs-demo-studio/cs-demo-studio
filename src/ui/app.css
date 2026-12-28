@@ -161,7 +161,6 @@
   overflow: hidden;
 }
 .view-stage { position: absolute; background: #000; overflow: hidden; }
-.view-area:not(.has-demo) .view-stage { background: transparent; }
 .view-area:not(.has-demo) .view-viewer { visibility: hidden; }
 .view-stage > canvas { position: absolute; left: 0; top: 0; width: 100% !important; height: 100% !important; display: block; }
 .view-overlay { pointer-events: none; }

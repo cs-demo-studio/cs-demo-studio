@@ -265,6 +265,9 @@ export interface ListOptions<T> {
   sortAsc?: boolean;
 }
 
+/** Windows lets people set up to 0.9 seconds between the two clicks of a double click. */
+const DOUBLE_CLICK_MS = 1_000;
+
 /** vgui2 ListPanel: raised column headers (click to sort), sunken ListBG body, SelectionBG rows. */
 export class ListView<T> {
   readonly el: HTMLElement;
@@ -276,6 +279,8 @@ export class ListView<T> {
   private opts: ListOptions<T>;
   private sortKey: string | null;
   private sortAsc: boolean;
+  /** Where a click went down that a double click can have begun with, and when. */
+  private pressed: { row: T; at: number } | null = null;
   selected: T | null = null;
 
   constructor(cols: Column<T>[], opts: ListOptions<T> = {}) {
@@ -317,10 +322,11 @@ export class ListView<T> {
   }
 
   setRows(rows: T[], keepSelection?: (a: T, b: T) => boolean): void {
-    const prev = this.selected;
+    const again = (row: T | undefined | null): T | null => (row && keepSelection ? this.rows.find((r) => keepSelection(r, row)) ?? null : null);
     this.rows = rows.slice();
-    this.selected = null;
-    if (prev && keepSelection) this.selected = this.rows.find((r) => keepSelection(r, prev)) ?? null;
+    this.selected = again(this.selected);
+    const pressed = again(this.pressed?.row);
+    this.pressed = this.pressed && pressed ? { ...this.pressed, row: pressed } : null;
     this.render();
   }
 
@@ -356,8 +362,15 @@ export class ListView<T> {
         this.styleCell(cell, c);
         r.append(cell);
       }
-      r.addEventListener('mousedown', () => this.select(row));
-      r.addEventListener('dblclick', () => this.opts.onActivate?.(row));
+      r.addEventListener('mousedown', (ev) => {
+        if (!(ev.detail > 1)) this.pressed = { row, at: performance.now() };
+        this.select(row);
+      });
+      // (both clicks have to be on the row: the first one can have opened the window, and the second goes to
+      // whatever lies there then)
+      r.addEventListener('dblclick', () => {
+        if (this.pressed?.row === row && performance.now() - this.pressed.at < DOUBLE_CLICK_MS) this.opts.onActivate?.(row);
+      });
       if (row === this.selected) r.classList.add('is-selected');
       this.rowEls.push(r);
       frag.append(r);
