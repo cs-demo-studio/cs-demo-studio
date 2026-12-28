@@ -389,6 +389,8 @@ test('a page made to hang the program does not', () => {
     ...['.dem.', '1 234 ', '1/2/2026 ', 'de_a ', 'x.dem '].map((s) => rows((i) => `<tr><td>${s.repeat(Math.ceil(300 / s.length))}<td><a href="${i}.dem">x</a>`)), rows(() => `<a href="#" onclick="${'a.b/'.repeat(30)}">x</a>`),
     `<a href="a.dem">${fill('111 ')}</a>`, `${Array.from({ length: 190 }, (_, i) => `<button data-href="/demo/${i}">`).join('')}${fill('word ')}`,
     `<base href="/${fill('x')}">${rows((i) => `<a href=${i}>x</a>`)}`, `"/stats/match/<table><tr>${fill('<td><a href="/stats/match/1">1</a>')}`, `"/stats/match/<table>${rows(() => `<tr><td><a href="/stats/match/1">1</a><td>${'1'.repeat(60)}<td>- <td>x`)}`,
+    `<title>Demos</title>${Array.from({ length: 200 }, (_, i) => `<a href="/go/${'a1'.repeat(950)}/x${i}">x</a>`).join('')}`, `<title>Demos</title>${rows((i) => `<a href="/${encodeURIComponent('\u0417\u0430\u043f\u0438\u0441\u0438 \u043d\u0430\u0448\u0435\u0433\u043e \u0441\u0435\u0440\u0432\u0435\u0440\u0430 \u0420\u0430\u043f\u0438\u0434 2026')}/${i}.dem">x</a>`)}`,
+    `<title>Demos</title>${rows((i) => `<a href="?page=2&k${i}=1">word${i}</a> `)}`, `<title>Demos</title>${rows((i) => `<h3>Tools</h3><a href="/x/${i}">Download</a>`)}`,
     rows((i) => `<a href="/${i}/a.dem">x</a>`), rows((i) => `<a href="/s?n=${i}&f=a.dem">x</a>`), rows((i) => `<tr><td>de_nuke 2026-12-01<td><a href="/demo/${i}">demo</a>`), rows((i) => `<a href="/de_${'_'.repeat(230)}${i}.dem">x</a><br>`));
   for (const html of pages) {
     const t = performance.now();

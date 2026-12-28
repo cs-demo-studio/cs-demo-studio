@@ -12,8 +12,8 @@ export interface El {
 }
 /** A cell of a table, and over how many columns and rows it goes. */
 export interface Cell { el: El; wide: number; high: number }
-/** A heading: h1 to h3. */
-export interface Heading { at: number; size: number; text: string }
+/** A heading: h1 to h3. `box`: what it stands in. */
+export interface Heading { at: number; size: number; text: string; box: El }
 export interface Link {
   el: El;
   href: string;
@@ -197,7 +197,7 @@ export function readDoc(html: string, address: string): Doc {
     const link = links[l], all = textOf(h);
     let elsewhere = false;
     if (link && link.el.from < h.to && textOf(link.el) === all) { try { elsewhere = new URL(link.href, base || address).href.split('#')[0] !== here; } catch { elsewhere = true; } }
-    if (all && !inside && !elsewhere) own.push({ at: h.from, size: Number(h.tag[1]), text: all });
+    if (all && !inside && !elsewhere) own.push({ at: h.from, size: Number(h.tag[1]), text: all, box: h.up ?? root });
   }
   return { text, links, times, cells, title, heads: own, headsAt: heads.map((h) => h.from), base: base || address };
 }

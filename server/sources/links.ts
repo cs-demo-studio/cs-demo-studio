@@ -61,8 +61,8 @@ const PLAIN_KEY = /^(?:[a-z]|[a-z]id|offset|limit|start|start_?from|per_?page|pe
 /** What a link asks for, without the numbers and names: "a=get&id" is not "a=view&id", but "server=public" is "server=mix". */
 export const asksOf = (url: URL): string => [...url.searchParams].map(([k, v]) => (v && v.length < 30 && !(about(v) & (UNKNOWN | NUMBER)) && (chooses(k) || about(v) & GET) ? `${k}=${v}` : k)).join('&');
 /** Links of one kind differ only in the last part of their path, in the numbers and titles of their folders, and in the numbers and
- *  names they ask for. */
-export const kindOf = (u: URL): string => `${u.origin}${folderOf(u.pathname).replace(/[^/]*(?:\d[^/]*[-_]|[-_][^/]*\d|[^/_-][-_]+[^/_-]+[-_]+[^/_-])[^/]*|\d+/g, '#')}?${asksOf(u)}`;
+ *  names they ask for. (Folder by folder: a name can be very long, each Cyrillic letter is six of the address.) */
+export const kindOf = (u: URL): string => `${u.origin}${folderOf(u.pathname).split('/').map((p) => ((/\d/.test(p) && /[-_]/.test(p)) || p.split(/[-_]+/).filter(Boolean).length > 2 ? '#' : p.replace(/\d+/g, '#'))).join('/')}?${asksOf(u)}`;
 /** (A script is the same one in every row.) */
 export const formOf = (u: URL): string => (u.search ? `${u.origin}${u.pathname.replace(/\d+/g, '#')}?${asksOf(u)}` : kindOf(u));
 /** Links of the rows of one list: they differ in the numbers, titles and names of their path, and in the numbers and names that
@@ -256,7 +256,7 @@ export function judge(l: PageLink, here: URL, names: Names, file = '', itself = 
   // "/demo/17", "/match/17/demo", "?id=17", "?demo=17", "?f=a.dem": the number or the file is all that it is about
   const last = path.findLastIndex((p) => /\d/.test(p)), straight = path.slice(last + 1).every((p) => last < 0 || (!!(about(p) & (DEMO | GET)) && !(about(p) & (UNKNOWN | ACTS)))) && asks.every(([k]) => /^(?:\w*id|nr|no|num|n|f|name)$/i.test(k) || !!(about(k) & (DEMO | GET | MATCH)));
   // ("Map 2" is the second demo of a match, "Download map" is none)
-  const clear = !doubtful && !(t & (ACTS | DOES | OTHER)) && !(t & APART && !(t & NUMBER)) && !(address & DOES && !download && !itself && !called) && (download || called || (itself && (demo || !(folders & (UNKNOWN | ACTS | DOES | OTHER))))
+  const clear = !doubtful && !(t & (ACTS | DOES | OTHER)) && !(t & APART && !(t & NUMBER)) && !(address & DOES && !download && !itself && !called) && (download || (called && plainly) || (itself && (demo || !(folders & (UNKNOWN | ACTS | DOES | OTHER))))
     || (!strange && ((demo && !!(address & (LOADS | GET | DEMO) || (t & DEMO))) || ((picture || (plainly && !!(t & SHOWS))) && !!(address & (LOADS | GET) || (straight && address & DEMO))))));
   return { verdict: doubtful ? 'doubtful' : 'fine', clear, vague: picture && !clear && !itself && !called && !straight && !(l.url.host !== here.host && address & (LOADS | GET)) };
 }
@@ -267,8 +267,8 @@ const PAGE_WORDS = '(?:page|paged|pages|pg|pgno|pgnum|p|pnum|pnr|pag|pagina|page
 export const PAGE_LINK = new RegExp(`[?&;](?:${PAGE_WORDS}|(?:row|limit)?start|offset|from|skip|st|off)=\\d+|/(?:page|seite|strona|strana|stranka|pagina|sayfa|oldal|hoja|p)[/_:-]?\\d+|/(?:index|list|browse|archive|offset)/\\d+`, 'i');
 /** What stands behind the address of a list for its next page: "/2", "-2.html", "-page-2.html". */
 export const PAGE_BEHIND = new RegExp(`^[/_.,:-]?(?:${PAGE_WORDS}[/_.,:-]?)?\\d+(?:\\.\\w{2,5})?/?$`, 'i');
-/** (Also "pageNumber" and "currentpage".) */
-const PAGE_KEY = new RegExp(`^${PAGE_WORDS}$|page|pagin|seite|stran|sayfa`, 'i');
+/** (Also "pageNumber", "currentpage" and "cislostrany". But "page_id" is the number of any page, and "odstrani" is Slovene for "remove".) */
+const PAGE_KEY = new RegExp(`^(?!.*page_?id$)(?:.*(?:page|pagin|seite|sayfa|(?<!(?:^|[^a-z])(?:o[dt]|u|iz))stran(?![gs])).*|${PAGE_WORDS}$)`, 'iu');
 const PAGE_NUMBER = new RegExp(`[?&;]${PAGE_WORDS}=(\\d{1,5})(?!\\d)|/(?:page|seite|strona|strana|pagina)[/_-]?(\\d{1,5})(?!\\d)`, 'i');
 /** At which demo a list goes on. The second ones can be something else, too: "Start HLTV: 1 2 3" with "?start=2". */
 const OFFSET = /^(?:offset|(?:row|limit)start|start_?from)$/i, MAYBE_OFFSET = /^(?:start|from|skip|min|st|off|begin|first|index|limit|board|topic|(?:list|display|record)_?start|(?:start|begin)_?(?:from|at|row)|[a-z])$/i;
@@ -293,7 +293,8 @@ export interface Paging {
   strange: boolean;
 }
 
-/** `number`: which page this is, `trusted`: a question that the person has called the one for the page. */
+/** `number`: which page this is, `trusted`: a question that the person has called the one for the page. (That counts for the script of
+ *  this list, and for a link that asks for nothing else: "?nr=3&hltv=off" is not the third page.) */
 export function pagingOf(l: PageLink, here: URL, number: number, trusted = ''): Paging {
   const { url } = l, parts = within(url, here).split('/').filter(Boolean), out: Paging = { acts: false, page: PAGE_LINK.test(url.pathname), at: null, next: false, steps: [], strange: false }, never: Paging = { ...out, acts: true, page: false };
   if (commandIn(parts.at(-1) ?? '') || parts.some((p, i) => commandIn(p) === 'sure' || (begins(p) && isNumber(parts[i + 1] ?? '')) || (i > 0 && begins(p) && isNumber(parts[i - 1])))) return never;
@@ -308,14 +309,15 @@ export function pagingOf(l: PageLink, here: URL, number: number, trusted = ''): 
     const flag = PAGE_FLAG.exec(f);
     if (flag) { out.page = true; out.next ||= isNext(Number(flag[1])); } else if (commandIn(f) || begins(f)) return never; else out.strange ||= !!(about(f) & UNKNOWN);
   }
+  const trusts = isTrusted(url, here, trusted);
   for (const [k, v] of asked(url, here)) {
     if (!v || (v === '0' && !TO_DO.test(k)) || SORTS.test(k)) continue;
     // ("?send=25", but "?start=25" can be a place in the list)
-    if ((k !== 'off' && commandIn(k)) || commandIn(v) || (chooses(k) && begins(v)) || (about(k) & DOES && k !== trusted && !OFFSET.test(k) && !MAYBE_OFFSET.test(k))) return never;
+    if ((k !== 'off' && commandIn(k)) || commandIn(v) || (chooses(k) && begins(v)) || (about(k) & DOES && !trusts && !OFFSET.test(k) && !MAYBE_OFFSET.test(k))) return never;
     const a = about(v), n = /^(?:(\d+)\.)?(\d+)(?:,\d+)?$/.exec(v), before = /^(?:(\d+)\.)?(\d+)/.exec(here.searchParams.get(k) ?? '');
     // ("?page=xyz&id=25" is another page than this one)
     if (!n) { if (TO_DO.test(k)) { if (a & UNKNOWN || !(a & (SHOWS | DEMO | LISTS))) return never; } else if (CHOOSES.test(k) && isStrange(v)) other = true; else filter ||= !!(about(k) & a & UNKNOWN); continue; }
-    if (k === trusted || PAGE_KEY.test(k)) { out.page = true; out.at = Number(n[2]); out.next ||= isNext(out.at); continue; }
+    if (trusts || PAGE_KEY.test(k)) { out.page = true; out.at = Number(n[2]); out.next ||= isNext(out.at); continue; }
     if (TO_DO.test(k)) return never;
     // ("board=3.20": the 20 that follows the number of a board)
     const from = before && before[1] === n[1] ? Number(before[2]) : 0;
@@ -325,6 +327,9 @@ export function pagingOf(l: PageLink, here: URL, number: number, trusted = ''): 
   }
   return { ...out, strange: out.strange || (filter && !out.next) || (other && !out.page) };
 }
+
+/** Whether a link of this very script asks for nothing but the page, by the question that the person has called so. */
+export const isTrusted = (url: URL, here: URL, trusted: string): boolean => !!trusted && url.pathname === here.pathname && url.search !== here.search && asked(url, here).every(([k]) => k === trusted || SORTS.test(k));
 
 /** Whether a number of a question is a place in the list. `count`: how many demos this page has (some rows may have none), `alone`:
  *  the link is only called "2", and nothing else speaks for it. */

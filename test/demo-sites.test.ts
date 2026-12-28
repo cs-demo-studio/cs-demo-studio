@@ -178,6 +178,34 @@ test('a "2" whose address does not say that it is a page: it is only opened when
   assert.deepEqual(short(await sites.listDemos(panel.site.id)), [10, false, null]);
 });
 
+test('the answer to that question counts for this list alone, and only when the page went on with it', async () => {
+  const short = (r: { demos: unknown[]; more: boolean; maybe: { url: string } | null }) => [r.demos.length, r.more, r.maybe && r.maybe.url.replace(site.url, '')], paging = (id: string) => JSON.parse(readFileSync(file, 'utf8'))[id].paging;
+  const add = async (at: string) => { const found = await sites.lookAt(site.url + at); assert.ok('site' in found); await sites.addSite(found.site.id); return found.site.id; };
+  // beside the list there are servers with the same question, in another script and in this one
+  const servers = [1, 2, 3, 4].map((n) => `HLTV ${n}: <a href="/hltv.php?nr=${n}&modus=aus">${n}</a> <a href="/aufnahmen.php?nr=${n}&hltv=aus">${n}</a>`).join(', ');
+  site.pages = Object.fromEntries([1, 2, 3].map((n) => [`/aufnahmen.php${n > 1 ? `?nr=${n}` : ''}`, `<title>HLTV demos</title><p>${servers}</p>${list(n * 10, n * 10 + 10, `<p>${[1, 2, 3].map((i) => (i === n ? `<b>${i}</b>` : `<a href="/aufnahmen.php?nr=${i}">${i}</a>`)).join(' ')}</p>`)}`]));
+  const id = await add('/aufnahmen.php');
+  assert.deepEqual(short(await sites.listDemos(id)), [10, false, '/aufnahmen.php?nr=2']);
+  site.asked = [];
+  assert.deepEqual(short(await sites.listDemos(id, { more: true, trust: true })), [20, true, null]);
+  assert.deepEqual(short(await sites.listDemos(id, { more: true })), [30, false, null]);
+  await sites.listDemos(id, { refresh: true });
+  while ((await sites.listDemos(id, { more: true })).more);
+  assert.deepEqual([paging(id), [...new Set(site.asked)].sort()], ['nr', ['/aufnahmen.php', '/aufnahmen.php?nr=2', '/aufnahmen.php?nr=3']]);
+  // it was no page: "2" starts something and shows the same list. No other such link is opened, and it is asked again
+  const panel = `<title>HLTV demos</title><p>HLTV: 1 <a href="/panel.php?nr=2">2</a> <a href="/panel.php?nr=3">3</a></p>${list(0, 10)}`;
+  site.pages = { '/panel.php': panel, '/panel.php?nr=2': panel, '/panel.php?nr=3': panel };
+  const other = await add('/panel.php');
+  site.asked = [];
+  assert.deepEqual(short(await sites.listDemos(other, { more: true, trust: true })), [10, false, null]);
+  assert.deepEqual(short(await sites.listDemos(other, { refresh: true })), [10, false, '/panel.php?nr=2']);
+  assert.deepEqual([paging(other), site.asked], [undefined, ['/panel.php?nr=2', '/panel.php']]);
+  // the site did not answer: the question is still there
+  site.pages['/panel.php?nr=2'] = { status: 503 };
+  assert.match(await fails(sites.listDemos(other, { more: true, trust: true })), /HTTP 503/);
+  assert.deepEqual(short(await sites.listDemos(other)), [10, false, '/panel.php?nr=2']);
+});
+
 test('looking at a site follows no link that does something: a panel keeps its recordings', async () => {
   let kept = ['HLTV-2612270232-de_dust2', 'HLTV-2612262110-de_nuke', 'HLTV-2612251915-de_train'];
   const panel = () => `<table>${kept.map((n, i) => `<tr><td>${n}.dem</td><td><a href="/rec/${n}.dem">Download</a></td><td><a href="/?delete=${n}.dem">Delete</a> <a href="/hltv.php?weg=${i}">x</a></td></tr>`).join('')}</table><a href="/hltv.php?do=stop">Stop HLTV</a>`;
@@ -500,6 +528,7 @@ test('adding a site that is there already does not lose what was read of it', as
     const found = await sites.lookAt(`${site.url}/l`);
     assert.ok('site' in found);
     await sites.addSite(found.site.id);
+    if (i) assert.equal((await sites.listDemos(found.site.id)).demos.length, 5, 'without reading on');
     assert.equal((await sites.listDemos(found.site.id, { more: true })).demos.length, 5);
   }
   assert.equal((await names()).length, 3);
@@ -563,7 +592,15 @@ test('the routes: what the page gets, and only a page that sends JSON changes an
   assert.deepEqual(await get(`/demos?site=${encodeURIComponent(id)}`), [200, { demos: [{ site: id, id: `${site.url}/a.dem`, name: 'a', map: 'de_nuke', date: '', size: 1.5 * 1024 * 1024, page: `${site.url}/demos/`, localFile: null }], more: true } satisfies SiteList]);
   assert.deepEqual(await get(`/demos?site=${encodeURIComponent(id)}&more=1`), [502, { error: `${site.host} has no page at this address.` }]);
   assert.deepEqual(await post('/leave'), [200, {}]);
-  for (const what of ['look', 'leave', 'add', 'remove', 'download', 'cancel']) {
+  // a link that may be the next page: the page gets what it says and where it leads, and says that it is one
+  site.pages = Object.fromEntries([1, 2, 3].map((n) => [`/list${n > 1 ? `?nr=${n}` : ''}`, `<title>Demos</title>${list(n * 10, n * 10 + 5, `<a href="/list?nr=${n + 1}">${n + 1}</a>`)}`]));
+  const other = `${site.host}/list`, ask = `?site=${encodeURIComponent(other)}`;
+  await post(`/look?address=${encodeURIComponent(`${site.url}/list`)}`);
+  await post(`/add${ask}`);
+  const brief = ([code, r]: unknown[]) => [code, (r as SiteList).demos.length, (r as SiteList).more, (r as SiteList).maybe];
+  assert.deepEqual([brief(await get(`/demos${ask}`)), brief(await post(`/trust${ask}`))], [[200, 5, false, { name: '2', url: `${site.url}/list?nr=2` }], [200, 10, true, undefined]]);
+  await post(`/remove${ask}`);
+  for (const what of ['look', 'leave', 'trust', 'add', 'remove', 'download', 'cancel']) {
     assert.deepEqual(await get(`/${what}?site=${encodeURIComponent(id)}`), [405, { error: 'POST only' }], what);
     assert.equal((await get(`/${what}?site=${encodeURIComponent(id)}`, { method: 'POST', body: '{}' }))[0], 415, what);
   }

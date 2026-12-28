@@ -173,6 +173,23 @@ export function about(text: string): number {
   return all;
 }
 
+/** What stands before the word for demos or matches where a page shows others than the one that it is about: "Latest demos", "More
+ *  matches". (Not "new": a post about one demo can be called "New demo".) And what stands behind it: "Demo of the month". */
+const OTHERS = new Set(fold(`latest newest last recent more other others related similar random top popular featured neueste neuesten neuester letzte letzten letzter aktuelle aktuellen aktuellste weitere weiteren andere
+  anderen ahnliche zufallige beliebte beliebteste ostatnie ostatni ostatnia ostatnich najnowsze najnowszy inne innych podobne losowe popularne najpopularniejsze wiecej dernier derniers derniere dernieres recents recentes
+  recente autres plus similaires populaires ultimo ultimos ultima ultimas reciente recientes otros otras mas similares populares outros outras mais semelhantes ultimi ultime recenti altri altre simili popolari
+  posledni nejnovejsi dalsi nahodne nejoblibenejsi posledne najnovsie dalsie ultimele ultimul alte similare populare son diger baska benzer populer последние последний последняя новейшие свежие другие остальные ещё еще
+  похожие случайные популярные laatste nieuwste meer senaste nyaste andra fler seneste nyeste siste andre flere viimeisimmat uusimmat uusin muut lisaa legutobbi legujabb legfrissebb utolso tovabbi egyeb hasonlo
+  zadnji zadnje najnovije najnoviji poslednji poslednje ostali drugi slicni naujausi paskutiniai kiti jaunakie pedejie citi viimased uusimad`).split(/\s+/));
+const OF_TIME = new Set(fold('month week day monats woche tages miesiaca tygodnia dnia mois semaine jour mes semana dia mese settimana giorno mesice tydne dne lunii saptamanii zilei ayin haftanin gunun месяца недели дня maand maanden manadens veckans').split(/\s+/));
+/** Whether a line speaks of other demos than the one that a page is about. */
+export function tellsOfOthers(line: string): boolean {
+  if (line.length > 80) return false;
+  const words = wordsOf(line), near = (at: number, behind: number): boolean => at >= 0 && words.slice(Math.max(0, at - 3), at + behind).some((w) => !!(kind(w) & (DEMO | MATCH | LISTS)));
+  // ("Demos of week 3" are those of a league)
+  return near(words.findIndex((w) => OTHERS.has(w)), 4) || (!/\d/.test(line) && near(words.findIndex((w) => OF_TIME.has(w)), 0));
+}
+
 /** How many words of a text nobody knows. ("start" and "record" are known, though they may be anything.) */
 export const unknownWords = (text: string): number => wordsOf(text).filter((w) => (kind(w) & (UNKNOWN | DOES)) === UNKNOWN).length;
 

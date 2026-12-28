@@ -9,7 +9,7 @@
 import '../src/ui/vgui.css';
 import '../src/ui/app.css';
 import type { DemoEntry, ServerApiClient } from '../src/contract/modules.ts';
-import type { DemoSite, SiteDemo, SiteJob, SiteList } from '../src/contract/sites.ts';
+import type { DemoSite, Looked, SiteDemo, SiteJob, SiteList } from '../src/contract/sites.ts';
 import { DemoBrowser } from '../src/ui/demobrowser.ts';
 
 const MB = 1024 * 1024, MAPS = ['de_dust2', 'de_inferno', 'de_nuke', 'de_train', 'de_tuscan'];
@@ -26,17 +26,19 @@ function demosOf(site: string): SiteDemo[] {
   });
 }
 
-const pagesRead = new Map<string, number>(), jobs = new Map<string, SiteJob>();
+const pagesRead = new Map<string, number>(), trusted = new Set<string>(), jobs = new Map<string, SiteJob>();
 async function answer(path: string, q: (k: string) => string): Promise<[number, unknown]> {
   const site = q('site');
   switch (path) {
     case '': return [200, sites];
+    case '/trust':
     case '/demos': {
+      if (path === '/trust') trusted.add(site);
       if (site === 'shut.test') return [502, { error: 'shut.test does not let programs in (HTTP 403). Download the demo with your web browser, unpack it, and drop the .dem on this window.' }];
       await wait(site === 'slow.test' ? 2000 : 300);
-      const n = q('more') ? (pagesRead.get(site) ?? 0) + 1 : q('refresh') ? 1 : pagesRead.get(site) ?? 1, all = demosOf(site);
+      const asks = site === 'ten.test' && !trusted.has(site), n = q('more') || path === '/trust' ? (pagesRead.get(site) ?? 0) + 1 : q('refresh') ? 1 : pagesRead.get(site) ?? 1, all = demosOf(site);
       pagesRead.set(site, n);
-      return [200, { demos: all.slice(0, n * 10), more: n * 10 < all.length } satisfies SiteList];
+      return [200, { demos: all.slice(0, n * 10), more: !asks && n * 10 < all.length, ...(asks ? { maybe: { name: '2', url: `https://${site}/demos.php?nr=2` } } : {}) } satisfies SiteList];
     }
     case '/look': {
       await wait(1500);
@@ -44,7 +46,7 @@ async function answer(path: string, q: (k: string) => string): Promise<[number, 
       if (/^(?:clan|front)\.test\/?$/.test(q('address'))) {
         const names = ['HLTV demos', 'Demos of the public server', 'Matches', 'Forum', 'Clan', 'Servers', 'Ranking', 'Guestbook', 'A page with a very long name that does not fit into its column', 'Contact'];
         const pages = names.map((name, i) => ({ name, url: `https://${host}/${i ? `index.php?site=${name.toLowerCase().replace(/ /g, '-')}` : 'hltv/'}` }));
-        return [200, { pages: { name: host, about: false, demos: host === 'front.test' ? 3 : 0, site: host === 'front.test' ? siteOf(host) : null, pages } }];
+        return [200, { pages: { name: host, about: false, demos: host === 'front.test' ? 3 : 0, site: host === 'front.test' ? siteOf(host) : null, pages, pick: 0 } } satisfies Looked];
       }
       return host.includes('.') && host !== 'none.test' ? [200, { site: siteOf(host) }] : [502, { error: `No demos were found on ${host}. Try the address of the page that has the links to the demos.` }];
     }

@@ -36,13 +36,10 @@ export async function siteRoutes(req: IncomingMessage, res: ServerResponse, url:
       case '/api/sites':
         await sitesRead();
         return json(res, 200, (await allSites()).map(forPage));
-      case '/api/sites/demos': {
-        const { site, demos, more, maybe } = await listDemos(q('site'), { refresh: q('refresh') === '1', more: q('more') === '1' });
-        return json(res, 200, { demos: await withFiles(site.id, demos), more, ...(maybe ? { maybe: { name: maybe.name, url: maybe.url } } : {}) } satisfies SiteList);
-      }
+      case '/api/sites/demos':
       case '/api/sites/trust': {
-        const { site, demos, more } = await listDemos(q('site'), { more: true, trust: true });
-        return json(res, 200, { demos: await withFiles(site.id, demos), more } satisfies SiteList);
+        const { site, demos, more, maybe } = await listDemos(q('site'), does ? { more: true, trust: true } : { refresh: q('refresh') === '1', more: q('more') === '1' });
+        return json(res, 200, { demos: await withFiles(site.id, demos), more, ...(maybe ? { maybe: { name: maybe.name, url: maybe.url } } : {}) } satisfies SiteList);
       }
       case '/api/sites/look': {
         const r = await lookAt(q('address'));
