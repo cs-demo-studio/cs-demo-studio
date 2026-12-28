@@ -34,6 +34,8 @@ import { VideoSound } from './videosound.ts';
 import { worldSounds } from './worldsounds.ts';
 import { TextureTypes } from '../render/bullets.ts';
 
+/** What the game itself plays on the weapon channel of a player besides his shots. */
+const NO_GUN = /(?:^|\/)(?:knife_|dryfire|c4_|sg_explode|flashlight)/;
 /** Master level before the user's volume: leaves headroom for several sounds at once. */
 const BASE_GAIN = 0.7;
 /** Live preview: sounds are scheduled this far ahead (seconds of output time). */
@@ -217,16 +219,21 @@ export class GameAudio implements GameAudioApi {
     // weapon fire from the shots, unless the demo already carries that fire sound
     const fire = new Set(fireSamples(new Set(tl.shots.map((s) => s.weapon))));
     const fireTimes = new Map<number, number[]>();
+    // A server with gun sounds of its own sends them on the weapon channel and keeps the event of the shot to itself. Where
+    // only the shooter's body tells of such a shot, that sound is the one of the gun.
+    const ownTimes = new Map<number, number[]>();
     for (const e of out) {
-      if (!fire.has(e.sample) || e.stop) continue;
-      const who = e.local ? recorder : e.entity;
-      let a = fireTimes.get(who);
-      if (!a) fireTimes.set(who, (a = []));
+      if (e.stop) continue;
+      const own = !fire.has(e.sample);
+      if (own && (e.channel !== CHAN_WEAPON || e.ambient || NO_GUN.test(e.sample))) continue;
+      const times = own ? ownTimes : fireTimes, who = e.local ? recorder : e.entity;
+      let a = times.get(who);
+      if (!a) times.set(who, (a = []));
       a.push(e.time);
     }
     for (const shot of tl.shots) {
-      const known = fireTimes.get(shot.slot);
-      if (known && known.some((t) => Math.abs(t - shot.time) < 0.05)) continue;
+      const near = (t: number): boolean => Math.abs(t - shot.time) < 0.05;
+      if (fireTimes.get(shot.slot)?.some(near) || (shot.found && ownTimes.get(shot.slot)?.some(near))) continue;
       // the shot's own silencer flag (weapon event args); the recorder's view model when it is missing
       const silenced = shot.silenced ?? (shot.slot === recorder ? recorderSilenced(tl, shot.weapon, shot.time) : null);
       const f = fireSound(shot.weapon, shot.time, shot.slot, silenced);
