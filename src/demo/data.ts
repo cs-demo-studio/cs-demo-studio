@@ -134,7 +134,8 @@ export interface TLData {
      * Anti-wallhack plugins send weapon events and player sounds with fake entity numbers.
      * shotsReassigned / soundsReassigned: given back to the player (learned from positions);
      * shotsDropped: shots whose shooter could not be found; fakeEntityNumbers: fake numbers resolved.
+     * shotsFound: shots the demo left out, found by the shooter's animation (lostevents.ts).
      */
-    shotsReassigned: number; shotsDropped: number; soundsReassigned: number; fakeEntityNumbers: number;
+    shotsReassigned: number; shotsDropped: number; shotsFound?: number; soundsReassigned: number; fakeEntityNumbers: number;
     issues: { frame: number; time: number; svc: string; message: string }[] };
 }

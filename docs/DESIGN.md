@@ -80,6 +80,14 @@ Two kinds of demos:
   no recorder (`recorderSlot` 0) and `svc_clientdata` has no body. Every player's health and money
   come from the HealthInfo, Account and HLTV user messages; `Timeline.healthAt` treats values
   before the end of freeze time as 100.
+- HLTV demos can lack events. One with few pictures a second (31 on the10man.net) has every sound and message, but
+  less than half of the shots and of the puffs that smoke grenades give off; with 88 a second a tenth of the shots is
+  missing. The game plays such a demo with guns that stay silent. `src/demo/lostevents.ts` puts them back. A shot
+  starts the shooting animation of the shooter's model anew (`sequence`, `frame`, `animtime`), in the same picture that
+  has its event. An animation without one is a lost shot, unless a jump started it once more. Kills with a gun always
+  have a shot. The silencer and the kick are those of the shots around it. In demos that have all their shots it finds
+  none (at most 1 of 3,000). Of complete demos thinned to 31 pictures a second, 95 to 98 % of the lost shots come back,
+  to about 0.01 s, and at most 1 in 1,000 is wrong.
 
 ## Stack and layout
 

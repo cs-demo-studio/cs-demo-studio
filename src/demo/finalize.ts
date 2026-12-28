@@ -6,6 +6,7 @@ import type {
 import type { GameMsg, RawDemo } from './parser.ts';
 import { ENT_BLOCK } from './data.ts';
 import type { EntData, HudData, RoundClockData, Series, TLData, TrackData } from './data.ts';
+import { findLostPuffs, findLostShots } from './lostevents.ts';
 import { bsearchLE, seriesAt } from './util.ts';
 import { buildHudExtra, chatSenderColours } from './hudextra.ts';
 import { PLAY_ON } from './playon.ts';
@@ -770,6 +771,9 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     shots.push(shot);
   }
   shots.sort((a, b) => a.time - b.time);
+  // (an HLTV proxy can leave out many)
+  const lostShots = findLostShots({ frameTime: ft, tracks, models, shots, kills, recorderSlot: rec });
+  if (lostShots.length) { shots.push(...lostShots); shots.sort((a, b) => a.time - b.time); }
   const sounds: SoundEvent[] = raw.sounds.map((s) => {
     let entity = s.entity;
     if (entity > maxc && PLAYER_SOUND.test(s.sample)) {
@@ -808,6 +812,8 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     effects.push({ time: c.time, type: 'corpse', origin: c.origin, slot: c.slot, data: { model: mdl, sequence: c.sequence, yaw: c.angles[1], slot: c.slot, team: c.team, body: c.body ?? 0 } });
   }
   effects.sort((a, b) => a.time - b.time);
+  const lostPuffs = findLostPuffs(effects);
+  if (lostPuffs.length) { effects.push(...lostPuffs); effects.sort((a, b) => a.time - b.time); }
 
   // -------------------------------------------------------------- chat, fades
   const chat: ChatEvent[] = [];
@@ -1026,7 +1032,7 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     hudExtra: buildHudExtra(raw, msgs, t0, endTime),
     stats: {
       parseMs, errors: raw.errors, userMsgErrors: raw.userMsgErrors, missingDeltaBase: raw.missingDeltaBase,
-      shotsReassigned, shotsDropped, soundsReassigned, fakeEntityNumbers: fakeIds.size,
+      shotsReassigned, shotsDropped, shotsFound: lostShots.length, soundsReassigned, fakeEntityNumbers: fakeIds.size,
       issues: raw.issues.slice(0, 50).map((i) => ({ frame: i.frame, time: i.time, svc: i.svc, message: i.message })),
     },
   };
