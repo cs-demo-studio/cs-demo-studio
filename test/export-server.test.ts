@@ -603,17 +603,17 @@ test('a demo file that could not be written completely does not stay', async () 
 });
 
 test('the program waits for a demo file that is being written', async () => {
-  let go = () => {};
-  broken({ rename: (from) => (from.endsWith('.dem.part') ? new Promise<void>((r) => { go = r; }).then(() => { fs.renameSync(from, from.slice(0, -5)); }) : undefined) });
+  const renames: (() => void)[] = [];
+  broken({ rename: (from) => (from.endsWith('.dem.part') ? new Promise<void>((r) => { renames.push(r); }).then(() => { fs.renameSync(from, from.slice(0, -5)); }) : undefined) });
   const saving = save('round 4');
-  await until(() => inFolder().length === 1);
-  await wait(50);
+  // (it is on its way to its name: let go of any sooner, on a busy PC, it would wait for ever)
+  await until(() => renames.length === 1);
   assert.equal(server.activeExportCount(), 1);
   let over = false;
   const quit = server.cancelAllExports().then(() => { over = true; });
   await wait(100);
   assert.equal(over, false);
-  go();
+  renames[0]();
   await quit;
   assert.equal((await saving).status, 200);
   assert.deepEqual(inFolder(), ['round 4.dem']);
