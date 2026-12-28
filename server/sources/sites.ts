@@ -145,12 +145,15 @@ async function textOf(a: Answer): Promise<Omit<Page, 'url' | 'size'>> {
   }
 }
 
+/** The site was there, but had no page for the program. */
+class Refused extends PlainError {}
+
 /** Asks for a page. */
 async function askPage(address: string, site: { name: string; local: string }, stop?: AbortSignal, waitMs = patience.page): Promise<Page> {
   const timeout = AbortSignal.timeout(waitMs);
   try {
     const a = await ask(address, { signal: stop ? AbortSignal.any([timeout, stop]) : timeout, local: site.local });
-    if (a.status !== 200) { a.body.destroy(); throw new PlainError(refusal(a.status, site.name, `${site.name} has no page at this address.`)); }
+    if (a.status !== 200) { a.body.destroy(); throw new Refused(refusal(a.status, site.name, `${site.name} has no page at this address.`)); }
     return { url: a.url.href, size: Number(a.headers['content-length']) || 0, ...await textOf(a) };
   } catch (err) {
     if (err instanceof PlainError) throw err;
@@ -337,7 +340,8 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
   // (a firewall can swallow what is asked of the "https" that a site does not have)
   try { page = await askPage(first.href, where, signal, tries[1] ? Math.min(8_000, patience.page) : patience.page); } catch (err) {
     if (!tries[1]) throw err;
-    page = await askPage(tries[1].href, where, signal).catch(() => { throw err; });
+    // (what a site answers says more than that it has no "https")
+    page = await askPage(tries[1].href, where, signal).catch((second) => { throw second instanceof Refused && !(err instanceof Refused) ? second : err; });
   }
   if (page.html === null) return { demo: shelveLink(page.url, where.local, page.size) };
 

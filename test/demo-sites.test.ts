@@ -161,6 +161,8 @@ test('what does not work is said in words', async (t) => {
   t.mock.method(dns, 'lookup', (_h: string, _o: unknown, cb: (e: Error) => void) => cb(Object.assign(new Error('getaddrinfo ENOTFOUND no.test'), { code: 'ENOTFOUND', syscall: 'getaddrinfo' })));
   t.mock.method(dns.promises, 'lookup', async () => { throw new Error('no'); });
   assert.equal(await look('no.test'), 'no.test could not be reached. Check your internet connection.');
+  // typed without "http://": what the site itself says, not that it has no "https"
+  assert.equal(await look(`${site.host}/nothing/`), `${site.host} has no page at this address.`);
 });
 
 test('a site that does not answer is not waited for without end', async (t) => {
