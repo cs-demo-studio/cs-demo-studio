@@ -252,13 +252,17 @@ const refreshing = new Map<string, Promise<Read>>();
 /** The demos of a site as far as they were read. `more`: read one more page of the list. `trust`: the person says that the link
  *  that may be the next page is it. */
 export async function listDemos(id: string, o: { refresh?: boolean; more?: boolean; trust?: boolean; stop?: AbortSignal } = {}): Promise<Read> {
-  let site = await siteById(id);
+  const site = await siteById(id);
   if (siteOff()) return { site, demos: [], more: false, maybe: null };
   const shelf = shelves.get(id), maybe = shelf?.maybe;
   if (o.trust && shelf && maybe) {
-    await saved.change((all) => { if (all[id]) all[id] = { ...all[id], paging: maybe.key }; return !!all[id]; });
-    site = { ...site, paging: maybe.key };
+    const had = shelf.demos.size;
     Object.assign(shelf, { next: maybe.url, maybe: null });
+    const r = await read({ ...site, paging: maybe.key }, { more: true, stop: o.stop }).catch((err) => { Object.assign(shelf, { next: null, maybe }); throw err; });
+    // One that brings no other demo was not the next page: the list ends here, and the answer is not kept.
+    if (shelves.get(id) === shelf && shelf.demos.size === had) { Object.assign(shelf, { next: null, maybe: null }); return { ...r, site, more: false, maybe: null }; }
+    await saved.change((all) => { if (all[id]) all[id] = { ...all[id], paging: maybe.key }; return !!all[id]; });
+    return { ...r, site: { ...site, paging: maybe.key } };
   }
   if (!o.refresh) return read(site, o);
   let mine = refreshing.get(id);

@@ -243,6 +243,30 @@ test('rows of numbers that start or record something, above and below the real p
   assert.deepEqual(next(row([['/hltv.php', '1'], ['/hltv.php?xyzzy=1&start=6', '2'], ['/hltv.php?xyzzy=1&start=12', '3']])), [null, true]);
 });
 
+test('the page behind this one by its address alone: "/page/2/" and "?paged=2", and no entry of a menu, no other server and no row of a demo', () => {
+  const files = `<table>${MAPS.map((m, i) => `<tr><td>${m}</td><td><a href="/rec/${FILES[i]}">x</a></td></tr>`).join('')}</table>`, read = (links: [string, string][], at: string) => { const p = readDemoPage(`<title>HLTV demos</title>${files}<p>${links.map(([href, text]) => `<a href="${href}">${text}</a>`).join(' ')}</p>`, SITE + at); return [p.next?.replace(SITE, '') ?? null, p.maybe && [p.maybe.name, p.maybe.url.replace(SITE, ''), p.maybe.key]]; };
+  assert.deepEqual(read([['/hltv/page/2/', 'Oudere berichten']], '/hltv/'), ['/hltv/page/2/', null]);
+  assert.deepEqual(read([['/?page_id=2', 'Over ons'], ['/?cat=3&paged=2', 'Oudere berichten']], '/?cat=3'), ['/?cat=3&paged=2', null]);
+  // the news of the same blog, the custom pages of a site, other cups, servers and months
+  for (const [links, at] of [[[['/news/page/2/', 'Oudere berichten']], '/hltv/'], [[['/viewpage.php?page_id=1', 'News'], ['/viewpage.php?page_id=4', 'Rules']], '/viewpage.php?page_id=3'], [[1, 2, 3, 4, 5, 6].map((n) => [`/cup${n}/`, `Cup ${n}`]), '/cup7/'], [[['/hltv2/', 'War'], ['/hltv3/', 'Deathmatch']], '/hltv1/'], [[['/demos/2026/2/', 'February'], ['/demos/2026/1/', 'January']], '/demos/2026/12/']] as [[string, string][], string][])
+    assert.deepEqual(read(links, at), [null, null], at);
+  // a menu whose pages have numbers
+  for (const key of ['page', 'seite', 'str', 'p']) assert.deepEqual(read([['Status', 1], ['Stop HLTV', 3], ['Xyzzy HLTV', 4], ['Contact', 6]].map(([text, n]) => [`/index.php?${key}=${n}`, String(text)]), `/index.php?${key}=2`), [null, null], key);
+  // one link with a word that nobody knows: the person is asked. What the person has called a page is one from then on, but not with another question beside it.
+  assert.deepEqual(read([['/hltv.php?page=2', 'Verder']], '/hltv.php'), [null, ['Verder', '/hltv.php?page=2', 'page']]);
+  assert.deepEqual(read([['/hltv.php?page=2', 'Stop HLTV']], '/hltv.php'), [null, null]);
+  const trusted = (link: string, at = '/hltv.php') => readDemoPage(`<title>HLTV demos</title>${files}<p>${link}</p>`, SITE + at, { trusted: 'nr' }).next?.replace(SITE, '') ?? null;
+  assert.deepEqual([trusted('<a href="/hltv.php?nr=2">Verder</a>'), trusted('<a href="/hltv.php?nr=2">2</a>'), trusted('<a href="/hltv.php?nr=1">Terug</a> <a href="/hltv.php?nr=3">Verder</a>', '/hltv.php?nr=2')], ['/hltv.php?nr=2', '/hltv.php?nr=2', '/hltv.php?nr=3']);
+  assert.deepEqual(['/server.php?nr=2', '/hltv.php?nr=2&hltv=aus'].map((href) => trusted(`<a href="${href}">2</a>`)), [null, null]);
+  // the rows of a panel: what stands beside a demo is about that demo ("odstrani" is "remove", not a "stran")
+  for (const ask of ['odstrani=#', 'odstraneni=#', 'p=#&akcija=brisi', 'islem=yoket&p=#', 'page=#', 'strana=#&x=1']) {
+    const p = page(`<title>HLTV</title><table>${MAPS.map((m, i) => `<tr><td>${m}</td><td><a href="/rec/${FILES[i]}">Prenesi</a></td><td><a href="/hltv.php?${ask.replace('#', String(i + 1))}">Bri\u0161i</a></td></tr>`).join('')}</table>`, '/hltv.php');
+    assert.deepEqual([p.demos.length, p.next, p.maybe], [MAPS.length, null, null], ask);
+  }
+  assert.deepEqual(['odstrani=', 'odstraniti='].map((ask) => read([1, 2, 3].map((n) => [`/hltv.php?${ask}${n}`, String(n)]), '/hltv.php')[0]), [null, null]);
+  for (const ask of ['strana=', 'cislostrany=', 'cisloStrany=', 'aktualniStranka=', 'brojstranice=', 'str=']) assert.equal(read([1, 2, 3].map((n) => [`/hltv.php?${ask}${n}`, String(n)]), '/hltv.php')[0], `/hltv.php?${ask}2`);
+});
+
 test('the menus of Joomla, Drupal, PHP-Nuke, uCoz and others, addresses made of the title, and folders', () => {
   for (const [href, text] of [
     ['/index.php?option=com_content&view=article&id=12&Itemid=45', 'Demos'], ['/index.php?option=com_docman&Itemid=26', 'Demos'], ['/?q=taxonomy/term/5', 'Demos'], ['/?q=node/12', 'Demos'], ['/index.php?site=static&staticID=5', 'Demos'], ['/modules.php?name=Content&pa=showpage&pid=5', 'Demos'],

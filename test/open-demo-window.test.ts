@@ -33,6 +33,8 @@ let looks: Record<string, () => object | Promise<object>> = {};
 let local: Record<string, string> = {};
 let adding: Promise<Error | null> | null = null;
 let read: Record<string, number> = {};
+/** How long (ms) a site takes for a page. */
+let slow = 0;
 /** A link of a site that may lead to its next page. */
 let maybe: Record<string, { name: string; url: string }> = {};
 const match = (id: number): SiteDemo => ({ site: 'nyc', id: String(id), name: `match #${id}`, map: id === 11 ? 'de_dust2' : 'de_nuke', date: '2026-12-05 23:46', size: 0, page: `https://kz.test/${id}`, localFile: null, match: { id, scoreA: 16, scoreB: 10, server: 'x' } });
@@ -45,6 +47,7 @@ globalThis.fetch = (async (input: string) => {
     case '/api/sites': return json(sites);
     case '/api/sites/demos': {
       const site = q('site');
+      if (slow) await wait(slow);
       if (site === 'nyc') return json({ demos: [11, 12].map(match), more: false });
       if (q('refresh') || !read[site]) read[site] = 1; else if (q('more')) read[site]++;
       const got = pages[site].slice(0, read[site]), bad = got.find((x) => x instanceof Error);
@@ -425,13 +428,15 @@ test('a list of several pages: the first demos are there at once, and the rest f
   assert.deepEqual([contacts().length, buttons(shown(w)).map((b) => b.textContent)], [13, ['Remove site']]);
   // leaving the tab stops it, coming back goes on
   asked = [];
+  slow = 15;
   press(w.el, 'Refresh');
   await until('the first page', () => rows(w).length < 13);
   clickTab(w, PC);
   await wait(50);
   const before = contacts().length;
   await wait(50);
-  assert.ok(before < 13 && contacts().length === before, `${before} pages`);
+  assert.ok(before < 10 && contacts().length === before, `${before} pages`);
+  slow = 0;
   clickTab(w, TEN);
   await until('all of it', () => /on ten\.test/.test(status(w)) && rows(w).length >= 10);
 });
@@ -468,6 +473,8 @@ test('a link that may lead to the next page: the person is asked, and no page is
   await until('the first page', () => status(w) === `1 demo on ${TEN}. There may be more.`);
   press(shown(w), 'Read more');
   assert.match(box()!.textContent, /Is "2" the next page of this list\? The link leads to ten\.test\/demos\.php\?nr=2\./);
+  // (the Enter that pressed "Read more" may be held down: it does not say yes)
+  assert.equal((globalThis as unknown as { document: { activeElement: SmallElement } }).document.activeElement.textContent, 'Cancel');
   press(box()!, 'Cancel');
   await wait(20);
   assert.deepEqual([status(w), asked.filter((u) => u.includes('trust')).length], [`1 demo on ${TEN}. There may be more.`, 0]);

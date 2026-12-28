@@ -149,7 +149,8 @@ export class SiteTab {
   /** The program opens such a link only when the person says so: on the page of a server it can also start or stop something. */
   private async readMaybe(link: { name: string; url: string }): Promise<void> {
     const u = new URL(link.url), text = `Is "${link.name}" the next page of this list? The link leads to ${u.host}${u.pathname}${u.search}. The program cannot tell, and on the page of a game server such a link can also do something else.`;
-    if (await messageBox('Open Demo', text, ['Read it', 'Cancel']) === 0) await this.read('trust');
+    // ("Cancel" has the keyboard: the Enter that pressed "Read more" may still be held down)
+    if (await messageBox('Open Demo', text, ['Cancel', 'Read it']) === 1) await this.read('trust');
   }
 
   /** What was found for "Find", and how much there is. */
