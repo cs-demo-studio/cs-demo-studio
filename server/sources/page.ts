@@ -581,6 +581,8 @@ function nextPage(all: PageLink[], here: URL, number: number, count: number, bes
 }
 
 const NO_PAGE = /\.(?:css|js|png|jpe?g|gif|ico|svg|webp|xml|rss|json|pdf|exe|msi|dem|mp4|avi|mp3|wav|zip|rar|7z|gz|bz2|bsp|wad)$/i;
+/** The page of one match or one file has a long number: "/match/1798335186". (A year is none.) */
+const ONE_ITEM = /(?<!\d)(?!20\d\d(?!\d))\d{3,}/;
 /** So many pages are offered, and so many are read that belong to a page: old sites are made of frames. */
 const MAX_PAGES = 400;
 const MAX_INSIDE = 4;
@@ -602,7 +604,7 @@ function otherPages(links: PageLink[], here: URL, title: string): OtherPage[] {
     const address = about([url.hostname === here.hostname ? '' : url.hostname, ...parts, ...asks.map(([k, v]) => v || k)].join(' ')), below = again || (url.pathname.startsWith(folder) && folder.length > 1);
     if (!near && !((text | address) & DEMO)) continue;
     // ("HLTV.org" is a link on many sites, and "HLTV demos" on another host are their own)
-    const mark = about(wordsOf(name)[0] ?? '') & DOES || ofPerson(`/${parts.join('/')}`) || (!(text & SEVERAL) && asksToDo(url, here)) ? 0 : !near ? (text & SEVERAL ? 2.5 : 0.5) : text & DEMO ? 4 : address & DEMO ? 3 : (text | address) & LISTS ? 2 : below ? 1 : 0;
+    const mark = about(wordsOf(name)[0] ?? '') & DOES || ofPerson(`/${parts.join('/')}`) || (!(text & SEVERAL) && asksToDo(url, here)) ? 0 : !near ? (text & SEVERAL ? 2.5 : 0.5) : text & DEMO ? 4 : address & DEMO ? 3 : (text | address) & LISTS && !ONE_ITEM.test(url.pathname + url.search) ? 2 : below ? 1 : 0;
     const known = found.get(url.href);
     if (!known || mark > known.mark) found.set(url.href, { name, url: url.href, mark });
   }
