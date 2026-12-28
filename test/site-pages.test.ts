@@ -300,18 +300,23 @@ test('pages that are counted in demos, or from 0: the number of the page is the 
 });
 
 test('where the demos may be when a page has none, the likeliest first', () => {
-  assert.deepEqual(readDemoPage('<a href="/">Home</a><a href="/downloads">Files</a><a href="/hltv/">HLTV</a><a href="https://other.test/demos">Demos</a><a href="https://demos.site.test/">All</a><a href="/style.css">demo</a><a href="/matches">Matches</a>', 'https://www.site.test/').near,
+  const pages = (html: string, at: string) => readDemoPage(html, at).pages.map((p) => p.url);
+  assert.deepEqual(pages('<a href="/">Home</a><a href="/downloads">Files</a><a href="/hltv/">HLTV</a><a href="https://other.test/demos">Demos</a><a href="https://demos.site.test/">All</a><a href="/style.css">demo</a><a href="/matches">Matches</a>', 'https://www.site.test/'),
     ['https://www.site.test/hltv/', 'https://demos.site.test/', 'https://www.site.test/downloads', 'https://www.site.test/matches']);
   // old front pages are made of frames, or only send the reader on
-  assert.deepEqual(readDemoPage('<frameset><frame src="menu.html"><frame src="demos.html"></frameset>', 'https://site.test/').near, ['https://site.test/demos.html', 'https://site.test/menu.html']);
-  assert.deepEqual(readDemoPage('<meta http-equiv="refresh" content="0; url=/portal/">', 'https://site.test/').near, ['https://site.test/portal/']);
+  const inside = (html: string) => readDemoPage(html, 'https://site.test/').inside;
+  assert.deepEqual(inside('<frameset><frame src="menu.html"><frame src="demos.html"><frame src="https://ads.test/"></frameset>'), ['https://site.test/menu.html', 'https://site.test/demos.html']);
+  assert.deepEqual(inside('<meta http-equiv="refresh" content="0; url=/portal/">'), ['https://site.test/portal/']);
+  // (forty at most, and one page once, by the name that says more)
+  assert.equal(pages(Array.from({ length: 90 }, (_, i) => `<a href="/${i}/">${i}</a>`).join(''), 'https://site.test/').length, 40);
+  assert.deepEqual(readDemoPage('<a href="/x/"><img src="x.png" alt=""></a><a href="/x/">Our demos</a>', 'https://site.test/').pages, [{ name: 'Our demos', url: 'https://site.test/x/', likely: true }]);
 });
 
-test('links that nobody has clicked are never ones that do something, or that hand out a file', () => {
-  const near = (html: string) => readDemoPage(html, 'https://site.test/').near;
+test('no page is offered that does something or hands out a file, or that is about a demo of the list', () => {
+  const near = (html: string) => readDemoPage(html, 'https://site.test/').pages.map((p) => p.url);
   const row = (more: string) => `<table><tr><td>HLTV-2612270232-de_dust2.dem</td><td><a href="/rec/HLTV-2612270232-de_dust2.dem">Download</a></td><td>${more}</td></tr></table>`;
   for (const more of ['<a href="/?delete=HLTV-2612270232-de_dust2.dem">Delete</a>', '<a href="/hltv.php?weg=17">x</a>', '<a href="/hltv/17/x">x</a>']) assert.deepEqual(near(row(more)), [], more);
-  for (const link of ['<a href="/hltv/delete">Delete all</a>', '<a href="/demos/upload">Upload</a>', '<a href="/hltv.php?do=restart">HLTV</a>', '<a href="/demos/l%C3%B6schen">x</a>', '<a href="/logout?from=demos">x</a>', '<a href="/download.php?id=3">HLTV plugin</a>', '<a href="/demos/a.dem">a</a>']) assert.deepEqual(near(link), [], link);
+  for (const link of ['<a href="/hltv/delete">Delete all</a>', '<a href="/demos/upload">Upload</a>', '<a href="/hltv.php?do=restart">HLTV</a>', '<a href="/demos/l%C3%B6schen">x</a>', '<a href="/logout?from=demos">x</a>', '<a href="/demos/a.dem">a</a>']) assert.deepEqual(near(link), [], link);
   // the page with all demos may stand right beside one
   assert.deepEqual(near('<p>Latest: <a href="/f/a-de_nuke.dem">a</a> - <a href="/demos/">All demos</a></p>'), ['https://site.test/demos/']);
 });

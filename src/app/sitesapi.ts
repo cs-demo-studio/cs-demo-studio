@@ -1,6 +1,6 @@
 // Client for the routes of the web sites with demos (server/sources/routes.ts): the sites, their lists
 // and downloads.
-import type { DemoSite, SiteDemo, SiteJob, SiteList } from '../contract/sites.ts';
+import type { DemoSite, Looked, SiteJob, SiteList } from '../contract/sites.ts';
 
 async function getJson<T>(r: Response, what: string): Promise<T> {
   if (!r.ok) {
@@ -28,8 +28,8 @@ export class SitesApi {
     return getJson(await fetch(`/api/sites/demos?site=${encodeURIComponent(site)}${how === 'known' ? '' : `&${how}=1`}`), 'Reading the list');
   }
 
-  /** What there is at an address: a site with demos (nothing is added yet), or a demo. */
-  async look(address: string): Promise<{ site: DemoSite } | { demo: SiteDemo }> {
+  /** What there is at an address. Nothing is added yet. */
+  async look(address: string): Promise<Looked> {
     return getJson(await post(`/api/sites/look?address=${encodeURIComponent(address)}`), 'Looking for demos');
   }
 

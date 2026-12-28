@@ -497,6 +497,68 @@ test('adding a site: its tab opens with its list, and it is there at the next st
   assert.deepEqual([tab(again), tabs(again)], ['new.test', [PC, KZ, TEN, 'new.test']]);
 });
 
+// The pages of a site to pick from: what each row says, which one is picked, and what the button does.
+const listOfPages = () => addWindow()!.querySelector('.addsite-pages')!;
+const offered = () => listOfPages().querySelectorAll('.vg-list-row').map((r) => r.children.map((c) => c.textContent).join(' | '));
+const picked = () => listOfPages().querySelectorAll('.vg-list-row').find((r) => r.classList.contains('is-selected'))?.children[0].textContent;
+const pick = (name: string) => listOfPages().querySelectorAll('.vg-list-row').find((r) => r.children[0].textContent === name)!;
+const siteAt = (id: string): DemoSite => ({ id, name: id, url: `https://${id}/`, matches: false });
+
+test('the demos are on another page of the site: it is picked from a list, and no page is asked without a click', async () => {
+  looks = {
+    'clan.test': () => ({ pages: { name: 'clan.test', about: false, demos: 0, site: null, pages: [{ name: 'HLTV demos', url: 'https://clan.test/hltv/?server=2' }, { name: 'Forum', url: 'https://forum.clan.test/' }] } }),
+    'https://forum.clan.test/': () => new Error('No demos were found on forum.clan.test.'),
+    'https://clan.test/hltv/?server=2': () => ({ site: siteAt('clan.test/hltv/?server=2') }),
+  };
+  pages['clan.test/hltv/?server=2'] = [['x-de_cbble']];
+  const w = program();
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  assert.equal(listOfPages().hidden, true);
+  type('clan.test');
+  await until('the pages', () => !listOfPages().hidden);
+  assert.deepEqual([said(), offered(), picked()], ['This page of clan.test has no demos. Which page has them?', ['HLTV demos | /hltv/?server=2', 'Forum | forum.clan.test/'], 'HLTV demos']);
+  assert.deepEqual(contacts(), ['/api/sites/look?address=clan.test']);
+  // a page that has none either: another one can be picked
+  pick('Forum').dispatchEvent(new SmallEvent('mousedown'));
+  press(addWindow()!, 'Look there');
+  assert.equal(said(), 'Looking for demos on forum.clan.test...');
+  await until('the answer', () => said() === 'No demos were found on forum.clan.test.');
+  assert.deepEqual([listOfPages().hidden, picked()], [false, 'Forum']);
+  twice(pick('HLTV demos'));
+  await until('its list', () => tab(w) === 'clan.test/hltv/?server=2' && status(w) === '1 demo on clan.test/hltv/?server=2.');
+  assert.deepEqual([addWindow(), rows(w), contacts().filter((u) => u.includes('look')).length], [undefined, ['x-de_cbble'], 3]);
+});
+
+test('a page with a few demos: another page is suggested, and it can be added as it is', async () => {
+  looks = {
+    'clan.test': () => ({ pages: { name: 'clan.test', about: false, demos: 3, site: siteAt('clan.test'), pages: [{ name: 'Demos', url: 'https://clan.test/demos/' }] } }),
+    'https://clan.test/demos/': () => ({ pages: { name: 'clan.test', about: true, demos: 0, site: null, pages: [{ name: 'Public #1', url: 'https://clan.test/demos/1' }] } }),
+  };
+  pages['clan.test'] = [['x-de_cbble']];
+  const w = program();
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  type('clan.test');
+  await until('the pages', () => !listOfPages().hidden);
+  assert.deepEqual([said(), offered(), picked()], ['This page has 3 demos. Is the whole list on another page?', ['This page (3) | /', 'Demos | /demos/'], 'Demos']);
+  // the page that was picked can have other pages, too
+  press(addWindow()!, 'Look there');
+  await until('its pages', () => offered().length === 1);
+  assert.match(said(), /^This page of clan\.test is about demos, but the program finds none on it\./);
+  // another address begins anew
+  const input = addWindow()!.querySelector('.addsite')!.children[1];
+  input.value = 'clan.test';
+  input.dispatchEvent(new SmallEvent('input'));
+  assert.deepEqual([listOfPages().hidden, said().startsWith('Best is the page')], [true, true]);
+  press(addWindow()!, 'Add this site');
+  await until('the pages again', () => !listOfPages().hidden);
+  pick('This page (3)').dispatchEvent(new SmallEvent('mousedown'));
+  press(addWindow()!, 'Add this site');
+  await until('its tab', () => tab(w) === 'clan.test');
+  assert.deepEqual([addWindow(), left()], [undefined, 0]);
+});
+
 test('Cancel while the program looks at the site: nothing is added', async () => {
   let answer!: (r: object) => void;
   looks = { 'slow.test': () => new Promise((r) => { answer = r; }) };

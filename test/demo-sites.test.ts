@@ -36,6 +36,18 @@ beforeEach(async () => {
 });
 const fails = async (p: Promise<unknown>): Promise<string> => { try { await p; } catch (err) { return (err as Error).message; } return assert.fail('it did not fail'); };
 
+/** What a person does: enters an address, and picks pages by their name until there is a list of demos. */
+async function walk(typed: string, ...picks: string[]) {
+  let r = await sites.lookAt(typed);
+  for (const name of picks) {
+    assert.ok('pages' in r, `no pages to pick "${name}" from`);
+    const page: { url: string } | undefined = r.pages.pages.find((x) => x.name === name);
+    assert.ok(page, `"${name}" is not among ${r.pages.pages.map((x) => x.name).join(', ')}`);
+    r = await sites.lookAt(page.url);
+  }
+  return r;
+}
+
 test('the program comes with two sites and asks none of them by itself', async () => {
   assert.deepEqual((await sites.allSites()).map(({ id, name, url, matches }) => [id, name, url, matches]), [
     ['nyc', 'kill-zone.net', 'https://nyc.kill-zone.net/stats/', true], ['the10man.net', 'the10man.net', 'https://the10man.net/demos/', false],
@@ -43,10 +55,13 @@ test('the program comes with two sites and asks none of them by itself', async (
   assert.equal(existsSync(file), false);
 });
 
-test('a site is added by its front page: the page with the demos is found, and nothing is added before', async () => {
+test('a site is added by its front page: the person picks the page with the demos, and nothing is added before', async () => {
   site.pages = { '/': '<a href="/forum">Forum</a><a href="/downloads">Files</a><a href="/hltv">HLTV demos</a>', '/downloads': '<a href="/anticheat.zip">x</a>', '/hltv': { status: 301, headers: { Location: '/hltv/' } }, '/hltv/': list(0, 3) };
   // (without "http://": the site has no https)
-  const found = await sites.lookAt(` ${site.host} `);
+  const front = await sites.lookAt(` ${site.host} `);
+  assert.deepEqual(front, { pages: { name: site.host, about: false, demos: 0, site: null, pages: [{ name: 'HLTV demos', url: `${site.url}/hltv` }, { name: 'Files', url: `${site.url}/downloads` }, { name: 'Forum', url: `${site.url}/forum` }] } });
+  assert.deepEqual(site.asked, ['/']);
+  const found = await walk(site.host, 'HLTV demos');
   assert.ok('site' in found);
   assert.deepEqual([found.site.url, found.site.name, found.site.matches], [`${site.url}/hltv/`, site.host, false]);
   assert.deepEqual(await names(), ['kill-zone.net', 'the10man.net']);
@@ -63,12 +78,15 @@ test('a site is added by its front page: the page with the demos is found, and n
   assert.equal(await fails(sites.addSite('somewhere')), 'Look at the site first.');
 });
 
-test('a front page that only links to pages about demos: the page with the files wins', async () => {
-  site.pages = { '/': '<a href="/demos/?q=a.dem.zip&recap=1">Recap</a> <a href="/demos/">Demos</a>', '/demos/': list(0, 2), '/demos/?q=a.dem.zip&recap=1': '<p>recap</p>' };
-  const found = await sites.lookAt(`${site.url}/`);
+test('a page with one link that may be a demo: it is added as it is, or another page is picked', async () => {
+  site.pages = { '/': '<a href="/demos/?q=a.dem.zip&recap=1">Recap</a> <a href="/demos/">Demos</a>', '/demos/': list(0, 2) };
+  const front = await sites.lookAt(`${site.url}/`);
+  assert.ok('pages' in front);
+  assert.deepEqual([front.pages.demos, front.pages.site?.url, front.pages.pages.map((x) => x.name)], [1, `${site.url}/`, ['Demos']]);
+  const found = await walk(`${site.url}/`, 'Demos');
   assert.ok('site' in found && found.site.url === `${site.url}/demos/`);
-  // there is no better one: then these
-  site.pages = { '/': '<table><tr><td>de_nuke</td><td><a href="/demo/12">demo</a></td></tr></table>' };
+  // no other page speaks of demos: then this one
+  site.pages = { '/': '<a href="/forum/">Forum</a><table><tr><td>de_nuke</td><td><a href="/demo/12">demo</a></td></tr></table>' };
   const only = await sites.lookAt(`${site.url}/`);
   assert.ok('site' in only && only.site.url === `${site.url}/`);
 });
@@ -81,8 +99,12 @@ test('the page that was typed stays the one when it has demos, whatever it links
   assert.deepEqual([found.site.url, site.asked], [`${site.url}/demos.php`, ['/demos.php']]);
   // a front page often has only the latest ones
   site.pages = { '/': `${list(0, 2)}<a href="/all">All demos</a><a href="/files">Files</a>`, '/all': list(0, 9, '<a rel="next" href="/all?p=2">Next</a>'), '/files': list(20, 40) };
-  const all = await sites.lookAt(site.host);
-  assert.ok('site' in all && all.site.url === `${site.url}/all`);
+  const front = await sites.lookAt(site.host);
+  assert.ok('pages' in front);
+  assert.deepEqual([front.pages.demos, front.pages.site?.url, front.pages.pages.map((x) => x.name)], [2, `${site.url}/`, ['All demos']]);
+  // the few that it has can be added all the same
+  await sites.addSite(front.pages.site!.id);
+  assert.equal((await sites.listDemos(front.pages.site!.id)).demos.length, 2);
 });
 
 test('looking at a site follows no link that does something: a panel keeps its recordings', async () => {
@@ -96,28 +118,56 @@ test('looking at a site follows no link that does something: a panel keeps its r
   assert.deepEqual([(await sites.listDemos(found.site.id)).demos.length, kept.length, site.asked], [3, 3, ['/']]);
 });
 
-test('a page with one link that is only called "demo" is not the list when the menu has it', async () => {
-  site.pages = { '/news.php': '<div>20.12.2026 <a href="/files.php?id=7">New HLTV demo</a></div><nav><a href="demos.php">Demos</a></nav>', '/demos.php': list(0, 4) };
-  const found = await sites.lookAt(`${site.url}/news.php`);
-  assert.ok('site' in found && found.site.url === `${site.url}/demos.php`);
-  // a link beside it that hands out something is not tried
-  assert.deepEqual(site.asked, ['/news.php', '/demos.php']);
-  // a list with a single match is still the list, not the page about that match
-  Object.assign(site.pages, { '/matches/': '<li>01.11.2026 de_nuke <a href="/match/7">demo</a></li>', '/match/7': '<a href="/f/pug-de_nuke.dem">pug-de_nuke.dem</a>' });
+test('no link of a site is opened without a click, whatever it says', async () => {
+  const links = [['/hltv.php?do=an', 'HLTV an'], ['/hltv.php?s=1', 'HLTV starten'], ['/hltv/start/1', 'HLTV 1'], ['/hltv.php?map=de_dust2', 'de_dust2'], ['/limpiar-demos', 'Limpiar demos'], ['/hltv/StopHLTV1', ''], ['/demos/', 'Demos'], ['/hltv', 'HLTV'], ['/matches', 'Matches'], ['?page=2', '2'], ['/next', 'Next']];
+  site.pages = { '/': `<title>HLTV panel</title>${links.map(([href, text]) => `<li><a href="${href}">${text}</a></li>`).join('')}` };
+  const found = await sites.lookAt(site.host);
+  assert.ok('pages' in found);
+  assert.deepEqual([site.asked, found.pages.about, found.pages.demos], [['/'], true, 0]);
+  assert.ok(!found.pages.pages.some((x) => /Stop|start.1/.test(x.url)));
+});
+
+test('demos behind another choice: the months, the servers, or the folders of a listing, the newest first', async () => {
+  const folder = (...names: string[]) => `<title>Index of /hltv</title><pre><a href="?C=N;O=D">Name</a><hr><a href="/">Parent Directory</a>\n${names.map((n) => `<a href="${n}/">${n}/</a>`).join('\n')}</pre>`;
+  site.pages = {
+    '/': '<title>Clan</title><a href="/hltv/">HLTV demos</a>', '/hltv/': folder('2026-10', '2026-11', '2026-12'), '/hltv/2026-12/': list(0, 2), '/hltv/2026-11/': list(2, 9),
+    '/demos/': '<title>Demos</title><h1>Demos</h1><a href="/demos/?server=1">Public #1</a> <a href="/demos/?server=2">Xyzzy #2</a>', '/demos/?server=2': list(0, 5),
+  };
+  const months = await walk(site.host, 'HLTV demos');
+  assert.ok('pages' in months);
+  assert.deepEqual([months.pages.about, months.pages.pages.map((x) => x.name)], [true, ['2026-12/', '2026-11/', '2026-10/', 'Parent Directory']]);
+  const month = await walk(site.host, 'HLTV demos', '2026-12/'), server = await walk(`${site.url}/demos/`, 'Xyzzy #2');
+  assert.ok('site' in month && 'site' in server);
+  assert.deepEqual([month.site.url, server.site.url], [`${site.url}/hltv/2026-12/`, `${site.url}/demos/?server=2`]);
+});
+
+test('what a web browser shows inside a page or goes on to belongs to it: old sites are made of frames', async () => {
+  site.pages = { '/': '<meta http-equiv="refresh" content="0; url=/portal/">', '/portal/': '<a href="/demos.php">Demos</a>', '/demos.php': list(0, 4), '/old/': '<frameset><frame src="menu.html"><frame src="list.html"></frameset>', '/old/menu.html': '<a href="/x.html">Links</a>', '/old/list.html': list(0, 3) };
+  const found = await walk(`${site.url}/`, 'Demos'), old = await sites.lookAt(`${site.url}/old/`);
+  assert.ok('site' in found && 'site' in old);
+  assert.deepEqual([found.site.url, old.site.url], [`${site.url}/demos.php`, `${site.url}/old/list.html`]);
+});
+
+test('a list with a single match is still the list, not the page about that match', async () => {
+  site.pages = { '/matches/': '<li>01.11.2026 de_nuke <a href="/match/7">demo</a></li>', '/match/7': '<a href="/f/pug-de_nuke.dem">pug-de_nuke.dem</a>' };
   const one = await sites.lookAt(`${site.url}/matches/`);
   assert.ok('site' in one && one.site.url === `${site.url}/matches/`);
+  // a link in the news that is only called "demo" is none, but a page to pick
+  site.pages = { '/news.php': '<div>20.12.2026 <a href="/files.php?id=7">New HLTV demo</a></div><nav><a href="demos.php">Demos</a></nav>' };
+  const news = await sites.lookAt(`${site.url}/news.php`);
+  assert.deepEqual('pages' in news && [news.pages.demos, news.pages.pages.map((x) => x.name)], [0, ['New HLTV demo', 'Demos']]);
 });
 
 test('when "Add a site" is closed, the site is asked no further', async () => {
   let asked!: () => void;
   const first = new Promise<void>((r) => { asked = r; });
-  site.pages = { '/': '<a href="/hltv">HLTV</a><a href="/matches">Matches</a><a href="/results">Results</a>', '/hltv': (_req, res) => { asked(); setTimeout(() => res.end('nothing'), 50); }, '/matches': list(0, 3) };
+  site.pages = { '/': '<frameset><frame src="/menu"><frame src="/list"></frameset>', '/menu': (_req, res) => { asked(); setTimeout(() => res.end('nothing'), 50); }, '/list': list(0, 3) };
   const looked = fails(sites.lookAt(`${site.url}/`));
   await first;
   sites.stopLooking();
   assert.equal(await looked, 'Stopped.');
   await new Promise((r) => { setTimeout(r, 80); });
-  assert.deepEqual(site.asked, ['/', '/hltv']);
+  assert.deepEqual(site.asked, ['/', '/menu']);
 });
 
 test('the sites of the program are known by their name, and come back after they were removed', async () => {
@@ -150,8 +200,8 @@ test('what does not work is said in words', async (t) => {
   const look = (at: string) => fails(sites.lookAt(at)), byHand = 'Download the demo with your web browser, unpack it, and drop the .dem on this window.';
   assert.equal(await look(`${site.url}/`), `No demos were found on ${site.host}. Try the address of the page that has the links to the demos.`);
   // (a list that a script draws in the web browser)
-  Object.assign(site.pages, { '/hltv/demos': '<title>HLTV demos</title><div id="demos">Loading...</div><script src="app.js"></script>', '/front': '<a href="/hltv/demos">Demos</a>' });
-  for (const at of ['/hltv/demos', '/front']) assert.equal(await look(site.url + at), `${site.host} has a page about demos, but the program finds none on it. Some sites draw their list with a script, which only a web browser can do. ${byHand}`);
+  Object.assign(site.pages, { '/hltv/demos': '<title>HLTV demos</title><div id="demos">Loading...</div><script src="app.js"></script>' });
+  assert.equal(await look(`${site.url}/hltv/demos`), `${site.host} has a page about demos, but the program finds none on it. Some sites draw their list with a script, which only a web browser can do. ${byHand}`);
   assert.equal(await look(`${site.url}/shut`), `${site.host} does not let programs in (HTTP 403). ${byHand}`);
   assert.equal(await look(`${site.url}/gone`), `${site.host} has no page at this address.`);
   assert.equal(await look(`${site.url}/broken`), `${site.host} answered with an error (HTTP 500). Try again later.`);
@@ -348,14 +398,6 @@ test('what stands behind the name of a file: a signature says nothing, anything 
   for (const q of ['st=ab12&e=1798331000', 'verify=ab&expire=1798331000', 'hdnts=exp=1798331000~hmac=ab', 's=0123456789abcdef0123456789abcdef']) assert.equal(await id(`/f/a.dem.zip?${q}`), '/f/a.dem.zip', q);
   // (a hash says which file it is, when nothing says until when it is good)
   for (const q of ['v=1798331000', '1798331000', 'match=12', 'id=5', 't=1798331000', 'hash=0123456789abcdef', 'md5=0123456789abcdef', 'hash=ab12&e=17', 's=17']) assert.match(await id(`/f/last.dem?${q}`), new RegExp(`^/f/last\\.dem\\?${q}=?$`), q);
-});
-
-test('a front page has the latest demos, and its menu the whole list: the list is what is added, also with Joomla', async () => {
-  const at = '/index.php?option=com_content&view=article&id=12&Itemid=45';
-  site.pages = { '/': `<ul class="menu"><li><a href="${at.replaceAll('&', '&amp;')}">Demos</a></li><li><a href="/index.php?option=com_users&amp;task=logout">Logout</a></li></ul>${list(0, 3)}`, [at]: list(0, 25) };
-  const found = await sites.lookAt(`${site.url}/`);
-  assert.ok('site' in found && found.site.url === site.url + at);
-  assert.deepEqual(site.asked, ['/', at]);
 });
 
 test('links that are only good for a while: the whole list is read anew when it was read long ago', async (t) => {

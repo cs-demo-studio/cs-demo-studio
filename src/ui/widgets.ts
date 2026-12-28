@@ -143,6 +143,9 @@ export class Dialog {
     return top === this.layer;
   }
 
+  /** Its content has grown: the whole window stays in view. */
+  fit(): void { this.clampIntoView(); }
+
   private clampIntoView(): void {
     const r = this.frame.getBoundingClientRect();
     const x = Math.min(Math.max(0, r.left), Math.max(0, innerWidth - r.width));

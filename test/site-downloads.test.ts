@@ -385,6 +385,27 @@ test('what is no demo is said in words, and nothing of it stays', async (t) => {
   assert.deepEqual(await fromSite(Object.fromEntries(Object.entries(cases).map(([f, [r]]) => [f, r]))), Object.values(cases).map(([, error]) => ({ error })));
 });
 
+test('the files lie on another host: it is the one that is named, and no address with a key in it gets into the log', async (t) => {
+  const log: string[] = [];
+  t.mock.method(console, 'warn', (...a: unknown[]) => { log.push(a.join(' ')); });
+  const files = await fakeSite({ '/a.dem': { status: 403 }, '/b.dem': '<p>Sold</p>' }), gone = await fakeSite({});
+  await gone.close();
+  const at = '/keys/demos.php?key=SECRET', links = [`${files.url}/a.dem`, `${files.url}/b.dem`, `${gone.url}/get.php?pass=SECRET&file=cup-de_nuke.dem`];
+  site.pages[at] = links.map((l) => `<li>de_nuke <a href="${l}">Download</a></li>`).join('');
+  const found = await sites.lookAt(site.url + at);
+  assert.ok('site' in found);
+  await sites.addSite(found.site.id);
+  const said: (string | null)[] = [];
+  for (const d of (await sites.listDemos(found.site.id)).demos) said.push((await over(kz.startDownload(found.site.id, d.id))).error);
+  await sites.removeSite(found.site.id);
+  await files.close();
+  const by = 'Download the demo with your web browser, unpack it, and drop the .dem on this window.';
+  assert.deepEqual(said, [`${files.host} does not let programs in (HTTP 403). ${by}`, `${files.host} sent a web page instead of a demo. ${by}`, `${gone.host} could not be reached. Check your internet connection.`]);
+  assert.equal(log.length, 1);
+  assert.match(log[0], /^\[sites\] download of cup-de_nuke from 127\.0\.0\.1:\d+ failed: /);
+  assert.ok(!log[0].includes('SECRET'), log[0]);
+});
+
 test('a site that stops sending is not waited for without end', async (t) => {
   t.after(() => { Object.assign(patience, { answer: 20_000, stall: 30_000 }); });
   Object.assign(patience, { answer: 200, stall: 200 });
