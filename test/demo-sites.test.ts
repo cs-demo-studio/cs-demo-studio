@@ -118,7 +118,7 @@ test('the front page of a forum: its board "Demos" is a page to pick, not a demo
 });
 
 test('a front page with the latest demos: the page of matches or files can have them all, also behind a refresh', async () => {
-  site.pages = { '/': '<meta http-equiv="refresh" content="0; url=/news.php">', '/news.php': `<title>Rapid</title><nav><a href="/matches">Matches</a> <a href="/team">Team</a></nav>${list(0, 5, '<a href="/page/2/">Older posts</a>')}`, '/matches': list(0, 40) };
+  site.pages = { '/': '<meta http-equiv="refresh" content="0; url=/news.php">', '/news.php': `<title>Rapid</title><nav><a href="/matches">Matches</a> <a href="/team">Team</a></nav><a href="/match/98071">Full recap</a>${list(0, 5, '<a href="/page/2/">Older posts</a>')}`, '/matches': list(0, 40) };
   const r = await sites.lookAt(site.host);
   assert.ok('pages' in r);
   assert.deepEqual([r.pages.demos, r.pages.site?.url, r.pages.pages.map((p) => p.name), r.pages.pick], [5, `${site.url}/news.php`, ['Matches'], 0]);
