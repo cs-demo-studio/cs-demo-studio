@@ -55,6 +55,8 @@ test('the page with the demos is the first one that is offered: menus, scripts a
   ]) assert.equal(offered(href, text)[0], href, `${href} "${text}"`);
   // a page in a language that the program does not know is there, too, and so are pages without a word for demos
   assert.deepEqual(offered('/xyzzy/', 'Xyzzy'), ['/forum/', '/xyzzy/', '/contact.php', '/login.php']);
+  // page 2 of the news is none of them, but a page can have a number for its name
+  assert.deepEqual([page('<title>News</title><a href="?page=2">next &raquo;</a> <a href="?page=119">last</a> <a href="/shop">Shop</a>').pages, page('<a href="/?p=5">Demos</a> <a href="/?page_id=3">Clan</a>').pages], [['/shop'], ['/?p=5', '/?page_id=3']]);
   // what a web browser opens by itself belongs to the page
   assert.deepEqual(page('<meta http-equiv="refresh" content="0; url=/xyzzy.php?a=b">').inside, ['/xyzzy.php?a=b'].map((x) => SITE + x));
 });

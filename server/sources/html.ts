@@ -93,9 +93,10 @@ function addressOf(at: Attributes): string {
 export function readDoc(html: string, address: string): Doc {
   const links: Link[] = [], times: Doc['times'] = [], cells: El[] = [], heads: El[] = [], open = new Map<string, number>();
   const root: El = { tag: '', up: null, depth: 0, from: 0, to: 0 };
-  let text = '', title = '', now = root, base = '', pre = 0, i = 0;
+  // (`text` is only added to: looking into it on the way would copy all of it each time)
+  let text = '', said = '', title = '', now = root, base = '', pre = 0, i = 0;
 
-  const say = (s: string) => { text += pre ? s : s.replace(/\s+/g, ' '); };
+  const say = (s: string) => { text += said = pre ? s : s.replace(/\s+/g, ' '); };
   const end = (el: El) => {
     // (everything inside it that is still open ends with it)
     for (let e = now; e.up; e = e.up) {
@@ -134,7 +135,9 @@ export function readDoc(html: string, address: string): Doc {
       i = ATTRIBUTE.lastIndex;
     }
     i++;
-    if (LINES.has(tag)) text += '\n'; else if (tag === 'td' || tag === 'th') text += '\t'; else if (tag !== 'wbr') text += ' ';
+    // (the first letter of a word can have a colour of its own: "<font color=red>D</font>emos")
+    const capital = !!name[1] && now.tag === tag && text.length - now.from === 1 && /^\p{L}$/u.test(said) && /\p{Ll}/u.test(html[i] ?? '');
+    if (LINES.has(tag)) text += '\n'; else if (tag === 'td' || tag === 'th') text += '\t'; else if (tag !== 'wbr' && !capital) text += ' ';
 
     if (name[1]) {
       if (open.get(tag)) for (let e = now; e.up; e = e.up) if (e.tag === tag) { end(e); break; }
@@ -184,8 +187,8 @@ export function readDoc(html: string, address: string): Doc {
     if (link && link.el.from < h.to && textOf(link.el) === all) { try { elsewhere = new URL(link.href, base || address).href.split('#')[0] !== here; } catch { elsewhere = true; } }
     if (all && !inside && !elsewhere) own.push(h);
   }
-  const said = own.map(textOf), first = own.find((h) => h.tag === 'h1');
-  return { text, links, times, cells, title: `${title} | ${first ? textOf(first) : ''}`, heads: said.join(' | '), base: base || address };
+  const first = own.find((h) => h.tag === 'h1');
+  return { text, links, times, cells, title: `${title} | ${first ? textOf(first) : ''}`, heads: own.map(textOf).join(' | '), base: base || address };
 }
 
 /** Web browsers write the letters in the query of a link the way the page is encoded. */
