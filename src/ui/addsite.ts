@@ -10,6 +10,9 @@ export type Added = { site: DemoSite; sites: DemoSite[] } | { demo: SiteDemo };
 
 const HINT = 'Best is the page with the list of demos. The address of a single demo works too: it is downloaded and opened.';
 
+/** Nobody has read a list sooner than this. */
+const SEEN_MS = 500;
+
 interface Row {
   name: string;
   url: string;
@@ -35,7 +38,7 @@ function question(p: SitePages): string {
  *  because a demo opens for example. */
 export function askForSite(api: SitesApi, gone: AbortSignal): Promise<Added | null> {
   return new Promise((resolve) => {
-    let looking = false, choosing = false, host = '';
+    let looking = false, choosing = false, host = '', shownAt = -Infinity;
     const left = () => { if (looking) void api.leave().catch(() => {}); resolve(null); };
     const input = h('input.vg-input', { type: 'text', spellcheck: false, placeholder: 'the10man.net' });
     const status = h('div.vg-label-dim.addsite-status', null, HINT);
@@ -59,16 +62,18 @@ export function askForSite(api: SitesApi, gone: AbortSignal): Promise<Added | nu
         const rows: Row[] = [...(p.site ? [{ name: `This page (${p.demos})`, url: p.site.url, here: p.site }] : []), ...p.pages];
         list.setRows(rows);
         setText(status, question(p));
-        list.select(rows[p.site ? 1 : 0]);
+        list.select(rows[p.pick + (p.site ? 1 : 0)]);
         d.fit();
         list.el.focus();
+        shownAt = performance.now();
       }
       label();
     };
     const busy = (on: boolean): void => { looking = add.disabled = input.readOnly = on; };
 
     const go = async (): Promise<void> => {
-      if (add.disabled) return;
+      // (the second click of a double click on "Add this site", or Enter pressed twice, is not meant for the list that has just come)
+      if (add.disabled || performance.now() - shownAt < SEEN_MS) return;
       const row = choosing ? list.selected : null, address = row ? row.url : input.value.trim();
       if (!address) { input.focus(); return; }
       busy(true);

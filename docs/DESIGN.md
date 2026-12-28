@@ -1403,22 +1403,26 @@ and notes the built-in ones that they removed. A site is only asked when the per
 - `page.ts` finds the demos on any other page. Links that name a demo file come first: `.dem`, `.dem.zip` and the
   like in the path, the query, the `download` attribute, or in the text or title of the link (forums); a zip whose
   name, folder or text speaks of a demo. Two links with the same file name are two demos when they lead to two
-  folders or ask one script for two things (`server=public`, `server=mix`), else one (`a=get`, `a=view`). Links that
-  name no file count when they are most of the page, one for each row: they speak of a demo, they are a download on a
-  page about demos, or the download of a match ("/pugs/99910/download"). Their row must have a map. A date is enough only when the page calls itself one of demos or the link
-  speaks of one, because news and forum topics have dates too. A page without any of these is searched for whole
-  addresses of demos in its scripts. A list that a script draws later in the web browser cannot be read; the message
-  for a page about demos without one says so.
+  folders or ask one script for two things (`server=public`, `server=mix`), else one (`a=get`, `a=view`).
+  Links that name no file count when they speak of a demo, are a download on a page about demos, or are the download
+  of a match ("/pugs/99910/download", "Download" on a page of clanwars). What stands over the column of a table counts
+  like the text of its links. Of each row the best link is taken, first by what it is known to do, then by what it says.
+  A row needs a map; a date is enough only when the page calls itself one of demos or the link speaks of one, because
+  news and forum topics have dates too. But what holds for most rows of a list holds for all links of the same form in
+  it: a row with "Today" or "dust2" is no gap in the list.
+  A page without any of these is searched for whole addresses of demos in its scripts. A list that a script draws later
+  in the web browser cannot be read; the message for a page about demos without one says so.
 - `links.ts` decides what a link does. In the panel of an HLTV one can delete a recording or stop a server, and no list
-  of such words in all languages is ever complete. So the program never opens a link by itself, but for the next page
-  of a list: a person clicks a demo, or picks a page in "Add a site". The words only decide what is listed. A link with
-  a word that is known for a command is not. ("Delete" is one beside any other word; "stop", "kill" or "drop" only alone
-  or beside a known word, because servers and teams are called "Non-Stop", "Kill-Zone" and "Drop Zone".) An unknown word
-  where a command can stand (`/demo/17/xyz`, `/demo/xyz/17`, `?a=xyz&id=17`, `?xyz=17`) makes a link doubtful, unless
-  the words in that place differ from row to row: then they are names, of teams or servers for example. Doubtful links
-  are listed when the page has hardly any others.
-  "2" leads to the next page when "1" is this page, or when the question is called "page" or the like: "Start HLTV:
-  1 2 3" has no pages.
+  of such words in all languages is ever complete. So the program opens a link by itself only in two places, and only
+  when the link leaves no doubt: the next page of a list, whose address has to call it a page or an offset that fits
+  ("Start HLTV: 1 (running) 2 3" has no pages), and the file on the page about a demo (below). For everything else a
+  person clicks a demo, or picks a page in "Add a site".
+  The words decide what is listed. A link with a word that is known for a command is not. ("Delete" is one beside any
+  other word; "stop", "kill" or "drop" only alone or beside a known word, because servers and teams are called
+  "Non-Stop", "Kill-Zone" and "Drop Zone".) An unknown word where a command can stand (`/demo/17/xyz`, `/demo/xyz/17`,
+  `?a=xyz&id=17`, `?xyz=17`) makes a link doubtful, unless the words in that place differ from row to row: then they are
+  names, of teams or servers for example. A doubtful link loses against any other one of its row, and doubtful rows are
+  listed when the page has hardly any others.
 - `words.ts` knows what the words of a link are about, in the languages of such sites: a demo, a download, something
   that only shows, something that is done. One that is not known can be made of others ("demolist").
 - `facts.ts` reads map, date and size, first from the name of the file (the game's own
@@ -1426,21 +1430,24 @@ and notes the built-in ones that they removed. A site is only asked when the per
   with several demos says counts only when it is one and the same for all. A value that is not certain is left
   out, such as a date that can be read in two ways when no other date on the page tells which one is meant.
 - The next page is the link that says so (`rel="next"`, "Next", "Older posts", the number after the one that was
-  read). A list ends when it leads back, or after three pages in a row without a new demo. The window reads ten
-  pages by itself and then has "Read more". A list that is read again after a while is looked at from the top:
-  when the first page goes over into what is known, the rest is taken as it was, and only the last page is read once
-  more (a thread has its new demos there). Refresh begins anew; until it has come to the end again, what was listed
-  before can still be downloaded.
+  read), when its address says so too: "Next" can be the next map, and "2" the second server. A list ends when it
+  leads back, or after three pages in a row without a new demo. The window reads ten pages by itself and then has
+  "Read more". A list that is read again after a while is looked at from the top: when the first page goes over into
+  what is known, the rest is taken as it was, and only the last page is read once more (a thread has its new demos
+  there). Refresh begins anew; until it has come to the end again, what was listed before can still be downloaded.
 - For a new site only the address that was typed is asked, with what a web browser shows inside that page (frames, a
   refresh to another address). When it has no demos, the window lists the pages it links to, those that speak of demos
-  first and without the ones that are known to do something, and the person picks one. The same goes for a page with one
-  or two links that may be demos, and for a front page with a few, which are often only the latest ones: these two can
-  also be added as they are.
+  first and without the ones that are known to do something, and the person picks one. A link to another site is among
+  them when it speaks of demos, since the HLTV of a clan is often at the host of its server. The same goes for a page
+  with one or two links that may be demos, and for a front page with a few, which are often only the latest ones: these
+  two can also be added as they are. An address that was picked from such a list may not lead into the person's network,
+  unless the site is there itself.
 - A demo is known by its link, without what changes at every visit: the number of a session, and a signature together
   with the moment until which it is good. A hash without such a moment says which file it is.
-- A link that leads to a page about the demo is good for one more step, to the demo with that name or to the only one
-  there. That one may be up to three days older than the list says (a post is written after the match), not newer: many
-  sites show their newest demo where one was deleted.
+- A link that leads to a page about the demo is good for one more step: to the demo with that name, to the only one
+  there, or to a "Download" with the number of the match. Only a link that says nothing but that it hands out the file
+  is taken, because such a page can also have "Report" or "Finish". The demo may be up to three days older than the
+  list says (a post is written after the match), not newer: many sites show their newest demo where one was deleted.
 - A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 20,000
   demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has can be downloaded.
 - `address.ts` is shared with "A server's own files": only http and https, and no address of this PC or the

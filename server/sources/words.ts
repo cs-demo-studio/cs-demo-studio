@@ -12,6 +12,8 @@ export const SHOWS = 256, DOES = 1024;
 export const OTHER = 4096, STRONG = 8192;
 /** A match: what is handed out for one is its demo. */
 export const MATCH = 16384;
+/** "Demos": a link that is called so leads to a page with them. */
+export const SEVERAL = 32768;
 /** The Spanish "of the", and short for "delete". */
 const DEL = 2048;
 
@@ -21,7 +23,8 @@ const fold = (s: string): string => /^[\x00-\x7f]*$/.test(s) ? s.toLowerCase() :
 const WORDS = new Map<string, number>();
 const add = (kind: number, words: string): void => { for (const w of fold(words).split(/\s+/)) if (w) WORDS.set(w, (WORDS.get(w) ?? 0) | kind); };
 
-add(DEMO, 'demo demos hltv gotv replay replays pov povs dema demka demki demku demek demok demolar demolari demolarimiz demosu demoyu demouri demourile демо демка демки демку демок демос демозапись демозаписи демозаписей');
+add(DEMO, 'demo hltv gotv replay pov demka demku demosu demoyu демо демка демку демозапись');
+add(DEMO | SEVERAL, 'demos replays povs dema demki demek demok demolar demolari demolarimiz demouri demourile демки демок демос демозаписи демозаписей');
 
 add(GET, 'fetch file attach attachment attachments anhang anhange zalacznik zalaczniki adjunto adjuntos anexo anexos arquivo soubor fajl plik fichier fisier dosya dosyayi datei файл вложение вложения');
 add(GET, 'save speichern guardar salvar zapisz ulozit salveaza kaydet salva spara opslaan сохранить');
@@ -32,6 +35,7 @@ add(GET | LOADS, `download downloading downloaden get dl herunterladen runterlad
 add(PAGE | SHOWS, `watch list lists listing liste lista listado archive archives archiv archiwum archivo archivos arquivos arhiva архив index home main default page pages view views viewer
   blog module modules viewing show shows display browse read search find see detail details overview info modload zeige zeigen anzeigen anzeige ansehen anschauen pokaz zobacz voir afficher affiche ver
   mostrar exibir mostra vedi guarda toon bekijk visa vis zobrazit zobraz ukazat vezi arata afiseaza goster izle mutat megnez показать показывать смотреть посмотреть просмотр
+  description beschreibung descripcion descricao descrizione descriere aciklama opis popis leiras описание fiche ficha popup
   detalle detalles detalhe detalhes detaily detalii dettagli szczegoly podrobnosti detay detaylar reszletek детали подробнее подробности`);
 add(PAGE, `load new neu neue neuer neues nowy nowa nowe nuevo nueva nuevos nuevas novo nova novos novas nouveau nouvelle nouveaux nouvelles nou noi yeni novy nieuw nieuwe ny nytt uj
   новый новая новые новое next`);
@@ -59,7 +63,7 @@ add(PAGE, `all alle alles wszystkie todos todas tous toutes toate vsechny hepsi 
 add(PAGE, MAP_WORDS);
 add(PAGE | OTHER, `screenshot screenshots screen screens pic pics picture pictures image images photo photos foto fotos bild bilder zdjecie zdjecia obrazek gallery galerie galeria скриншот скриншоты фото
   comment comments kommentar kommentare komentarz komentarze comentario comentarios commentaire commentaires комментарий комментарии
-  log logs config configs cfg spray sprays logo logos model models wad plugin plugins addon addons client setup installer patch
+  csv pdf ics xml json rss calendar kalender anticheat log logs config configs cfg spray sprays logo logos model models wad plugin plugins addon addons client setup installer patch
   profile profiles profil profilu profili profilo perfil perfiles профиль профиля`);
 add(PAGE | DEL, 'del');
 /** What only stands between other words. ("forget" is not made of "for" and "get".) */

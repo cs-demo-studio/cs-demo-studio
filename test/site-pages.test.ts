@@ -299,21 +299,38 @@ test('pages that are counted in demos, or from 0: the number of the page is the 
   }
 });
 
+test('days that are about something else: the time in a name, the last download, since when somebody is a member', () => {
+  const day = (html: string) => readDemoPage(`<title>Demos</title>${html}`, HERE).demos.map((d) => d.date);
+  assert.deepEqual(day('<a href="/f/kix_de_train_26-12-2026_02-17.dem">x</a><a href="/f/pug-2026-12-26_02-17-de_nuke.dem">x</a>'), ['2026-12-26 02:17', '2026-12-26 02:17']);
+  assert.deepEqual(day('<li><a href="/f/cup-de_nuke.dem.zip">cup-de_nuke.dem.zip</a> (34 mal heruntergeladen - zuletzt: 27. Dezember 2026, 11:08)</li>'), ['']);
+  assert.deepEqual(day('<table><tr><td>kix<br>Registered: 2012-03-05</td><td>Today 11:08 <a href="/f/cup-de_nuke.dem.zip">cup-de_nuke.dem.zip</a></td></tr></table>'), ['']);
+  assert.deepEqual(day('<li><a href="/f/cup-de_nuke.dem.zip">cup-de_nuke.dem.zip</a> zuletzt ge\u00e4ndert 27. Dezember 2026</li>'), ['2026-12-27']);
+});
+
 test('the first letter of a word in a colour of its own', () => {
   assert.deepEqual(readDemoPage('<a href="/load/"><font face="Arial"><font color="#ff0000">К</font>аталог файлов</font></a> <a href="/hltv"><b>D</b>emos</a> <a href="/w"><span>W</span>Rapid</a>', 'https://site.test/').pages.map((x) => x.name), ['Demos', 'Каталог файлов', 'W Rapid']);
 });
 
 test('where the demos may be when a page has none, the likeliest first', () => {
   const pages = (html: string, at: string) => readDemoPage(html, at).pages.map((p) => p.url);
-  assert.deepEqual(pages('<a href="/">Home</a><a href="/downloads">Files</a><a href="/hltv/">HLTV</a><a href="https://other.test/demos">Demos</a><a href="https://demos.site.test/">All</a><a href="/style.css">demo</a><a href="/matches">Matches</a>', 'https://www.site.test/'),
-    ['https://www.site.test/hltv/', 'https://demos.site.test/', 'https://www.site.test/downloads', 'https://www.site.test/matches']);
+  assert.deepEqual(pages('<a href="/">Home</a><a href="/downloads">Files</a><a href="/hltv/">HLTV</a><a href="https://www.hltv.org/">HLTV.org</a><a href="https://other.test/shop">Shop</a><a href="https://rapid.host.test/hltv/">HLTV demos</a><a href="https://demos.site.test/">All</a><a href="/style.css">demo</a><a href="/matches">Matches</a>', 'https://www.site.test/'),
+    ['https://www.site.test/hltv/', 'https://demos.site.test/', 'https://rapid.host.test/hltv/', 'https://www.site.test/downloads', 'https://www.site.test/matches', 'https://www.hltv.org/']);
+  // a menu that is one picture, a folder that is called like a command, and a free address that only shows the real site
+  assert.deepEqual(pages('<map name="m"><area href="/home.html" alt="Home"><area href="/x.html" alt="HLTV Demos"></map>', 'https://site.test/'), ['https://site.test/x.html', 'https://site.test/home.html']);
+  assert.deepEqual(pages('<a href="/hltv/rec/">HLTV Demos</a> <a href="/hltv/start/">HLTV</a> <a href="/hltv/rec/1">HLTV 1</a>', 'https://site.test/'), ['https://site.test/hltv/rec/']);
+  assert.deepEqual(pages('<frameset><frame src="https://rapid.webspace.test/~rapid/"></frameset>', 'https://rapid.tk.test/'), ['https://rapid.webspace.test/~rapid/']);
   // old front pages are made of frames, or only send the reader on
   const inside = (html: string) => readDemoPage(html, 'https://site.test/').inside;
   assert.deepEqual(inside('<frameset><frame src="menu.html"><frame src="demos.html"><frame src="https://ads.test/"></frameset>'), ['https://site.test/menu.html', 'https://site.test/demos.html']);
   assert.deepEqual(inside('<meta http-equiv="refresh" content="0; url=/portal/">'), ['https://site.test/portal/']);
-  // (forty at most, and one page once, by the name that says more)
-  assert.equal(pages(Array.from({ length: 90 }, (_, i) => `<a href="/${i}/">${i}</a>`).join(''), 'https://site.test/').length, 40);
-  assert.deepEqual(readDemoPage('<a href="/x/"><img src="x.png" alt=""></a><a href="/x/">Our demos</a>', 'https://site.test/').pages, [{ name: 'Our demos', url: 'https://site.test/x/', likely: true }]);
+  // (four hundred at most, and one page once, by the name that says more)
+  assert.equal(pages(Array.from({ length: 900 }, (_, i) => `<a href="/${i}/">Board ${i}</a>`).join(''), 'https://site.test/').length, 400);
+  assert.deepEqual(readDemoPage('<a href="/x/"><img src="x.png" alt=""></a><a href="/x/">Our demos</a>', 'https://site.test/').pages, [{ name: 'Our demos', url: 'https://site.test/x/', mark: 4 }]);
+  // the folders of a web server are pages, the newest first, whatever they are called
+  for (const names of [['hltv1/', 'hltv2/', 'hltv3/'], ['de_dust2/', 'de_nuke/', 'de_train/'], ['25.12.2026/', '26.12.2026/', '27.12.2026/'], ['demos2024/', 'demos2025/', 'demos2026/']]) {
+    const p = readDemoPage(`<title>clan.test - /hltv/</title><pre><a href="/">[To Parent Directory]</a>\n${names.map((n) => `27.12.2026 10:00 &lt;dir&gt; <a href="/hltv/${n}">${n.slice(0, -1)}</a>`).join('\n')}</pre>`, 'https://site.test/hltv/');
+    assert.deepEqual([p.demos, p.pages.slice(0, 3).map((x) => x.name)], [[], names.map((n) => n.slice(0, -1)).reverse()], names[0]);
+  }
 });
 
 test('no page is offered that does something or hands out a file, or that is about a demo of the list', () => {

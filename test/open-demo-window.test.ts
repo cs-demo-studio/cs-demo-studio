@@ -502,11 +502,13 @@ const listOfPages = () => addWindow()!.querySelector('.addsite-pages')!;
 const offered = () => listOfPages().querySelectorAll('.vg-list-row').map((r) => r.children.map((c) => c.textContent).join(' | '));
 const picked = () => listOfPages().querySelectorAll('.vg-list-row').find((r) => r.classList.contains('is-selected'))?.children[0].textContent;
 const pick = (name: string) => listOfPages().querySelectorAll('.vg-list-row').find((r) => r.children[0].textContent === name)!;
+/** The list is there, and has been long enough to be read. */
+const seen = async (what: string) => { await until(what, () => !listOfPages().hidden); await wait(520); };
 const siteAt = (id: string): DemoSite => ({ id, name: id, url: `https://${id}/`, matches: false });
 
 test('the demos are on another page of the site: it is picked from a list, and no page is asked without a click', async () => {
   looks = {
-    'clan.test': () => ({ pages: { name: 'clan.test', about: false, demos: 0, site: null, pages: [{ name: 'HLTV demos', url: 'https://clan.test/hltv/?server=2' }, { name: 'Forum', url: 'https://forum.clan.test/' }] } }),
+    'clan.test': () => ({ pages: { name: 'clan.test', about: false, demos: 0, site: null, pages: [{ name: 'HLTV demos', url: 'https://clan.test/hltv/?server=2' }, { name: 'Forum', url: 'https://forum.clan.test/' }], pick: 0 } }),
     'https://forum.clan.test/': () => new Error('No demos were found on forum.clan.test.'),
     'https://clan.test/hltv/?server=2': () => ({ site: siteAt('clan.test/hltv/?server=2') }),
   };
@@ -516,7 +518,7 @@ test('the demos are on another page of the site: it is picked from a list, and n
   press(w.el, 'Add a site...');
   assert.equal(listOfPages().hidden, true);
   type('clan.test');
-  await until('the pages', () => !listOfPages().hidden);
+  await seen('the pages');
   assert.deepEqual([said(), offered(), picked()], ['This page of clan.test has no demos. Which page has them?', ['HLTV demos | /hltv/?server=2', 'Forum | forum.clan.test/'], 'HLTV demos']);
   assert.deepEqual(contacts(), ['/api/sites/look?address=clan.test']);
   // a page that has none either: another one can be picked
@@ -532,19 +534,20 @@ test('the demos are on another page of the site: it is picked from a list, and n
 
 test('a page with a few demos: another page is suggested, and it can be added as it is', async () => {
   looks = {
-    'clan.test': () => ({ pages: { name: 'clan.test', about: false, demos: 3, site: siteAt('clan.test'), pages: [{ name: 'Demos', url: 'https://clan.test/demos/' }] } }),
-    'https://clan.test/demos/': () => ({ pages: { name: 'clan.test', about: true, demos: 0, site: null, pages: [{ name: 'Public #1', url: 'https://clan.test/demos/1' }] } }),
+    'clan.test': () => ({ pages: { name: 'clan.test', about: false, demos: 3, site: siteAt('clan.test'), pages: [{ name: 'Demos', url: 'https://clan.test/demos/' }], pick: 0 } }),
+    'https://clan.test/demos/': () => ({ pages: { name: 'clan.test', about: true, demos: 0, site: null, pages: [{ name: 'Public #1', url: 'https://clan.test/demos/1' }], pick: 0 } }),
   };
   pages['clan.test'] = [['x-de_cbble']];
   const w = program();
   await w.browser.show();
   press(w.el, 'Add a site...');
   type('clan.test');
-  await until('the pages', () => !listOfPages().hidden);
+  await seen('the pages');
   assert.deepEqual([said(), offered(), picked()], ['This page has 3 demos. Is the whole list on another page?', ['This page (3) | /', 'Demos | /demos/'], 'Demos']);
   // the page that was picked can have other pages, too
   press(addWindow()!, 'Look there');
   await until('its pages', () => offered().length === 1);
+  await wait(520);
   assert.match(said(), /^This page of clan\.test is about demos, but the program finds none on it\./);
   // another address begins anew
   const input = addWindow()!.querySelector('.addsite')!.children[1];
@@ -552,11 +555,45 @@ test('a page with a few demos: another page is suggested, and it can be added as
   input.dispatchEvent(new SmallEvent('input'));
   assert.deepEqual([listOfPages().hidden, said().startsWith('Best is the page')], [true, true]);
   press(addWindow()!, 'Add this site');
-  await until('the pages again', () => !listOfPages().hidden);
+  await seen('the pages again');
   pick('This page (3)').dispatchEvent(new SmallEvent('mousedown'));
   press(addWindow()!, 'Add this site');
   await until('its tab', () => tab(w) === 'clan.test');
   assert.deepEqual([addWindow(), left()], [undefined, 0]);
+});
+
+test('a double click on "Add this site", Enter pressed twice or held down open no page of the list that has just come', async () => {
+  const page = (n: number) => ({ pages: { name: 'clan.test', about: true, demos: 0, site: null, pages: [{ name: 'HLTV an', url: `https://clan.test/hltv/${n}` }], pick: 0 } });
+  looks = { 'clan.test': () => page(1), 'https://clan.test/hltv/1': () => page(2), 'https://clan.test/hltv/2': () => page(3) };
+  const w = program(), looked = () => contacts().filter((u) => u.includes('look')).length, enter = (repeat = false) => listOfPages().dispatchEvent(new SmallEvent('keydown', { key: 'Enter', repeat }));
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  type('clan.test');
+  await until('the pages', () => !listOfPages().hidden);
+  press(addWindow()!, 'Look there');
+  enter();
+  await wait(200);
+  press(addWindow()!, 'Look there');
+  assert.equal(looked(), 1);
+  await wait(340);
+  for (let i = 0; i < 3; i++) enter(true);
+  assert.equal(looked(), 1, 'the key is held down');
+  enter();
+  await until('the page that was picked', () => looked() === 2);
+  press(addWindow()!, 'Cancel');
+});
+
+test('a list that goes on is suggested itself, and other pages can still be picked', async () => {
+  looks = { 'clan.test': () => ({ pages: { name: 'clan.test', about: false, demos: 25, site: siteAt('clan.test'), pages: [{ name: 'Downloads', url: 'https://clan.test/downloads/' }], pick: -1 } }) };
+  pages['clan.test'] = [['x-de_cbble']];
+  const w = program();
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  type('clan.test');
+  await seen('the pages');
+  assert.deepEqual([offered(), picked()], [['This page (25) | /', 'Downloads | /downloads/'], 'This page (25)']);
+  press(addWindow()!, 'Add this site');
+  await until('its tab', () => tab(w) === 'clan.test');
 });
 
 test('Cancel while the program looks at the site: nothing is added', async () => {
