@@ -1412,9 +1412,10 @@ and notes the built-in ones that they removed. A site is only asked when the per
   of such words in all languages is ever complete. So it goes by how pages are made: a command is called the same in
   every row and says in its address what it does, and what differs from row to row is a name. A link with a word that
   is known for a command is never listed as a demo. ("Delete" and "stop" are one beside any other word; "kill" or "drop"
-  only alone, because servers and teams are called "Kill-Zone" and "Drop Zone".) One with an unknown word where a command can stand (`/demo/17/xyz`,
-  `/demo/xyz/17`, `?a=xyz&id=17`, `?xyz=17`) is listed when its text says that it is a demo or a download, or is a name;
-  in the last case only when the page has hardly any other demos, since a player or a cup is a name, too.
+  only alone, because servers and teams are called "Kill-Zone" and "Drop Zone".) One with an unknown word where a
+  command can stand (`/demo/17/xyz`, `/demo/xyz/17`, `?a=xyz&id=17`, `?xyz=17`) is listed when its text says that it is
+  a demo or a download, or is a name; in the last case only when the page has hardly any other demos, since a player or
+  a cup is a name, too.
   Without a click the program opens much less, to look for the list and for its next page: all that such a link says
   must be known to be harmless, and its address must not tell what to do ("cmd=3"). "2" leads to the next page when "1"
   is this page, or when the question is called "page" or the like: "Start HLTV: 1 2 3" has no pages.
