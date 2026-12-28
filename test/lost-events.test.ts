@@ -107,6 +107,26 @@ test('a burst of the Glock has three bullets, not four', () => {
   }
 });
 
+test('a burst of the Glock with few pictures a second: the later bullets start the animation again before anybody sees it', () => {
+  for (let late = 0; late < 0.04; late += 0.004) for (const step of [0.01, 0.0145]) for (let picture = 0; picture < 8; picture++) {
+    const burst = [1, 1 + step, 1 + 2 * step].map((t) => t + late), whole = player(3, 3, [{ t: 0, gun: GLOCK }, ...burst.map((t) => ({ t, seq: 20 }))]), { ft, tr } = thin(whole.ft, whole.tr);
+    // (the clock of the animations goes in hundredths of a second, so one picture can be such a step ahead)
+    tr.animtime[ft.findIndex((t) => t > 1.05) + picture] += 0.01;
+    assert.deepEqual(times(find(ft, tr, burst.map((t) => kept(ft, t, 'glock18')))), [], `${late} ${step} ${picture}`);
+  }
+});
+
+test('a server with a model of its own for a gun: the shots that the demo has tell which gun it is', () => {
+  const own = [...MODELS, 'models/server/p_awp-1.mdl', 'models/server/p_claws.mdl'], [MY_AWP, CLAWS] = [MODELS.length, MODELS.length + 1];
+  const at = [1, 3, 5, 7], { ft, tr } = player(3, 9, [{ t: 0, gun: MY_AWP }, ...at.map((t) => ({ t, seq: 34 }))]), lost = (shots: ShotEvent[], models = own) => times(findLostShots({ frameTime: ft, tracks: [tr], models, shots, kills: [], recorderSlot: 0 }));
+  same(lost([1, 5].map((t) => kept(ft, t, 'awp'))), [3, 7]);
+  // one shot alone may have been fired with the gun before, and so may some of many
+  assert.deepEqual([lost([kept(ft, 1, 'awp')]), lost([kept(ft, 1, 'awp'), kept(ft, 3, 'awp'), kept(ft, 5, 'deagle')])], [[], []]);
+  // a knife stays a knife
+  const knife = player(3, 9, [{ t: 0, gun: CLAWS }, ...at.map((t) => ({ t, seq: 34 }))]);
+  assert.deepEqual(findLostShots({ frameTime: knife.ft, tracks: [knife.tr], models: own, shots: [], kills: [], recorderSlot: 0 }), []);
+});
+
 test('who comes into view in the middle of a shot, or is the recorder himself, gets none', () => {
   const acts = [{ t: 1, seq: 34, gun: AWP }, { t: 3, seq: 34 }], p = player(3, 5, [{ t: 0, gun: AWP }, ...acts], { from: 1.1 });
   same(times(find(p.ft, p.tr)), [3]);
@@ -135,6 +155,13 @@ test('where he stood and looked at that moment, and what the shots around say ab
   assert.deepEqual([a.silenced, b.silenced, c.silenced], [true, true, true]);
   // a burst begins without a kick, and the one in the middle lies in the middle
   assert.deepEqual([a.punch, c.punch, b.punch!.map((x) => Math.round(x * 10) / 10)], [[0, 0], [0, 0], [-2, 1]]);
+});
+
+test('nobody can tell whether the silencer was on: a USP is loud, and an M4A1 is not', () => {
+  for (const [gun, seq, silenced] of [[USP, 20, false], [M4, 34, true]] as [number, number, boolean][]) {
+    const p = player(3, 3, [{ t: 0, gun }, { t: 1, seq }]);
+    assert.deepEqual(find(p.ft, p.tr).map((s) => s.silenced), [silenced], MODELS[gun]);
+  }
 });
 
 test('a server with gun sounds of its own: a shot that was found by the body does not bring back the sound of the game', () => {
