@@ -91,7 +91,7 @@ GitHub shows a SHA-256, a kind of fingerprint, next to every file on the Release
 the one of the file you have (open it in the folder of the download):
 
 ```powershell
-Get-FileHash .\CS-Demo-Studio-Setup-3.3.0.exe
+Get-FileHash .\CS-Demo-Studio-Setup-3.4.0.exe
 ```
 
 When both are the same, you have the file that is on GitHub. From version 3.2.0 on you can also check
@@ -99,7 +99,7 @@ that it was built by GitHub from the source code in this repository. That needs 
 tool, [gh](https://cli.github.com/), and a free GitHub account (sign in once with `gh auth login`):
 
 ```powershell
-gh attestation verify .\CS-Demo-Studio-Setup-3.3.0.exe --repo cs-demo-studio/cs-demo-studio
+gh attestation verify .\CS-Demo-Studio-Setup-3.4.0.exe --repo cs-demo-studio/cs-demo-studio
 ```
 
 Updates are checked by the program itself: from version 3.2.0 on it only takes a new version that carries
