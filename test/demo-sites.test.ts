@@ -326,8 +326,8 @@ test('a name that leads into the local network first and to the internet then do
 
 test('the addresses of this PC are not the internet, also when they are ones on it', (t) => {
   const net = (address: string, family: string, cidr: string) => ({ address, family, cidr, netmask: '', mac: '', internal: false });
-  t.mock.method(os, 'networkInterfaces', () => ({ lan: [net('74.91.113.5', 'IPv4', '74.91.113.5/24'), net('2600:1700:aa:bb::7', 'IPv6', '2600:1700:aa:bb::7/64')] }));
-  assert.deepEqual(['74.91.113.5', '74.91.113.6', '2600:1700:aa:bb::1', '2600:1700:aa:cc::1', 'fec0::1'].map(isPublicAddress), [false, true, false, true, false]);
+  t.mock.method(os, 'networkInterfaces', () => ({ lan: [net('9.9.9.5', 'IPv4', '9.9.9.5/24'), net('2600:1700:aa:bb::7', 'IPv6', '2600:1700:aa:bb::7/64')] }));
+  assert.deepEqual(['9.9.9.5', '9.9.9.6', '2600:1700:aa:bb::1', '2600:1700:aa:cc::1', 'fec0::1'].map(isPublicAddress), [false, true, false, true, false]);
 });
 
 test('a site is one of the local network only when all its addresses are', async (t) => {
