@@ -299,6 +299,10 @@ test('pages that are counted in demos, or from 0: the number of the page is the 
   }
 });
 
+test('the first letter of a word in a colour of its own', () => {
+  assert.deepEqual(readDemoPage('<a href="/load/"><font face="Arial"><font color="#ff0000">К</font>аталог файлов</font></a> <a href="/hltv"><b>D</b>emos</a> <a href="/w"><span>W</span>Rapid</a>', 'https://site.test/').pages.map((x) => x.name), ['Demos', 'Каталог файлов', 'W Rapid']);
+});
+
 test('where the demos may be when a page has none, the likeliest first', () => {
   const pages = (html: string, at: string) => readDemoPage(html, at).pages.map((p) => p.url);
   assert.deepEqual(pages('<a href="/">Home</a><a href="/downloads">Files</a><a href="/hltv/">HLTV</a><a href="https://other.test/demos">Demos</a><a href="https://demos.site.test/">All</a><a href="/style.css">demo</a><a href="/matches">Matches</a>', 'https://www.site.test/'),

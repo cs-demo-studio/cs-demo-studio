@@ -483,8 +483,9 @@ function otherPages(links: PageLink[], here: URL, listing: boolean): OtherPage[]
     const name = (/[\p{L}\d]/u.test(l.text) ? l.text : link.title || unescapeUrl(url.pathname).split('/').filter(Boolean).at(-1) || '').slice(0, 80);
     // not a command, not this page in another order, and not its page 2
     if (!name || doesSomething(l, here)) continue;
-    if (again && (/^\?C=[NMSD]\b/.test(url.search) || asks.every(([k]) => /^(?:sort|order|dir|by)/i.test(k)) || (/^\W*\d{1,4}\W*$/.test(name) && PAGE_LINK.test(url.search)))) continue;
-    const text = about(name), address = about([url.hostname === here.hostname ? '' : url.hostname, ...parts, ...asks.map(([k, v]) => v || k)].join(' ')), below = again || (url.pathname.startsWith(folder) && folder.length > 1);
+    const text = about(name), numbers = (s: string): boolean => PAGE_LINK.test(s) && !(text & (DEMO | LISTS));
+    if (again && (/^\?C=[NMSD]\b/.test(url.search) || asks.every(([k]) => /^(?:sort|order|dir|by)/i.test(k)) || (/^\W*\d{1,4}\W*$/.test(name) && PAGE_LINK.test(url.search)) || asks.every(([k, v]) => numbers(`?${k}=${v}`)))) continue;
+    const address = about([url.hostname === here.hostname ? '' : url.hostname, ...parts, ...asks.map(([k, v]) => v || k)].join(' ')), below = again || (url.pathname.startsWith(folder) && folder.length > 1);
     const mark = about(wordsOf(name)[0] ?? '') & DOES || ofPerson(`/${parts.join('/')}`) ? 0 : text & DEMO ? 4 : address & DEMO ? 3 : (text | address) & LISTS ? 2 : below ? 1 : 0;
     const known = found.get(url.href);
     if (!known || mark > known.mark) found.set(url.href, { name, url: url.href, likely: mark > 2, mark });
