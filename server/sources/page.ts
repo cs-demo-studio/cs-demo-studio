@@ -52,10 +52,9 @@ export interface DemoPage {
   inside: string[];
   /** It calls itself a page of demos. */
   about: boolean;
-  /** For the page about one demo: links that say "Download" or "Demo" and no more, wherever they stand, and whether the page
-   *  tells of the map and the day of that demo. */
-  hands: string[];
-  same: boolean;
+  /** For the page about one demo (ReadOptions.one): the link to its file. `sure`: it has the name or the number of that demo,
+   *  else it is only the one that fits. null when nobody can tell. */
+  file: { url: string; sure: boolean } | null;
 }
 
 const MAX_DEMOS = 20_000;
@@ -71,9 +70,10 @@ const MAX_LETTERS = 16 * 1024 * 1024;
 
 // ------------------------------------------------------------------ words and names
 
-const EMPTY_WORDS = new Set('it click here watch view show open link zip rar dem mb kb my the full match'.split(' '));
-/** Whether a text says something about the demo: "Red vs Blue", but not "Download demo 1". */
-const tells = (s: string): boolean => (s.toLowerCase().match(/[\p{L}\d]+/gu) ?? []).some((w) => !EMPTY_WORDS.has(w) && !(about(w) & (DEMO | GET)) && !/^\d+$/.test(w));
+const EMPTY_WORDS = new Set(('it click here watch view show open link zip rar dem mb kb gb my the full match this to now times hits free direct http ftp from of for as at la le el les des du de das der die den hier jetzt kostenlos '
+  + 'ahora aqui gratis agora gratuito maintenant ici gratuit teraz tutaj darmowe acum ora adesso nu ner hemen simdi ucretsiz сейчас здесь бесплатно с').split(' '));
+/** Whether a text says something about the demo: "Red vs Blue", but not "Download demo 1" or "Jetzt herunterladen". */
+const tells = (s: string): boolean => wordsOf(s).some((w) => !EMPTY_WORDS.has(w) && !(about(w) & (DEMO | GET)));
 
 /** A topic of a forum: one about demos is no demo, unless it names a map. */
 const TOPIC = /(?:^|[/?&=_-])(?:view|show)?(?:topics?|threads?|posts?)(?=[/.?&=_-]|$)|find(?:comment|post)/i;
@@ -329,6 +329,8 @@ interface Likely {
   grade: number;
 }
 
+/** Movies, configs, maps, pictures, programs: files that say what they are. */
+const OTHER_FILE = /\.(?:avi|wmv|mp4|mkv|mov|mpe?g|flv|webm|mp3|wav|cfg|bsp|wad|mdl|spr|amxx|sma|exe|msi|jpe?g|png|gif|bmp|pdf|txt|log|torrent)$/i;
 /** Something below a page of demos: "/demos/rapid-vs-nexus", "/download/final". */
 const BELOW_DEMOS = /(?:demos?|downloads?)\/[^/?#]{3,}/i;
 /** Servers, maps and days to choose from: "/server/3", "/demos/map/5", "?page=server&id=3", and "/demos/2026-12-27" that is
@@ -426,13 +428,13 @@ export interface ReadOptions {
   trusted?: string;
   /** How the page is encoded, when that is not UTF-8. */
   charset?: string;
-  /** The demo that this page is about, as the list says it. */
-  one?: { map: string; date: string };
+  /** The demo that this page is about, as the list says it: `url` is the link that led here, `page` the page of the list. */
+  one?: { name: string; file: boolean; map: string; date: string; url: string; page: string };
 }
 
 export function readDemoPage(html: string, address: string, o: ReadOptions = {}): DemoPage {
   // (every link would carry a page's endless address along)
-  if (address.length > MAX_ADDRESS) return { demos: [], files: false, next: null, maybe: null, number: 1, pages: [], inside: [], about: false, hands: [], same: false };
+  if (address.length > MAX_ADDRESS) return { demos: [], files: false, next: null, maybe: null, number: 1, pages: [], inside: [], about: false, file: null };
   const doc = readDoc(html, address), here = new URL(address), encode = queryEncoder(o.charset);
   here.hash = '';
   for (const { el } of doc.links) el.to = Math.min(el.to, el.from + MAX_ROW);
@@ -506,13 +508,56 @@ export function readDemoPage(html: string, address: string, o: ReadOptions = {})
   const besideDemo = ({ link, url }: PageLink): boolean => (!!url.search || /\d/.test(url.pathname)) && rows.has(groupOf(doc, link.el));
   const inside = [...new Set(others.filter((l) => l.link.kind !== 'link' && sameSite(l.url, here)).map((l) => l.url.href))].slice(0, MAX_INSIDE);
   const pages = otherPages(others.filter((l) => !known.has(l.url.href) && (!besideDemo(l) || about(l.text) & SEVERAL)), here, doc.title);
-  const { one } = o, text = one ? doc.text.slice(0, MAX_ONE).toLowerCase() : '', day = one?.date.slice(0, 10) ?? '';
-  const hands = !one ? [] : [...new Set(links.filter((l) => {
-    const says = `${l.text} ${l.link.title}`, asks = within(l.url, here) + l.url.search;
-    return !known.has(l.url.href) && l.url.href !== here.href && (/\d/.test(asks) || BELOW_DEMOS.test(asks)) && !tells(says) && !!((about(says) & (LOADS | DEMO)) | (about(asks) & (LOADS | GET))) && judge(l, here, names).clear;
-  }).map((l) => l.url.href))];
-  const same = !!one && !!(one.map || day) && (!one.map || text.includes(one.map)) && (!day || [...datesInText(plain(text), dayOrder), ...timesIn(doc, 0, text.length)].some((d) => d.startsWith(day)));
-  return { demos, files, hands, same, number, ...nextPage(all.filter((l) => !known.has(l.url.href)), here, number, demos.length, besideDemo, o.trusted ?? ''), pages, inside, about: speaks(endOf(here.pathname + here.search)) || !!((about(doc.title) | about(doc.heads)) & DEMO) };
+  const file = o.one ? fileOf(o.one, doc, links, here, names, demos, dayOrder) : null;
+  return { demos, files, file, number, ...nextPage(all.filter((l) => !known.has(l.url.href)), here, number, demos.length, besideDemo, o.trusted ?? ''), pages, inside, about: speaks(endOf(here.pathname + here.search)) || !!((about(doc.title) | about(doc.heads)) & DEMO) };
+}
+
+/** Whether a demo cannot be the listed one: it began later than the list says, or days before that. (The clocks of a site and of
+ *  its server can be some hours apart, and a post about a match is written after it.) */
+function isOtherDay(listed: string, found: string): boolean {
+  const hours = listed.length > 10 && found.length > 10, at = (s: string): number => Date.parse(hours ? `${s.replace(' ', 'T')}Z` : s.slice(0, 10)), later = (at(found) - at(listed)) / 3_600_000;
+  return later > (hours ? 14 : 24) || later < -72;
+}
+
+/** The file of one demo on the page about it. The program goes on to it without another click, so its link has to be clear
+ *  (links.ts): such a page can also have "Report", "Finish", or a box with the "Download" of another demo. */
+function fileOf(one: NonNullable<ReadOptions['one']>, doc: Doc, links: PageLink[], here: URL, names: Names, demos: PageDemo[], dayOrder: () => boolean | null): DemoPage['file'] {
+  const numbersOf = (u: string): string[] => u.replace(/^\w+:\/\/[^/]*/, '').match(/\d+/g) ?? [];
+  const byName = demos.find((d) => d.clear && one.file && d.file && d.name.toLowerCase() === one.name.toLowerCase());
+  if (byName) return { url: byName.url, sure: true };
+  // (many sites answer a dead link with their front page or with "deleted", and show their newest demo there)
+  const front = /^\/(?:index\.\w+)?$/i.test(here.pathname) && !here.search, astray = here.href === one.page || front || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(one.url).pathname);
+
+  // Every link that hands out something: "Download", "Demo (25 MB)", and what is attached to a topic, by the name of its file.
+  const hands = new Map<string, { l: PageLink; attached: string }>();
+  for (const l of links) {
+    const { url, link, text } = l, says = `${text} ${link.title}`, where = unescapeUrl(url.pathname + url.search);
+    if (url.href === here.href || url.href === one.page || hands.has(url.href) || OTHER_FILE.test(url.pathname) || /\/maps?\//i.test(url.pathname) || about(says) & SEVERAL) continue;
+    const isFile = (s: string): boolean => s.length < 200 && (DEMO_FILE.test(s) || PACKED_FILE.test(s)), itself = [link.download, unescapeUrl(url.pathname)].map(lastPart).find(isFile);
+    const attached = itself ?? [text, link.title, ...url.searchParams.values()].map((s) => lastPart(s.trim())).find(isFile) ?? '';
+    const isHand = !tells(says) && !!((about(says) & (LOADS | DEMO)) | (about(where) & (LOADS | GET))) && (/\d/.test(where) || BELOW_DEMOS.test(where));
+    if ((attached ? beginsLikeMap(attached) : !isHand) || !judge(l, here, names, attached, !!itself).clear) continue;
+    hands.set(url.href, { l, attached });
+  }
+  // The one with the number of the match, or with the title in its address. (Not a number that the list has as well: the
+  // category, the server.)
+  const ofList = new Set(numbersOf(one.page)), numbers = new Set([one.url, here.href].flatMap(numbersOf).filter((n) => !ofList.has(n)));
+  const title = numbers.size ? '' : unescapeUrl(here.pathname).replace(/\.\w{2,5}$/, '').split('/').filter(Boolean).at(-1) ?? '';
+  const its = [...hands.keys()].filter((u) => numbersOf(u).some((n) => numbers.has(n)) || (title.length > 4 && unescapeUrl(new URL(u).pathname).includes(`/${title}/`)));
+  if (its.length === 1 && !astray) return { url: its[0], sure: true };
+  if (astray) return null;
+  const fits = (d: { map: string; date: string }): boolean => (!one.map || !d.map || one.map === d.map) && !isOtherDay(one.date, d.date);
+  // The only demo there, or the only one of several with this map and this day.
+  const same = demos.filter((d) => d.clear && (demos.length === 1 ? fits(d) : !!d.map && !!d.date && d.map === one.map && d.date.slice(0, 10) === one.date.slice(0, 10)));
+  if (same.length === 1) return { url: same[0].url, sure: false };
+  // The only file that is attached.
+  const files = [...hands].filter(([, h]) => h.attached), attached = files.filter(([, h]) => fits({ map: mapInName(withoutEnding(h.attached)), date: dateInName(withoutEnding(h.attached)) }));
+  if (files.length === 1) return attached.length ? { url: files[0][0], sure: false } : null;
+  // The only "Download", when it follows the map and the day of the demo and no heading stands between them.
+  const text = doc.text.slice(0, MAX_ONE).toLowerCase(), day = one.date.slice(0, 10);
+  if (hands.size !== 1 || demos.length || !(one.map || day) || (one.map && !text.includes(one.map)) || (day && ![...datesInText(plain(text), dayOrder), ...timesIn(doc, 0, text.length)].some((d) => d.startsWith(day)))) return null;
+  const [[url, { l }]] = [...hands], told = one.map ? text.indexOf(one.map) : 0, at = l.link.el.from;
+  return at > told && at - told < 1_500 && !doc.headsAt.some((h) => h > told && h < at) ? { url, sure: false } : null;
 }
 
 /** What to call a demo when nothing names its file: what its row says, without the "Download" of the link. */

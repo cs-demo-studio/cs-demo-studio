@@ -10,6 +10,7 @@ import path from 'node:path';
 import { handleExportRoutes, isNetworkPath } from './export.ts';
 import { DATA_DIR, DEFAULT_OUTPUT_DIR, DEFAULT_DOWNLOAD_DIR } from './paths.ts';
 import { detectGameDir, findGameDirs, isGameDir } from './gamedir.ts';
+import { readDemoMap } from './demohead.ts';
 import { heldByAnother, plainFileError, putAside, readJsonFile, renameWithRetry, writeJsonFile } from './files.ts';
 import { downloadedDemoFiles, setDownloadDir } from './sources/downloads.ts';
 import { siteRoutes } from './sources/routes.ts';
@@ -261,18 +262,6 @@ export async function resolveGameFile(rel: string): Promise<string | null> {
 }
 
 export interface DemoEntry { name: string; path: string; size: number; mtime: number; map: string }
-
-async function readDemoMap(file: string): Promise<string> {
-  const fh = await fsp.open(file, 'r');
-  try {
-    const buf = Buffer.alloc(276);
-    await fh.read(buf, 0, 276, 0);
-    if (buf.toString('latin1', 0, 6) !== 'HLDEMO') return '';
-    const raw = buf.subarray(16, 276);
-    const z = raw.indexOf(0);
-    return raw.toString('latin1', 0, z < 0 ? raw.length : z);
-  } finally { await fh.close(); }
-}
 
 /** Demos in cstrike, the download folder and the extra demo folders, plus earlier downloads that are
  *  still on disk in a former download folder. Newest first. */

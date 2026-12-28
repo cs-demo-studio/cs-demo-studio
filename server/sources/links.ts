@@ -250,7 +250,7 @@ export function judge(l: PageLink, here: URL, names: Names, file = '', itself = 
   const plainly = !(t & UNKNOWN), download = plainly && !!(t & LOADS), demo = (plainly && !!(t & (DEMO | GET))) || isNamed(says), picture = !(t & ~NUMBER) || (alone && words[0].length === 1);
   // "/demo/17", "/match/17/demo", "?id=17", "?demo=17", "?f=a.dem": the number or the file is all that it is about
   const last = path.findLastIndex((p) => /\d/.test(p)), straight = path.slice(last + 1).every((p) => last < 0 || (!!(about(p) & (DEMO | GET)) && !(about(p) & (UNKNOWN | ACTS)))) && asks.every(([k]) => /^(?:\w*id|nr|no|num|n|f|name)$/i.test(k) || !!(about(k) & (DEMO | GET | MATCH)));
-  const clear = !doubtful && !(t & (ACTS | DOES | OTHER)) && (download || called || (itself && (demo || !(folders & (UNKNOWN | ACTS | DOES | OTHER))))
+  const clear = !doubtful && !(t & (ACTS | DOES | OTHER)) && !(address & DOES && !download && !itself && !called) && (download || called || (itself && (demo || !(folders & (UNKNOWN | ACTS | DOES | OTHER))))
     || (!strange && ((demo && !!(address & (LOADS | GET | DEMO) || (t & DEMO))) || ((picture || (plainly && !!(t & SHOWS))) && !!(address & (LOADS | GET) || (straight && address & DEMO))))));
   return { verdict: doubtful ? 'doubtful' : 'fine', clear, vague: picture && !clear && !itself && !called && !straight };
 }

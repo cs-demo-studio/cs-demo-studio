@@ -60,6 +60,9 @@ add(PAGE, `all alle alles wszystkie todos todas tous toutes toate vsechny hepsi 
   name names nazwa nombre nom isim имя size sizes grosse groesse rozmiar tamano taille boyut размер sort sorted sortby asc desc dsc id ids nr no
   num number type mode lang language filter year month day today yesterday mb kb gb bytes link links click full
   uebersicht ubersicht round rounds part prev previous first nosteam awp aim fy`);
+// (what stands beside "Download" on its button)
+add(PAGE, `now this times hits free direct http ftp zip rar jetzt hier kostenlos ahora aqui gratis agora gratuito maintenant ici gratuit teraz tutaj darmowe acum ora adesso nu hemen simdi ucretsiz
+  сейчас здесь бесплатно ner`);
 add(PAGE, MAP_WORDS);
 add(PAGE | OTHER, `screenshot screenshots screen screens pic pics picture pictures image images photo photos foto fotos bild bilder zdjecie zdjecia obrazek gallery galerie galeria скриншот скриншоты фото
   comment comments kommentar kommentare komentarz komentarze comentario comentarios commentaire commentaires комментарий комментарии

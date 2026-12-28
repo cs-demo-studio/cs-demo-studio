@@ -33,6 +33,8 @@ export interface Doc {
    *  else, such as the title of a news item.) */
   title: string;
   heads: string;
+  /** Where all its headings stand. */
+  headsAt: number[];
   base: string;
 }
 
@@ -190,7 +192,7 @@ export function readDoc(html: string, address: string): Doc {
     if (all && !inside && !elsewhere) own.push(h);
   }
   const first = own.find((h) => h.tag === 'h1');
-  return { text, links, times, cells, title: `${title} | ${first ? textOf(first) : ''}`, heads: own.map(textOf).join(' | '), base: base || address };
+  return { text, links, times, cells, title: `${title} | ${first ? textOf(first) : ''}`, heads: own.map(textOf).join(' | '), headsAt: heads.map((h) => h.from), base: base || address };
 }
 
 /** Web browsers write the letters in the query of a link the way the page is encoded. */
