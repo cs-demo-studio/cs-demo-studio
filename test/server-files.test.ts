@@ -178,7 +178,7 @@ test('addresses of this PC and of the local network are refused', () => {
     assert.equal(content.isPublicAddress(ip), false, ip);
   }
   // (the last one is what a program that leads all traffic through a proxy gives every site)
-  for (const ip of ['8.8.8.8', '74.91.113.117', '172.32.0.1', '2606:4700::1111', '::ffff:8.8.8.8', '64:ff9b::808:808', '64:ff9b::8.8.8.8', '198.18.0.7']) assert.equal(content.isPublicAddress(ip), true, ip);
+  for (const ip of ['8.8.8.8', '9.9.9.9', '172.32.0.1', '2606:4700::1111', '::ffff:8.8.8.8', '64:ff9b::808:808', '64:ff9b::8.8.8.8', '198.18.0.7']) assert.equal(content.isPublicAddress(ip), true, ip);
   for (const a of ['http://127.0.0.1:8080/cstrike', 'http://localhost/cstrike', 'http://x.localhost/', 'http://192.168.0.5/fastdl', 'http://[::1]/x',
     'ftp://example.net/', 'file:///c:/windows', 'http://user:pw@example.net/', 'not an address', 'http://example.net:25/', 'https://example.net:22/x']) {
     assert.equal(typeof content.checkAddress(a), 'string', a);
