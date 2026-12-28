@@ -42,18 +42,18 @@ PC.
    because installed copies never move to a lower or equal version:
 
    ```powershell
-   npm version 3.3.0 --no-git-tag-version
+   npm version 3.4.0 --no-git-tag-version
    ```
 
    Two commands under "Check the file" in the README name the installer: give them the new number, too.
 
-3. Write the release notes into `docs/release-notes/v3.3.0.md`. They become the text of the GitHub
+3. Write the release notes into `docs/release-notes/v3.4.0.md`. They become the text of the GitHub
    Release.
 4. Commit and push, without a tag yet:
 
    ```powershell
    git add -A
-   git commit -m "Release 3.3.0"
+   git commit -m "Release 3.4.0"
    git push origin main
    ```
 
@@ -63,8 +63,8 @@ PC.
 6. Now the tag:
 
    ```powershell
-   git tag v3.3.0
-   git push origin v3.3.0
+   git tag v3.4.0
+   git push origin v3.4.0
    ```
 
 7. Wait for the Release workflow. It ends with a draft on the Releases page. Do not press "Publish release"
@@ -72,11 +72,11 @@ PC.
    offer it before you have tried it.
 8. Download the portable zip of the draft and try the program yourself, because the checks do not see
    everything. Close the installed program first, or its window comes up instead: Settings has to say CS Demo
-   Studio 3.3.0. Play a clip with sound, export a video and a demo file, and watch both.
+   Studio 3.4.0. Play a clip with sound, export a video and a demo file, and watch both.
 9. Check the draft without publishing, in the folder the tag was made in:
 
    ```powershell
-   node tools/publish-release.ts 3.3.0 --key C:\update-keys\SECRET-update-key-main.pem --dry-run
+   node tools/publish-release.ts 3.4.0 --key C:\update-keys\SECRET-update-key-main.pem --dry-run
    ```
 
 10. The same without `--dry-run`. It asks for the version once more and then publishes.
@@ -91,14 +91,14 @@ If something is wrong with a draft, delete it on the Releases page and take the 
 on from step 4:
 
 ```powershell
-git push origin :refs/tags/v3.3.0
-git tag -d v3.3.0
+git push origin :refs/tags/v3.4.0
+git tag -d v3.4.0
 ```
 
 If a version was published on the web page after all, make it a draft again and go on from step 9:
 
 ```powershell
-gh release edit v3.3.0 --draft
+gh release edit v3.4.0 --draft
 ```
 
 If it was out for more than a moment, somebody may have it already. Then its files stay as they are.
@@ -133,7 +133,7 @@ The installer and the zip land in `release\`. Nothing is uploaded. To see whethe
 demo, draws it and saves an edit, without a window coming up:
 
 ```powershell
-.\tools\smoke-windows.ps1 -Exe "release\win-unpacked\CS Demo Studio.exe" -Version 3.3.0
+.\tools\smoke-windows.ps1 -Exe "release\win-unpacked\CS Demo Studio.exe" -Version 3.4.0
 ```
 
 It takes about five seconds. It does not play, edit or export anything. How it works, and the upgrade test that
