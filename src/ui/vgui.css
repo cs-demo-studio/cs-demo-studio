@@ -389,11 +389,13 @@ tr.vg-list-row > td { display: table-cell; }
 .vg-tabs {
   display: flex;
   align-items: flex-end;
-  gap: 1px;
+  gap: 12px;
   padding: 0 0 0 4px;
   border-bottom: 1px solid var(--BorderBright);
   flex: none;
 }
+/* more tabs than fit go on in another line */
+.vg-tab-strip { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 1px; }
 .vg-tab {
   position: relative;
   height: 22px;
@@ -406,6 +408,9 @@ tr.vg-list-row > td { display: table-cell; }
   color: var(--DimBaseText);
   white-space: nowrap;
   outline: none;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .vg-tab.is-active {
   height: 25px;

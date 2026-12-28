@@ -208,16 +208,13 @@ export class ProgressBar {
 
 export class Tabs {
   readonly el: HTMLElement;
-  readonly strip: HTMLElement;
+  private readonly strip = h('div.vg-tab-strip');
   private tabs = new Map<string, { button: HTMLButtonElement; panel: HTMLElement; onShow?: () => void }>();
   /** The key of the tab that shows. */
   active = '';
-  /** What stands behind the tabs. */
-  private readonly behind: HTMLElement | null;
-  constructor(cls = '', behind: HTMLElement | null = null) {
-    this.behind = behind;
-    this.strip = h('div.vg-tabs', null, behind);
-    this.el = h('div', { class: cls || null }, this.strip);
+  /** `beside`: what stands at the end of the line with the tabs. */
+  constructor(cls = '', beside?: HTMLElement) {
+    this.el = h('div', { class: cls || null }, h('div.vg-tabs', null, this.strip, beside));
   }
   has(key: string): boolean { return this.tabs.has(key); }
   /** Adds a tab behind the others. The first one shows. */
@@ -225,7 +222,7 @@ export class Tabs {
     const button = h('button.vg-tab', { type: 'button', title: hint }, title);
     button.addEventListener('click', () => this.show(key));
     panel.classList.add('vg-tabpanel');
-    this.strip.insertBefore(button, this.behind);
+    this.strip.append(button);
     this.el.append(panel);
     this.tabs.set(key, { button, panel, onShow });
     this.active ||= key;
