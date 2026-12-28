@@ -162,6 +162,14 @@ test('a "2" whose address does not say that it is a page: it is only opened when
   assert.deepEqual(short(await sites.listDemos(id, { more: true })), [30, false, null]);
   assert.equal(JSON.parse(readFileSync(file, 'utf8'))[id].paging, 'nr');
   assert.deepEqual(short(await sites.listDemos(id, { refresh: true })), [10, true, null]);
+  // the place in the list, with another question that nobody knows
+  site.pages = Object.fromEntries([0, 10, 20].map((from) => [`/list.php${from ? `?xyzzy=1&start=${from}` : ''}`, `<title>Demos</title>${list(from, from + 10, `<p>${[0, 10, 20].map((n, i) => (n === from ? `<b>${i + 1}</b>` : `<a href="/list.php${n ? `?xyzzy=1&amp;start=${n}` : ''}">${i + 1}</a>`)).join(' ')}</p>`)}`]));
+  const other = await sites.lookAt(`${site.url}/list.php`);
+  assert.ok('site' in other);
+  await sites.addSite(other.site.id);
+  assert.deepEqual(short(await sites.listDemos(other.site.id)), [10, false, ['2', '/list.php?xyzzy=1&start=10']]);
+  assert.deepEqual(short(await sites.listDemos(other.site.id, { more: true, trust: true })), [20, true, null]);
+  assert.deepEqual(short(await sites.listDemos(other.site.id, { more: true })), [30, false, null]);
   // what is known to do something is not even asked about
   site.pages = { '/hltv.php': `<title>HLTV</title><p>Start HLTV: 1 (running) <a href="?start=2">2</a> <a href="?start=3">3</a></p><p>Slots: <a href="?cmd=2">2</a></p>${list(0, 10)}` };
   const panel = await sites.lookAt(`${site.url}/hltv.php`);

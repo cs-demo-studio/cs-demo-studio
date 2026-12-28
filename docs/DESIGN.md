@@ -1438,9 +1438,9 @@ and notes the built-in ones that they removed. A site is only asked when the per
 - The next page is the link that says so. `rel="next"`, "Next page" and "Older posts" are taken at their word, unless
   the address is known for a command. "Next" alone can be the next map, and "2" the second server or, in "Start HLTV:
   1 (running) 2 3", a command. So the address has to say it too: it is called a page (`?page=2`, `/page/2`, `?page2`),
-  it goes on by as many demos as the page has, or by 25 for "2" and 50 for "3". Or the "1" right before the "2" is this
-  very page. For a "2" that may be the next page, only that its address does not tell (`?nr=2`), "Read more" asks the
-  person, and the name of that question is kept with the site (`paging` in `demo-sites.json`).
+  it goes on by as many demos as the page has, or by 25 for "2" and 50 for "3", and it asks for nothing else that nobody
+  knows. For a "2" that may be the next page, only that its address does not tell (`?nr=2`), "Read more" asks the person,
+  and the name of that question is kept with the site (`paging` in `demo-sites.json`).
   A list ends when it leads back, or after three pages in a row without a new demo. The window reads ten pages by
   itself and then has "Read more". A list that is read again after a while is looked at from the top: when the first
   page goes over into what is known, the rest is taken as it was, and only the last page is read once more (a thread has

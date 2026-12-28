@@ -201,11 +201,13 @@ test('the next page of a list, and numbers that are none', () => {
   const numbers = (ask: string, first = 'link') => page(`<title>HLTV</title><a href="/rec/x-de_nuke.dem">x</a><p>${[1, 2, 3].map((n) => (n > 1 || first === 'link' ? `<a href="/hltv.php?${ask}${n}">${n}</a>` : first)).join(' ')}</p>`, '/hltv.php').next;
   for (const ask of ['rec=', 's=', 'start=', 'do=map&n=', 'starten=', 'uruchom=', 'weg=', 'delay=', 'xyzzy=', 'delete&id=', 'stop&id=', 'rec&id=', 'page=start&id=', 'a=xyzzy&page=']) for (const first of ['link', '1 (running)', '<b>1</b>']) assert.equal(numbers(ask, first), null, `${ask} ${first}`);
   assert.deepEqual(['page=', 'strona=', 'p='].map((ask) => numbers(ask, '<b>1</b>')), ['/hltv.php?page=2', '/hltv.php?strona=2', '/hltv.php?p=2']);
-  // or when "1" is this very page and stands right before it, whatever it is called
-  assert.deepEqual(['s=', 'xyzzy=', 'server='].map((ask) => numbers(ask, '<a href="/hltv.php">1</a>')), ['/hltv.php?s=2', '/hltv.php?xyzzy=2', null]);
+  // and not when "1" is a link to this very page either: it can be the HLTV that runs
+  for (const self of ['#', '/hltv.php']) for (const ask of ['start=', 'rec=', 'connect=', 'spusti=', 's=', 'xyzzy=', 'server=', 'nr=']) assert.equal(numbers(ask, `<a href="${self}">1</a>`), null, ask);
   // and when the numbers grow in even steps from this page on: by the demos of a page, not by 60 seconds
   const steps = (ask: string, ...at: number[]) => page(`<title>HLTV</title>${MAPS.map((m, i) => `<p>${m} <a href="/rec/${FILES[i]}">x</a></p>`).join('')}<p>1 ${at.map((n, i) => `<a href="/hltv.php?${ask}${n}">${i + 2}</a>`).join(' ')}</p>`, '/hltv.php').next;
-  assert.deepEqual([steps('row=', 10, 20), steps('inicio=', 6, 12), steps('start=', 25, 50), steps('pos=', 6), steps('f=6&prune_day=100&st=', 25, 50)], ['/hltv.php?row=10', '/hltv.php?inicio=6', '/hltv.php?start=25', '/hltv.php?pos=6', '/hltv.php?f=6&prune_day=100&st=25']);
+  assert.deepEqual([steps('row=', 10, 20), steps('inicio=', 6, 12), steps('start=', 25, 50), steps('pos=', 6), steps('f=6&prune_day=100&st=', 25, 50)], ['/hltv.php?row=10', '/hltv.php?inicio=6', '/hltv.php?start=25', null, '/hltv.php?f=6&prune_day=100&st=25']);
+  // ("1" leads somewhere else than to this page: these are servers, or minutes)
+  assert.deepEqual(['id=', 'min=', 'start='].map((ask) => numbers(ask, `<a href="/hltv.php?${ask}1">1</a>`)), [null, null, null]);
   assert.deepEqual([steps('d=', 120, 180), steps('start=', 8, 9), steps('start=', 10, 15), steps('start=', 27016, 27017), steps('min=', 2, 3), steps('id=', 25), steps('start=', 10)], [null, null, null, null, null, null, null]);
   // two rows of numbers: the choice of a server above the pager, or what starts it
   const both = (above: string, pager: string) => page(`<title>HLTV</title><p>${above}</p><p>x <a href="/rec/${FILES[0]}">x</a></p><p>${pager}</p>`, '/hltv.php').next;
@@ -220,6 +222,25 @@ test('the next page of a list, and numbers that are none', () => {
   for (const ask of ['page=', 'pageNumber=', 'currentpage=', 'pn=', 'stranica=']) assert.equal(numbers(ask), `/hltv.php?${ask}2`);
   // the order of a list is no command, nor is one that is switched off
   assert.deepEqual(['sort=rating&page=', 'orderby=rate&page=', 'edit=0&page=', 'del=&page='].map((ask) => numbers(ask)), ['sort=rating&page=2', 'orderby=rate&page=2', 'edit=0&page=2', 'del=&page=2'].map((s) => `/hltv.php?${s}`));
+});
+
+test('rows of numbers that start or record something, above and below the real pages of a list', () => {
+  const list = `<table>${MAPS.map((m, i) => `<tr><td>${m}</td><td><a href="/rec/${FILES[i]}">x</a></td></tr>`).join('')}</table>`, row = (links: [string, string][]) => `<p>${links.map(([href, text]) => `<a href="${href}">${text}</a>`).join(' ')}</p>`;
+  const next = (...rows: string[]) => { const p = page(`<title>HLTV</title>${rows[0] ?? ''}${list}${rows.slice(1).join('')}`, '/hltv.php'); return [p.next, !!p.maybe]; };
+  const numbers = (of: (n: number) => string, first = of(1)) => row([[first, '1'], [of(2), '2'], [of(3), '3']]);
+  const doing: ((n: number) => string)[] = [(n) => `/hltv.php?send=${n * 25}`, (n) => `/hltv.php?page=ferma&id=${n * 60}`, (n) => `/zapni.php?id=${n * 6}`, (n) => `/xyzzy.php?id=${n * 6}`, (n) => `/hltv.php?felvesz&id=${n * 6}`, (n) => `/hltv.php?id=${n * 6}&xyzzy=1`, (n) => `/hltv.php?page=1&xyzzy=${n * 30}`, (n) => `/hltv.php?xyzzy=${n}`, (n) => `/hltv/${n}/xyzzy`, (n) => `/record/${n}`];
+  for (const of of doing) {
+    assert.equal(next(numbers(of))[0], null, of(2));
+    assert.equal(next(numbers(of, '#'))[0], null, `${of(2)}, the first one runs`);
+    if (!/xyzzy=\d+$/.test(of(2))) assert.equal(next(row([[of(1), 'Next']]))[0], null, `${of(1)} "Next"`);
+    // the real pages are found all the same
+    for (const pages of [(n: number) => (n > 1 ? `/hltv.php?page=${n}` : '/hltv.php'), (n: number) => `/hltv.php?start=${(n - 1) * 6}`, (n: number) => `/hltv.php?pageNum_rsDemos=${n - 1}&totalRows_rsDemos=80`, (n: number) => `/hltv/offset/${(n - 1) * 6}`]) {
+      assert.equal(next(numbers(of), numbers(pages))[0], pages(2), `${of(2)} above ${pages(2)}`);
+      assert.equal(next('', numbers(pages), numbers(of))[0], pages(2), `${of(2)} below ${pages(2)}`);
+    }
+  }
+  // another question that nobody knows: the person is asked
+  assert.deepEqual(next(row([['/hltv.php', '1'], ['/hltv.php?xyzzy=1&start=6', '2'], ['/hltv.php?xyzzy=1&start=12', '3']])), [null, true]);
 });
 
 test('the menus of Joomla, Drupal, PHP-Nuke, uCoz and others, addresses made of the title, and folders', () => {

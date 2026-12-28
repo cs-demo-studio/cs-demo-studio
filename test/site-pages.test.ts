@@ -281,9 +281,10 @@ test('the next page: by its word in other languages, never this page, another si
   assert.equal(recordings((i) => `?weg=${i}`, '<a href="?x=2">2</a>'), null);
   assert.equal(recordings((i) => `?weg=${i}`, '<a href="?do=list&page=2">2</a>'), 'https://site.test/?do=list&page=2');
   // a page number with a name of its own, on a page whose address speaks of demos, too
-  for (const at of ['/demos.php', '/hltv.php', '/index.php?site=demos', '/files.php']) for (const key of ['strona', 'sayfa', 'currentpage', 's', 'PAGEN_1', 'cstart', 'start_from', 'pageNum_rsDemos']) {
-    const more = `${at}${at.includes('?') ? '&' : '?'}${key}=2`;
-    assert.equal(next(`<ul><li><a href="/f/a-de_nuke.dem">a</a></li><li><a href="/f/b-de_nuke.dem">b</a></li></ul><p><a href="${at}">1</a> <a href="${more}">2</a></p>`, `https://site.test${at}`), `https://site.test${more}`);
+  for (const at of ['/demos.php', '/hltv.php', '/index.php?site=demos', '/files.php']) for (const key of ['strona', 'sayfa', 'currentpage', 's', 'PAGEN_1', 'cstart', 'start_from', 'pageNum_rsDemos', 'nr']) {
+    const more = `${at}${at.includes('?') ? '&' : '?'}${key}=2`, p = readDemoPage(`<ul><li><a href="/f/a-de_nuke.dem">a</a></li><li><a href="/f/b-de_nuke.dem">b</a></li></ul><p><a href="${at}">1</a> <a href="${more}">2</a></p>`, `https://site.test${at}`);
+    // (an "s" or a "nr" can also be the number of a server: the person is asked)
+    assert.deepEqual([p.next, p.maybe?.url ?? null], ['s', 'nr'].includes(key) ? [null, `https://site.test${more}`] : [`https://site.test${more}`, null], more);
   }
   // the "Next" of a gallery is not the one of the list, and a number in another place is not the page
   assert.equal(next('<a href="/gallery/4">Next</a><a href="?page=2">2</a>'), 'https://site.test/demos/?page=2');
