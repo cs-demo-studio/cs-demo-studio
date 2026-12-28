@@ -1436,6 +1436,10 @@ Main window layout. The top bar is the same on every screen; the rest depends on
 Export: the view playing what is exported, the Export panel on the right, play bar and scrubber below.
 ```
 
+With no demo open the view shows the start screen in large, the tape at a stop: `emptyView` in
+`src/ui/viewarea.ts`, its picture is `assets/view-splash.jpg`. The style sheet names it, so the build gives it a
+name that changes with it, because the program lets the page keep such files for a year.
+
 "Back to the demo" in the top bar (`StudioApp.backToDemo`) shows whenever the view is not the demo
 itself (the Edit and Export screens, a clip playing on the Clips screen) and returns to the demo
 on the Clips screen at the time it was left. A click on a round, a kill or another player, and the keys for

@@ -67,10 +67,11 @@ lines.push('layout, weapon and effect numbers) are implemented from scratch in T
 lines.push('interoperability; no source code from the Half-Life SDK, the game engine or other projects is');
 lines.push('copied. Counter-Strike and Half-Life are trademarks of Valve Corporation; this project is not');
 lines.push('affiliated with or endorsed by Valve.', '');
-lines.push('## The program icon', '');
-lines.push('The bald man in the program icon comes from Valve\'s photo of him with a valve on the back of his');
-lines.push('head, known from the start of Half-Life 2. That photo belongs to Valve Corporation and is not covered');
-lines.push('by the license of this project. The film reel in place of the valve was made for this program.', '');
+lines.push('## The man with the film reel', '');
+lines.push('The bald man in the program icon, on the start screen and in the view while no demo is open comes');
+lines.push('from Valve\'s photo of him with a valve on the back of his head, known from the start of Half-Life 2.');
+lines.push('That photo belongs to Valve Corporation and is not covered by the license of this project. The film');
+lines.push('reel in place of the valve was made for this program.', '');
 lines.push('## Electron (the program runtime)', '');
 lines.push(`Electron ${electron.version}, MIT license, ${electron.repo}. Electron includes Chromium and other`);
 lines.push('open-source components (among them FFmpeg, as the dynamically linked `ffmpeg.dll` under the');

@@ -13,11 +13,12 @@ interoperability; no source code from the Half-Life SDK, the game engine or othe
 copied. Counter-Strike and Half-Life are trademarks of Valve Corporation; this project is not
 affiliated with or endorsed by Valve.
 
-## The program icon
+## The man with the film reel
 
-The bald man in the program icon comes from Valve's photo of him with a valve on the back of his
-head, known from the start of Half-Life 2. That photo belongs to Valve Corporation and is not covered
-by the license of this project. The film reel in place of the valve was made for this program.
+The bald man in the program icon, on the start screen and in the view while no demo is open comes
+from Valve's photo of him with a valve on the back of his head, known from the start of Half-Life 2.
+That photo belongs to Valve Corporation and is not covered by the license of this project. The film
+reel in place of the valve was made for this program.
 
 ## Electron (the program runtime)
 

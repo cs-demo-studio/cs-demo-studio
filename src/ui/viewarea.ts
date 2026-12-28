@@ -1,7 +1,10 @@
 // The 3D view: viewer canvas + HUD overlay canvas, letterboxed to 16:9 or 4:3 inside the area
 // (on the Export screen: to the shape of the video that will be made, StudioApp.viewShape),
-// plus the notes that belong to the view (module errors, "not in this demo right now").
+// plus the notes that belong to the view (module errors, "not in this demo right now"). As long as
+// no demo is open the start screen (electron/splash) goes on in it, with the way to a demo.
 import type { StudioApp, ViewSurface } from '../app/app.ts';
+import { desktop } from '../app/desktop.ts';
+import { APP_NAME } from '../core/product.ts';
 import { h, setText, toggleClass } from './dom.ts';
 import { absentReason } from './players.ts';
 import { button } from './widgets.ts';
@@ -18,6 +21,20 @@ export function lostText(seconds: number): string {
     : 'The graphics card restarted. Close and open the program if the picture does not come back.';
 }
 
+/** The tape has stopped: the start screen in large. Its picture and its lines are in app.css (.view-empty). */
+function emptyView(openDemos: () => void): HTMLElement {
+  const name = APP_NAME.toUpperCase(), last = name.lastIndexOf(' '), version = desktop()?.version;
+  const osd = (corner: string, text: string): HTMLElement => h(`div.osd.${corner}` as 'div', null, text);
+  return h('div.view-empty', null,
+    h('div.view-empty-man'),
+    h('div.view-empty-title', { 'aria-hidden': 'true' }, h('b', null, name.slice(0, last)), h('i', null, name.slice(last + 1))),
+    h('div.view-empty-lines'),
+    osd('is-stop', 'STOP'),
+    osd('is-counter', 'SP 0:00:00'),
+    osd('is-date', `SEP.15 2003${version ? ` \u00b7 v${version}` : ''}`),
+    h('button.osd.is-open', { type: 'button', title: 'Choose a demo to open', onclick: openDemos }, 'OPEN A DEMO'));
+}
+
 export class ViewArea implements ViewSurface {
   readonly el: HTMLElement;
   readonly stage: HTMLElement;
@@ -31,14 +48,13 @@ export class ViewArea implements ViewSurface {
   readonly backBtn: HTMLButtonElement;
   private aspect: Aspect;
   private rect = { width: 0, height: 0 };
-  private bgUrl: string | null = null;
   private lastNoteKey = '';
   /** The shape the stage was last laid out to (StudioApp.viewShape). */
   private shape: number | null = null;
   /** When the 3D view was first seen to be gone (0 = it is there). */
   private lostAt = 0;
 
-  constructor(app: StudioApp, aspect: Aspect) {
+  constructor(app: StudioApp, aspect: Aspect, openDemos: () => void) {
     this.app = app;
     this.aspect = aspect;
     this.overlay = h('canvas.view-overlay');
@@ -49,7 +65,7 @@ export class ViewArea implements ViewSurface {
     this.backBtn.classList.add('view-back');
     this.stage = h('div.view-stage', null, app.viewer.canvas, this.overlay, this.presence);
     app.viewer.canvas.classList.add('view-viewer');
-    this.el = h('div.view-area', null, this.stage, this.center, this.notes);
+    this.el = h('div.view-area', null, this.stage, emptyView(openDemos), this.center, this.notes);
     new ResizeObserver(() => this.layout()).observe(this.el);
     app.on('tick', () => this.updateNotes());
     app.on('state', () => {
@@ -78,11 +94,6 @@ export class ViewArea implements ViewSurface {
   }
 
   getAspect(): Aspect { return this.aspect; }
-
-  setBackground(url: string | null): void {
-    this.bgUrl = url;
-    this.el.style.backgroundImage = url && !this.app.timeline ? `url(${url})` : '';
-  }
 
   size(): { width: number; height: number } {
     return this.rect;
@@ -121,7 +132,6 @@ export class ViewArea implements ViewSurface {
       this.notes.replaceChildren(...lines.map((l) => h('div', null, l)));
     }
     toggleClass(this.el, 'has-demo', hasDemo);
-    this.el.style.backgroundImage = this.bgUrl && !hasDemo ? `url(${this.bgUrl})` : '';
 
     // the camera's player has no data in the demo at this moment: say so instead of pretending
     let presence = '';

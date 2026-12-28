@@ -12,7 +12,7 @@ import { loadModule } from './app/modules.ts';
 import { StubViewer } from './app/stubviewer.ts';
 import { DemoBrowser } from './ui/demobrowser.ts';
 import { errorText, h } from './ui/dom.ts';
-import { loadMarlett, menuBackground } from './ui/gameres.ts';
+import { loadMarlett } from './ui/gameres.ts';
 import { MainWindow } from './ui/mainwindow.ts';
 import { openDemoFacts, setReportFacts } from './ui/report.ts';
 import { NO_GAME, openSettings } from './ui/settings.ts';
@@ -76,9 +76,6 @@ async function boot(): Promise<void> {
   });
   root.replaceChildren(win.el);
   app.start();
-
-  // the game's main menu picture behind the empty view
-  menuBackground(fs).then((url) => win.view.setBackground(url), () => {});
 
   // HUD (needs only the game files)
   loadModule('hud')

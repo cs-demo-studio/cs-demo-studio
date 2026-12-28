@@ -2,6 +2,7 @@
 // small page: which screens can be shown, and a question that goes away with the demo it is about.
 //   node test/main-window.test.ts
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { test } from 'node:test';
 import { smallPage, SmallElement } from './small-dom.ts';
@@ -17,6 +18,7 @@ registerHooks({
 smallPage();
 const { openStand } = await import('./view-stand.ts');
 const { MainWindow } = await import('../src/ui/mainwindow.ts');
+const { ViewArea } = await import('../src/ui/viewarea.ts');
 const { Project } = await import('../src/highlights/project.ts');
 const { ClipsPanel } = await import('../src/highlights/panel.ts');
 const { openDemo } = await import('../src/app/loaddemo.ts');
@@ -38,6 +40,31 @@ test('the Edit screen needs a demo; the Export screen needs one or something in 
   assert.deepEqual(can(), ['Clips']);
   app.setDemo(tl, null, audio, 'mock.dem');
   assert.deepEqual(can(), ['Clips', 'Edit', 'Export']);
+});
+
+test('without a demo the start screen goes on in the view, and it opens the list of demos', async () => {
+  const s = await openStand({ demo: false }), { app, tl, audio } = s;
+  Object.assign(app.viewer, { canvas: new SmallElement('canvas') });
+  let opened = 0;
+  const view = el(new MainWindow(app, { openBrowser() { opened++; }, openSettings() {}, openFile() {} }).view.el), empty = view.querySelector('.view-empty')!;
+  // the same words as electron/splash/index.html, which cannot import them
+  const start = readFileSync(new URL('../electron/splash/index.html', import.meta.url), 'utf8');
+  const [first, last] = empty.querySelector('.view-empty-title')!.children.map((x) => x.textContent);
+  assert.ok(start.includes(`<div class="name">${first}</div>`) && start.includes(`<div class="sub">${last}</div>`), `${first} / ${last}`);
+  const date = (x: SmallElement) => x.querySelector('.is-date')!.textContent;
+  assert.ok(date(empty) && start.includes(`${date(empty)} &middot; v`), date(empty));
+  empty.querySelector('button')!.click();
+  assert.equal(opened, 1);
+  // the installed program says its version
+  Object.assign(globalThis, { kzds: { version: '9.8.7' } });
+  assert.equal(date(el(new ViewArea(app, '16:9', () => {}).el)), `${date(empty)} \u00b7 v9.8.7`);
+  Object.assign(globalThis, { kzds: undefined });
+  // app.css shows it only without this
+  s.run(1);
+  assert.equal(view.classList.contains('has-demo'), false);
+  app.setDemo(tl, null, audio, 'mock.dem');
+  s.run(1);
+  assert.equal(view.classList.contains('has-demo'), true);
 });
 
 test('the question about a clip goes away when another demo begins to open, and the clip stays', async () => {

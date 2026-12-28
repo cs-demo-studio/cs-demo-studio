@@ -36,6 +36,9 @@ All notable changes to this project are listed here. The format is based on
   Clips that are in a movie already stay as they are; "Reset trim" gives them the new length.
 - A new icon: Valve's bald man, with a film reel on the back of his head instead of the valve. He is on the
   start screen too.
+- While no demo is open, the view shows him as the start screen does, instead of the background of the game's
+  menu. "OPEN A DEMO" in it opens the list of demos. It is there without Counter-Strike on the PC too, where the
+  view was black before.
 
 ### Added
 

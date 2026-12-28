@@ -53,7 +53,7 @@ export class MainWindow {
   constructor(app: StudioApp, actions: MainWindowActions) {
     this.app = app;
     const aspect = (localStorage.getItem('studio.aspect') as Aspect | null) ?? '16:9';
-    this.view = new ViewArea(app, aspect === '4:3' ? '4:3' : '16:9');
+    this.view = new ViewArea(app, aspect === '4:3' ? '4:3' : '16:9', () => actions.openBrowser());
     app.attachSurface(this.view);
     this.cams = new CameraControl(app, this.view.el);
     this.players = new PlayersPanel(app);

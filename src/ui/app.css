@@ -155,7 +155,7 @@
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
-  background: #000 center / cover no-repeat;
+  background: #000;
   border: 1px solid;
   border-color: var(--sunken);
   overflow: hidden;
@@ -176,6 +176,47 @@
   pointer-events: none;
 }
 .view-notes > div { background: rgba(0, 0, 0, 0.6); display: table; padding: 1px 4px; margin-bottom: 2px; }
+.view-area:not(.has-demo) .view-notes { top: 12%; }
+/* no demo open: the start screen (electron/splash/splash.css) in the size of the view, the tape at a stop */
+.view-empty {
+  position: absolute;
+  inset: 0;
+  container-type: size;
+  overflow: hidden;
+  background: #08090a;
+  color: #f2f2f2;
+  font: bold 15px "Courier New", Consolas, monospace;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+}
+.has-demo > .view-empty { display: none; }
+.view-empty > * { position: absolute; }
+/* (his edges run out into the same black) */
+.view-empty-man { left: 0; right: 0; top: -1cqh; height: 86cqh; background: url('../../assets/view-splash.jpg') center / contain no-repeat; }
+.view-empty-title { left: 0; right: 0; bottom: 9cqh; text-align: center; text-shadow: 0.12em 0 #ff0040a0, -0.12em 0 #00e5ffa0; }
+.view-empty-title > b { display: block; margin-right: -0.14em; font-size: 8.2cqmin; letter-spacing: 0.14em; }
+.view-empty-title > i { display: block; margin: 0.15em -0.5em 0 0; font-size: 4.2cqmin; font-style: normal; letter-spacing: 0.5em; }
+.view-empty-lines { inset: 0; background: repeating-linear-gradient(0deg, #0000 0 2px, #0005 2px 3px); }
+.osd { font-size: max(11px, 2.5cqmin); line-height: 1.2; text-shadow: 0.13em 0 #ff00404d, -0.13em 0 #00e5ff4d; }
+.osd.is-stop { left: 3.2cqmin; top: 2.8cqmin; }
+.osd.is-stop::before { content: ""; display: inline-block; width: 0.62em; height: 0.62em; margin-right: 0.5em; background: #f2f2f2; }
+.osd.is-counter { right: 3.2cqmin; top: 2.8cqmin; }
+.osd.is-date { right: 3.2cqmin; bottom: 2.8cqmin; }
+button.osd {
+  left: 3.2cqmin;
+  bottom: 2.8cqmin;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-weight: inherit;
+  letter-spacing: inherit;
+  cursor: pointer;
+}
+button.osd::before { content: "\25b6\00a0"; }
+button.osd:hover::before, button.osd:focus-visible::before { color: #ff2a1f; }
+button.osd:focus-visible { outline: 1px dotted #f2f2f2; outline-offset: 0.35em; }
 .view-presence {
   position: absolute;
   left: 50%;

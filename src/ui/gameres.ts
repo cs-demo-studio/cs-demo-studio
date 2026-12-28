@@ -1,7 +1,6 @@
 // Pictures, fonts and strings from the game's own resource folders, for the UI:
-// the demo player's button icons (valve/resource/icon_*.tga), the main menu background
-// (cstrike/resource/background/800_*_loading.tga), Marlett (valve/resource/marlett.ttf) and
-// the localised strings (cstrike/resource/cstrike_english.txt).
+// the demo player's button icons (valve/resource/icon_*.tga), Marlett (valve/resource/marlett.ttf)
+// and the localised strings (cstrike/resource/cstrike_english.txt).
 import type { GameFS } from '../core/gamefs.ts';
 
 export interface RgbaImage { width: number; height: number; rgba: Uint8ClampedArray }
@@ -85,28 +84,6 @@ export function iconImg(fs: GameFS, name: IconName): HTMLImageElement {
     if (url) { img.src = url; img.style.display = ''; }
   });
   return img;
-}
-
-// ------------------------------------------------------------------ main menu background
-
-/** The game's 800x600 main menu background, assembled from the tiles listed in BackgroundLayout.txt. */
-export async function menuBackground(fs: GameFS): Promise<string | null> {
-  const cols = [['a', 0, 256], ['b', 256, 256], ['c', 512, 256], ['d', 768, 32]] as const;
-  const rows = [[1, 0], [2, 256], [3, 512]] as const;
-  const c = document.createElement('canvas');
-  c.width = 800;
-  c.height = 600;
-  const ctx = c.getContext('2d')!;
-  let found = 0;
-  await Promise.all(rows.flatMap(([r, y]) => cols.map(async ([col, x]) => {
-    const bytes = await fs.read(`resource/background/800_${r}_${col}_loading.tga`);
-    const img = bytes ? readTga(bytes) : null;
-    if (!img) return;
-    ctx.drawImage(imageToCanvas(img), x, y);
-    found++;
-  })));
-  if (found < 12) return null;
-  return await new Promise<string | null>((resolve) => c.toBlob((b) => resolve(b ? URL.createObjectURL(b) : null), 'image/png'));
 }
 
 // ------------------------------------------------------------------ fonts
