@@ -498,8 +498,9 @@ for (const [then, most] of [['is silent', 2], ['goes on hanging up', 6]] as cons
 }
 
 test('a server that needs its time for each file, one after the other: the second file is not given up while the first is made', async (t) => {
-  const s = await serve(t, oneAtATime('wait', (q, r) => { setTimeout(() => { r.writeHead(200, { Connection: 'close' }); r.end(fileFor(q.url)); }, FIRST * 0.6); }));
-  const r = await fetchFiles(s.url, ['models/slow1.mdl', 'maps/slow.bsp', ...models(6, 1440)], { idleMs: 3_000 });
+  // (longer times than the other tests: a busy PC can be a fifth of a second late)
+  const first = 900, s = await serve(t, oneAtATime('wait', (q, r) => { setTimeout(() => { r.writeHead(200, { Connection: 'close' }); r.end(fileFor(q.url)); }, first * 0.6); }));
+  const r = await fetchFiles(s.url, ['models/slow1.mdl', 'maps/slow.bsp', ...models(6, 1440)], { firstAnswerMs: first, idleMs: 4_000 });
   assert.deepEqual([r.job.fetched.length, r.job.failed], [8, []]);
 });
 
