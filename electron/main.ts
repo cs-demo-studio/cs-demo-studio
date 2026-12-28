@@ -43,7 +43,7 @@ app.disableDomainBlockingFor3DAPIs();
 // quit. KZDS_SMOKE=hold: same, but keep running hidden for a test that drives the page over
 // --remote-debugging-port. Both are for checking a build: each run gets its own throwaway settings
 // folder (KZDS_SMOKE_DIR, or %TEMP%\kzds-smoke-<pid>), no single-instance lock, no updates, no
-// request to kill-zone.net (KZDS_KZ_OFFLINE: empty match list; KZDS_KZ_OFFLINE=0 allows them), and
+// request to a site with demos (KZDS_KZ_OFFLINE: empty lists; KZDS_KZ_OFFLINE=0 allows them), and
 // never a window or a message box.
 const SMOKE = !!process.env.KZDS_SMOKE;
 const SMOKE_HOLD = process.env.KZDS_SMOKE === 'hold';
@@ -129,7 +129,7 @@ let serverUrl = '';
 let serverPort = 0;
 /** Export routes of the local server (loaded with it). */
 let exportsApi: { activeExportCount(): number; cancelAllExports(): Promise<number>; cleanStaleExports(): Promise<void> } | null = null;
-/** kill-zone downloads of the local server (loaded with it). */
+/** Demo downloads of the local server (loaded with it). */
 let downloadsApi: { activeDownloadCount(): number; stopAllDownloads(): Promise<number>; cleanStaleDownloads(): Promise<void> } | null = null;
 /** Fetches of server files by the local server (loaded with it). */
 let contentApi: { activeContentJobs(): number; stopAllContentJobs(): Promise<unknown> } | null = null;
@@ -147,7 +147,7 @@ function unfinishedWork(): number {
   return runningExports() + (downloadsApi?.activeDownloadCount() ?? 0) + (contentApi?.activeContentJobs() ?? 0) + writes.size;
 }
 
-/** Stops running exports, kill-zone downloads and fetches of server files, deletes their partial
+/** Stops running exports, demo downloads and fetches of server files, deletes their partial
  *  files and lets a write that has begun come to its end (the program is closing or restarting for
  *  an update). */
 function stopAllWork(): Promise<void> {
@@ -212,7 +212,7 @@ async function serveStatic(req: http.IncomingMessage, res: http.ServerResponse):
 async function startServer(): Promise<number> {
   const api = await import('../server/api.ts');
   exportsApi = await import('../server/export.ts');
-  downloadsApi = await import('../server/sources/killzone.ts');
+  downloadsApi = await import('../server/sources/downloads.ts');
   contentApi = await import('../server/content.ts');
   api.allowPageOrigin(PAGE_ORIGIN);
   const server = http.createServer((req, res) => {
@@ -761,7 +761,7 @@ function createWindow() {
     }, PAGE_READY_MS);
   }
   logPage(w, 'page');
-  // links to web sites (kill-zone.net match pages) open in the user's browser
+  // links to web sites (the page about a demo) open in the user's browser
   w.webContents.setWindowOpenHandler(({ url }) => {
     openOutside(url);
     return { action: 'deny' };
@@ -978,7 +978,7 @@ function main() {
   });
   // the splash can be closed before the main window is there; for an update the window goes first
   app.on('window-all-closed', () => { if (started && !installing) app.quit(); });
-  // unfinished videos, kill-zone downloads and server files are stopped and their partial files
+  // unfinished videos, demo downloads and server files are stopped and their partial files
   // deleted before the program exits (the page cannot do it any more)
   let cleaned = false;
   app.on('will-quit', (ev) => {

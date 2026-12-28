@@ -377,7 +377,14 @@ button.osd:focus-visible { outline: 1px dotted #f2f2f2; outline-offset: 0.35em; 
 .demobrowser-tabs > .vg-tabpanel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; }
 .demobrowser-tabs > .vg-tabpanel[hidden] { display: none; }
 .demobrowser-row { display: flex; gap: 16px; align-items: center; }
-.demobrowser-site { min-width: 180px; }
+.demobrowser-row > .vg-button { flex: none; }
+/* many sites: the tabs get narrower, the open one stays readable */
+.demobrowser-tabs .vg-tab { flex: 0 1 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; }
+.demobrowser-tabs .vg-tab:first-child, .demobrowser-tabs .vg-tab.is-active { flex: none; }
+.demobrowser-add { flex: none; margin: 0 0 3px auto; }
+
+.addsite { display: flex; flex-direction: column; gap: 6px; padding: 4px 0 2px; }
+.addsite-status { min-height: 48px; line-height: 16px; }
 
 .loading-info { min-height: 34px; padding: 10px 0 6px; line-height: 16px; }
 .loading-info.is-error { color: var(--BaseText); white-space: pre-wrap; user-select: text; -webkit-user-select: text; }

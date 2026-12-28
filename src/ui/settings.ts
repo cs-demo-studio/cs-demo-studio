@@ -57,7 +57,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
   const game = h('input.vg-input', { type: 'text', spellcheck: false, title: 'The Half-Life folder with cstrike and valve' });
   const demos = h('textarea.vg-input', { rows: 4, spellcheck: false, placeholder: 'One folder per line', title: 'The cstrike folder is always listed' });
   const out = h('input.vg-input', { type: 'text', spellcheck: false, title: 'Exported videos and demo files' });
-  const dl = h('input.vg-input', { type: 'text', spellcheck: false, title: 'Demos downloaded from kill-zone.net' });
+  const dl = h('input.vg-input', { type: 'text', spellcheck: false, title: 'Demos downloaded from web sites' });
   const status = h('div.vg-label-dim.settings-status');
   // server files: fetch on or off, how much has been fetched, and a button to delete it
   const fetchFiles = checkBox('Get missing server files', cfg.fetchServerFiles !== false, () => {},

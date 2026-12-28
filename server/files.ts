@@ -7,6 +7,9 @@ import path from 'node:path';
 /** What Windows answers while a virus scanner, a backup or OneDrive has a file open. */
 const HELD = new Set(['EBUSY', 'EPERM', 'EACCES']);
 
+/** An error whose message is a plain sentence for the person. */
+export class PlainError extends Error {}
+
 export const codeOf = (err: unknown): string => (err as NodeJS.ErrnoException | undefined)?.code ?? '';
 export const isHeld = (err: unknown): boolean => HELD.has(codeOf(err));
 

@@ -1,0 +1,257 @@
+// Downloads from web sites with demos (server/sources/downloads.ts) and the list of what was downloaded. With
+// a web server of this PC as the site: nothing here reaches the network.
+//   node test/site-downloads.test.ts
+import assert from 'node:assert/strict';
+import { after, test, type TestContext } from 'node:test';
+import fs, { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { gzipSync } from 'node:zlib';
+import type { SiteJob } from '../src/contract/sites.ts';
+import { fakeSite, type Reply, zipOf } from './fake/site.ts';
+import { tidy } from './tidy.ts';
+
+const root = mkdtempSync(path.join(os.tmpdir(), 'kzds-downloads-test-'));
+const data = path.join(root, 'data'), demos = path.join(root, 'demos'), list = path.join(data, 'killzone-downloads.json'), marks = path.join(data, 'kz-parts');
+for (const d of [data, demos, marks]) mkdirSync(d);
+process.env.KZDS_DATA_DIR = data;
+process.env.KZDS_KZ_OFFLINE = '0';
+const demo = (id: number) => path.join(demos, `match${id}.dem`);
+const noted = () => JSON.parse(readFileSync(list, 'utf8')) as Record<string, string>;
+
+// what a program that was closed by force in the middle of a download left (no process has this number)
+const left = path.join(demos, 'left.dem.zip.part'), foreign = path.join(demos, 'mine.txt');
+for (const f of [left, foreign]) writeFileSync(f, 'x');
+writeFileSync(path.join(marks, '99999999-nyc-1-1.json'), JSON.stringify({ parts: [left, foreign, 'relative.part'] }));
+
+// kill-zone.net, played by this PC: twenty matches, each with its demo
+const ids = Array.from({ length: 20 }, (_, i) => i + 1);
+const row = (id: number) => `<tr><td><a href="/stats/match/${id}">2026-12-05 23:46</a></td><td>de_dust2</td><td>16 - 10</td><td>made up</td><td><a href="/stats/match/${id}/demo/1">demo</a></td></tr>`;
+const site = await fakeSite({ '/stats/': `<table>${ids.map(row).join('')}</table>` });
+for (const id of ids) site.pages[`/stats/match/${id}/demo/1`] = { headers: { 'Content-Disposition': `attachment; filename="match${id}.dem"` }, body: `HLDEMO of match ${id}` };
+after(async () => { await site.close(); await tidy(root); });
+
+const kz = await import('../server/sources/downloads.ts');
+const sites = await import('../server/sources/sites.ts');
+const { patience } = await import('../server/sources/web.ts');
+Object.assign(sites.BUILT_IN[0], { url: `${site.url}/stats/`, local: true });
+kz.setDownloadDir(demos);
+const onThisPc = async () => { const all = await sites.listDemos('nyc'), files = await kz.localFiles('nyc', all.demos.map((d) => d.id)); return all.demos.filter((_, i) => files[i]).map((d) => Number(d.id)); };
+const over = async (job: SiteJob): Promise<SiteJob> => { for (let i = 0; i < 1000 && job.state !== 'done' && job.state !== 'error'; i++) await new Promise((r) => { setTimeout(r, 10); }); return job; };
+
+test('two downloads that end while another program has the list open: both count at once, and no older one is lost', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  for (const id of [1, 2]) writeFileSync(demo(id), 'HLDEMO');
+  // (a list as version 3.3 wrote it)
+  const old = { 'nyc/1': demo(1), 'nyc/2': demo(2) };
+  writeFileSync(list, JSON.stringify(old));
+  const { readFile } = fs.promises;
+  let held = true;
+  fs.promises.readFile = ((f: string, ...a: []) => (held && f === list ? Promise.reject(Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY', syscall: 'open' })) : readFile(f, ...a))) as typeof readFile;
+  t.after(() => { fs.promises.readFile = readFile; });
+
+  const jobs = await Promise.all(['3', '4'].map((id) => over(kz.startDownload('nyc', id))));
+  assert.deepEqual(jobs.map((j) => [j.state, j.error, j.file, j.others]), [['done', null, demo(3), 0], ['done', null, demo(4), 0]]);
+  assert.deepEqual([await onThisPc(), noted()], [[3, 4], old]);
+  held = false;
+  assert.deepEqual(await onThisPc(), [1, 2, 3, 4]);
+  assert.deepEqual(noted(), { ...old, 'nyc/3': demo(3), 'nyc/4': demo(4) });
+  assert.deepEqual((await kz.downloadedDemoFiles()).sort(), [1, 2, 3, 4].map(demo));
+});
+
+test('what a download that was cut off left is deleted before the next one, and nothing else', () => {
+  assert.deepEqual([existsSync(left), existsSync(foreign), readdirSync(marks)], [false, true, []]);
+  rmSync(foreign);
+});
+
+test('a demo that is on this PC is not downloaded once more, one that was deleted is', async () => {
+  const again = async (id: number) => {
+    const before = site.asked.length, job = await over(kz.startDownload('nyc', String(id)));
+    assert.equal(job.file, demo(id));
+    return site.asked.length - before;
+  };
+  assert.equal(await again(3), 0);
+  rmSync(demo(3));
+  assert.deepEqual(await onThisPc(), [1, 2, 4]);
+  assert.equal(await again(3), 1);
+});
+
+/** One download with `faults` in the file system; what came of it. */
+async function withFaults(t: TestContext, id: number, faults: Partial<Record<'mkdir' | 'rename', (path: string) => NodeJS.ErrnoException | null>>) {
+  const real = { ...fs.promises };
+  t.after(() => { Object.assign(fs.promises, { mkdir: real.mkdir, rename: real.rename }); });
+  for (const name of ['mkdir', 'rename'] as const) {
+    (fs.promises as unknown as Record<string, unknown>)[name] = (file: string, ...a: unknown[]) => {
+      const err = faults[name]?.(file);
+      return err ? Promise.reject(err) : (real[name] as (...x: unknown[]) => Promise<unknown>)(file, ...a);
+    };
+  }
+  const job = await over(kz.startDownload('nyc', String(id)));
+  return [job.state, job.error ?? job.file];
+}
+const fault = (code: string, syscall: string) => Object.assign(new Error(`${code}: made up, ${syscall} 'x'`), { code, syscall });
+
+test('a whole drive can be the download folder, although Windows refuses to make it', async (t) => {
+  assert.deepEqual(await withFaults(t, 5, { mkdir: (d) => (d === demos ? fault('EPERM', 'mkdir') : null) }), ['done', demo(5)]);
+});
+
+test('a virus scanner that looks at the new demo for a moment does not cost the download', async (t) => {
+  let looks = 3;
+  assert.deepEqual(await withFaults(t, 6, { rename: (f) => (f.startsWith(demos) && looks-- > 0 ? fault('EPERM', 'rename') : null) }), ['done', demo(6)]);
+});
+
+test('a drive that is not connected or not ready is said in words, with what to do', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  kz.setDownloadDir(path.join(root, 'not there'));
+  t.after(() => { kz.setDownloadDir(demos); });
+  const where = path.join(root, 'not there'), elsewhere = 'Choose another download folder in Settings.';
+  assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('ENOENT', 'mkdir') : null) }), ['error', `${where} is not there. Is the drive connected? ${elsewhere}`]);
+  assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('UNKNOWN', 'mkdir') : null) }), ['error', `${where} cannot be reached. Is the drive connected? ${elsewhere}`]);
+});
+
+test('a file that is gone or blocked although the folder is there: the folder is not blamed', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  for (const code of ['ENOENT', 'UNKNOWN']) {
+    assert.deepEqual(await withFaults(t, 8, { rename: (f) => (f.startsWith(demos) ? fault(code, 'rename') : null) }), ['error', 'The downloaded file was removed or blocked, often by a virus scanner. Try again.'], code);
+  }
+});
+
+test('Stop is heard while another program holds the new demo', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { rename } = fs.promises;
+  t.after(() => { fs.promises.rename = rename; });
+  let tries = 0;
+  fs.promises.rename = (async (from: string, to: string) => { if (from.startsWith(demos)) { tries++; throw fault('EPERM', 'rename'); } await rename(from, to); }) as typeof rename;
+  const job = kz.startDownload('nyc', '9'), t0 = Date.now();
+  while (!tries) await new Promise((r) => { setTimeout(r, 10); });
+  assert.equal(job.state, 'unpacking');
+  const after = await kz.stopDownload(job.id);
+  assert.deepEqual([after!.state, after!.error, after!.file], ['error', 'Stopped.', null]);
+  assert.ok(Date.now() - t0 < 5_000, `${Date.now() - t0} ms`);
+  assert.deepEqual(readdirSync(demos).filter((f) => f.startsWith('match9')), [], 'nothing of it stays');
+});
+
+// ------------------------------------------------------------------ what other sites send
+
+let added = 0;
+/** Puts these files on a list of demos and downloads them one after the other. What came of each: the names
+ *  of the demos in the download folder, or the error. */
+async function fromSite(files: Record<string, Reply>, o: { folder?: string } = {}): Promise<(string | { error: string })[]> {
+  const at = `/list${++added}/`, dir = o.folder ?? mkdtempSync(path.join(root, 'folder-'));
+  Object.assign(site.pages, Object.fromEntries(Object.entries(files).map(([k, v]) => [at + k, v])));
+  site.pages[at] = Object.keys(files).filter((f) => !f.startsWith('_')).map((f) => `<li>de_nuke <a href="${at}${f}">${f}</a></li>`).join('');
+  const found = await sites.lookAt(site.url + at);
+  assert.ok('site' in found);
+  await sites.addSite(found.site.id);
+  kz.setDownloadDir(dir);
+  const out: (string | { error: string })[] = [];
+  for (const d of (await sites.listDemos(found.site.id)).demos) {
+    const job = await over(kz.startDownload(found.site.id, d.id));
+    out.push(job.error ? { error: job.error } : path.basename(job.file!) + (job.others ? ` +${job.others}` : ''));
+  }
+  kz.setDownloadDir(demos);
+  await sites.removeSite(found.site.id);
+  while (kz.activeDownloadCount()) await new Promise((r) => { setTimeout(r, 5); });
+  // nothing half-written stays, and every demo in the folder is a whole one
+  assert.deepEqual([readdirSync(dir).filter((f) => !f.endsWith('.dem')), readdirSync(marks)], [[], []]);
+  for (const f of readdirSync(dir)) assert.match(readFileSync(path.join(dir, f), 'latin1'), /^HLDEMO.*end$/);
+  return out;
+}
+const DEM = (what: string) => `HLDEMO ${what} end`;
+
+test('a zip, a demo as it is and a packed one, over a redirect and with every way to name a file', async () => {
+  assert.deepEqual(await fromSite({
+    'get.php?file=PUG_20261227-de_tuscan.dem.zip': { status: 302, headers: { Location: './_real/PUG_20261227-de_tuscan.dem.zip' } },
+    '_real/PUG_20261227-de_tuscan.dem.zip': { headers: { 'Content-Type': 'application/zip' }, body: zipOf([['readme.txt', 'hello'], ['demos/PUG_20261227-de_tuscan.dem', DEM('a')]]) },
+    'plain-de_nuke.dem': DEM('b'),
+    // (a script that forgets to say what it sends)
+    'dl.php?f=by-script.dem': DEM('c'),
+    'dl.php?f=other.dem': { headers: { 'Content-Disposition': "attachment; filename=x.dem; filename*=UTF-8''f%C3%AFnal%20match.dem" }, body: DEM('d') },
+    'night.dem.gz': { headers: { 'Content-Type': 'application/gzip' }, body: gzipSync(DEM('e')) },
+    // (Apache likes to call the packing of the file one of the connection)
+    'served.dem.gz': { headers: { 'Content-Encoding': 'x-gzip' }, body: gzipSync(DEM('f')) },
+    'called-zip.dem.zip': DEM('g'),
+    'get.php?n=8&f=v1.25-final.dem': { headers: { 'Content-Disposition': 'attachment; filename="cup v1.25"' }, body: DEM('h') },
+  }), ['PUG_20261227-de_tuscan.dem', 'plain-de_nuke.dem', 'by-script.dem', 'fïnal match.dem', 'night.dem', 'served.dem', 'called-zip.dem', 'v1.25-final.dem']);
+  assert.equal(site.headers['user-agent'], 'CS-Demo-Studio');
+  assert.match(site.headers.referer!, /^http:\/\/127\.0\.0\.1:\d+\/list\d+\/$/);
+});
+
+test('a site that calls every file the same: each demo keeps its own, and the same one is there once', async () => {
+  const folder = mkdtempSync(path.join(root, 'same-'));
+  writeFileSync(path.join(folder, 'match.dem'), DEM('of the person'));
+  assert.deepEqual(await fromSite({ 'a-de_nuke.zip': zipOf([['match.dem', DEM('one')]]), 'b-de_nuke.zip': zipOf([['match.dem', DEM('two')]]), 'c-de_nuke.zip': zipOf([['match.dem', DEM('one')]]) }, { folder }), ['match (2).dem', 'match (3).dem', 'match (2).dem']);
+  assert.deepEqual(['match.dem', 'match (2).dem', 'match (3).dem'].map((f) => readFileSync(path.join(folder, f), 'utf8')), ['of the person', 'one', 'two'].map(DEM));
+  assert.equal(readdirSync(folder).length, 3);
+});
+
+test('several demos in one zip are all unpacked, and names that lead out of the folder do not', async () => {
+  const folder = mkdtempSync(path.join(root, 'many-'));
+  assert.deepEqual(await fromSite({
+    'cup.dem.zip': zipOf([['cup/map1-de_nuke.dem', DEM('1')], ['__MACOSX/cup/._map1-de_nuke.dem', 'junk'], ['cup/map2-de_train.dem', DEM('2')], ['cup/screenshot.jpg', 'x']]),
+    'bad.dem.zip': zipOf([['../../out.dem', DEM('3')], ['C:\\Windows\\con.dem', DEM('4')], ['a<b>:c?.dem', DEM('5')], [`${'long'.repeat(80)}.dem`, DEM('6')]]),
+  }, { folder }), ['map1-de_nuke.dem +1', 'out.dem +3']);
+  assert.deepEqual(await fromSite({ 'hundreds.dem.zip': zipOf(Array.from({ length: 101 }, (_, i) => [`${i}.dem`, DEM('x')])) }), [{ error: 'The zip file from the site holds 101 demos. The program takes 100 at most.' }]);
+  assert.deepEqual(readdirSync(folder).sort(), ['_con.dem', 'a_b__c_.dem', `${'long'.repeat(45)}.dem`, 'map1-de_nuke.dem', 'map2-de_train.dem', 'out.dem']);
+});
+
+test('a link to a page about the demo: the demo on it, when there is exactly one', async () => {
+  const link = (f: string) => `<!doctype html><title>x</title><a href="${f}">Download</a>`;
+  assert.deepEqual(await fromSite({ 'one.php?f=one.dem': link('_file/one.dem'), '_file/one.dem': DEM('1'), 'two.php?f=two.dem': `${link('_file/one.dem')}<a href="_file/b.dem">b</a>`, 'none.php?f=none.dem': '<html>Please sign in', 'round.php?f=round.dem': link('_again.php?f=round.dem'), '_again.php?f=round.dem': link('_file/one.dem') }),
+    ['one.dem', ...['two', 'none', 'round'].map(() => ({ error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` }))]);
+});
+
+test('what is no demo is said in words, and nothing of it stays', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const good = zipOf([['a.dem', DEM('a').repeat(50)]]), bad = Buffer.from(good), by = 'Download the demo with your web browser, unpack it, and drop the .dem on this window.';
+  bad[45] ^= 0xff;
+  const cases: Record<string, [Reply, string]> = {
+    'gone.dem': [{ status: 404 }, `${site.host} has no demo file for gone.`],
+    'shut.dem': [{ status: 403 }, `${site.host} does not let programs in (HTTP 403). ${by}`],
+    'broken.dem': [{ status: 503 }, `${site.host} answered with an error (HTTP 503). Try again later.`],
+    'empty.dem': ['', `${site.host} sent an empty file. Try again later.`],
+    'rar.dem.rar': [Buffer.from('Rar!\x1a\x07...'), `${site.host} sent a file that the program cannot unpack. ${by}`],
+    'text.dem': ['not a demo', `${site.host} sent something that is neither a zip file nor a demo.`],
+    'cs2.dem': [Buffer.from('PBDEMS2\0...'), 'This is a demo of a newer Counter-Strike (Source, CS:GO or CS2). The program opens demos of Counter-Strike 1.6.'],
+    'cs2.dem.zip': [zipOf([['a.dem', 'HL2DEMO\0...']]), 'This is a demo of a newer Counter-Strike (Source, CS:GO or CS2). The program opens demos of Counter-Strike 1.6.'],
+    'nothing.dem.zip': [zipOf([['readme.txt', 'hello']]), 'The zip file from the site holds no demo.'],
+    'locked.dem.zip': [zipOf([['a.dem', DEM('a')]], 1), 'The zip file is locked with a password.'],
+    'damaged.dem.zip': [bad, 'The downloaded zip file is damaged. Try again.'],
+    'cut.dem.zip': [good.subarray(0, good.length - 30), 'The downloaded zip file is damaged. Try again.'],
+    'packed.dem.gz': [gzipSync(DEM('a')).subarray(0, 20), 'The downloaded zip file is damaged. Try again.'],
+    'huge.dem': [(_req, res) => { res.writeHead(200, { 'Content-Length': String(2 ** 31) }); res.write('HLDEMO'); }, 'The demo file on the site is too big to be a match demo.'],
+    'half.dem': [(_req, res) => { res.writeHead(200, { 'Content-Length': '1000' }); res.write('HLDEMO'); setTimeout(() => res.destroy(), 30); }, 'The download was interrupted. Try again.'],
+  };
+  assert.deepEqual(await fromSite(Object.fromEntries(Object.entries(cases).map(([f, [r]]) => [f, r]))), Object.values(cases).map(([, error]) => ({ error })));
+});
+
+test('a site that stops sending is not waited for without end', async (t) => {
+  t.after(() => { Object.assign(patience, { answer: 20_000, stall: 30_000 }); });
+  Object.assign(patience, { answer: 200, stall: 200 });
+  assert.deepEqual(await fromSite({ 'silent.dem': () => {}, 'stalls.dem': (_req, res) => { res.writeHead(200); res.write('HLDEMO'); } }), [
+    { error: `${site.host} did not answer. Check your internet connection and try again.` },
+    { error: `The download stopped: ${site.host} sent nothing for 0.2 seconds. Try again.` },
+  ]);
+});
+
+test('a demo that the site does not list is not downloaded, whatever the page asks for', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const asked = site.asked.length;
+  assert.equal((await over(kz.startDownload('nyc', `${site.url}/stats/match/1/demo/1`))).error, 'kill-zone.net does not list this demo any more. Press Refresh.');
+  assert.equal((await over(kz.startDownload('nowhere', 'x'))).error, 'This site is not in the list any more.');
+  assert.equal(site.asked.length, asked);
+});
+
+test('Stop ends a download on its way, and quitting ends them all', async () => {
+  const sending: Reply = (_req, res) => { res.writeHead(200, { 'Content-Length': '1000000' }); res.write('HLDEMO'); };
+  Object.assign(site.pages, { '/stats/match/11/demo/1': sending, '/stats/match/12/demo/1': sending, '/stats/match/13/demo/1': sending });
+  const jobs = ['11', '12', '13'].map((id) => kz.startDownload('nyc', id));
+  assert.equal(kz.startDownload('nyc', '11'), jobs[0], 'the same download, not a second one');
+  const parts = () => readdirSync(demos).filter((f) => f.endsWith('.part'));
+  for (let i = 0; i < 500 && (jobs.some((j) => !j.received) || parts().length < 3); i++) await new Promise((r) => { setTimeout(r, 10); });
+  assert.deepEqual([kz.activeDownloadCount(), jobs[0].total, parts().length], [3, 1000000, 3]);
+  assert.deepEqual([(await kz.stopDownload(jobs[0].id))!.error, kz.activeDownloadCount()], ['Stopped.', 2]);
+  assert.equal(await kz.stopAllDownloads(), 2);
+  assert.deepEqual([jobs.map((j) => j.error), kz.activeDownloadCount(), parts(), readdirSync(marks)], [['Stopped.', 'Stopped.', 'Stopped.'], 0, [], []]);
+  assert.equal(await kz.stopDownload('none'), null);
+});

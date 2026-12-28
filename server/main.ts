@@ -13,7 +13,7 @@ import { promises as fsp, existsSync, createReadStream, readdirSync, statSync } 
 import path from 'node:path';
 import { handleApi, pageEvents } from './api.ts';
 import { activeExportCount, cancelAllExports, cleanStaleExports } from './export.ts';
-import { cleanStaleDownloads, stopAllDownloads } from './sources/killzone.ts';
+import { cleanStaleDownloads, stopAllDownloads } from './sources/downloads.ts';
 import { APP_NAME } from '../src/core/product.ts';
 
 const ROOT = path.resolve(import.meta.dirname, '..');

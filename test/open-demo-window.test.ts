@@ -1,12 +1,12 @@
-// The Open Demo window (src/ui/demobrowser.ts): the tab it opens on, when kill-zone.net is contacted, and
-// downloads, one line each, in the window and in the main window. With a made-up site: nothing here
-// reaches the network.
+// The Open Demo window (src/ui/demobrowser.ts): the tab it opens on, when a site is contacted, the lists of
+// the sites, adding and removing one, and downloads, one line each, in the window and in the main window.
+// With made-up sites: nothing here reaches the network.
 //   node test/open-demo-window.test.ts
 import assert from 'node:assert/strict';
 import { beforeEach, test } from 'node:test';
 import type { DemoEntry, ServerApiClient } from '../src/contract/modules.ts';
+import type { DemoSite, SiteDemo, SiteJob } from '../src/contract/sites.ts';
 import type { OpenResult } from '../src/app/loaddemo.ts';
-import type { KzJob, KzMatch } from '../src/app/kzapi.ts';
 import type { DownloadLine } from '../src/ui/downloads.ts';
 import { smallPage, SmallEvent, type SmallElement } from './small-dom.ts';
 
@@ -15,31 +15,51 @@ const saved = new Map<string, string>();
 Object.assign(globalThis, { localStorage: { getItem: (k: string) => saved.get(k) ?? null, setItem: (k: string, v: string) => { saved.set(k, v); }, removeItem: (k: string) => { saved.delete(k); } } });
 const { DemoBrowser } = await import('../src/ui/demobrowser.ts');
 const { DownloadLines } = await import('../src/ui/downloads.ts');
+const { downloadSize } = await import('../src/ui/sitetab.ts');
 const { droppedFiles, watchFileDrops } = await import('../src/ui/filedrop.ts');
 
-// ------------------------------------------------------------------ the made-up site
+// ------------------------------------------------------------------ the made-up sites
 
 const MB = 1024 * 1024;
-let jobs: Record<number, KzJob> = {};
+let jobs: Record<string, SiteJob> = {};
+/** What was asked of the server: paths, and the query of what is about sites. */
 let asked: string[] = [];
-const match = (id: number): KzMatch => ({ site: 'nyc', id, date: '2026-12-05 23:46', map: id === 11 ? 'de_dust2' : 'de_nuke', scoreA: 16, scoreB: 10, server: 'x', demoUrls: [], pageUrl: `https://kz.test/${id}`, localFile: null });
+let sites: DemoSite[] = [];
+/** The pages of each site: names of demos, or an error. */
+let pages: Record<string, (string[] | Error)[]> = {};
+/** What `look` finds at an address; it can take its time. */
+let looks: Record<string, () => object | Promise<object>> = {};
+let read: Record<string, number> = {};
+const match = (id: number): SiteDemo => ({ site: 'nyc', id: String(id), name: `match #${id}`, map: id === 11 ? 'de_dust2' : 'de_nuke', date: '2026-12-05 23:46', size: 0, page: `https://kz.test/${id}`, localFile: null, match: { id, scoreA: 16, scoreB: 10, server: 'x' } });
+const file = (site: string, name: string, i: number): SiteDemo => ({ site, id: `https://${site}/${name}`, name, map: name.split('-')[1] ?? '', date: `2026-12-${10 + i}`, size: (i + 1) * MB, page: `https://${site}/demos/`, localFile: null });
 globalThis.fetch = (async (input: string) => {
-  const url = new URL(input, 'http://x'), id = url.searchParams.get('id') ?? '';
-  asked.push(url.pathname);
-  const json = (body: unknown) => new Response(JSON.stringify(body));
+  const url = new URL(input, 'http://x'), q = (k: string) => url.searchParams.get(k) ?? '';
+  asked.push(url.pathname === '/api/sites/job' ? url.pathname : url.pathname + decodeURIComponent(url.search));
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status });
   switch (url.pathname) {
-    case '/api/kz/sites': return json([{ id: 'nyc', name: 'made-up site', url: 'https://kz.test/stats/' }]);
-    case '/api/kz/matches': return json([11, 12].map(match));
-    case '/api/kz/download': return json(jobs[Number(id)] = { id, site: 'nyc', match: Number(id), state: 'downloading', received: MB, total: 100 * MB, file: null, error: null });
-    case '/api/kz/job': return json(jobs[Number(id)]);
+    case '/api/sites': return json(sites);
+    case '/api/sites/demos': {
+      const site = q('site');
+      if (site === 'nyc') return json({ demos: [11, 12].map(match), more: false });
+      if (q('refresh') || !read[site]) read[site] = 1; else if (q('more')) read[site]++;
+      const got = pages[site].slice(0, read[site]), bad = got.find((x) => x instanceof Error);
+      if (bad) { read[site]--; return json({ error: (bad as Error).message }, 502); }
+      return json({ demos: (got as string[][]).flat().map((n, i) => file(site, n, i)), more: read[site] < pages[site].length });
+    }
+    case '/api/sites/look': { const r = await looks[q('address')](); return r instanceof Error ? json({ error: r.message }, 502) : json(r); }
+    case '/api/sites/add': return json(sites = [...sites, { id: q('site'), name: q('site'), url: `https://${q('site')}/`, matches: false }]);
+    case '/api/sites/remove': return json(sites = sites.filter((s) => s.id !== q('site')));
+    case '/api/sites/download': return json(jobs[q('demo')] = { id: q('demo'), site: q('site'), demo: q('demo'), state: 'downloading', received: MB, total: 100 * MB, file: null, others: 0, error: null });
+    case '/api/sites/job': return json(jobs[q('id')]);
     // (one that has ended stays as it is)
-    case '/api/kz/cancel': if (jobs[Number(id)].state !== 'done') jobs[Number(id)] = { ...jobs[Number(id)], state: 'error', error: 'Stopped.' }; return json(jobs[Number(id)]);
+    case '/api/sites/cancel': if (jobs[q('id')].state !== 'done') jobs[q('id')] = { ...jobs[q('id')], state: 'error', error: 'Stopped.' }; return json(jobs[q('id')]);
     default: throw new Error(`nobody answers ${url.pathname}`);
   }
 }) as unknown as typeof fetch;
-const kzAsked = () => asked.filter((u) => u.startsWith('/api/kz/')).length;
+/** Requests that make the server ask a site. */
+const contacts = () => asked.filter((u) => /^\/api\/sites\/(?:demos|look|download)/.test(u));
 const fileOf = (id: number) => `D:\\demos\\match${id}.dem`;
-const ends = (id: number) => { jobs[id] = { ...jobs[id], state: 'done', received: 100 * MB, file: fileOf(id) }; };
+const ends = (id: number | string, file = fileOf(Number(id)), others = 0) => { jobs[id] = { ...jobs[id], state: 'done', received: 100 * MB, file, others }; };
 const fails = (id: number, error: string) => { jobs[id] = { ...jobs[id], state: 'error', error }; };
 
 const wait = (ms: number) => new Promise<void>((r) => { setTimeout(r, ms); });
@@ -50,7 +70,7 @@ async function until(what: string, f: () => boolean): Promise<void> {
 
 // ------------------------------------------------------------------ the window as a person sees it
 
-const PC = 'On this PC', KZ = 'kill-zone.net';
+const PC = 'On this PC', KZ = 'kill-zone.net', TEN = 'ten.test';
 interface Window_ {
   browser: InstanceType<typeof DemoBrowser>;
   el: SmallElement;
@@ -82,7 +102,11 @@ const press = (el: SmallElement, name: string) => { const b = buttons(el).find((
 const secondClick = (r: SmallElement): void => { for (const type of ['mousedown', 'mouseup', 'click', 'dblclick']) r.dispatchEvent(new SmallEvent(type, { detail: 2 })); };
 const twice = (r: SmallElement): void => { for (const type of ['mousedown', 'mouseup', 'click']) r.dispatchEvent(new SmallEvent(type, { detail: 1 })); secondClick(r); };
 const row = (w: Window_, id: number) => w.el.querySelectorAll('.vg-list-row').find((r) => r.children[0]?.textContent === `#${id}`)!;
-const status = (w: Window_) => w.el.querySelectorAll('.demobrowser-status')[tab(w) === KZ ? 1 : 0].textContent;
+/** What the tab that shows has: its panel, the line under its list, the first cell of each row. */
+const shown = (w: Window_) => w.el.querySelectorAll('.vg-tabpanel').find((p) => !p.hidden)!;
+const status = (w: Window_) => shown(w).querySelectorAll('.demobrowser-status')[0].textContent;
+const rows = (w: Window_) => shown(w).querySelectorAll('.vg-list-row').map((r) => r.children[0].textContent);
+const tabs = (w: Window_) => w.el.querySelectorAll('.vg-tab').map((t) => t.textContent);
 /** The lines about downloads in this element, with their buttons. */
 const lines = (el: SmallElement) => el.querySelectorAll('.download-line').map((l) => [l.children[0].textContent, ...buttons(l).map((b) => b.textContent)].join(' | '));
 const inMain = (w: Window_) => { const el = w.main.el as unknown as SmallElement; assert.equal(el.hidden, !el.children.length); return lines(el); };
@@ -98,7 +122,11 @@ async function onKz(w: Window_): Promise<void> {
   await until('the matches', () => !!row(w, 11));
 }
 
-beforeEach(() => { saved.clear(); jobs = {}; asked = []; });
+beforeEach(() => {
+  saved.clear(); jobs = {}; asked = []; read = {}; looks = {};
+  sites = [{ id: 'nyc', name: KZ, url: 'https://nyc.kill-zone.net/stats/', matches: true }, { id: TEN, name: TEN, url: `https://${TEN}/demos/`, matches: false }];
+  pages = { [TEN]: [['a-de_nuke', 'b-de_train']] };
+});
 
 // ------------------------------------------------------------------ tabs
 
@@ -137,19 +165,19 @@ test('the line about dropping a demo goes away when the file is gone, also when 
   assert.equal(said.length, 4);
 });
 
-test('the first start shows the demos of this PC, and says where they are looked for; the site is not contacted', async () => {
+test('the first start shows the demos of this PC, and says where they are looked for; no site is contacted', async () => {
   const w = program();
   await w.browser.show(true);
   assert.equal(tab(w), PC);
   assert.match(status(w), /^The program looks in your Counter-Strike folder/);
   assert.deepEqual(buttons(w.el).map((b) => b.textContent).filter((x) => ['Browse...', 'Settings...', 'Open', 'Cancel'].includes(x)), ['Settings...', 'Browse...', 'Open', 'Cancel']);
-  assert.equal(kzAsked(), 0);
+  assert.deepEqual([tabs(w), contacts()], [[PC, KZ, TEN], []]);
   clickTab(w, KZ);
   await until('the matches', () => !!row(w, 11));
   assert.ok(buttons(w.el).some((b) => b.textContent === 'Browse...'));
 });
 
-test('the tab used last is there again at the next start, and the site is contacted only after a click', async () => {
+test('the tab used last is there again at the next start, and its site is contacted only after a click', async () => {
   // (a number that versions before 3.2 always wrote says nothing)
   saved.set('kzds.openDemoTab', '0');
   assert.equal(tab(program()), PC);
@@ -164,20 +192,31 @@ test('the tab used last is there again at the next start, and the site is contac
     const w = program();
     await w.browser.show(true);
     await wait(20);
-    assert.deepEqual([tab(w), kzAsked()], [KZ, 0], what);
-    assert.equal(status(w), 'Press "Refresh" to read the match list of kill-zone.net.');
+    assert.deepEqual([tab(w), contacts()], [KZ, []], what);
+    assert.equal(status(w), 'Press "Refresh" to read the list of kill-zone.net.');
     act(w);
     await until(`the matches after ${what}`, () => !!row(w, 11));
-    assert.equal(asked.filter((u) => u === '/api/kz/matches').length, 1, what);
+    assert.deepEqual(contacts(), [`/api/sites/demos?site=nyc${what === 'Refresh' ? '&refresh=1' : ''}`], what);
     w.browser.close();
     asked = [];
   }
   const w = program();
   clickTab(w, PC);
   assert.equal(tab(program()), PC);
+  // (up to version 3.3 there was one site; and one that is gone has no tab)
+  for (const [key, name] of [['kz', KZ], [TEN, TEN], ['gone.test', PC]]) {
+    saved.set('kzds.openDemoTab.used', key);
+    const again = program();
+    await again.browser.show(true);
+    assert.equal(tab(again), name, key);
+  }
 });
 
 // ------------------------------------------------------------------ downloads
+
+test('how far a download is: of how much, once that is known', () => {
+  for (const [received, total, text] of [[12.3 * MB, 87.6 * MB, '12.3 of 87.6 MB'], [3 * MB, 0, '3.0 MB'], [300 * 1024, 900 * 1024, '300 KB of 900 KB']] as [number, number, string][]) assert.equal(downloadSize({ received, total }), text);
+});
 
 test('a download with the window open opens its demo when it is there', async () => {
   const w = program();
@@ -254,7 +293,7 @@ test('Stop stops one download, and is no failure, also when the window is closed
   await start(w, 11);
   await start(w, 12);
   press(w.el, 'Stop');
-  assert.equal(inWindow(w)[0], 'Stopping the download of match #11...');
+  assert.equal(inWindow(w)[0], 'Stopping the download of match #11 (de_dust2)...');
   press(w.el, 'Cancel');
   const seen = new Set<string>();
   await until('the end', () => { seen.add(inMain(w).join()); return inMain(w).length === 1; });
@@ -264,7 +303,7 @@ test('Stop stops one download, and is no failure, also when the window is closed
   // stopped by the server, for example from another window
   fails(12, 'Stopped.');
   await until('the end of the second', () => !inWindow(w).length);
-  assert.equal(status(w), 'Match #12: download stopped.');
+  assert.equal(status(w), 'Match #12 (de_nuke): download stopped.');
 });
 
 test('Stop pressed when the demo was complete already: it is offered, not called stopped, and does not open', async () => {
@@ -274,7 +313,7 @@ test('Stop pressed when the demo was complete already: it is offered, not called
   ends(11);
   press(w.el, 'Stop');
   await until('the offer', () => inWindow(w)[0].includes('is downloaded'));
-  assert.deepEqual([w.opened, w.browser.isOpen, status(w)], [[], true, '2 matches on kz.test, 1 downloaded.']);
+  assert.deepEqual([w.opened, w.browser.isOpen, status(w)], [[], true, '2 matches on kill-zone.net, 1 downloaded.']);
 });
 
 test('a question about a download that is still there when another one has opened its demo does what it says', async () => {
@@ -282,7 +321,7 @@ test('a question about a download that is still there when another one has opene
   await onKz(w);
   await start(w, 11);
   twice(row(w, 12));
-  const question = () => body.querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Download the demo of match #12'));
+  const question = () => body.querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Download match #12 (de_nuke) and open it?'));
   assert.ok(question());
   ends(11);
   await until('the demo', () => w.opened.length === 1);
@@ -328,4 +367,164 @@ test('the second click of the double click that opened the window opens no demo'
   twice(demo());
   await wait(20);
   assert.deepEqual(w.opened, [fileOf(11)]);
+});
+
+// ------------------------------------------------------------------ the lists of the sites
+
+async function onTen(w: Window_): Promise<void> {
+  await w.browser.show();
+  clickTab(w, TEN);
+  await until('the end of the list', () => /on ten\.test/.test(status(w)));
+}
+const find = (w: Window_, text: string) => { const f = shown(w).querySelector('.demobrowser-filter')!; f.value = text; f.dispatchEvent(new SmallEvent('input')); };
+
+test('a site that lists files: name, map, date and size, newest first, and what "Find" looks at', async () => {
+  const w = program();
+  await onTen(w);
+  assert.deepEqual(shown(w).querySelectorAll('.vg-list-row').map((r) => r.children.map((c) => c.textContent)), [['b-de_train', 'de_train', '2026-12-11', '2.0 MB', ''], ['a-de_nuke', 'de_nuke', '2026-12-10', '1.0 MB', '']]);
+  assert.equal(status(w), '2 demos on ten.test.');
+  for (const [text, found] of [['nuke', ['a-de_nuke']], ['B-', ['b-de_train']], ['12-11', ['b-de_train']], ['x', []], ['', ['b-de_train', 'a-de_nuke']]] as [string, string[]][]) {
+    find(w, text);
+    assert.deepEqual([rows(w), status(w)], [found, text ? `${found.length} of 2 demos.` : '2 demos on ten.test.'], text);
+  }
+  // only this site was asked
+  assert.deepEqual(contacts(), [`/api/sites/demos?site=${TEN}`]);
+  shown(w).querySelectorAll('.vg-list-row')[0].dispatchEvent(new SmallEvent('mousedown'));
+  assert.ok(buttons(w.el).some((b) => b.textContent === 'Web page' && !b.disabled));
+  press(w.el, 'Download and open');
+  const id = `https://${TEN}/b-de_train`;
+  await until('its line', () => inWindow(w)[0]?.includes('of 100.0 MB'));
+  assert.deepEqual([inWindow(w), shown(w).querySelectorAll('.vg-list-row')[0].children[4].textContent], [['Downloading b-de_train: 1.0 of 100.0 MB | Stop'], '1%']);
+  ends(id, 'D:\\demos\\b.dem');
+  await until('the demo', () => w.opened.length === 1);
+  assert.deepEqual(w.opened, ['D:\\demos\\b.dem']);
+});
+
+test('a list of several pages: the first demos are there at once, and the rest follows while the tab shows', async () => {
+  pages[TEN] = Array.from({ length: 13 }, (_, i) => [`m${i}`]);
+  const w = program();
+  await onTen(w);
+  // ten pages, then the person is asked
+  assert.deepEqual([rows(w).length, status(w), buttons(shown(w)).map((b) => b.textContent)], [10, '10 demos on ten.test so far.', ['Remove site', 'Read more']]);
+  press(shown(w), 'Read more');
+  await until('the rest', () => status(w) === '13 demos on ten.test.');
+  assert.deepEqual([contacts().length, buttons(shown(w)).map((b) => b.textContent)], [13, ['Remove site']]);
+  // leaving the tab stops it, coming back goes on
+  asked = [];
+  press(w.el, 'Refresh');
+  await until('the first page', () => rows(w).length < 13);
+  clickTab(w, PC);
+  await wait(50);
+  const before = contacts().length;
+  await wait(50);
+  assert.ok(before < 13 && contacts().length === before, `${before} pages`);
+  clickTab(w, TEN);
+  await until('all of it', () => /on ten\.test/.test(status(w)) && rows(w).length >= 10);
+});
+
+test('a site that does not answer says so, and the demos that were read stay', async () => {
+  pages[TEN] = [new Error('ten.test did not answer.')];
+  const w = program();
+  await w.browser.show();
+  clickTab(w, TEN);
+  await until('the error', () => status(w) === 'ten.test did not answer.');
+  assert.deepEqual(rows(w), []);
+  pages[TEN] = [['a'], new Error('ten.test answered with an error (HTTP 500).')];
+  press(w.el, 'Refresh');
+  await until('the error of the second page', () => status(w) === '1 demo so far. ten.test answered with an error (HTTP 500).');
+  assert.deepEqual([rows(w), buttons(shown(w)).map((b) => b.textContent)], [['a'], ['Remove site', 'Read more']]);
+  pages[TEN][1] = ['b'];
+  press(shown(w), 'Read more');
+  await until('the rest', () => status(w) === '2 demos on ten.test.');
+  pages[TEN][0] = new Error('ten.test did not answer.');
+  press(w.el, 'Refresh');
+  await until('the error', () => status(w) === 'ten.test did not answer.');
+  assert.deepEqual(rows(w), ['b', 'a']);
+});
+
+// ------------------------------------------------------------------ adding and removing a site
+
+const body = () => (globalThis as unknown as { document: { body: SmallElement } }).document.body;
+const addWindow = () => body().querySelectorAll('.vg-frame').find((f) => f.querySelector('.addsite'));
+function type(address: string): void {
+  const input = addWindow()!.querySelector('.addsite')!.children[1];
+  input.value = address;
+  press(addWindow()!, 'Add this site');
+}
+const said = () => addWindow()!.querySelector('.addsite-status')!.textContent;
+
+test('adding a site: its tab opens with its list, and it is there at the next start', async () => {
+  looks = { 'none.test': () => new Error('No demos were found on none.test.'), 'https://new.test/demos/': () => ({ site: { id: 'new.test', name: 'new.test', url: 'https://new.test/', matches: false } }) };
+  pages['new.test'] = [['x-de_cbble']];
+  const w = program();
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  type('  ');
+  assert.deepEqual(contacts(), [], 'nothing was typed');
+  // what does not work is said in the window, and it can be tried again there
+  type('none.test');
+  assert.equal(said(), 'Looking for demos on none.test...');
+  await until('the answer', () => said() === 'No demos were found on none.test.');
+  type('https://new.test/demos/');
+  assert.equal(said(), 'Looking for demos on new.test...');
+  await until('its list', () => tab(w) === 'new.test' && status(w) === '1 demo on new.test.');
+  assert.deepEqual([addWindow(), tabs(w), rows(w)], [undefined, [PC, KZ, TEN, 'new.test'], ['x-de_cbble']]);
+  const again = program();
+  await again.browser.show(true);
+  assert.deepEqual([tab(again), tabs(again)], ['new.test', [PC, KZ, TEN, 'new.test']]);
+});
+
+test('Cancel while the program looks at the site: nothing is added', async () => {
+  let answer!: (r: object) => void;
+  looks = { 'slow.test': () => new Promise((r) => { answer = r; }) };
+  const w = program();
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  type('slow.test');
+  await until('the question', () => !!answer);
+  press(addWindow()!, 'Cancel');
+  answer({ site: { id: 'slow.test', name: 'slow.test', url: 'https://slow.test/', matches: false } });
+  await wait(30);
+  assert.deepEqual([addWindow(), tab(w), tabs(w), asked.filter((u) => u.startsWith('/api/sites/add'))], [undefined, PC, [PC, KZ, TEN], []]);
+});
+
+test('the address of a single demo: it is downloaded and opened, and no site is added', async () => {
+  const demo = { ...file('link', 'cup-de_nuke', 0), site: 'link', map: '' };
+  looks = { 'https://far.test/cup-de_nuke.dem.zip': () => ({ demo }) };
+  const w = program();
+  await w.browser.show();
+  press(w.el, 'Add a site...');
+  type('https://far.test/cup-de_nuke.dem.zip');
+  await until('its line', () => inWindow(w)[0] === 'Downloading cup-de_nuke: 1.0 of 100.0 MB | Stop');
+  ends(demo.id, 'D:\\demos\\cup.dem');
+  await until('the demo', () => w.opened.length === 1);
+  assert.deepEqual([w.opened, tabs(w)], [['D:\\demos\\cup.dem'], [PC, KZ, TEN]]);
+});
+
+test('removing a site asks first, and the tab before it shows', async () => {
+  const w = program(), question = () => body().querySelectorAll('.vg-frame').find((f) => f.textContent.includes('Remove ten.test from this window?'));
+  await onTen(w);
+  press(shown(w), 'Remove site');
+  press(question()!, 'Cancel');
+  await wait(20);
+  assert.deepEqual([tab(w), tabs(w)], [TEN, [PC, KZ, TEN]]);
+  press(shown(w), 'Remove site');
+  press(question()!, 'Remove');
+  await until('the end of the tab', () => tabs(w).length === 2);
+  assert.deepEqual([tab(w), tabs(w), sites.map((s) => s.id)], [KZ, [PC, KZ], ['nyc']]);
+});
+
+test('a file with several demos opens none by itself: they are shown in the list of this PC', async () => {
+  const entry = (n: number): DemoEntry => ({ name: `map${n}.dem`, path: `D:\\demos\\map${n}.dem`, size: 5, mtime: n, map: 'de_nuke' });
+  const pc: DemoEntry[] = [entry(1)], w = program(pc);
+  await onTen(w);
+  shown(w).querySelectorAll('.vg-list-row')[0].dispatchEvent(new SmallEvent('mousedown'));
+  press(w.el, 'Download and open');
+  await until('its line', () => inWindow(w).length === 1);
+  pc.push(entry(2), entry(3));
+  ends(`https://${TEN}/b-de_train`, 'D:\\demos\\map2.dem', 1);
+  await until('the list of this PC', () => tab(w) === PC);
+  await wait(20);
+  assert.deepEqual([w.opened, inWindow(w), rows(w), status(w)], [[], [], ['map3', 'map2', 'map1'], 'b-de_train had 2 demos in it. They are the newest ones in this list.']);
+  assert.equal(shown(w).querySelectorAll('.vg-list-row').find((r) => r.classList.contains('is-selected'))!.children[0].textContent, 'map2');
 });

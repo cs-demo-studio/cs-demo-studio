@@ -112,7 +112,7 @@ async function lookAround(demo: string, edit: boolean): Promise<Seen> {
       title: document.title, origin: location.origin, bridge: program.kzds?.version ?? false,
       dialogs: all('.vg-frame-title').map((e) => e.textContent),
       text: document.body.innerText.slice(0, 300),
-      config: await json('/api/config'), kzSites: await json('/api/kz/sites'),
+      config: await json('/api/config'), sites: await json('/api/sites'),
     };
   };
   // A window that nobody can see is hardly ever asked for a picture. The check looks at it, so it asks.

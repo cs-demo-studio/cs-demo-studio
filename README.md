@@ -6,9 +6,9 @@ Open your Counter-Strike 1.6 demos, watch them in 3D without starting the game, 
 out of them. Editing tools are there when you want them, and never applied unless you ask.
 
 It is a free, open-source Windows program. No account and no sign-in: demos you already have open
-without any connection, using the game files of your own Counter-Strike 1.6 install. A built-in
-kill-zone.net tab also lists the public pug matches of the kill-zone.net stats site and downloads
-their HLTV demos for you.
+without any connection, using the game files of your own Counter-Strike 1.6 install. It can also get
+demos for you: kill-zone.net and the10man.net have a tab of their own, and you can add any other web
+site that has a list of demos.
 
 <p align="center"><img src="docs/screenshots/splash.png" width="480" height="300" alt="Start-up splash: a camcorder screen with a blinking REC light, a tape counter, the CS Demo Studio title, a made-up loading line and a filling bar"></p>
 
@@ -24,9 +24,10 @@ their HLTV demos for you.
   smoke, flashes, bullet holes, blood and the CS 1.6 HUD (health, money, ammo, kill feed, radar,
   scoreboard). Watch in first person, with a chase camera or with a free camera. X-ray shows
   players through walls.
-- **Opens kill-zone.net matches.** The Open Demo dialog lists the matches of the kill-zone.net
-  pug stats site (https://nyc.kill-zone.net/stats/). Pick one and it downloads the match's HLTV demo
-  and opens it. No account is needed.
+- **Gets demos from web sites.** The Open Demo window lists the matches of kill-zone.net
+  (https://nyc.kill-zone.net/stats/) and the demos of the10man.net (https://the10man.net/demos/). Pick
+  one and it is downloaded, unpacked and opened. **Add a site...** gives any other page with links to
+  demos a tab too. No account is needed.
 - **Finds clips for you.** For every player it lists multi-kills (2K, 3K, 4K, ACE), won clutches and
   special kills (headshot, wallbang, noscope, through smoke, jump shot). Mark your own moments with
   mark in / mark out too.
@@ -106,13 +107,20 @@ the maker's signature.
 
 ## How to use it
 
-1. **Load a demo.** Click **Open Demo...** at the top left. It has two tabs:
+1. **Load a demo.** Click **Open Demo...** at the top left. It has a tab for this PC and one for each web
+   site with demos:
    - **On this PC** shows the demos in your `cstrike` folder, your download folder, any extra demo
      folders you add in Settings, and your video folder. Double-click one to open it.
      **Browse...** opens a `.dem` from anywhere, and you can also drag a `.dem` file onto the window.
-   - **kill-zone.net** lists the matches of the kill-zone.net pug stats site. Double-click a match
-     (or pick it and click **Download and open**) to download its HLTV demo and open it; **Match
-     page** opens the match stats in your browser. Matches you already downloaded open straight away.
+   - **kill-zone.net** lists the matches of the kill-zone.net pug stats site, and **the10man.net** the
+     demos of its matches. Double-click one (or pick it and click **Download and open**) to download its
+     demo and open it; **Match page** or **Web page** opens the page about it in your browser. Demos you
+     already downloaded open straight away.
+   - **Add a site...** gives another web site a tab. Enter the address of the page that has the links to
+     the demos; the front page of the site often works too. The program finds links to `.dem` files and to
+     `.zip` and `.gz` files with demos in them. It cannot read a site that wants you to sign in or lets
+     only web browsers in: download the demo there yourself and drop the `.dem` on the window. The address
+     of a single demo works too, it is downloaded and opened. **Remove site** takes a tab away.
 2. **Clips.** The **Clips** column on the right shows a thumbnail for every clip found
    automatically. Click a player on the left to see only theirs, or "All players" for everybody's.
    Click a thumbnail to play it; drag the handles on the timeline under the view (or press **I**
@@ -201,7 +209,7 @@ picked there. Ctrl with an arrow moves a clip, or the start of a camera (with Sh
 - Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings). Next to an exported
   demo file lies a small `.studio.json` with its edits: keep the two together, and the edits are there
   when the demo is opened in the program again
-- Demos downloaded from kill-zone.net: `Downloads\CS Demo Studio` (changeable in Settings)
+- Demos downloaded from web sites: `Downloads\CS Demo Studio` (changeable in Settings)
 
 If you had version 3.1 or older, these folders keep the name Kill-Zone Demo Studio, with everything in
 them. Edits made with an older version are taken over when you open the demo, also when you went back to it
@@ -212,9 +220,10 @@ for a while.
 The program does not collect or send anything about you, your demos or your videos. It makes
 these network requests only:
 
-- the **kill-zone.net** tab of Open Demo reads the public match list from nyc.kill-zone.net when you
-  click the tab or open the window on it, and downloads a match's demo when you ask for it. When the
-  program starts, it does not ask kill-zone.net for anything by itself;
+- each web site in Open Demo (nyc.kill-zone.net, the10man.net and the ones you added) is asked for its
+  public list when you click its tab or open the window on it, and for a demo when you download one.
+  When you add a site, the address you enter is asked, and up to four pages it links to that may have the
+  demos. When the program starts, it does not ask any of them for anything by itself;
 - opening a demo fetches the server files that are in none of your game folders (maps with their
   textures and sky pictures, models, sounds and sprites, nothing else) from the download address that
   server gave its players. The address is written in the demo, and it is asked without a question. The
@@ -278,12 +287,11 @@ HLTV demos. Older ones do not open yet. In your own recordings, other players on
 sent them to you, so the program says when a player is "not in this demo right now" instead of guessing.
 
 **Does it upload my demos or videos anywhere?**
-No. Nothing is uploaded; there is no account. Downloads from kill-zone.net only go one way, onto your
-PC.
+No. Nothing is uploaded; there is no account. Downloads from web sites only go one way, onto your PC.
 
-**Do I need a kill-zone.net account?**
-No. The kill-zone.net tab reads the public match list of the stats site, and the demos are public
-downloads. You can ignore the tab entirely and only open your own demos.
+**Do I need an account for the sites in Open Demo?**
+No. The program reads lists that everybody can see, and the demos are public downloads. You can ignore
+these tabs or remove them, and only open your own demos.
 
 **Windows says "Windows protected your PC". Is it safe?**
 The program has no code signing certificate, which is what triggers that message. Click **More info**,

@@ -27,7 +27,8 @@ Things that are in scope:
   hosts on the internet and never from your own network, and they only go into the program's own folder;
 - the update mechanism: updates come from this repository's Releases, and copies from version 3.2.0 on only
   take one that carries the owner's signature. Older copies do not check;
-- the kill-zone.net match list and demo downloads (for example a crafted zip or page).
+- the web sites with demos: the built-in ones and the ones a person adds (for example a crafted page or
+  zip). A site on the internet must not lead the program to your own PC or network.
 
 ## Is the download the real one?
 

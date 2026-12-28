@@ -11,7 +11,7 @@
          button with a new version, the lines and buttons in Settings, and "Report a problem...".
          ?state= picks what Settings begins with (see STATES below; default "available"). "Download
          update" plays a download. Nothing is downloaded, installed or sent, nothing is saved (PUT
-         /api/config is refused) and the kill-zone routes answer empty lists. Open with ?mute=1.
+         /api/config is refused) and there are no sites with demos. Open with ?mute=1.
          The sentences and "Restart and update" are tested in test/update-dialog.test.ts, the
          program's side in test/updates.test.ts and test/electron-program.test.ts. -->
     <script type="module">
@@ -21,7 +21,7 @@
         const path = url.replace(/^https?:\/\/[^/]+/, '');
         const method = (init && init.method) || (typeof input === 'object' && 'method' in input ? input.method : 'GET');
         const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-        if (path.includes('/api/kz/')) return json(200, []);
+        if (path.includes('/api/sites')) return json(200, path.includes('/api/sites/') ? { demos: [], more: false } : []);
         if (path.startsWith('/api/config') && method !== 'GET') return json(400, { error: 'Test page: settings are not saved.' });
         return real(input, init);
       };
