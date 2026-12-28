@@ -11,7 +11,8 @@ import { handleExportRoutes, isNetworkPath } from './export.ts';
 import { DATA_DIR, DEFAULT_OUTPUT_DIR, DEFAULT_DOWNLOAD_DIR } from './paths.ts';
 import { detectGameDir, findGameDirs, isGameDir } from './gamedir.ts';
 import { heldByAnother, plainFileError, putAside, readJsonFile, renameWithRetry, writeJsonFile } from './files.ts';
-import { downloadedDemoFiles, killzoneRoutes, setKzDownloadDir } from './sources/killzone.ts';
+import { downloadedDemoFiles, setDownloadDir } from './sources/downloads.ts';
+import { siteRoutes } from './sources/routes.ts';
 import { contentFile, contentRoutes, isFetched } from './content.ts';
 import { editsRoutes } from './edits.ts';
 import { APP_NAME } from '../src/core/product.ts';
@@ -101,7 +102,7 @@ function useConfig(cfg: StudioConfig): StudioConfig {
   configCache = cfg;
   stopgap = null;
   configNote = '';
-  setKzDownloadDir(cfg.downloadDir);
+  setDownloadDir(cfg.downloadDir);
   return cfg;
 }
 
@@ -112,7 +113,7 @@ async function readConfig(waitMs = stopgap ? 0 : HELD_WAIT_MS): Promise<StudioCo
     if (!stopgap) console.warn(`[settings] ${CONFIG_FILE} cannot be read right now`);
     const config = stopgap?.config ?? await inUse({ fetchServerFiles: false });
     stopgap = { config, until: performance.now() + 500 };
-    setKzDownloadDir(config.downloadDir);
+    setDownloadDir(config.downloadDir);
     return config;
   }
   if (stopgap) console.log('[settings] the file could be read again');
@@ -273,8 +274,8 @@ async function readDemoMap(file: string): Promise<string> {
   } finally { await fh.close(); }
 }
 
-/** Demos in cstrike, the download folder and the extra demo folders, plus earlier kill-zone
- *  downloads that are still on disk in a former download folder. Newest first. */
+/** Demos in cstrike, the download folder and the extra demo folders, plus earlier downloads that are
+ *  still on disk in a former download folder. Newest first. */
 export async function listDemos(): Promise<DemoEntry[]> {
   const cfg = await loadConfig();
   // the video folder too: demo file exports are saved there
@@ -376,7 +377,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
   if (!allowed(req)) { sendJson(res, 403, { error: `${APP_NAME} only answers its own pages` }); return true; }
   try {
     for (const h of extraRoutes) if (await h(req, res, url)) return true;
-    if (url.pathname.startsWith('/api/kz/')) { await loadConfig(); if (await killzoneRoutes(req, res, url)) return true; }
+    if (url.pathname.startsWith('/api/sites')) { await loadConfig(); if (await siteRoutes(req, res, url)) return true; }
     if (await handleExportRoutes(req, res, url, async () => (await loadConfig()).outputDir)) return true;
     if (await editsRoutes(req, res, url)) return true;
     if (await contentRoutes(req, res, url, {

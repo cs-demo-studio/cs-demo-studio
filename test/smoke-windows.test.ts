@@ -93,7 +93,7 @@ const good = () => ({
   url: 'http://kzds.localhost/', server: 'http://127.0.0.1:1/', version: VERSION, userData: 'x',
   page: {
     title: 'CS Demo Studio', origin: 'http://kzds.localhost', bridge: VERSION as string | false, dialogs: ['Open Demo', 'Settings'],
-    text: 'Open Demo...\nClips\nEdit\nExport\nNo demo open', config: { outputDir: 'C:\\x', gameFound: false } as object | string, kzSites: [],
+    text: 'Open Demo...\nClips\nEdit\nExport\nNo demo open', config: { outputDir: 'C:\\x', gameFound: false } as object | string, sites: [],
   } as Record<string, unknown>,
   windows: ['Settings', 'Open Demo'],
   demo: { name: 'made-up.dem', title: 'made-up  ·  de_dust2', ...DEFAULT_SHOWS } as { name: string; title: string; players: number; rounds: number; clips: number } | null,

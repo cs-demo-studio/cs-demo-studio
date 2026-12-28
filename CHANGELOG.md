@@ -4,6 +4,22 @@ All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Demos from the10man.net. Open Demo has a tab for each web site with demos, and the10man.net is there next
+  to kill-zone.net, with the map, date and size of every demo.
+- "Add a site..." in Open Demo gives any other web site with demos a tab. Enter the address of its list, or
+  just of its front page. The program finds the links to `.dem`, `.zip` and `.gz` files and reads lists of
+  several pages. The address of a single demo is downloaded and opened. "Remove site" takes a tab away.
+
+### Changed
+
+- A zip with several demos in it is unpacked completely, and you choose which demo to open. Before, only the
+  first one was taken.
+- A download never replaces another demo that has the same file name: the new one gets a number.
+
 ## [3.3.0] - 2026-12-27
 
 ### Changed

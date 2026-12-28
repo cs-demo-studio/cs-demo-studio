@@ -6,12 +6,12 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
 
 ## What it does
 
-- Open Demo dialog with two tabs, the one used last first (at the very first start "On this PC"):
-  "On this PC" lists the demos in `cstrike`, the download folder, any extra folders, the video
-  folder and earlier kill-zone downloads (newest first); "Browse..." or drag and drop opens a `.dem`
-  from anywhere. "kill-zone.net" lists the matches of https://nyc.kill-zone.net/stats/ and downloads
-  a match's HLTV demo (a zip, unpacked into the download folder) before opening it.
-- Network traffic: that tab, and only after a click (at a start it waits for one, also when it is the tab
+- Open Demo dialog, on the tab used last (at the very first start "On this PC"): "On this PC" lists the
+  demos in `cstrike`, the download folder, any extra folders, the video folder and earlier downloads
+  (newest first); "Browse..." or drag and drop opens a `.dem` from anywhere. Each web site with demos has a
+  tab of its own: kill-zone.net, the10man.net and the ones the person added ("Web sites with demos"). A
+  demo is downloaded and unpacked into the download folder before it opens.
+- Network traffic: those tabs, and only after a click (at a start they wait for one, also when it is the tab
   used last); the missing server files of a demo ("A server's own files"); the update check of the built
   program ("Updates and releases"). Nothing else.
 - Parses the whole demo once (Web Worker, progress bar), then plays it with random access.
@@ -123,7 +123,8 @@ src/formats/    bsp, wad, tga, spr, hudtxt, mdl, hpk
 src/render/map/ map geometry, lightmaps, sky, traces
 src/render/     viewer, studio models, players, effects, x-ray
 src/app/, src/ui/, index.html, src/main.ts   app shell and the CS 1.6 style UI
-  src/app/kzapi.ts        client of the kill-zone routes
+  src/app/sitesapi.ts     client of the routes for web sites with demos
+  src/ui/sitetab.ts, src/ui/addsite.ts   the tab of a site, and the window for adding one
 server/         the local API
   server/api.ts           routes, settings, demo list, request checks
   server/content.ts       fetches a server's own files
@@ -135,7 +136,11 @@ server/         the local API
   server/gamedir.ts       finds the Half-Life folder (Steam registry and libraries, common folders;
                           real folder case, drive letter kept, \\server\share skipped)
   server/names.ts, server/paths.ts   data, video and download folders
-  server/sources/killzone.ts   kill-zone.net match list and demo downloads
+  server/address.ts       which addresses may be asked when a demo or a web page names them
+  server/unzip.ts         the demos in a zip file
+  server/sources/         web sites with demos: sites.ts (which there are, their lists), page.ts (finds the
+                          demos on any page), killzone.ts (the matches of kill-zone.net), web.ts (requests),
+                          downloads.ts, routes.ts
   server/main.ts          the program without the installer (Edge app window)
 electron/       installed program
   main.ts                 windows, messages from the page, the local server
@@ -1303,12 +1308,12 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
   `createJobSource(job, app) -> FrameSource` (`src/clips/compositor.ts`),
   `exportJob(job, app, onProgress, signal) -> Promise<ExportResult>` (`src/clips/exporter.ts`).
 
-## Server API (`server/api.ts`, `server/export.ts`, `server/sources/killzone.ts`)
+## Server API (`server/api.ts`, `server/export.ts`, `server/sources/routes.ts`)
 
 | Method | Path | Body / query | Result |
 |---|---|---|---|
 | GET | `/api/file?path=maps/de_dust2.bsp` | | game file bytes (the game folders, then the fetched server files) or 404; with `&optional=1` a missing file gives 204 with no body (`GameFS.readTextIfExists`, for the player's `.cfg` files) |
-| GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier kill-zone downloads) |
+| GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier downloads) |
 | GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
 | GET | `/api/demo/sidecar?path=<full path or name>` | | the `.studio.json` next to such a demo; 204 when there is none, 422 when it is no JSON or larger than 4 MB |
 | GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now), `missingGameDir` (the chosen game folder while it is not there), `unread` (another program has the file open, these are not the person's settings) and, when the settings file was damaged, a `note` until the settings are saved |
@@ -1342,32 +1347,60 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
 | POST | `/api/content/cancel?id=` | | 204; stops the job |
 | POST | `/api/content/damaged` | JSON `{ files: string[] }` (game paths) | `{ gone }`: the fetched ones among them, which are deleted; files of a game folder stay |
 | GET / DELETE | `/api/content/cache` | | `{ files, bytes }` of the folder of fetched files; DELETE empties it (409 while a job runs) |
-| GET | `/api/kz/sites` | | `KzSite[]` |
-| GET | `/api/kz/matches?site=nyc[&refresh=1]` | | `KzMatch[]` (read from the site's stats page, cached 60 s; `localFile` when downloaded) |
-| POST | `/api/kz/download?site=nyc&id=` | JSON `{}` | `KzJob`; downloads and unpacks the match's HLTV demo |
-| GET | `/api/kz/job?id=` | | `KzJob` (`downloading`, `unpacking`, `done` with `file`, `error` with a plain sentence) |
-| POST | `/api/kz/cancel?id=` | JSON `{}` | `KzJob` once the download has stopped and its `.part` files are deleted (`error` "Stopped."); a finished job stays as it is; 404 for an unknown job |
+| GET | `/api/sites` | | `DemoSite[]` in the order of the tabs |
+| GET | `/api/sites/demos?site=[&refresh=1][&more=1]` | | `SiteList`: the demos as far as the list was read (`localFile` when downloaded), and whether there is `more`; the list stays for 60 s unless `refresh`, `more` reads its next page |
+| POST | `/api/sites/look?address=` | JSON `{}` | `{ site }` with demos at that address, not added yet, or `{ demo }` when it is the address of a demo |
+| POST | `/api/sites/add?site=` / `/api/sites/remove?site=` | JSON `{}` | `DemoSite[]` afterwards; only a site that `look` has found can be added |
+| POST | `/api/sites/download?site=&demo=` | JSON `{}` | `SiteJob`; downloads and unpacks a demo that the site lists |
+| GET | `/api/sites/job?id=` | | `SiteJob` (`downloading`, `unpacking`, `done` with `file`, `error` with a plain sentence) |
+| POST | `/api/sites/cancel?id=` | JSON `{}` | `SiteJob` once the download has stopped and its `.part` files are deleted (`error` "Stopped."); a finished job stays as it is; 404 for an unknown job |
 
 Request rules: only the app's own pages may call the API. Requests with `Origin: null`, an Origin
 other than the server's own address (or the installed program's page address), or
 `Sec-Fetch-Site` other than `same-origin` / `none` get 403; requests from programs without those
 headers (tests, tools) are allowed. `PUT /api/config`, `PUT /api/edits`, `POST /api/edits/older`, the two export
-`begin` routes, `/api/export/room`, `/api/export/sidecar`, `/api/kz/download` and `/api/kz/cancel` take
+`begin` routes, `/api/export/room`, `/api/export/sidecar` and the `POST` routes of `/api/sites` take
 `Content-Type: application/json` only (415 otherwise). Network paths (`\\server\share`) are refused in
 settings and in `/api/reveal`.
 
-kill-zone downloads: the zip is streamed to `<download folder>\<name>.zip.part`, the `.dem` entry is
-inflated as a stream and checked against the size and CRC in the zip, then the zip is deleted. Any
-failure or a stop deletes the partial files, and so does quitting (the installed program's
+Downloads from web sites: what a file is, is read from its first bytes, never from its name. A zip is
+streamed to `<download folder>\<name>.<pid>-<n>.part`, its `.dem` entries are inflated as a stream and
+checked against the size and CRC in the zip, then the zip is deleted; a `.dem` is taken as it is and a `.gz`
+unpacked. When a link leads to a page instead, and that page has exactly one demo, the program goes on to
+that one. A demo keeps the name it came with; when another demo has that name already, it becomes
+"name (2).dem", and when it is the same demo, the one that is there is used. Any failure or a stop deletes the partial files, and so does quitting (the installed program's
 `will-quit` and update restart, `server/main.ts` when the window is gone or on Ctrl+C:
 `stopAllDownloads()`). Each running download names its `.part` files in
 `<data>/kz-parts/<pid>-<job>.json`; the next start (`cleanStaleDownloads()`) deletes the files of
-markers whose program is no longer running. Two downloads of the same match share one job;
-after a stop, a new download of it starts once the stopped one has deleted its files.
-`KZDS_KZ_OFFLINE=1` (set by the installed program's test runs) keeps the server off kill-zone.net:
-the match list is empty and downloads fail.
-`KillZoneApi.fetchDemo(site, id, onProgress, signal)` calls `/api/kz/cancel` when `signal` aborts. `<data>/killzone-downloads.json` maps `nyc/<match>` to the
-`.dem` path.
+markers whose program is no longer running. Two downloads of the same demo share one job.
+`SitesApi.fetchDemo(site, demo, onProgress, signal)` calls `/api/sites/cancel` when `signal` aborts.
+`<data>/killzone-downloads.json` maps `nyc/<match>` or `<site>/<link>` to the `.dem` path (the name is from
+when there was one site; older versions read the file too).
+
+### Web sites with demos (`server/sources/`)
+
+`sites.ts` has the built-in sites. `<data>/demo-sites.json` has the ones the person added, by host and path,
+and notes the built-in ones that they removed. A site is only asked when the person does something.
+
+- `killzone.ts` reads the table of matches of kill-zone.net, with score and server. It is tried first on
+  every page, so another site with the same stats pages gets the same list.
+- `page.ts` finds the demos on any other page. It makes a small tree of the HTML and looks at the links: a
+  name that ends in `.dem` or `.dem.zip`, in the path, the query or the `download` attribute; a zip whose name
+  or folder speaks of a demo or a map; when there is none of those, whole addresses of demos in the page's
+  scripts; and at last links that only say "demo" in a row with a map or a date. Map, date and size come from
+  the name of the file (the game's own `HLTV-<yymmddhhmm>-<map>`) and from the row the link stands in. A date
+  that can be read in two ways is left out unless another date on the page tells which one is meant.
+- The next page is the link that says so (`rel="next"`, "Next", the number after this one). The window reads
+  ten pages by itself and then has "Read more".
+- For a new site the page itself is read, and when it has no links to files up to four pages it links to
+  whose name speaks of demos, HLTV, matches or downloads.
+- A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 5,000
+  demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has can be downloaded.
+- `address.ts` is shared with "A server's own files": only http and https, and no address of this PC or the
+  local network, also not after a redirect or by a name that resolves to one. A site that is itself in the
+  person's network when they add it may use such addresses.
+- `KZDS_KZ_OFFLINE=1` (set by the installed program's test runs) keeps the server off all of them: lists are
+  empty and downloads fail.
 
 
 ffmpeg is optional (fallback only); with it installed, `ffprobe` is handy to check exported files.
@@ -1484,7 +1517,7 @@ point at the playhead. While the fly camera is on, W A S D Q E move it, so Q, W 
   has files that would take for ever or all the memory.
 - `npm run dev` starts Vite on http://127.0.0.1:5173 with the local API; the browser test pages
   `test/*.html` are served at http://127.0.0.1:5173/test/<page>.html. `test/ui.html`,
-  `test/ui-kz.html` (Open Demo with a made-up kill-zone site; nothing reaches the network) and
+  `test/ui-sites.html` (Open Demo with made-up sites; nothing reaches the network) and
   `test/reel.html` work with made-up data; `test/demo.html`, `test/viewer.html` and
   `test/audio.html` need Counter-Strike 1.6 and at least one demo in the demo list
   (`?demo=<name prefix>` picks one).
@@ -1493,7 +1526,7 @@ point at the playhead. While the fly camera is on, W A S D Q E move it, so Q, W 
   trims the demos it finds; they skip what is missing.
 - The launch check of a build: `.\tools\smoke-windows.ps1 -Exe <program> -Version <version>` (CI runs it on
   the program folder and on the installed program). It writes a made-up demo into a folder of its own and
-  starts the program with `KZDS_SMOKE=1`: hidden, with throwaway settings, no updates, no kill-zone.net and
+  starts the program with `KZDS_SMOKE=1`: hidden, with throwaway settings, no updates, no web site with demos and
   no message box. The program (`electron/smoke.ts`) waits for its windows, opens the demo from the list,
   waits for the first picture, ticks a clip, loads the page again and looks whether the tick is still there,
   prints one `KZDS_SMOKE {json}` line and quits. It does not play, edit or export anything.

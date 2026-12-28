@@ -209,34 +209,49 @@ export class ProgressBar {
 export class Tabs {
   readonly el: HTMLElement;
   readonly strip: HTMLElement;
-  private tabs: { button: HTMLButtonElement; panel: HTMLElement; onShow?: () => void }[] = [];
-  active = 0;
-  constructor(cls = '') {
-    this.strip = h('div.vg-tabs');
+  private tabs = new Map<string, { button: HTMLButtonElement; panel: HTMLElement; onShow?: () => void }>();
+  /** The key of the tab that shows. */
+  active = '';
+  /** What stands behind the tabs. */
+  private readonly behind: HTMLElement | null;
+  constructor(cls = '', behind: HTMLElement | null = null) {
+    this.behind = behind;
+    this.strip = h('div.vg-tabs', null, behind);
     this.el = h('div', { class: cls || null }, this.strip);
   }
-  add(title: string, panel: HTMLElement, onShow?: () => void): number {
-    const idx = this.tabs.length;
-    const button = h('button.vg-tab', { type: 'button' }, title);
-    button.addEventListener('click', () => this.show(idx));
+  has(key: string): boolean { return this.tabs.has(key); }
+  /** Adds a tab behind the others. The first one shows. */
+  add(key: string, title: string, panel: HTMLElement, onShow?: () => void, hint?: string): void {
+    const button = h('button.vg-tab', { type: 'button', title: hint }, title);
+    button.addEventListener('click', () => this.show(key));
     panel.classList.add('vg-tabpanel');
-    this.strip.append(button);
+    this.strip.insertBefore(button, this.behind);
     this.el.append(panel);
-    this.tabs.push({ button, panel, onShow });
+    this.tabs.set(key, { button, panel, onShow });
+    this.active ||= key;
     this.paint();
-    return idx;
+  }
+  setTitle(key: string, title: string): void { const t = this.tabs.get(key); if (t) t.button.textContent = title; }
+  /** Takes a tab away. The one before it shows when it was the active one. */
+  remove(key: string): void {
+    const t = this.tabs.get(key), keys = [...this.tabs.keys()];
+    if (!t) return;
+    t.button.remove();
+    t.panel.remove();
+    this.tabs.delete(key);
+    if (this.active === key) this.show(keys[Math.max(0, keys.indexOf(key) - 1)]);
   }
   /** Show a tab (a click on it does the same) and tell it so. */
-  show(idx: number): void {
-    this.active = idx;
+  show(key: string): void {
+    this.active = key;
     this.paint();
-    this.tabs[idx]?.onShow?.();
+    this.tabs.get(key)?.onShow?.();
   }
   private paint(): void {
-    this.tabs.forEach((t, i) => {
-      toggleClass(t.button, 'is-active', i === this.active);
-      t.panel.hidden = i !== this.active;
-    });
+    for (const [key, t] of this.tabs) {
+      toggleClass(t.button, 'is-active', key === this.active);
+      t.panel.hidden = key !== this.active;
+    }
   }
 }
 

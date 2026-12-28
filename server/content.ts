@@ -16,18 +16,19 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import http from 'node:http';
 import https from 'node:https';
-import dns from 'node:dns';
-import net from 'node:net';
 import { promises as fsp, createWriteStream } from 'node:fs';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { guardedLookup, isPublicAddress, mayAsk } from './address.ts';
 import { EntryFile, plainFileError, renameWithRetry } from './files.ts';
 import { DATA_DIR } from './paths.ts';
 import {
   cleanAddress, fetchUrl, HEAD_BYTES, kindOf, looksLike, MAX_FILE_BYTES, MAX_FILES, MAX_TOTAL_BYTES, normalizePath,
   type ServerFileKind,
 } from '../src/core/serverfiles.ts';
+
+export { isPublicAddress };
 
 /** Fetched files, laid out like a game folder. */
 export const CONTENT_DIR = path.join(DATA_DIR, 'server-files');
@@ -108,34 +109,6 @@ export async function contentFile(rel: string): Promise<string | null> {
 
 // ------------------------------------------------------------------ addresses
 
-const PRIVATE = new net.BlockList();
-for (const [a, n] of [
-  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
-  ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24],
-  ['224.0.0.0', 3],
-] as [string, number][]) PRIVATE.addSubnet(a, n, 'ipv4');
-for (const [a, n] of [
-  ['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32], ['64:ff9b::', 96], ['2002::', 16],
-] as [string, number][]) PRIVATE.addSubnet(a, n, 'ipv6');
-
-/** Whether an IP address is one on the internet (not this PC, not the local network, not reserved). */
-export function isPublicAddress(ip: string): boolean {
-  const v = net.isIP(ip);
-  if (v === 4) return !PRIVATE.check(ip, 'ipv4');
-  if (v === 6) {
-    // an IPv4 address written as IPv6 (::ffff:10.0.0.1) counts as that IPv4 address
-    const m = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
-    if (m) return isPublicAddress(m[1]);
-    const hex = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i.exec(ip);
-    if (hex) {
-      const hi = parseInt(hex[1], 16), lo = parseInt(hex[2], 16);
-      return isPublicAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-    }
-    return !PRIVATE.check(ip, 'ipv6');
-  }
-  return false;
-}
-
 export interface FetchOptions {
   /** The person asks for it: an address that does not answer is waited for longer. */
   again?: boolean;
@@ -152,37 +125,8 @@ export interface FetchOptions {
 
 /** The address as a URL when it may be fetched from, else a sentence saying why not. */
 export function checkAddress(address: string, opts: FetchOptions = {}): URL | string {
-  let u: URL;
-  try { u = new URL(address); } catch { return 'The download address in the demo is not a web address.'; }
-  if (u.protocol !== 'http:' && u.protocol !== 'https:') return 'The download address in the demo is not a web address.';
-  if (u.username || u.password) return 'The download address in the demo carries a user name, which is not allowed.';
-  const host = u.hostname.replace(/^\[|\]$/g, '');
-  if (!host) return 'The download address in the demo has no host.';
-  const port = Number(u.port || 0);
-  if (port && port < 1024 && port !== 80 && port !== 443) return 'The download address in the demo is not one of a web server.';
-  if (!opts.allowLocal) {
-    if (/^localhost$/i.test(host) || /\.localhost$/i.test(host)) return 'The download address in the demo points at this PC.';
-    if (net.isIP(host) && !isPublicAddress(host)) return 'The download address in the demo points at this PC or the local network.';
-  }
-  return u;
-}
-
-/** DNS lookup for the connection itself: only addresses on the internet are handed on, so a name
- *  that resolves to this PC or the local network cannot be connected to. */
-function guardedLookup(opts: FetchOptions): net.LookupFunction {
-  return (hostname, options, callback) => {
-    const o = typeof options === 'object' && options ? options : {};
-    dns.lookup(hostname, { ...o, all: true }, (err, found) => {
-      if (err) { (callback as (e: Error) => void)(err); return; }
-      const list = (found as dns.LookupAddress[]).filter((a) => opts.allowLocal || isPublicAddress(a.address));
-      if (!list.length) {
-        (callback as (e: Error) => void)(new Error('the address points at this PC or the local network'));
-        return;
-      }
-      if ((o as dns.LookupAllOptions).all) (callback as unknown as (e: null, a: dns.LookupAddress[]) => void)(null, list);
-      else (callback as (e: null, a: string, f: number) => void)(null, list[0].address, list[0].family);
-    });
-  };
+  const u = mayAsk(address, opts.allowLocal);
+  return typeof u === 'string' ? `The download address in the demo ${u}` : u;
 }
 
 // ------------------------------------------------------------------ whom a job asks, and how long it waits
@@ -501,7 +445,7 @@ async function answerTo(target: URL, call: Call, a: Asking): Promise<IncomingMes
       return await new Promise<IncomingMessage>((resolve, reject) => {
         req = mod.get(target, {
           agent,
-          lookup: guardedLookup(a.opts),
+          lookup: guardedLookup(a.opts.allowLocal),
           signal: a.signal,
           headers: { ...GAME_REQUEST_HEADERS, Accept: '*/*', 'Accept-Encoding': 'identity' },
         }, resolve);
