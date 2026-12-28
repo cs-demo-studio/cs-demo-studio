@@ -70,8 +70,8 @@ export async function writeFileSafely(file: string, data: string | Uint8Array, w
   }
 }
 
-export function writeJsonFile(file: string, value: unknown): Promise<void> {
-  return writeFileSafely(file, JSON.stringify(value, null, 2));
+export function writeJsonFile(file: string, value: unknown, waitMs?: number): Promise<void> {
+  return writeFileSafely(file, JSON.stringify(value, null, 2), waitMs);
 }
 
 /** `none`: there is no such file. `damaged`: it is there but holds no JSON object or list; it was
@@ -122,6 +122,8 @@ export class EntryFile<T> {
   private waiting: Change<T>[] = [];
   private turn: Promise<unknown> = Promise.resolve();
   private later: ReturnType<typeof setTimeout> | null = null;
+  /** The last write was refused: from then on it is tried once each time, and nobody waits for it. */
+  private refused = false;
   /** The file could not be read the last time, so nobody knows whether there is more in it. */
   held = false;
 
@@ -163,7 +165,7 @@ export class EntryFile<T> {
     for (const c of this.waiting) if (c(now)) changed = true;
     this.known = now;
     if (changed) {
-      try { await writeJsonFile(this.file, now); } catch (err) { this.tryLater(String((err as Error)?.message ?? err)); return; }
+      try { await writeJsonFile(this.file, now, this.refused ? 0 : undefined); this.refused = false; } catch (err) { this.refused = true; this.tryLater(String((err as Error)?.message ?? err)); return; }
     }
     this.waiting = [];
     if (this.later) { clearTimeout(this.later); this.later = null; }

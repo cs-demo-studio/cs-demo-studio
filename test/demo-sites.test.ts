@@ -19,6 +19,7 @@ process.env.KZDS_DATA_DIR = data;
 process.env.KZDS_KZ_OFFLINE = '0';
 const sites = await import('../server/sources/sites.ts');
 const { ask, patience } = await import('../server/sources/web.ts');
+const { isPublicAddress } = await import('../server/address.ts');
 const { handleApi } = await import('../server/api.ts');
 
 const list = (from: number, to: number, more = '') => `<table>${Array.from({ length: to - from }, (_, i) => `<tr><td>de_nuke</td><td>2026-12-01</td><td><a href="/files/m${from + i}.dem.zip">m${from + i}</a></td></tr>`).join('')}</table>${more}`;
@@ -84,6 +85,41 @@ test('the page that was typed stays the one when it has demos, whatever it links
   assert.ok('site' in all && all.site.url === `${site.url}/all`);
 });
 
+test('looking at a site follows no link that does something: a panel keeps its recordings', async () => {
+  let kept = ['HLTV-2612270232-de_dust2', 'HLTV-2612262110-de_nuke', 'HLTV-2612251915-de_train'];
+  const panel = () => `<table>${kept.map((n, i) => `<tr><td>${n}.dem</td><td><a href="/rec/${n}.dem">Download</a></td><td><a href="/?delete=${n}.dem">Delete</a> <a href="/hltv.php?weg=${i}">x</a></td></tr>`).join('')}</table><a href="/hltv.php?do=stop">Stop HLTV</a>`;
+  site.pages = { '/': (_req, res) => { res.end(panel()); } };
+  kept.forEach((n, i) => { for (const at of [`/?delete=${n}.dem`, `/hltv.php?weg=${i}`]) site.pages[at] = (_req, res) => { kept = kept.filter((k) => k !== n); res.end(panel()); }; });
+  const found = await sites.lookAt(site.host);
+  assert.ok('site' in found);
+  await sites.addSite(found.site.id);
+  assert.deepEqual([(await sites.listDemos(found.site.id)).demos.length, kept.length, site.asked], [3, 3, ['/']]);
+});
+
+test('a page with one link that is only called "demo" is not the list when the menu has it', async () => {
+  site.pages = { '/news.php': '<div>20.12.2026 <a href="/files.php?id=7">New HLTV demo</a></div><nav><a href="demos.php">Demos</a></nav>', '/demos.php': list(0, 4) };
+  const found = await sites.lookAt(`${site.url}/news.php`);
+  assert.ok('site' in found && found.site.url === `${site.url}/demos.php`);
+  // a link beside it that hands out something is not tried
+  assert.deepEqual(site.asked, ['/news.php', '/demos.php']);
+  // a list with a single match is still the list, not the page about that match
+  Object.assign(site.pages, { '/matches/': '<li>01.11.2026 de_nuke <a href="/match/7">demo</a></li>', '/match/7': '<a href="/f/pug-de_nuke.dem">pug-de_nuke.dem</a>' });
+  const one = await sites.lookAt(`${site.url}/matches/`);
+  assert.ok('site' in one && one.site.url === `${site.url}/matches/`);
+});
+
+test('when "Add a site" is closed, the site is asked no further', async () => {
+  let asked!: () => void;
+  const first = new Promise<void>((r) => { asked = r; });
+  site.pages = { '/': '<a href="/hltv">HLTV</a><a href="/matches">Matches</a><a href="/results">Results</a>', '/hltv': (_req, res) => { asked(); setTimeout(() => res.end('nothing'), 50); }, '/matches': list(0, 3) };
+  const looked = fails(sites.lookAt(`${site.url}/`));
+  await first;
+  sites.stopLooking();
+  assert.equal(await looked, 'Stopped.');
+  await new Promise((r) => { setTimeout(r, 80); });
+  assert.deepEqual(site.asked, ['/', '/hltv']);
+});
+
 test('the sites of the program are known by their name, and come back after they were removed', async () => {
   Object.assign(sites.BUILT_IN[0], { url: 'https://nyc.kz.test/stats/' });
   Object.assign(sites.BUILT_IN[1], { url: 'https://ten.test/demos/' });
@@ -119,6 +155,8 @@ test('what does not work is said in words', async (t) => {
   assert.equal(await look(`${site.url}/in`), `${site.host} wants you to sign in first. ${byHand}`);
   assert.equal(await look(`${site.url}/round`), `${site.host} only sends the program from one address to the next.`);
   assert.equal(await look(`${site.url}/to-a-file`), 'The address ftp://site.test/ is not a web address.');
+  site.pages['/endless'] = { status: 302, headers: { Location: `/${'x'.repeat(9_000)}` } };
+  assert.equal(await look(`${site.url}/endless`), `${site.host} sends the program to something that is not a web address.`);
   for (const typed of ['', '   ', 'my demos', 'demos', 'ftp://site.test/', 'http://me:secret@site.test/', 'file:///c:/x.dem', 'C:\\demos\\x y']) assert.match(await look(typed), /is not the address of a web site\. One looks like this: the10man\.net$/, typed);
   t.mock.method(dns, 'lookup', (_h: string, _o: unknown, cb: (e: Error) => void) => cb(Object.assign(new Error('getaddrinfo ENOTFOUND no.test'), { code: 'ENOTFOUND', syscall: 'getaddrinfo' })));
   t.mock.method(dns.promises, 'lookup', async () => { throw new Error('no'); });
@@ -130,6 +168,10 @@ test('a site that does not answer is not waited for without end', async (t) => {
   patience.page = 150;
   site.pages = { '/': () => {}, '/half': (_req, res) => { res.writeHead(200); res.write('<a href="a.dem">'); } };
   for (const at of ['/', '/half']) assert.equal(await fails(sites.lookAt(site.url + at)), `${site.host} did not answer. Check your internet connection and try again.`);
+  // one that breaks off is not taken for a whole page, also when nobody said how long it would be
+  patience.page = 5_000;
+  site.pages['/cut'] = (_req, res) => { res.writeHead(200, { Connection: 'close' }); res.write(list(0, 9)); setTimeout(() => res.socket!.resetAndDestroy(), 40); };
+  assert.equal(await fails(sites.lookAt(`${site.url}/cut`)), `The connection to ${site.host} was interrupted. Try again.`);
 });
 
 test('a site on the internet does not lead the program to this PC or the local network', async (t) => {
@@ -143,9 +185,23 @@ test('a site on the internet does not lead the program to this PC or the local n
   // a name can lead there too
   t.mock.method(dns, 'lookup', (_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) => cb(null, [{ address: '127.0.0.1', family: 4 }]));
   t.mock.method(dns.promises, 'lookup', async () => [{ address: '8.8.8.8', family: 4 }]);
+  // (a connection into the network is not kept, because whoever uses it again is not looked up)
+  assert.equal(site.headers.connection, 'close');
   site.asked = [];
   assert.equal(await fails(sites.lookAt(`http://rebind.test:${site.host.split(':')[1]}/`)), `rebind.test:${site.host.split(':')[1]} leads to this PC or the local network, where the program does not follow.`);
   assert.deepEqual(site.asked, []);
+});
+
+test('a name that leads into the local network first and to the internet then does not become a local site', async (t) => {
+  t.mock.method(dns.promises, 'lookup', async () => [{ address: '192.168.1.1', family: 4 }]);
+  t.mock.method(dns, 'lookup', (_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) => cb(null, [{ address: '8.8.8.8', family: 4 }]));
+  assert.equal(await fails(sites.lookAt('http://evil.test/demos/')), 'evil.test leads to this PC or the local network, where the program does not follow.');
+});
+
+test('the addresses of this PC are not the internet, also when they are ones on it', (t) => {
+  const net = (address: string, family: string, cidr: string) => ({ address, family, cidr, netmask: '', mac: '', internal: false });
+  t.mock.method(os, 'networkInterfaces', () => ({ lan: [net('74.91.113.5', 'IPv4', '74.91.113.5/24'), net('2600:1700:aa:bb::7', 'IPv6', '2600:1700:aa:bb::7/64')] }));
+  assert.deepEqual(['74.91.113.5', '74.91.113.6', '2600:1700:aa:bb::1', '2600:1700:aa:cc::1', 'fec0::1'].map(isPublicAddress), [false, true, false, true, false]);
 });
 
 test('a site is one of the local network only when all its addresses are', async (t) => {
@@ -197,6 +253,49 @@ test('a list of several pages is read page by page, each page once, and a page t
   assert.deepEqual([await read({ more: true }), await read({ more: true }), await read({ more: true })], [['0123', true], ['0123', true], ['0123', false]]);
 });
 
+test('Refresh pressed several times asks once, and what was listed can be downloaded meanwhile', async () => {
+  const next = '<a rel="next" href="/l?p=2">Next</a>';
+  site.pages = { '/l': list(0, 3, next), '/l?p=2': list(3, 5) };
+  const found = await sites.lookAt(`${site.url}/l`);
+  assert.ok('site' in found);
+  const { id } = found.site;
+  await sites.addSite(id);
+  await sites.listDemos(id, { more: true });
+  site.pages['/l'] = (_req, res) => { setTimeout(() => res.end(list(0, 3, next)), 60); };
+  site.asked = [];
+  const all = await Promise.all([1, 2, 3].map(() => sites.listDemos(id, { refresh: true })));
+  assert.deepEqual([all.map((r) => r.demos.length), site.asked], [[3, 3, 3], ['/l']]);
+  // (the last page was not read again yet)
+  const last = `${site.url}/files/m4.dem.zip`;
+  assert.equal((await sites.findDemo(id, last, new AbortController().signal)).demo.name, 'm4');
+  site.pages['/l?p=2'] = list(3, 4);
+  await sites.listDemos(id, { more: true });
+  assert.match(await fails(sites.findDemo(id, last, new AbortController().signal)), /does not list this demo any more/);
+});
+
+test('new demos are found again after a while, also in a thread and below one that is pinned', async (t) => {
+  let now = Date.now(), first: number[] = [], pages: number[][] = [];
+  t.mock.method(Date, 'now', () => now);
+  const page = (n: number) => (_req: unknown, res: http.ServerResponse) => { res.end([...(n ? [] : first), ...pages[n]].map((i) => `<li><a href="/files/m${i}.dem.zip">m${i}</a></li>`).join('') + (n + 1 < pages.length ? `<a rel="next" href="/l?p=${n + 2}">Next</a>` : '')); };
+  site.pages = { '/l': page(0), '/l?p=2': page(1), '/l?p=3': page(2) };
+  const later = async (what: string, before: number[][], after: number[][], pinned: number[] = []) => {
+    pages = before; first = pinned;
+    const found = await sites.lookAt(`${site.url}/l`);
+    assert.ok('site' in found);
+    const { id } = found.site;
+    await sites.addSite(id);
+    const all = async (o: object = {}) => { let r = await sites.listDemos(id, o); while (r.more) r = await sites.listDemos(id, { more: true }); return r.demos.map((d) => Number(d.name.slice(1))).sort((a, b) => a - b); };
+    await all();
+    pages = after;
+    now += 61_000;
+    assert.deepEqual(await all(), [...new Set([...pinned, ...after.flat()])].sort((a, b) => a - b), what);
+    await sites.removeSite(id);
+  };
+  await later('newest first', [[9, 8], [7, 6]], [[10, 9], [8, 7], [6]]);
+  await later('a thread: the new ones are at its end', [[1, 2], [3]], [[1, 2], [3, 4], [5]]);
+  await later('one is pinned at the top', [[9, 8], [7, 6]], [[13, 12], [11, 10], [9, 8]], [1]);
+});
+
 test('a list that was read a while ago: one look at its top brings the new demos, and the rest stays', async (t) => {
   const next = (to: string) => `<a rel="next" href="${to}">Next</a>`;
   site.pages = { '/l': list(5, 8, next('/l?p=2')), '/l?p=2': list(8, 11, next('/l?p=3')), '/l?p=3': list(11, 12) };
@@ -211,7 +310,8 @@ test('a list that was read a while ago: one look at its top brings the new demos
   const later = async (pages: Record<string, string>) => { Object.assign(site.pages, pages); now += 61_000; site.asked = []; return [...await read(), site.asked.join(' ')]; };
   assert.deepEqual(await later({ '/l': list(3, 6, next('/l?p=2')) }), ['3 4 5 6 7 8 9 10', true, '/l']);
   assert.deepEqual(await read({ more: true }), ['3 4 5 6 7 8 9 10 11', false]);
-  assert.deepEqual(await later({}), ['3 4 5 6 7 8 9 10 11', false, '/l']);
+  // (its end is read once more: that is where a thread has its new ones)
+  assert.deepEqual([await later({}), await read({ more: true }), site.asked.join(' ')], [['3 4 5 6 7 8 9 10 11', true, '/l'], ['3 4 5 6 7 8 9 10 11', false], '/l /l?p=3']);
   // so many new ones that the first page does not reach the old ones, a list of one page, and Refresh: all anew
   assert.deepEqual(await later({ '/l': list(0, 2, next('/l?p=2')) }), ['0 1', true, '/l']);
   assert.deepEqual(await later({ '/l': list(1, 2) }), ['1', false, '/l']);
@@ -286,6 +386,8 @@ test('two lists of one host are told apart, and what is wrong in the file is lef
   assert.equal((await sites.allSites()).every((s) => typeof s.matches === 'boolean'), true);
   writeFileSync(file, JSON.stringify({ a: { url: 'https://f.test/viewforum.php?f=2' }, b: { url: 'https://f.test/viewforum.php?f=3' }, c: { url: 'http://d.test:8080/' }, d: { url: 'http://e.test:81/' } }));
   assert.deepEqual((await names()).slice(2), ['f.test/f=2', 'f.test/f=3', 'd.test:8080', 'e.test:81']);
+  writeFileSync(file, JSON.stringify({ a: { url: 'https://f.test/viewforum.php?f=2' }, b: { url: 'https://f.test/viewforum.php?f=3' }, c: { url: 'https://f.test/demos/' } }));
+  assert.deepEqual((await names()).slice(2), ['f.test/f=2', 'f.test/f=3', 'f.test/demos']);
 });
 
 test('the routes: what the page gets, and only a page that sends JSON changes anything', async (t) => {
@@ -303,7 +405,8 @@ test('the routes: what the page gets, and only a page that sends JSON changes an
   assert.deepEqual([status, (all as unknown[]).at(-1)], [200, there]);
   assert.deepEqual(await get(`/demos?site=${encodeURIComponent(id)}`), [200, { demos: [{ site: id, id: `${site.url}/a.dem`, name: 'a', map: 'de_nuke', date: '', size: 1.5 * 1024 * 1024, page: `${site.url}/demos/`, localFile: null }], more: true } satisfies SiteList]);
   assert.deepEqual(await get(`/demos?site=${encodeURIComponent(id)}&more=1`), [502, { error: `${site.host} has no page at this address.` }]);
-  for (const what of ['look', 'add', 'remove', 'download', 'cancel']) {
+  assert.deepEqual(await post('/leave'), [200, {}]);
+  for (const what of ['look', 'leave', 'add', 'remove', 'download', 'cancel']) {
     assert.deepEqual(await get(`/${what}?site=${encodeURIComponent(id)}`), [405, { error: 'POST only' }], what);
     assert.equal((await get(`/${what}?site=${encodeURIComponent(id)}`, { method: 'POST', body: '{}' }))[0], 415, what);
   }

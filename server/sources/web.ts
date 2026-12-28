@@ -11,6 +11,7 @@ import { codeOf, PlainError } from '../files.ts';
 /** How the program names itself to a site. */
 const USER_AGENT = 'CS-Demo-Studio';
 const REDIRECTS = 5;
+const MAX_ADDRESS = 8_000;
 /** How long a site may be silent: before it sends a page, before a file begins, and in the middle of it. */
 export const patience = { page: 20_000, answer: 20_000, stall: 30_000 };
 
@@ -44,7 +45,8 @@ export async function ask(address: string, o: AskOptions): Promise<Answer> {
     if (Number(res.headers['content-length']) < 65_536) res.resume(); else res.destroy();
     res.on('error', () => {});
     if (hops >= REDIRECTS) throw new PlainError(`${url.host} only sends the program from one address to the next.`);
-    try { address = new URL(headerText(to), url).href; } catch { throw new PlainError(`${url.host} sends the program to something that is not a web address.`); }
+    try { address = new URL(headerText(to), url).href; } catch { address = ''; }
+    if (!address || address.length > MAX_ADDRESS) throw new PlainError(`${url.host} sends the program to something that is not a web address.`);
     from ??= url.href;
   }
 }
@@ -56,10 +58,14 @@ function once(url: URL, local: boolean, signal: AbortSignal, from: string | unde
     const referer = !page || (page.protocol === 'https:' && url.protocol === 'http:') ? {} : { Referer: page.origin === url.origin ? page.href : `${page.origin}/` };
     const req = (url.protocol === 'https:' ? https : http).get(url, {
       lookup: guardedLookup(local),
+      // (a connection into the person's network is not kept for whoever asks for that name next)
+      agent: local ? false : undefined,
       signal,
       headers: { 'User-Agent': USER_AGENT, Accept: '*/*', 'Accept-Encoding': 'identity', ...referer },
-    }, resolve);
-    req.on('error', reject);
+    }, (res) => { answer = res; resolve(res); });
+    let answer: http.IncomingMessage | null = null;
+    // (an answer that does not say its length looks complete when the connection breaks: only the request hears of it)
+    req.on('error', (err) => { reject(err); answer?.destroy(err); });
     // (an answer that is none, such as "101 Switching Protocols", ends without an error)
     req.on('close', () => reject(Object.assign(new Error('no answer'), { code: 'ECONNRESET' })));
   });
@@ -69,7 +75,8 @@ function once(url: URL, local: boolean, signal: AbortSignal, from: string | unde
 function unpacked(res: http.IncomingMessage): Readable {
   const how = String(res.headers['content-encoding'] ?? '').trim().toLowerCase();
   const by = how === 'gzip' || how === 'x-gzip' ? createGunzip() : how === 'br' ? createBrotliDecompress() : how === 'deflate' ? createInflate() : null;
-  // (an error comes out at the end that is read)
+  // (an error comes out at the end that is read; whoever reads may begin only later)
+  by?.on('error', () => {});
   return by ? pipeline(res, by, () => {}) : res;
 }
 

@@ -78,27 +78,28 @@ test('a demo that is on this PC is not downloaded once more, one that was delete
 });
 
 /** One download with `faults` in the file system; what came of it. */
-async function withFaults(t: TestContext, id: number, faults: Partial<Record<'mkdir' | 'rename', (path: string) => NodeJS.ErrnoException | null>>) {
+async function withFaults(id: number, faults: Partial<Record<'mkdir' | 'rename', (path: string) => NodeJS.ErrnoException | null>>) {
   const real = { ...fs.promises };
-  t.after(() => { Object.assign(fs.promises, { mkdir: real.mkdir, rename: real.rename }); });
   for (const name of ['mkdir', 'rename'] as const) {
     (fs.promises as unknown as Record<string, unknown>)[name] = (file: string, ...a: unknown[]) => {
       const err = faults[name]?.(file);
       return err ? Promise.reject(err) : (real[name] as (...x: unknown[]) => Promise<unknown>)(file, ...a);
     };
   }
-  const job = await over(kz.startDownload('nyc', String(id)));
-  return [job.state, job.error ?? job.file];
+  try {
+    const job = await over(kz.startDownload('nyc', String(id)));
+    return [job.state, job.error ?? job.file];
+  } finally { Object.assign(fs.promises, { mkdir: real.mkdir, rename: real.rename }); }
 }
 const fault = (code: string, syscall: string) => Object.assign(new Error(`${code}: made up, ${syscall} 'x'`), { code, syscall });
 
-test('a whole drive can be the download folder, although Windows refuses to make it', async (t) => {
-  assert.deepEqual(await withFaults(t, 5, { mkdir: (d) => (d === demos ? fault('EPERM', 'mkdir') : null) }), ['done', demo(5)]);
+test('a whole drive can be the download folder, although Windows refuses to make it', async () => {
+  assert.deepEqual(await withFaults(5, { mkdir: (d) => (d === demos ? fault('EPERM', 'mkdir') : null) }), ['done', demo(5)]);
 });
 
 test('a virus scanner that looks at the new demo for a moment does not cost the download', async (t) => {
   let looks = 3;
-  assert.deepEqual(await withFaults(t, 6, { rename: (f) => (f.startsWith(demos) && looks-- > 0 ? fault('EPERM', 'rename') : null) }), ['done', demo(6)]);
+  assert.deepEqual(await withFaults(6, { rename: (f) => (f.startsWith(demos) && looks-- > 0 ? fault('EPERM', 'rename') : null) }), ['done', demo(6)]);
 });
 
 test('a drive that is not connected or not ready is said in words, with what to do', async (t) => {
@@ -106,15 +107,35 @@ test('a drive that is not connected or not ready is said in words, with what to 
   kz.setDownloadDir(path.join(root, 'not there'));
   t.after(() => { kz.setDownloadDir(demos); });
   const where = path.join(root, 'not there'), elsewhere = 'Choose another download folder in Settings.';
-  assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('ENOENT', 'mkdir') : null) }), ['error', `${where} is not there. Is the drive connected? ${elsewhere}`]);
-  assert.deepEqual(await withFaults(t, 7, { mkdir: (d) => (d === where ? fault('UNKNOWN', 'mkdir') : null) }), ['error', `${where} cannot be reached. Is the drive connected? ${elsewhere}`]);
+  assert.deepEqual(await withFaults(7, { mkdir: (d) => (d === where ? fault('ENOENT', 'mkdir') : null) }), ['error', `${where} is not there. Is the drive connected? ${elsewhere}`]);
+  assert.deepEqual(await withFaults(7, { mkdir: (d) => (d === where ? fault('UNKNOWN', 'mkdir') : null) }), ['error', `${where} cannot be reached. Is the drive connected? ${elsewhere}`]);
 });
 
 test('a file that is gone or blocked although the folder is there: the folder is not blamed', async (t) => {
   t.mock.method(console, 'warn', () => {});
   for (const code of ['ENOENT', 'UNKNOWN']) {
-    assert.deepEqual(await withFaults(t, 8, { rename: (f) => (f.startsWith(demos) ? fault(code, 'rename') : null) }), ['error', 'The downloaded file was removed or blocked, often by a virus scanner. Try again.'], code);
+    assert.deepEqual(await withFaults(8, { rename: (f) => (f.startsWith(demos) ? fault(code, 'rename') : null) }), ['error', 'The downloaded file was removed or blocked, often by a virus scanner. Try again.'], code);
   }
+});
+
+test('Stop is heard while the download waits for one before it', async (t) => {
+  t.mock.method(console, 'warn', () => {});
+  const { rename } = fs.promises, folder = mkdtempSync(path.join(root, 'turn-'));
+  t.after(() => { fs.promises.rename = rename; });
+  let held = 0;
+  fs.promises.rename = (async (from: string, to: string) => { if (path.basename(to) === 'match14.dem') { held++; throw fault('EPERM', 'rename'); } await rename(from, to); }) as typeof rename;
+  kz.setDownloadDir(folder);
+  const first = kz.startDownload('nyc', '14');
+  while (!held) await new Promise((r) => { setTimeout(r, 5); });
+  const second = kz.startDownload('nyc', '15');
+  while (second.state !== 'unpacking') await new Promise((r) => { setTimeout(r, 5); });
+  await new Promise((r) => { setTimeout(r, 50); });
+  const t0 = Date.now();
+  assert.equal((await kz.stopDownload(second.id))!.error, 'Stopped.');
+  assert.ok(Date.now() - t0 < 1_000, `${Date.now() - t0} ms`);
+  await kz.stopDownload(first.id);
+  assert.deepEqual(readdirSync(folder), []);
+  kz.setDownloadDir(demos);
 });
 
 test('Stop is heard while another program holds the new demo', async (t) => {
@@ -176,6 +197,14 @@ test('a zip, a demo as it is and a packed one, over a redirect and with every wa
   }), ['PUG_20261227-de_tuscan.dem', 'plain-de_nuke.dem', 'by-script.dem', 'fïnal match.dem', 'night.dem', 'served.dem', 'called-zip.dem', 'v1.25-final.dem']);
   assert.equal(site.headers['user-agent'], 'CS-Demo-Studio');
   assert.match(site.headers.referer!, /^http:\/\/127\.0\.0\.1:\d+\/list\d+\/$/);
+  // a script that says no name: the file is called like its row, also with a date in it
+  Object.assign(site.pages, { '/rows/': '<title>Demos</title><table><tr><td>27/12/2026</td><td>Red vs Blue</td><td>de_nuke</td><td><a href="get.php?id=5">Download</a></td></tr></table>', '/rows/get.php?id=5': DEM('row') });
+  const rows = await sites.lookAt(`${site.url}/rows/`);
+  assert.ok('site' in rows);
+  await sites.addSite(rows.site.id);
+  const job = await over(kz.startDownload(rows.site.id, (await sites.listDemos(rows.site.id)).demos[0].id));
+  assert.equal(job.error ?? path.basename(job.file!), '27-12-2026 Red vs Blue de_nuke.dem');
+  await sites.removeSite(rows.site.id);
 });
 
 test('a site that calls every file the same: each demo keeps its own, and the same one is there once', async () => {
@@ -215,9 +244,37 @@ test('a site that puts a new demo behind the same link: the new one is downloade
   kz.setDownloadDir(folder);
   const get = async () => { const { demos } = await sites.listDemos(id, { refresh: true }), here = (await kz.localFiles(id, demos))[0], f = (await over(kz.startDownload(id, demos[0].id))).file!; return [here && path.basename(here), path.basename(f), readFileSync(f, 'utf8')]; };
   assert.deepEqual([await get(), await get()], [[null, 'last.dem', DEM('one')], ['last.dem', 'last.dem', DEM('one')]]);
+  // a date that the list writes in another way, or leaves out, is no other demo
+  for (const date of ['1 December 2026', 'Today, 20:00', '01.12.2026 20:00']) { site.pages[at] = page(date); assert.deepEqual(await get(), ['last.dem', 'last.dem', DEM('one')], date); }
   Object.assign(site.pages, { [at]: page('2026-12-01 21:00'), '/last/last.dem': DEM('two') });
   assert.deepEqual([await get(), await get()], [[null, 'last (2).dem', DEM('two')], ['last (2).dem', 'last (2).dem', DEM('two')]]);
   kz.setDownloadDir(demos);
+  await sites.removeSite(id);
+});
+
+test('a demo by its own address: the one that is there now, not the one of last week', async () => {
+  const folder = mkdtempSync(path.join(root, 'own-'));
+  kz.setDownloadDir(folder);
+  const get = async () => { const r = await sites.lookAt(`${site.url}/own/last.dem`); assert.ok('demo' in r); const j = await over(kz.startDownload(sites.LINK, r.demo.id)); return [path.basename(j.file!), readFileSync(j.file!, 'utf8')]; };
+  site.pages['/own/last.dem'] = DEM('one');
+  assert.deepEqual([await get(), await get()], [['last.dem', DEM('one')], ['last.dem', DEM('one')]]);
+  site.pages['/own/last.dem'] = DEM('two, and longer');
+  assert.deepEqual(await get(), ['last (2).dem', DEM('two, and longer')]);
+  kz.setDownloadDir(demos);
+});
+
+test('a link with a signature that is new at every visit: the demo stays on this PC', async () => {
+  let visit = 0;
+  const at = '/signed/';
+  site.pages[at] = (_req, res) => { visit++; res.end(['a', 'b'].map((n) => `<li><a href="/s3/${n}.dem?X-Amz-Date=2026122${visit}&X-Amz-Signature=${visit}">${n}</a></li>`).join('')); };
+  const found = await sites.lookAt(site.url + at);
+  assert.ok('site' in found);
+  const { id } = found.site;
+  await sites.addSite(id);
+  const [a] = (await sites.listDemos(id)).demos;
+  site.pages[new URL(a.url).pathname + new URL(a.url).search] = DEM('a');
+  await over(kz.startDownload(id, a.id));
+  assert.deepEqual((await kz.localFiles(id, (await sites.listDemos(id, { refresh: true })).demos)).map((f) => f && path.basename(f)), ['a.dem', null]);
   await sites.removeSite(id);
 });
 
@@ -227,6 +284,8 @@ test('several demos in one zip are all unpacked, and names that lead out of the 
     'cup.dem.zip': zipOf([['cup/map1-de_nuke.dem', DEM('1')], ['__MACOSX/cup/._map1-de_nuke.dem', 'junk'], ['cup/map2-de_train.dem', DEM('2')], ['cup/screenshot.jpg', 'x']]),
     'bad.dem.zip': zipOf([['../../out.dem', DEM('3')], ['C:\\Windows\\con.dem', DEM('4')], ['a<b>:c?.dem', DEM('5')], [`${'long'.repeat(80)}.dem`, DEM('6')]]),
   }, { folder }), ['map1-de_nuke.dem +1', 'out.dem +3']);
+  // (the download folder is another one by now: they are still listed)
+  assert.deepEqual((await kz.downloadedDemoFiles()).filter((f) => f.startsWith(folder)).length, 6);
   assert.deepEqual(await fromSite({ 'hundreds.dem.zip': zipOf(Array.from({ length: 101 }, (_, i) => [`${i}.dem`, DEM('x')])) }), [{ error: 'The zip file from the site holds 101 demos. The program takes 100 at most.' }]);
   assert.deepEqual(readdirSync(folder).sort(), ['_con.dem', 'a_b__c_.dem', `${'long'.repeat(45)}.dem`, 'map1-de_nuke.dem', 'map2-de_train.dem', 'out.dem']);
 });
@@ -252,6 +311,24 @@ test('a dead link that leads to the front page or a page of its own does not bri
   assert.deepEqual(await fromSite({ 'old-de_nuke.dem': { status: 302, headers: { Location: '/' } }, 'soft-de_nuke.dem': latest, 'get.php?file=lost.dem': { status: 302, headers: { Location: '/index.php' } } }), [no, no, { error: `${site.host} has no demo file for lost.` }]);
   site.pages['/index.php'] = latest;
   assert.deepEqual(await fromSite({ 'get.php?file=lost.dem': { status: 302, headers: { Location: '/index.php' } } }), [no]);
+  // "deleted" is said on a page, and the newest demo stands below it; every match shows the newest demo
+  site.pages['/files/pug-de_inferno.dem'] = DEM('newest');
+  const newest = (text: string) => `<title>x</title>${text} <a href="/files/pug-de_inferno.dem">pug-de_inferno.dem</a>`;
+  assert.deepEqual(await fromSite({ 'dl.php?f=cup-de_nuke.dem': newest('Sorry, this file was deleted. Newest demo:') }), [no]);
+  const matches = async (row: string, page: string) => {
+    Object.assign(site.pages, { '/matches/': `<li>${row} <a href="/match/7">demo</a></li>`, '/match/7': page });
+    const found = await sites.lookAt(`${site.url}/matches/`);
+    assert.ok('site' in found);
+    await sites.addSite(found.site.id);
+    const j = await over(kz.startDownload(found.site.id, (await sites.listDemos(found.site.id)).demos[0].id));
+    await sites.removeSite(found.site.id);
+    return j.error ? 'no' : readFileSync(j.file!, 'utf8');
+  };
+  assert.equal(await matches('01.11.2026 de_nuke', newest('')), 'no', 'another map');
+  site.pages['/files/2026-12-27-de_nuke.dem'] = DEM('the match');
+  const own = '<title>x</title><a href="/files/2026-12-27-de_nuke.dem">demo</a>';
+  assert.equal(await matches('01.11.2026 de_nuke', own), 'no', 'another day');
+  assert.equal(await matches('26.12.2026 de_nuke', own), DEM('the match'));
   // the page of a file host has other files too: the one with the name is meant
   assert.deepEqual(await fromSite({ 'share.php?file=mine.dem': `${latest}<a href="_d/mine.dem">Download</a>`, '_d/mine.dem': DEM('mine') }), ['mine.dem']);
 });
@@ -278,6 +355,10 @@ test('what is no demo is said in words, and nothing of it stays', async (t) => {
     'switch.dem': [(_req, res) => { res.socket!.end('HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: Upgrade\r\n\r\n'); }, 'The download was interrupted. Try again.'],
     'packed.dem.gz': [gzipSync(DEM('a')).subarray(0, 20), 'The downloaded zip file is damaged. Try again.'],
     'huge.dem': [(_req, res) => { res.writeHead(200, { 'Content-Length': String(2 ** 31) }); res.write('HLDEMO'); }, 'The demo file on the site is too big to be a match demo.'],
+    'no-length.dem': [(_req, res) => { res.writeHead(200, { Connection: 'close' }); res.write(DEM('x').repeat(2000)); setTimeout(() => res.socket!.resetAndDestroy(), 40); }, 'The download was interrupted. Try again.'],
+    // (what zlib says about these comes when nobody listens yet)
+    'packed-empty.dem': [{ headers: { 'Content-Encoding': 'gzip' }, body: '' }, 'The downloaded zip file is damaged. Try again.'],
+    'packed-cut.dem': [{ headers: { 'Content-Encoding': 'gzip' }, body: gzipSync(DEM('x')).subarray(0, 14) }, 'The downloaded zip file is damaged. Try again.'],
     'half.dem': [(_req, res) => { res.writeHead(200, { 'Content-Length': '1000' }); res.write('HLDEMO'); setTimeout(() => res.destroy(), 30); }, 'The download was interrupted. Try again.'],
   };
   assert.deepEqual(await fromSite(Object.fromEntries(Object.entries(cases).map(([f, [r]]) => [f, r]))), Object.values(cases).map(([, error]) => ({ error })));

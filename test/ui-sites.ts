@@ -42,10 +42,11 @@ async function answer(path: string, q: (k: string) => string): Promise<[number, 
       const host = q('address').replace(/^https?:\/\//, '').split('/')[0];
       return host.includes('.') && host !== 'none.test' ? [200, { site: siteOf(host) }] : [502, { error: `No demos were found on ${host}. Try the address of the page that has the links to the demos.` }];
     }
+    case '/leave': return [200, {}];
     case '/add': return [200, sites = [...sites.filter((s) => s.id !== site), siteOf(site)]];
     case '/remove': return [200, sites = sites.filter((s) => s.id !== site)];
     case '/download': {
-      const demo = q('demo'), job: SiteJob = { id: `${site} ${demo}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, others: 0, error: null };
+      const demo = q('demo'), job: SiteJob = { id: `${site} ${demo}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, fresh: true, others: 0, error: null };
       jobs.set(job.id, job);
       return [200, job];
     }

@@ -77,6 +77,8 @@ export class Dialog {
     if (this.opts.closable !== false) this.close(true);
   };
   private onResize = () => this.clampIntoView();
+  /** What had the keyboard in the window below this one. */
+  private below: HTMLElement | null = null;
   isOpen = false;
 
   constructor(title: string, opts: DialogOptions) {
@@ -107,6 +109,8 @@ export class Dialog {
   open(): this {
     if (this.isOpen) return this;
     this.isOpen = true;
+    const at = document.activeElement as HTMLElement | null;
+    this.below = at?.closest('.vg-modal-layer') ? at : null;
     this.layer.style.zIndex = String(++topZ);
     document.body.append(this.layer);
     // centre (slightly above the middle, like the game's dialogs)
@@ -126,6 +130,8 @@ export class Dialog {
     this.layer.remove();
     window.removeEventListener('keydown', this.onKey, true);
     window.removeEventListener('resize', this.onResize);
+    if (this.below?.isConnected) this.below.focus();
+    this.below = null;
     if (byUser) this.opts.onClose?.();
   }
 

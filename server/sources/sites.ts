@@ -70,8 +70,8 @@ function tellApart(sites: Site[]): Site[] {
   return sites.map((s, i) => {
     const same = parts.filter((_, j) => sites[j].name === s.name);
     if (same.length < 2) return s;
-    const at = parts[i].findIndex((p, k) => same.some((o) => o[k] !== p));
-    let part = parts[i][at] ?? '';
+    const others = same.filter((o) => o !== parts[i]), at = parts[i].findIndex((p, k) => others.every((o) => o[k] !== p));
+    let part = parts[i][at] ?? parts[i].find((p, k) => others.some((o) => o[k] !== p)) ?? '';
     try { part = decodeURIComponent(part); } catch { /* as it is */ }
     return part ? { ...s, name: `${s.name}/${part.length > 24 ? `${part.slice(0, 22)}...` : part}` } : s;
   });
@@ -117,13 +117,15 @@ const FILE_START = /^(?:HLDEMO|HL2DEMO|PBDEMS2|PK\x03\x04|\x1f\x8b|Rar!|7z\xbc\x
 
 interface Page {
   url: string;
+  /** How long the answer says that it is. */
+  size: number;
   /** null when the address is that of a file. */
   html: string | null;
   charset?: string;
 }
 
 /** The page as text; null when it is a file. Older sites write in the letters of their country. */
-async function textOf(a: Answer): Promise<Omit<Page, 'url'>> {
+async function textOf(a: Answer): Promise<Omit<Page, 'url' | 'size'>> {
   const chunks: Buffer[] = [];
   let bytes = 0, start = '';
   for await (const c of a.body as AsyncIterable<Buffer>) {
@@ -149,7 +151,7 @@ async function askPage(address: string, site: { name: string; local: string }, s
   try {
     const a = await ask(address, { signal: stop ? AbortSignal.any([timeout, stop]) : timeout, local: site.local });
     if (a.status !== 200) { a.body.destroy(); throw new PlainError(refusal(a.status, site.name, `${site.name} has no page at this address.`)); }
-    return { url: a.url.href, ...await textOf(a) };
+    return { url: a.url.href, size: Number(a.headers['content-length']) || 0, ...await textOf(a) };
   } catch (err) {
     if (err instanceof PlainError) throw err;
     if (timeout.aborted) throw new PlainError(`${site.name} did not answer. Check your internet connection and try again.`);
@@ -159,10 +161,11 @@ async function askPage(address: string, site: { name: string; local: string }, s
 
 interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; near: string[] }
 
-/** What a link has that is another one at every visit. A demo keeps its id without it. */
+/** What a link has that is another one at every visit. A demo keeps its id without it. (When the path names the
+ *  file, what follows it is a signature or a time.) */
 const PASSING = /^(?:sid|phpsessid|session_?id|_?wpnonce|nonce|token|expires|signature)$/i;
 function lastingLink(href: string): string {
-  const u = new URL(href), passing = [...u.searchParams.keys()].filter((k) => PASSING.test(k));
+  const u = new URL(href), ownName = /\.(?:dem|zip|gz|rar|7z|bz2|xz)$/i.test(u.pathname), passing = [...u.searchParams.keys()].filter((k) => ownName || PASSING.test(k));
   if (!passing.length && !/;jsessionid=/i.test(u.pathname)) return href;
   for (const k of passing) u.searchParams.delete(k);
   u.pathname = u.pathname.replace(/;jsessionid=[^/]*/i, '');
@@ -196,6 +199,8 @@ interface Shelf {
   pages: Set<string>;
   number: number;
   empty: number;
+  /** What the list had before it was read anew, until it is read to its end again: these demos can still be downloaded. */
+  old?: Map<string, Listed>;
 }
 const newShelf = (address: string): Shelf => ({ at: Date.now(), demos: new Map(), next: null, pages: new Set([address]), number: 1, empty: 0 });
 const shelves = new Map<string, Shelf>();
@@ -215,12 +220,29 @@ function shelve(shelf: Shelf, address: string, list: List): void {
   // (a blog has pages without a demo in between; a list that leads back is over)
   shelf.empty = shelf.demos.size > before ? 0 : shelf.empty + 1;
   shelf.next = list.next && !shelf.pages.has(list.next) && shelf.empty < EMPTY_PAGES ? list.next : null;
+  if (!shelf.next) shelf.old = undefined;
 }
 
+type Read = { site: Site; demos: Listed[]; more: boolean };
+/** Refresh was pressed and is not answered yet: who presses it again gets the same answer. */
+const refreshing = new Map<string, Promise<Read>>();
+
 /** The demos of a site as far as they were read. `more`: read one more page of the list. */
-export async function listDemos(id: string, o: { refresh?: boolean; more?: boolean; stop?: AbortSignal } = {}): Promise<{ site: Site; demos: Listed[]; more: boolean }> {
+export async function listDemos(id: string, o: { refresh?: boolean; more?: boolean; stop?: AbortSignal } = {}): Promise<Read> {
   const site = await siteById(id);
   if (siteOff()) return { site, demos: [], more: false };
+  if (!o.refresh) return read(site, o);
+  let mine = refreshing.get(id);
+  if (!mine) {
+    mine = read(site, o);
+    refreshing.set(id, mine);
+    void mine.catch(() => {}).then(() => { refreshing.delete(id); });
+  }
+  return mine;
+}
+
+function read(site: Site, o: { refresh?: boolean; more?: boolean; stop?: AbortSignal }): Promise<Read> {
+  const { id } = site;
   return inTurn(id, async () => {
     let shelf = shelves.get(id);
     if (o.more && shelf?.next) {
@@ -230,13 +252,15 @@ export async function listDemos(id: string, o: { refresh?: boolean; more?: boole
     } else if (!shelf || o.refresh || (!o.more && Date.now() - shelf.at > FRESH_MS)) {
       const page = await askPage(site.url, site, o.stop);
       if (page.html === null) throw new PlainError(`${site.name} sent a file instead of a page.`);
-      const list = readList(page.html, page.url, { charset: page.charset }), before = o.refresh ? undefined : shelf;
-      shelf = newShelf(site.url);
+      const list = readList(page.html, page.url, { charset: page.charset }), before = shelf;
+      shelf = { ...newShelf(site.url), old: before?.demos };
       shelve(shelf, page.url, list);
-      // new demos come first: when the first page reaches those that were read before, the rest is still right
-      if (before && list.next && list.demos.some((d) => before.demos.has(d.id))) {
+      // Most lists have the new demos first. When the page goes over into what was read before, the rest is still
+      // right, and only its end is read once more: a thread has its new demos there.
+      const known = before && !o.refresh && list.next ? [...before.demos.keys()] : [], from = list.demos.findIndex((d) => d.id === known[0]);
+      if (before && from >= 0 && list.demos.slice(from).every((d, i) => d.id === known[i])) {
         for (const [k, d] of before.demos) if (!shelf.demos.has(k)) shelf.demos.set(k, d);
-        shelf = { ...before, at: shelf.at, demos: shelf.demos };
+        shelf = { ...before, at: shelf.at, demos: shelf.demos, ...(before.next ? {} : { next: [...before.pages].at(-1)!, number: before.number - 1, empty: 0 }) };
       }
       shelves.set(id, shelf);
     }
@@ -245,7 +269,7 @@ export async function listDemos(id: string, o: { refresh?: boolean; more?: boole
 }
 
 /** What the list says about a demo, when it was read already. */
-export function listed(id: string, demo: string): Listed | undefined { return shelves.get(id)?.demos.get(demo); }
+export function listed(id: string, demo: string): Listed | undefined { const s = shelves.get(id); return s?.demos.get(demo) ?? s?.old?.get(demo); }
 
 /** The hosts of demos by their own address that are in the person's network. */
 const localLinks = new Map<string, string>();
@@ -253,7 +277,7 @@ const localLinks = new Map<string, string>();
 /** A demo that a site lists, to download it. */
 export async function findDemo(id: string, demo: string, stop: AbortSignal): Promise<{ demo: Listed; name: string; local: string }> {
   if (id !== LINK && !shelves.has(id)) await listDemos(id, { stop });
-  const hit = shelves.get(id)?.demos.get(demo);
+  const hit = listed(id, demo);
   if (id === LINK && hit) return { demo: hit, name: nameOf(new URL(hit.url)), local: localLinks.get(hit.id) ?? '' };
   const site = await siteById(id);
   if (!hit) throw new PlainError(`${site.name} does not list this demo any more. Press Refresh.`);
@@ -287,6 +311,10 @@ function typedAddresses(typed: string): URL[] {
 /** What lookAt has found, until it is added. */
 const lookedAt = new Map<string, { entry: Saved; shelf: Shelf }>();
 
+/** "Add a site" looks at one address at a time, and at none once its window is closed. */
+let looking: AbortController | null = null;
+export function stopLooking(): void { looking?.abort(); looking = null; }
+
 /** How good a page is as the list of a site: one that goes on is the whole list, not just the latest demos. */
 const worth = (l: List): number => (l.demos.length + (l.next && l.demos.length ? 1_000 : 0)) * (l.files ? 10 : 1);
 
@@ -301,23 +329,27 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
   const mine = builtIn(first);
   if (mine) return { site: mine };
   if (siteOff()) throw new PlainError('Test run: no site is asked.');
+  stopLooking();
+  const { signal } = looking = new AbortController();
 
   const where = { name: nameOf(first), local: await isLocal(first.hostname) ? first.hostname : '' };
   let page: Page;
   // (a firewall can swallow what is asked of the "https" that a site does not have)
-  try { page = await askPage(first.href, where, undefined, tries[1] ? Math.min(8_000, patience.page) : patience.page); } catch (err) {
+  try { page = await askPage(first.href, where, signal, tries[1] ? Math.min(8_000, patience.page) : patience.page); } catch (err) {
     if (!tries[1]) throw err;
-    page = await askPage(tries[1].href, where).catch(() => { throw err; });
+    page = await askPage(tries[1].href, where, signal).catch(() => { throw err; });
   }
-  if (page.html === null) return { demo: shelveLink(page.url, where.local) };
+  if (page.html === null) return { demo: shelveLink(page.url, where.local, page.size) };
 
   let best = { url: page.url, list: readList(page.html, page.url, { charset: page.charset }) };
-  // The page that was typed counts when it has demos. Without any, one that it links to may have them. The
-  // front page of a site often has only the latest ones: then the whole list is better.
-  const at = new URL(page.url), front = /^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search;
-  if (!best.list.demos.length || (front && !best.list.next && best.list.demos.length < 30)) {
+  // The page that was typed counts when it has demos. Without any, or when it has just one or two links that may
+  // be demos, one that it links to can have them. The front page of a site often has only the latest ones: then
+  // the whole list is better.
+  const at = new URL(page.url), front = /^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search, n = best.list.demos.length;
+  if (!n || (!best.list.files && n < 3) || (front && !best.list.next && n < 30)) {
     for (const address of best.list.near) {
-      const near = await askPage(address, where).catch(() => null);
+      const near = await askPage(address, where, signal).catch(() => null);
+      if (signal.aborted) throw new PlainError('Stopped.');
       if (!near?.html) continue;
       const list = readList(near.html, near.url, { charset: near.charset });
       if (worth(list) > worth(best.list)) best = { url: near.url, list };
@@ -342,10 +374,11 @@ export async function addSite(id: string): Promise<void> {
   lookedAt.delete(id);
 }
 
-/** A demo by its own address. `local`: the host, when it is in the person's network. */
-function shelveLink(address: string, local: string): Listed {
+/** A demo by its own address. `local`: the host, when it is in the person's network. (With its size another demo that
+ *  is put at the same address later is told from it.) */
+function shelveLink(address: string, local: string, size: number): Listed {
   const url = new URL(address), said = demoAt(url);
-  const demo: Listed = { ...said, name: said.name || nameOf(url), id: url.href, page: url.href };
+  const demo: Listed = { ...said, name: said.name || nameOf(url), id: url.href, page: url.href, size };
   const shelf = shelves.get(LINK) ?? newShelf('');
   shelves.set(LINK, shelf);
   shelf.demos.set(demo.id, demo);

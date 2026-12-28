@@ -114,8 +114,8 @@ the maker's signature.
      **Browse...** opens a `.dem` from anywhere, and you can also drag a `.dem` file onto the window.
    - **kill-zone.net** lists the matches of the kill-zone.net pug stats site, and **the10man.net** the
      demos of its matches. Double-click one (or pick it and click **Download and open**) to download its
-     demo and open it; **Match page** or **Web page** opens the page about it in your browser. Demos you
-     already downloaded open straight away.
+     demo and open it. Demos you already downloaded open straight away. **Match page** opens the page about
+     the match in your browser, **Web page** the page of the site that has the demo in its list.
    - **Add a site...** gives another web site a tab. Enter the address of the page that has the links to
      the demos; the front page of the site often works too. The program finds links to `.dem` files and to
      `.zip` and `.gz` files with demos in them. It cannot read a site that wants you to sign in or lets
@@ -221,9 +221,11 @@ The program does not collect or send anything about you, your demos or your vide
 these network requests only:
 
 - each web site in Open Demo (nyc.kill-zone.net, the10man.net and the ones you added) is asked for its
-  public list when you click its tab or open the window on it, and for a demo when you download one.
-  When you add a site, the address you enter is asked, and up to four pages it links to that may have the
-  demos. When the program starts, it does not ask any of them for anything by itself;
+  public list when you click its tab, open the window on it, press **Refresh** or **Read more**, or search in
+  a list that was not read yet. When you download a demo, it is fetched from where its link leads, which can be
+  another place than the site; as with a web browser, that place is told which site has the link. When you add
+  a site, the address you enter is asked, and up to four pages it links to that may have the demos. When the
+  program starts, it does not ask any of them for anything by itself;
 - opening a demo fetches the server files that are in none of your game folders (maps with their
   textures and sky pictures, models, sounds and sprites, nothing else) from the download address that
   server gave its players. The address is written in the demo, and it is asked without a question. The

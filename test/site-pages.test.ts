@@ -128,6 +128,49 @@ test('"download.php?id=5" is a demo on a page about demos, or beside a demo, and
     [['de_train Red vs Green', 'https://site.test/demo/8/download']]);
 });
 
+test('a page that is not about demos has none, whatever stands on it', () => {
+  const li = (s: string[]) => `<ul>${s.map((x) => `<li>${x}</li>`).join('')}</ul>`, none = (what: string, html: string, at = 'https://site.test/page.php') => assert.deepEqual(read(html, at), [], what);
+  const news = li([27, 26, 25].map((d) => `${d}.12.2026 <a href="/news/${d}">Cup final tonight</a>`));
+  none('news beside a heading about demos', `<h1>Clan</h1>${news}<h3>Latest demos</h3><p>soon</p>`);
+  none('a page of demos without any', `<h1>Demos</h1><p>No demos yet</p>${news}`, 'https://site.test/demos.php');
+  none('one forum of many is called "Demos"', li(['General', 'Demos', 'Servers'].map((n, i) => `<a href="viewforum.php?f=${i}">${n}</a> 12 topics, last post 26.12.2026`)));
+  none('a post about recording demos', '<h2><a href="/2026/12/how-to-record-a-demo/">How to record a demo</a></h2><p>20.12.2026</p><h2><a href="/2026/11/new-server/">New server</a></h2><p>2.11.2026</p>', 'https://site.test/blog/');
+  none('a server that is an HLTV', li(['HLTV of the pug', 'Public', 'Deathmatch'].map((n, i) => `<a href="/server/${i}">${n}</a> de_nuke 27.12.2026`)));
+  none('maps and tools', li(['aim_ak-colt.zip', 'de_rats-1337.zip', 'de_dust2-winter.zip', 'hltv-autorecord.zip', 'demo-player.zip'].map((f) => `<a href="/files/${f}">${f.slice(0, -4)}</a> 27.12.2026 1.2 MB`)), 'https://site.test/downloads.php');
+  none('an older version of an article', 'This page was last edited on 27 December 2026. <a href="/index.php?title=HLTV&oldid=123">Permanent link</a>', 'https://site.test/wiki/HLTV');
+  // in a table of matches only the ones with a demo count
+  const match = (i: number, demo: string) => `<tr><td>${28 - i}.12.2026</td><td><a href="/match/${i}">Red vs Blue</a></td><td>de_nuke</td><td>${demo}</td></tr>`;
+  assert.deepEqual(readDemoPage(`<h1>Matches and demos</h1><table>${match(1, '<a href="/f/a.dem.zip">demo</a>')}${[2, 3, 4, 5].map((i) => match(i, 'expired')).join('')}</table>`, 'https://site.test/matches').demos.map((d) => d.name), ['a']);
+});
+
+test('a page about demos with plain zips, or with words in its links: every one of them', () => {
+  const rows = (href: (n: string) => string) => ['nexus', 'kings', 'orbit'].map((n, i) => `<tr><td>${27 - i}.12.2026</td><td>Rapid vs ${n}</td><td>de_nuke</td><td><a href="${href(n)}">Download</a></td></tr>`).join('');
+  for (const href of [(n: string) => `files/vs_${n}.zip`, (n: string) => `https://files.test/${n}.rar`, (n: string) => `/download/rapid-vs-${n}/`]) {
+    assert.deepEqual(readDemoPage(`<title>HLTV demos</title><table>${rows(href)}</table>`, 'https://site.test/hltv.html').demos.map((d) => [d.name, d.map, d.date]), ['nexus', 'kings', 'orbit'].map((n, i) => [`${27 - i}.12.2026 Rapid vs ${n} de_nuke`, 'de_nuke', `2026-12-${27 - i}`]), href('x'));
+  }
+  // a short list of cards is not one card
+  const cards = [1, 2, 3].map((i) => `<div class="demo"><h3>Rapid vs team ${i}</h3><p>de_nuke</p><a href="/demo/rapid-vs-team-${i}-${'abc'[i - 1]}/">Download</a></div>`).join('');
+  assert.deepEqual(readDemoPage(cards, HERE).demos.map((d) => d.name), [1, 2, 3].map((i) => `Rapid vs team ${i} de_nuke`));
+  // a link that only says "Download demo" is enough for a zip, on the page of a match for example
+  assert.deepEqual(readDemoPage('<h1>Red vs Blue</h1><a href="/files/5521.zip">Download demo</a>', 'https://site.test/match/7').demos.map((d) => d.url), ['https://site.test/files/5521.zip']);
+});
+
+test('pages in Polish, Russian, Turkish, German, French, Spanish, Portuguese and Romanian', () => {
+  for (const [page, href, text] of [['dema.php', 'pobierz.php?id=5', 'Pobierz'], ['load/demki/', '/load/0-0-5', 'Скачать демо'], ['demolar.php', 'indir.php?id=5', 'İndir'], ['demos.php', 'laden.php?id=5', 'Herunterladen'],
+    ['demos.php', 'dl.php?id=5', 'T&eacute;l&eacute;charger'], ['demos.php', 'descargar.php?id=5', 'Descargar'], ['demos.php', 'baixar.php?id=5', 'Baixar'], ['demo.php', 'descarca.php?id=5', 'Descarcă']]) {
+    assert.deepEqual(readDemoPage(`<table><tr><td>27.12.2026</td><td>de_nuke</td><td><a href="${href}">${text}</a></td></tr></table>`, `https://site.test/${page}`).demos.map((d) => [d.map, d.date]), [['de_nuke', '2026-12-27']], text);
+  }
+  assert.deepEqual(read('<li>de_nuke <a href="M&uuml;ller-K&ouml;ln.dem.zip">M&Uuml;LLER vs K&ouml;ln</a></li>'), ['Müller-Köln | de_nuke |  |  | https://site.test/demos/M%C3%BCller-K%C3%B6ln.dem.zip']);
+});
+
+test('a score is no time, the day a poster joined is no day of a demo, and a word like a map is none beside a map', () => {
+  const one = (html: string) => { const [d] = readDemoPage(html, HERE).demos; return [d.map, d.date]; };
+  assert.deepEqual(one('<table><tr><td>27.12.2026</td><td>16:12</td><td>de_nuke</td><td><a href="a.dem.zip">Demo</a></td></tr></table>'), ['de_nuke', '2026-12-27']);
+  assert.deepEqual(one('<div><p>Joined: Mon Mar 05, 2012 1:08 pm</p><p>by kix, Sat Dec 26, 2026 9:12 pm</p><p><a href="a.dem.zip">a.dem.zip</a></p></div>'), ['', '']);
+  assert.deepEqual(one('<table><tr><td>de_nuke</td><td>27. marras 2026</td><td><a href="cs_match_77.dem">Demo</a></td></tr></table>'), ['de_nuke', '']);
+  assert.deepEqual(one('<li><a href="cs_match_77.dem">Demo</a></li>'), ['', '']);
+});
+
 test('what 03/04/2026 means: the rest of the page tells, else no date is better than a wrong one', () => {
   const page = (...dates: string[]) => `<table>${dates.map((d, i) => `<tr><td>${d}</td><td><a href="${i}.dem">x</a></td></tr>`).join('')}</table>`;
   const dates = (html: string) => readDemoPage(html, HERE).demos.map((d) => d.date);
@@ -175,6 +218,7 @@ test('files with the same name: two folders are two demos, links for sharing are
   // one script for all: another number is another demo, another way to look at it is not
   assert.deepEqual(readDemoPage('<a href="get.php?match=15&file=hltv.dem">1</a><a href="get.php?match=16&file=hltv.dem">2</a><a href="view.php?file=x.dem">x</a><a href="/f/x.dem"><img></a><a href="/f/x.dem">Get</a>', HERE).demos.map((d) => d.url),
     ['https://site.test/demos/get.php?match=15&file=hltv.dem', 'https://site.test/demos/get.php?match=16&file=hltv.dem', 'https://site.test/f/x.dem']);
+  assert.deepEqual(readDemoPage('<li><a href="/get/15?name=hltv.dem">1</a></li><li><a href="/get/16?name=hltv.dem">2</a></li><li><a href="/dl/7">a.dem</a></li><li><a href="/dl/8">a.dem</a></li>', HERE).demos.map((d) => d.url.slice(17)), ['/get/15?name=hltv.dem', '/get/16?name=hltv.dem', '/dl/7', '/dl/8']);
   // (the link for sharing can come first)
   assert.deepEqual(readDemoPage('<a href="https://social.test/?u=https://site.test/match.dem">share</a> <a href="/get.php?f=match.dem">get</a>', HERE).demos.map((d) => d.url), ['https://site.test/get.php?f=match.dem']);
 });
@@ -190,6 +234,18 @@ test('the next page: by its word in other languages, never this page, another si
   // WordPress goes back in time, others hide the word in a picture or a title
   for (const older of ['&larr; Older posts', '« Older Entries', '<span>&laquo;</span> Ältere Beiträge']) assert.equal(next(`<a href="/page/2/">${older}</a>`), 'https://site.test/page/2/', older);
   for (const link of ['<a href="?page=2" aria-label="Next">&raquo;</a>', '<a href="?page=2"><img src="n.gif" alt="Next"></a>', '<a class="next page-numbers" href="?page=2"><i></i></a>', '<a href="?page=2">Next 25 demos »</a>', '<a href="?page=2">[2]</a>']) assert.equal(next(link), 'https://site.test/demos/?page=2', link);
+  for (const words of ['Load more', 'Page 2', 'Página siguiente', 'Page suivante', 'Další stránka', 'Вперёд', 'Następna strona', '下一页']) assert.equal(next(`<a href="?page=2">${words}</a>`), 'https://site.test/demos/?page=2', words);
+  // the page after this one of a thread, not the next topic; and a "2" that is a vote or a count is not followed
+  assert.equal(next('<a href="/i.php?topic=12.0;prev_next=next">next »</a><a href="/i.php?topic=12.15">2</a><a href="/i.php?topic=12.30">3</a>', 'https://site.test/i.php?topic=12.0'), 'https://site.test/i.php?topic=12.15');
+  assert.equal(next('<a href="rate.php?demo=7&v=2">2</a><a href="?map=de_dust2">2</a>'), null);
+  assert.equal(next('<a href="rate.php?demo=7&v=2">2</a><a href="?rowstart=15">2</a>'), 'https://site.test/demos/?rowstart=15');
+  assert.equal(next('<a href="demos2.html">2</a><a href="demos3.html">3</a>', 'https://site.test/demos.html'), 'https://site.test/demos2.html');
+  assert.equal(next('<a href="/demos/index/page:2">2</a>', 'https://site.test/demos'), 'https://site.test/demos/index/page:2');
+  // a panel that numbers its recordings, and deletes the one whose number is clicked, has no second page
+  const recordings = (href: (i: number) => string, pager = '') => readDemoPage(`<table>${[1, 2, 3].map((i) => `<tr><td><a href="${href(i)}">${i}</a></td><td><a href="/rec/HLTV-26122702${i}2-de_dust2.dem">Download</a></td></tr>`).join('')}</table>${pager}`, 'https://site.test/').next;
+  for (const href of ['?delete=', '?weg=', '?page=1&del=', '?do=stop&id=']) assert.equal(recordings((i) => href + i), null, href);
+  assert.equal(recordings((i) => `?weg=${i}`, '<a href="?x=2">2</a>'), 'https://site.test/?x=2');
+  assert.equal(recordings((i) => `?weg=${i}`, '<a href="?do=list&page=2">2</a>'), 'https://site.test/?do=list&page=2');
   // the "Next" of a gallery is not the one of the list, and a number in another place is not the page
   assert.equal(next('<a href="/gallery/4">Next</a><a href="?page=2">2</a>'), 'https://site.test/demos/?page=2');
   assert.equal(next('<a href="?map=5&page=2">2</a><a href="?map=5&page=6">6</a>', `${HERE}?map=5&page=1`), 'https://site.test/demos/?map=5&page=2');
@@ -212,13 +268,22 @@ test('where the demos may be when a page has none, the likeliest first', () => {
   assert.deepEqual(readDemoPage('<meta http-equiv="refresh" content="0; url=/portal/">', 'https://site.test/').near, ['https://site.test/portal/']);
 });
 
+test('links that nobody has clicked are never ones that do something, or that hand out a file', () => {
+  const near = (html: string) => readDemoPage(html, 'https://site.test/').near;
+  const row = (more: string) => `<table><tr><td>HLTV-2612270232-de_dust2.dem</td><td><a href="/rec/HLTV-2612270232-de_dust2.dem">Download</a></td><td>${more}</td></tr></table>`;
+  for (const more of ['<a href="/?delete=HLTV-2612270232-de_dust2.dem">Delete</a>', '<a href="/hltv.php?weg=17">x</a>', '<a href="/hltv/17/x">x</a>']) assert.deepEqual(near(row(more)), [], more);
+  for (const link of ['<a href="/hltv/delete">Delete all</a>', '<a href="/demos/upload">Upload</a>', '<a href="/hltv.php?do=restart">HLTV</a>', '<a href="/demos/l%C3%B6schen">x</a>', '<a href="/logout?from=demos">x</a>', '<a href="/download.php?id=3">HLTV plugin</a>', '<a href="/demos/a.dem">a</a>']) assert.deepEqual(near(link), [], link);
+  // the page with all demos may stand right beside one
+  assert.deepEqual(near('<p>Latest: <a href="/f/a-de_nuke.dem">a</a> - <a href="/demos/">All demos</a></p>'), ['https://site.test/demos/']);
+});
+
 test('maps and dates in the names of files', () => {
   for (const [name, map, date] of [
     ['HLTV-2612270232-de_dust2', 'de_dust2', '2026-12-27 02:32'], ['20441-2612280220-de_dust2_2006', 'de_dust2_2006', '2026-12-28 02:20'], ['x-2612270232-aim_ak-colt', 'aim_ak-colt', '2026-12-27 02:32'],
     ['PUG_PUG1_20261220_212834_de_inferno_PUG2_ID14', 'de_inferno', '2026-12-20 21:28'], ['pug_de_cpl_mill_final', 'de_cpl_mill', ''], ['de_dust2_2026-12-27', 'de_dust2', '2026-12-27'],
     ['de_nuke-20261227-1830', 'de_nuke', '2026-12-27 18:30'], ['red_vs_blue-de_dust2_2x2', 'de_dust2_2x2', ''], ['2026-12-27 18.05 cs_italy', 'cs_italy', '2026-12-27 18:05'], ['20261340_9999-de_aztec', 'de_aztec', ''],
     ['HLTV-2612270232-de_dust2-1', 'de_dust2', '2026-12-27 02:32'], ['x-2612270232-de_nuke_half2', 'de_nuke', '2026-12-27 02:32'], ['x-2612270232-de_nuke-red_vs_blue', 'de_nuke', '2026-12-27 02:32'],
-    ['cs_pug_2026-12-27_de_nuke', 'de_nuke', '2026-12-27'], ['mix_27-12-2026_20-1_de_lite', 'de_lite', '2026-12-27'], ['mix_05-12-2026_de_lite', 'de_lite', ''], ['x-20260231-de_nuke', 'de_nuke', ''],
+    ['cs_pug_2026-12-27_de_nuke', 'de_nuke', '2026-12-27'], ['cs_mix_1', '', ''], ['final_cs_rio', 'cs_rio', ''], ['mix_27-12-2026_20-1_de_lite', 'de_lite', '2026-12-27'], ['mix_05-12-2026_de_lite', 'de_lite', ''], ['x-20260231-de_nuke', 'de_nuke', ''],
     // (a Unix time is no date, and "decade" no map)
     ['1798335186-379226', '', ''], ['decade_of_frags', '', ''], ['match', '', ''],
   ]) assert.deepEqual([mapInName(name), dateInName(name)], [map, date], name);
@@ -233,6 +298,7 @@ test('sizes with a comma, a space or a letter only', () => {
 test('end tags that were left out, names of tags that mean something to JavaScript, and an endless base', () => {
   for (const tag of ['<p>', '<font color=red>', '<span><b>', '<div>']) assert.equal(readDemoPage(Array.from({ length: 300 }, (_, i) => `${tag}<a href="d${i}.dem">demo</a> de_nuke`).join('\n'), HERE).demos.length, 300, tag);
   assert.deepEqual(read('<constructor __proto__="x"><a href="a.dem">&constructor;</a></constructor>'), ['a |  |  |  | https://site.test/demos/a.dem']);
+  assert.deepEqual(read('<a href="a.dem">a</a>', `https://site.test/${'x'.repeat(5_000)}/`), []);
   assert.deepEqual(read(`<base href="/${'x'.repeat(5_000)}/"><base href="/files/"><a href="a.dem">a</a>`), ['a |  |  |  | https://site.test/files/a.dem']);
 });
 
@@ -255,6 +321,7 @@ test('a page made to hang the program does not', () => {
     '<div>', '<b><a href="a.dem">', '<', '<a ', '&#', '.dem', '/.dem', 'https://', '<!--', '<script>', '</div>', '<table><tr><td>', '<li>', '<time datetime="2026-12-27">', '1/2/2026 ', 'de_',
   ].map(fill).concat(...['b="c" ', 'x', '=', '/ ', ' ', '"', "'"].map((s) => `<a ${fill(s)}`), `<a href="${fill('x ')}`, `"/stats/match/${fill('<tr>')}`, `"/stats/match/${fill(`<tr>${'<td>'.repeat(2000)}</tr>`)}`,
     ...['.dem.', '1 234 ', '1/2/2026 ', 'de_a ', 'x.dem '].map((s) => rows((i) => `<tr><td>${s.repeat(Math.ceil(300 / s.length))}<td><a href="${i}.dem">x</a>`)), rows(() => `<a href="#" onclick="${'a.b/'.repeat(30)}">x</a>`),
+    `<a href="a.dem">${fill('111 ')}</a>`, `${Array.from({ length: 190 }, (_, i) => `<button data-href="/demo/${i}">`).join('')}${fill('word ')}`,
     `<base href="/${fill('x')}">${rows((i) => `<a href=${i}>x</a>`)}`, `"/stats/match/<table><tr>${fill('<td><a href="/stats/match/1">1</a>')}`, `"/stats/match/<table>${rows(() => `<tr><td><a href="/stats/match/1">1</a><td>${'1'.repeat(60)}<td>- <td>x`)}`,
     rows((i) => `<a href="/${i}/a.dem">x</a>`), rows((i) => `<a href="/s?n=${i}&f=a.dem">x</a>`), rows((i) => `<tr><td>de_nuke 2026-12-01<td><a href="/demo/${i}">demo</a>`), rows((i) => `<a href="/de_${'_'.repeat(230)}${i}.dem">x</a><br>`));
   for (const html of pages) {

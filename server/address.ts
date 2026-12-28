@@ -3,6 +3,7 @@
 // refused, also when a name only resolves to one.
 import dns from 'node:dns';
 import net from 'node:net';
+import os from 'node:os';
 
 const PRIVATE = new net.BlockList();
 for (const [a, n] of [
@@ -12,13 +13,24 @@ for (const [a, n] of [
   // (not 198.18.0.0/15: no home network has it, and programs that lead the traffic of a PC through a proxy give every web site an address from there)
 ] as [string, number][]) PRIVATE.addSubnet(a, n, 'ipv4');
 for (const [a, n] of [
-  ['::', 127], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001:db8::', 32], ['64:ff9b:1::', 48], ['2002::', 16],
+  ['::', 127], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8], ['2001:db8::', 32], ['64:ff9b:1::', 48], ['2002::', 16],
 ] as [string, number][]) PRIVATE.addSubnet(a, n, 'ipv6');
+
+/** The addresses of this PC, and with IPv6 the networks it is in: they are ones on the internet, and every site that
+ *  is asked sees them. */
+function ownNetworks(): net.BlockList {
+  const own = new net.BlockList();
+  for (const i of Object.values(os.networkInterfaces()).flat()) {
+    if (i?.family === 'IPv4') own.addAddress(i.address, 'ipv4');
+    else if (i?.cidr) own.addSubnet(i.address, Number(i.cidr.split('/')[1]), 'ipv6');
+  }
+  return own;
+}
 
 /** Whether an IP address is one on the internet (not this PC, not the local network, not reserved). */
 export function isPublicAddress(ip: string): boolean {
   const v = net.isIP(ip);
-  if (v === 4) return !PRIVATE.check(ip, 'ipv4');
+  if (v === 4) return !PRIVATE.check(ip, 'ipv4') && !ownNetworks().check(ip, 'ipv4');
   if (v === 6) {
     // an IPv4 address written as IPv6 (::ffff:10.0.0.1), or reached through it (64:ff9b::a00:1), counts as that IPv4 address
     const m = /^(?:::ffff:|64:ff9b::)(?:(\d+\.\d+\.\d+\.\d+)|(?:([0-9a-f]{1,4}):)?([0-9a-f]{1,4}))$/i.exec(ip);
@@ -27,7 +39,7 @@ export function isPublicAddress(ip: string): boolean {
       const hi = parseInt(m[2] ?? '0', 16), lo = parseInt(m[3], 16);
       return isPublicAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
     }
-    return !PRIVATE.check(ip, 'ipv6');
+    return !PRIVATE.check(ip, 'ipv6') && !ownNetworks().check(ip, 'ipv6');
   }
   return false;
 }
@@ -50,13 +62,14 @@ export function mayAsk(address: string, allowLocal = false): URL | string {
 }
 
 /** DNS lookup for the connection itself: only addresses on the internet are handed on, so a name
- *  that resolves to this PC or the local network cannot be connected to. */
+ *  that resolves to this PC or the local network cannot be connected to. For a host that is known to be a local
+ *  one it is the other way round: a name on the internet that changes does not get that permission. */
 export function guardedLookup(allowLocal = false): net.LookupFunction {
   return (hostname, options, callback) => {
     const o = typeof options === 'object' && options ? options : {};
     dns.lookup(hostname, { ...o, all: true }, (err, found) => {
       if (err) { (callback as (e: Error) => void)(err); return; }
-      const list = (found as dns.LookupAddress[]).filter((a) => allowLocal || isPublicAddress(a.address));
+      const list = (found as dns.LookupAddress[]).filter((a) => isPublicAddress(a.address) !== allowLocal);
       if (!list.length) {
         (callback as (e: Error) => void)(new Error('the address points at this PC or the local network'));
         return;

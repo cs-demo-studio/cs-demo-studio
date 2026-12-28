@@ -9,6 +9,9 @@ const KNOWN = ('as_oilrig as_tundra cs_747 cs_assault cs_backalley cs_estate cs_
   + 'de_clan1_mill de_contra de_cpl_fire de_cpl_mill de_cpl_strike de_dust de_dust2 de_forge de_inferno de_lite de_mirage de_nuke de_overpass de_piranesi de_prodigy de_russka de_season '
   + 'de_storm de_survivor de_torn de_train de_tuscan de_vertigo fy_iceworld fy_pool_day fy_snow awp_india awp_lego_2 awp_map aim_headshot aim_map').split(' ').sort((a, b) => b.length - a.length);
 
+/** "cs_pug", "cs_match_77": names of matches, not of maps. */
+const NO_MAP = /^[a-z0-9]+_(?:pugs?|match(?:es)?|mix|cw|war|scrim|game|final|demos?|hltv|pov|server|clan|team|public|\d+)(?![a-z])/;
+
 const startsWithMap = (s: string, map: string): boolean => s.startsWith(map) && !/^[a-z0-9]/.test(s.slice(map.length));
 
 /** The map in a name that the game has made, '' for any other name. (Sites add a number, or who played.) */
@@ -26,6 +29,7 @@ export function mapInName(file: string): string {
   let best = '', mark = -1;
   for (const m of name.matchAll(new RegExp(`(?<![a-z0-9])${PREFIX}_[a-z0-9]`, 'g'))) {
     const rest = name.slice(m.index, m.index + 80), known = KNOWN.find((k) => startsWithMap(rest, k));
+    if (NO_MAP.test(rest)) continue;
     const mine = known ? 2 : rest.startsWith('de_') ? 1 : 0;
     if (mine <= mark) continue;
     mark = mine;
@@ -36,6 +40,12 @@ export function mapInName(file: string): string {
   }
   return best;
 }
+
+/** "de_dust2-winter.zip" is a map to download, "cup-de_dust2.zip" is not. */
+export const beginsLikeMap = (file: string): boolean => new RegExp(`^${PREFIX}_`, 'i').test(file);
+
+/** Whether a word is sure to be a map: "cs_match" only looks like one. */
+export const isMap = (word: string): boolean => word.startsWith('de_') || KNOWN.includes(word);
 
 /** The one map that is meant when several words look like one: "as_monaco vs ka_boom on de_nuke". '' when nobody can tell. */
 export function oneMap(maps: string[]): string {
@@ -72,8 +82,9 @@ export function dateInName(name: string, dayFirst: () => boolean | null = () => 
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
-const MONTH = `(${MONTHS.join('|')})[a-z]{0,6}`;
-const month = (s: string): number => MONTHS.indexOf(s.toLowerCase()) + 1;
+// (whole names: the Finnish "marras" is no March)
+const MONTH = '(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)(?![a-z])';
+const month = (s: string): number => MONTHS.indexOf(s.slice(0, 3).toLowerCase()) + 1;
 const TIME = '(?:(?:,? | at |T)(\\d{1,2}):(\\d\\d)(?::\\d\\d)?(?: ?([ap])\\.?m\\b)?)?';
 const YEAR_FIRST = new RegExp(`(?<!\\d)(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})(?!\\d)${TIME}`, 'gi');
 const YEAR_MONTH_DAY = new RegExp(`(?<!\\d)(\\d{4})-${MONTH}-(\\d{1,2})(?!\\d)${TIME}`, 'gi');

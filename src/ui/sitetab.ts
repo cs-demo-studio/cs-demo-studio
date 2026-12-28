@@ -41,7 +41,7 @@ export class SiteTab {
   private reading = false;
 
   constructor(site: DemoSite, o: SiteTabOptions) {
-    this.site = site;
+    this.site = { ...site };
     this.o = o;
     const state: Column<SiteDemo> = { key: 'local', title: 'Download', width: 96, value: (d) => this.stateOf(d), sort: (d) => (d.localFile ? 1 : 0), title_: (d) => this.progressOf(d) };
     this.list = new ListView<SiteDemo>(site.matches ? [
@@ -71,7 +71,7 @@ export class SiteTab {
       h('div.demobrowser-row', null,
         h('div.vg-field', null, h('label.vg-label', { style: 'width:auto' }, 'Find:'), this.filter),
         h('span', { style: 'flex:1' }),
-        button('Remove site', () => o.onRemove(), { title: `Take ${site.name} out of this window` })),
+        button('Remove site', () => o.onRemove(), { title: 'Take this site out of this window' })),
       this.list.el,
       h('div.demobrowser-row', null, this.status, h('span', { style: 'flex:1' }), this.moreBtn));
     this.moreBtn.hidden = true;
@@ -80,6 +80,12 @@ export class SiteTab {
   get selected(): SiteDemo | null { return this.list.selected; }
   focus(): void { this.list.el.focus(); }
   say(text: string): void { setText(this.status, text); }
+  /** Another list of the same host came or went, so the tab has another name. */
+  rename(name: string): void {
+    if (name === this.site.name) return;
+    this.site.name = name;
+    if (this.loaded) this.showRows();
+  }
 
   /** The tab was opened: reads the list, or goes on where it stopped when the tab was left. */
   shown(): void { if (!this.reading && (!this.loaded || (this.more && this.moreBtn.hidden))) void this.read(); }
@@ -144,6 +150,11 @@ export class SiteTab {
     if (!row) return;
     if (file) row.localFile = file;
     this.list.refreshRow(row);
+  }
+
+  /** A new file has this name now: the demos that were in it before are gone. */
+  lost(file: string, but: SiteDemo): void {
+    for (const d of this.all) if (d.localFile?.toLowerCase() === file.toLowerCase() && (d.site !== but.site || d.id !== but.id)) { d.localFile = null; this.list.refreshRow(d); }
   }
 
   private stateOf(d: SiteDemo): string {
