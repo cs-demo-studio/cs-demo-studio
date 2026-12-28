@@ -170,13 +170,24 @@ async function copied(part: string, free: () => Promise<string>, marker: string,
   }
 }
 
+/** The files that removeLater is after (Windows does not tell large letters from small ones). */
+const leaving = new Set<string>();
+const nameOf = (file: string): string => path.resolve(file).toLowerCase();
+
+/** A new file has this name: the one that was to be deleted is gone, for example with the drive that was
+ *  pulled out, and the new one must not be taken for it. */
+export function takenAgain(part: string): void { leaving.delete(nameOf(part)); }
+
 /** Deletes a file that another program has open, once it lets go of it. After ten minutes that is left
  *  to the next start of the program, which finds the marker. */
 export async function removeLater(part: string, marker: string): Promise<void> {
+  const name = nameOf(part);
+  leaving.add(name);
   for (let ms = 1000, all = 0; all < 600_000; all += ms, ms = Math.min(30_000, ms * 2)) {
     await new Promise<void>((r) => { setTimeout(r, ms).unref?.(); });
-    if (await removed(part)) { await removed(marker); return; }
+    if (!leaving.has(name) || await removed(part)) { leaving.delete(name); await removed(marker); return; }
   }
+  leaving.delete(name);
 }
 
 /** Both are there and as large as each other. */

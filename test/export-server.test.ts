@@ -533,6 +533,27 @@ test('the drive is pulled out in the middle: said in words, and the unfinished f
   }
 });
 
+test('a new video with the name of one that is still to be deleted keeps its file', async () => {
+  hurried(20);
+  const id = await begin('twice');
+  await c.append(id, 0, video.bytes.subarray(0, 200_000));
+  const onStick = (f: string) => f === videos || path.dirname(f) === videos;
+  broken({ rm: (f) => (onStick(f) ? Promise.resolve(null) : undefined), access: (f) => (onStick(f) ? fail('ENOENT') : undefined) });
+  await c.cancel(id);
+  assert.equal(markers().length, 1);
+  // another drive in the place of the one that was pulled out
+  Object.assign(fs.promises, real);
+  rmSync(at('twice.mp4.part'));
+  const next = await begin('twice');
+  await c.send(next, video);
+  // (the old one is looked for after 1, 3, 7 and 15 seconds, twenty times as fast here)
+  await wait(900);
+  assert.deepEqual(inFolder(), ['twice.mp4.part']);
+  assert.equal((await c.finish(next)).status, 200);
+  whole('twice.mp4');
+  assert.deepEqual([inFolder(), markers()], [['twice.mp4'], []]);
+});
+
 test('the top of a drive is a video folder like any other', async () => {
   mkdirSync(videos);
   // Windows does not make one, also when it is there

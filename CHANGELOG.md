@@ -73,6 +73,7 @@ All notable changes to this project are listed here. The format is based on
 - Guns are as loud from afar as in the game: the Scout is much quieter, the Galil and the SG552 carry a little
   further, the USP with a silencer less far. The Deagle and the SG552 no longer play a second sound that the
   game has a file for but never uses.
+- When a drive was pulled out during an export, the next export with the same name could lose its file.
 
 ## [3.2.0] - 2026-12-27
 

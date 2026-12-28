@@ -22,7 +22,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import { codeOf, isHeld, makeFolder, pause, plainFileError, UNREACHABLE, writeFileSafely } from './files.ts';
 import { SIDECAR_BYTES } from '../src/core/sidecar.ts';
-import { cleanUpAfter, exists, giveName, isWholeVideo, removed, removeLater, uniquePath, writeMarker, type Named } from './finished.ts';
+import { cleanUpAfter, exists, giveName, isWholeVideo, removed, removeLater, takenAgain, uniquePath, writeMarker, type Named } from './finished.ts';
 
 export interface ExportBegin { name: string; width: number; height: number; fps: number; frameFormat: 'jpeg' | 'png'; crf?: number }
 export interface ExportFileBegin { name: string; info?: string }
@@ -180,6 +180,7 @@ async function reservePath(dir: string, base: string, ext = '.mp4'): Promise<{ f
     const partPath = finalPath + '.part';
     try {
       const fh = await fsp.open(partPath, 'wx');
+      takenAgain(partPath);
       return { finalPath, partPath, fh };
     } catch (err) {
       if (codeOf(err) === 'EEXIST') continue;
