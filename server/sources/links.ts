@@ -4,9 +4,9 @@
 //
 // A link is listed as a demo unless something that is known speaks against it: the words of a command, or of something else.
 // A word that nobody knows makes it doubtful, no more: such a link counts when there is hardly a better one.
-import { mapsInText } from './facts.ts';
+import { mapsInText, withoutMaps } from './facts.ts';
 import type { Link } from './html.ts';
-import { about, ACTS, DEMO, DOES, GET, LISTS, LOADS, NUMBER, PAGE, SHOWS, STRONG, UNKNOWN, unknownWords, wordsOf } from './words.ts';
+import { about, ACTS, DEMO, DOES, GET, LISTS, LOADS, NUMBER, OTHER, SHOWS, STRONG, UNKNOWN, unknownWords, wordsOf } from './words.ts';
 
 export interface PageLink {
   link: Link;
@@ -70,7 +70,7 @@ const pathOf = (u: URL): string[] => endOf(u.pathname).split('/').filter(Boolean
 // ------------------------------------------------------------------ names and commands
 
 /** "Rapid vs Nexus", "Rapid - Nexus", a map, a day: nobody calls a command so. */
-const VERSUS = /[\p{L}\d][\s_-]+(?:vs?|versus|x|gegen|kontra|contra|против)\.?[\s_-]+[\p{L}\d]|\p{L}\s+[-:\u2013\u2014]\s+\p{L}/iu;
+const VERSUS = /[\p{L}\d][\s_-]+(?:vs?|versus|x|gegen|kontra|contra|против)\.?[\s_-]+[\p{L}\d]|\p{L}\d*\s+[-:\u2013\u2014]\s+(?:\d*\p{L}|\d{3,})/iu;
 const DAY = /\d{1,4}[-./]\d{1,2}[-./]\d{1,4}/;
 export const isNamed = (s: string): boolean => VERSUS.test(s) || DAY.test(s) || mapsInText(s).length > 0;
 /** Letters and digits at random, as in a signature, can spell anything. */
@@ -97,7 +97,8 @@ function isCommand(s: string): boolean {
 /** What a link says: its text, or the title of its picture. */
 export const saysOf = (l: PageLink): string => (/\p{L}{2}/u.test(l.text) ? l.text : l.link.title || l.text);
 
-/** Which words of the links on a page are names: those that differ from row to row. A command is the same in every row. */
+/** Which words of the links on a page are names: those that differ from row to row. A command is the same in every row, and
+ *  where one row has "get", another one can have "finish". */
 export interface Names {
   /** Whether a link is called by a name. */
   text(l: PageLink): boolean;
@@ -109,7 +110,18 @@ export interface Names {
 class Column {
   readonly rows = new Set<unknown>();
   readonly words = new Map<string, Set<unknown>>();
+  private varied: boolean | undefined;
   add(word: string, row: unknown): void { this.rows.add(row); const rows = this.words.get(word); if (rows) rows.add(row); else this.words.set(word, new Set([row])); }
+  /** Whether a word is a name: there are others, hardly one of them is a verb, and it is not in every row. */
+  isName(word: string): boolean {
+    this.varied ??= this.words.size > 1 && [...this.words.keys()].filter((w) => about(w) & (ACTS | DOES | GET | SHOWS)).length * 2 < this.words.size;
+    if (!this.varied) return false;
+    const mine = this.words.get(word)?.size ?? 0, all = this.rows.size;
+    let cells = 0;
+    for (const rows of this.words.values()) cells += rows.size;
+    // (with several links in each row the one that most rows have is a button: "Rapid vs Nexus" and "Comments")
+    return cells <= 1.5 * all ? mine < all : mine * 2 <= all && this.words.size * 2 > all;
+  }
 }
 function columnOf(all: Map<string, Column>, key: string): Column { let c = all.get(key); if (!c) all.set(key, c = new Column()); return c; }
 
@@ -121,12 +133,10 @@ export function namesOn(links: readonly PageLink[], rowOf: (l: PageLink) => unkn
 
   // what the links of one form are called
   const forms = once(() => { const all = new Map<string, Column>(); for (const l of links) columnOf(all, formOf(l.url)).add(wordAt(saysOf(l)), rowOf(l)); return all; });
-  // (one row can have "Stop recording" and the next one "Delete recording": of names, few have such words)
-  const named = new Map<Column, boolean>();
-  const holdsNames = (c: Column): boolean => { let it = named.get(c); if (it === undefined) named.set(c, it = c.rows.size > 1 && c.words.size * 2 > c.rows.size && [...c.words.keys()].filter((s) => about(s) & (ACTS | DOES)).length * 2 < c.words.size); return it; };
 
-  // what stands at one place of the addresses that have all the rest in common, but for numbers and unknown words
-  const rest = (s: string): string => (about(s) & UNKNOWN ? 'w' : plainly(s));
+  // what stands at one place of the addresses that have all the rest in common, but for numbers, names of files and maps, and
+  // unknown words
+  const rest = (s: string): string => (about(s) & UNKNOWN || /\.dem(?![a-z])/i.test(s) || mapsInText(s).length ? 'w' : plainly(s));
   function readAddress(u: URL): { places: (number | string)[]; words: string[]; key: (i: number) => string } {
     const path = pathOf(u), asks = [...u.searchParams].slice(0, MAX_ASKED), words = [...path, ...asks.map(([, v]) => v)], known = words.map(rest);
     const places = [...path.keys(), ...asks.map(([k]) => `?${k}`)], join = (at: number): string => `${u.origin} ${known.map((w, i) => `${i < path.length ? '/' : `${places[i]}=`}${i === at ? 'w' : w}`).join('')}`;
@@ -138,27 +148,17 @@ export function namesOn(links: readonly PageLink[], rowOf: (l: PageLink) => unkn
     for (const l of links) { const { words, key } = readAddress(l.url), row = rowOf(l); words.forEach((w, i) => { if (/\p{L}/u.test(w)) columnOf(all, key(i)).add(wordAt(w), row); }); }
     return all;
   });
-  // (also when one of them is known: "/demos/public/90" and "/demos/deathmatch/89". But "/demo/90/players" says nothing about
-  // "/demo/90/xyz", nor "?do=forum" about "?do=xyz".)
-  const varies = new Map<string, boolean>();
-  const holdsWords = (key: string, before: boolean): boolean => {
-    let it = varies.get(key);
-    const c = columns().get(key);
-    if (it === undefined) varies.set(key, it = !!c && ((c.words.size > 2 && [...c.words.values()].every((r) => r.size * 2 <= c.rows.size)) || (before && [...c.words.keys()].some((w) => (about(w) & ~NUMBER) === PAGE))));
-    return it;
-  };
 
   return {
     text(l) {
       const says = saysOf(l);
       if (isNamed(says)) return true;
       if (!/\p{L}{2}/u.test(says)) return false;
-      const form = forms().get(formOf(l.url)), mine = form?.words.get(wordAt(says));
-      return !!form && !!mine && holdsNames(form) && mine.size < form.rows.size;
+      return !!forms().get(formOf(l.url))?.isName(wordAt(says));
     },
     at(l, place) {
-      const { places, key } = readAddress(l.url), i = places.indexOf(place);
-      return i >= 0 && holdsWords(key(i), typeof place === 'number' ? typeof places[i + 1] === 'number' : !TO_DO.test(place.slice(1)));
+      const { places, words, key } = readAddress(l.url), i = places.indexOf(place);
+      return i >= 0 && !!columns().get(key(i))?.isName(wordAt(words[i]));
     },
   };
 }
@@ -175,43 +175,49 @@ export function doesSomething(l: PageLink, here: URL): boolean {
 const isStrange = (word: string): boolean => /^\p{L}+$/u.test(word) && !!(about(word) & UNKNOWN);
 const isNumber = (s: string): boolean => /^\d+$/.test(s);
 
-/** `command`: it does something else. `doubtful`: it may, because a word that nobody knows stands where a command can stand. */
-export type Verdict = 'fine' | 'doubtful' | 'command';
+/** What a link does. `command`: something else than handing out a demo. `doubtful`: it may, because a word that nobody knows
+ *  stands where a command can stand. */
+export interface Judged {
+  verdict: 'fine' | 'doubtful' | 'command';
+  /** All that it says is that it hands out a demo: "Download", "Demo (25 MB)", a picture with the address "/download/17". Only
+   *  such a link is followed without a click of its own, from the page about a demo to the file: that page can also have "Finish"
+   *  or "Download melden". */
+  clear: boolean;
+}
 
-/** What a link does. `file`: the demo file that it names, `itself`: its address is the one of that file. */
-export function judge(l: PageLink, here: URL, names: Names, file = '', itself = false): Verdict {
+/** `file`: the demo file that the link names, `itself`: its address is the one of that file. */
+export function judge(l: PageLink, here: URL, names: Names, file = '', itself = false): Judged {
+  const command: Judged = { verdict: 'command', clear: false };
   const without = (s: string): string => (file ? s.split(file).join(' ') : s).trim(), says = without(saysOf(l)), what = about(says), words = wordsOf(says), name = names.text(l);
   // (what is called by the name of the file is the file)
-  const told = !!(what & LOADS) || (!!file && l.text.includes(file)) || (!!(what & (DEMO | GET)) && !(what & (UNKNOWN | ACTS))), sure = told || name || itself;
+  const called = !!file && l.text.includes(file), told = !!(what & LOADS) || called || (!!(what & (DEMO | GET)) && !(what & (UNKNOWN | ACTS))), sure = told || name || itself;
 
   // its address: "/demo/17/delete", "?action=stop_recording&id=17", "?demo=delete". (A folder with files can be called after a
   // team, and "server=kill-zone" is only a name.)
   const does = (s: string): boolean => { const c = commandIn(s); return c === 'sure' || (c === 'likely' && !sure); };
-  const parts = without(within(l.url, here)).split('/').map((p) => p.trim()).filter(Boolean), asks = asked(l.url, here).map(([k, v]): [string, string] => [k, without(v)]);
-  if (parts.some((p) => does(p) && !(itself && wordsOf(p).length > 1))) return 'command';
+  const path = pathOf(l.url).map((p) => (file && p.includes(file) ? '0' : p)), first = path.length - within(l.url, here).split('/').filter(Boolean).length, asks = asked(l.url, here).map(([k, v]): [string, string] => [k, without(v)]);
+  if (path.some((p, i) => i >= first && !!p && does(p) && !(itself && wordsOf(p).length > 1) && (!!(about(p) & STRONG) || !names.at(l, i)))) return command;
   for (const [k, v] of asks) {
     if (v === '0' || SORTS.test(k)) continue;
-    if (k !== 'off' && commandIn(k) === 'sure') return 'command';
-    if ((chooses(k) || about(k) & UNKNOWN || (about(v) & (STRONG | UNKNOWN)) === STRONG) && does(v)) return 'command';
+    if (k !== 'off' && commandIn(k) === 'sure') return command;
+    if ((chooses(k) || about(k) & UNKNOWN || (about(v) & (STRONG | UNKNOWN)) === STRONG) && does(v)) return command;
   }
   // "/hltv/start/1" and "?do=start&id=1". (But a question can be called "start", and "/record/17" can be a recording.)
-  const path = pathOf(l.url).map((p) => (file && p.includes(file) ? '0' : p));
   const atNumber = (i: number): boolean => i > 0 && (isNumber(path[i - 1]) || isNumber(path[i + 1] ?? ''));
-  if (!(what & LOADS) && !itself && (path.some((p, i) => atNumber(i) && begins(p)) || asks.some(([k, v]) => TO_DO.test(k) && begins(v)))) return 'command';
+  if (!(what & LOADS) && !itself && (path.some((p, i) => atNumber(i) && begins(p)) || asks.some(([k, v]) => TO_DO.test(k) && begins(v)))) return command;
 
-  // its text: "Delete", "Hide", "Stop HLTV", "Stop recording", "Start". ("World record" is a name.)
+  // its text: "Delete", "Hide", "Stop HLTV", "Stop recording", "Start". ("World record" is a name, and so is the team "Purge" in a
+  // row of teams.)
   const text = isNamed(says) ? '' : commandIn(says), alone = words.length === 1;
-  if (text === 'sure' && (alone || ((what & STRONG || (!name && isCommand(says))) && (!itself || words.length < 3)))) return 'command';
-  if (text === 'likely' && !name && !itself) return 'command';
-  if (!name && !told && commandIn(without(l.link.title)) === 'sure') return 'command';
+  if (text === 'sure' && (alone ? !name || !!(what & STRONG) : (what & STRONG || (!name && isCommand(says))) && (!itself || words.length < 3))) return command;
+  if (text === 'likely' && !name && !itself) return command;
+  if (!name && !told && commandIn(without(l.link.title)) === 'sure') return command;
+  if (what & DOES && alone && !name && !itself) return command;
+
   // "Xyz" with the address "/xyz/17": it may be called after what it does. (Not when names stand there.)
   const ofPage = (p: string): boolean => `${here.pathname}/`.includes(`/${p}/`);
   const said = (p: string): boolean => { const [w, more] = /\d/.test(p) ? [] : wordsOf(p.replace(/\.\w{2,5}$/, '')); return !!w && !more && !!(about(w) & UNKNOWN) && words.includes(w); };
   const echoes = !name && !told && words.length < 3 && unknownWords(says) === 1 && (path.some((p, i) => said(p) && !ofPage(p) && !names.at(l, i)) || asks.some(([k, v]) => said(k) || (said(v) && !names.at(l, `?${k}`))));
-  if (itself) return echoes ? 'doubtful' : 'fine';
-  if (what & DOES && alone && !name) return 'command';
-
-  if (told) return 'fine';
   // "/demo/17/xyz", "/demo/xyz/17", "?a=xyz&id=17", "?action=xyz_abc", "?xyz=17", and "?cmd=3" where the text does not help
   const silent = !!(what & UNKNOWN) || !(what & ~NUMBER);
   const strange = path.some((p, i) => atNumber(i) && (isStrange(p) || about(p) & ACTS) && !ofPage(p) && !names.at(l, i)) || asks.some(([k, v]) => {
@@ -219,37 +225,53 @@ export function judge(l: PageLink, here: URL, names: Names, file = '', itself = 
     const odd = isStrange(v) ? !known || chooses(k) : TO_DO.test(k) && !!(a & (UNKNOWN | ACTS)) && !(a & (GET | DEMO));
     return (odd && !names.at(l, `?${k}`)) || (!known && (!v || isNumber(v))) || (silent && TO_DO.test(k) && isNumber(v));
   });
-  // "Clear all", "Upload demo"
-  return strange || echoes || (!name && (text === 'sure' || (!!(what & DOES) && !unknownWords(says)))) ? 'doubtful' : 'fine';
+  // ("Clear all", "Upload demo")
+  const doubtful = echoes || (!itself && !told && (strange || (!name && (text === 'sure' || (!!(what & DOES) && !unknownWords(says))))));
+
+  const t = about(withoutMaps(says)), address = about([...path.slice(first), ...asks.flat()].join(' ')), folders = about(path.slice(0, -1).join(' '));
+  const plainly = !(t & UNKNOWN), download = plainly && !!(t & LOADS), demo = (plainly && !!(t & (DEMO | GET))) || isNamed(says), picture = !(t & ~NUMBER);
+  const clear = !doubtful && !(t & (ACTS | DOES | OTHER)) && (download || called || (itself && (demo || !(folders & (UNKNOWN | ACTS | DOES | OTHER))))
+    || (!strange && ((demo && !!(address & (LOADS | GET | DEMO) || (t & DEMO))) || (picture && !!(address & (LOADS | GET))))));
+  return { verdict: doubtful ? 'doubtful' : 'fine', clear };
 }
 
 // ------------------------------------------------------------------ the next page
 
-const PAGE_WORD = '(?:page|paged|pages|pg|p|pag|pagina|page_?(?:no|nr|num)|seite|strona|str|strana|stranka|sayfa|sivu|sida|side|oldal|hoja|folha|blatt|np|pn|cpage)';
-export const PAGE_LINK = new RegExp(`[?&;](?:${PAGE_WORD}|(?:row|limit)?start|offset|from|skip|st|off)=\\d+|/(?:page|seite|strona|strana|stranka|pagina|sayfa|oldal|hoja|p)[/_:-]?\\d+|/(?:index|list|browse|archive|offset)/\\d+`, 'i');
+const PAGE_WORDS = '(?:page|paged|pages|pg|pgno|pgnum|p|pnum|pnr|pag|pagina|page_?(?:no|nr|num)|seite|strona|strony|(?:nr|numer)_?strony|str|str_?num|strana|stranka|stranica|sayfa|sivu|sida|side|oldal|hoja|folha|blatt|blad|puslapis|lapa|lehekulg|trang|halaman|faqe|np|pn|cpage|cstart|site)';
+export const PAGE_LINK = new RegExp(`[?&;](?:${PAGE_WORDS}|(?:row|limit)?start|offset|from|skip|st|off)=\\d+|/(?:page|seite|strona|strana|stranka|pagina|sayfa|oldal|hoja|p)[/_:-]?\\d+|/(?:index|list|browse|archive|offset)/\\d+`, 'i');
 /** (Also "pageNumber" and "currentpage".) */
-const PAGE_KEY = new RegExp(`^${PAGE_WORD}$|page|pagin|seite|stran|sayfa`, 'i');
-const PAGE_NUMBER = new RegExp(`[?&;]${PAGE_WORD}=(\\d{1,5})(?!\\d)|/(?:page|seite|strona|strana|pagina)[/_-]?(\\d{1,5})(?!\\d)`, 'i');
+const PAGE_KEY = new RegExp(`^${PAGE_WORDS}$|page|pagin|seite|stran|sayfa`, 'i');
+const PAGE_NUMBER = new RegExp(`[?&;]${PAGE_WORDS}=(\\d{1,5})(?!\\d)|/(?:page|seite|strona|strana|pagina)[/_-]?(\\d{1,5})(?!\\d)`, 'i');
+/** At which demo a list goes on. (The second ones can be something else, so their number has to fit.) */
+const OFFSET = /^(?:offset|(?:row|limit)start|start_?from|skip|min)$/i, MAYBE_OFFSET = /^(?:start|from|st|off|begin|first|index|limit|board|topic|[of])$/i;
 /** Which page of a list this is. */
 export const numberOf = (url: URL): number => { const m = PAGE_NUMBER.exec(url.pathname + url.search); return Number(m?.[1] ?? m?.[2]) || 1; };
 
-/** Whether a link can lead to the next page: it says so by "rel" or in the way of a page number, or it asks for nothing
- *  that is not known. A "2" in the row of a demo is about that demo. */
-export function mayBePage(l: PageLink, here: URL, besideDemo: boolean): boolean {
-  const { url } = l, parts = within(url, here).split('/').filter(Boolean);
-  if (commandIn(parts.at(-1) ?? '') || parts.some((p) => commandIn(p) === 'sure')) return false;
-  const sure = PAGE_LINK.test(url.pathname + url.search) || /(?:^|\s)next(?:\s|$)/i.test(l.link.rel);
-  return asked(url, here).every(([k, v]) => {
-    if (!v || v === '0' || SORTS.test(k)) return true;
-    const a = about(v);
-    if ((k !== 'off' && commandIn(k)) || commandIn(v)) return false;
-    return sure || (!(TO_DO.test(k) && (a & UNKNOWN || !(a & (SHOWS | DEMO | LISTS)))) && !(about(k) & UNKNOWN && a & UNKNOWN) && !(besideDemo && /\d/.test(v)));
-  });
+/** What the address of a link says about being another page of a list. `page`: it is called so ("?page=2", "/page/2"), or goes
+ *  on some demos further ("?start=25"). `other`: it asks for something that nobody knows, or that may be the number of a server.
+ *  `command`: it does something. The program opens the next page without a click, and a panel can have "Start HLTV: 1 (running)
+ *  2 3" with the address "?start=2". `count`: how many demos this page has. */
+export function pagingOf(l: PageLink, here: URL, number: number, count: number): 'page' | 'plain' | 'other' | 'command' {
+  const { url } = l, parts = within(url, here).split('/').filter(Boolean), flags = new Set(url.search.slice(1).split(/[&;]/).filter((q) => !q.includes('=')).map(unescapeUrl));
+  if (commandIn(parts.at(-1) ?? '') || parts.some((p, i) => commandIn(p) === 'sure' || (begins(p) && isNumber(parts[i + 1] ?? '')) || (i > 0 && begins(p) && isNumber(parts[i - 1])))) return 'command';
+  let page = PAGE_LINK.test(url.pathname), other = false, counted = false;
+  for (const [k, v] of asked(url, here)) {
+    // ("?delete&id=2", but "del=&page=2" is only empty)
+    if (!v && flags.has(k)) { if (commandIn(k) || begins(k)) return 'command'; other ||= !!(about(k) & UNKNOWN); }
+    if (!v || (v === '0' && !TO_DO.test(k)) || SORTS.test(k)) continue;
+    if ((k !== 'off' && commandIn(k)) || commandIn(v) || (chooses(k) && begins(v))) return 'command';
+    const a = about(v), n = /^(?:(\d+)\.)?(\d+)(?:,\d+)?$/.exec(v), before = /^(?:(\d+)\.)?(\d+)/.exec(here.searchParams.get(k) ?? '');
+    if (!n) { other ||= TO_DO.test(k) ? !!(a & UNKNOWN) || !(a & (SHOWS | DEMO | LISTS)) : !!(about(k) & UNKNOWN && a & UNKNOWN); continue; }
+    // ("board=3.20": the 20 that follows the number of a board)
+    const further = Number(n[2]) - (before && before[1] === n[1] ? Number(before[2]) : 0);
+    if (PAGE_KEY.test(k) || OFFSET.test(k) || (MAYBE_OFFSET.test(k) && further > 4 && further <= 500 && Number(n[2]) !== number + 1)) page = true;
+    // ("s=50" on a page with some 50 demos)
+    else if (k.length === 1 && further >= 10 && further % 5 === 0 && further >= count && further <= 4 * count + 5) page = true;
+    // ("page=1&xyz=2" that is called "2" is about the second xyz, "page=1&total=80" is a page)
+    else if (MAYBE_OFFSET.test(k) || TO_DO.test(k) || begins(k) || (about(k) & UNKNOWN && Number(n[2]) === number + 1)) other = true;
+    else if (about(k) & UNKNOWN) counted = true;
+  }
+  return other || (counted && !page) ? 'other' : page ? 'page' : 'plain';
 }
-
-/** Whether "2" is one of several numbers that are no pages: "Start HLTV: 1 2 3" with "?rec=1", "?rec=2" and "?rec=3". In a list of
- *  pages the first one is this page, or its question is called "page" or the like. `first`: the links that are called "1". */
-export function countsSomethingElse(url: URL, here: URL, number: number, first: readonly URL[]): boolean {
-  const same = asked(url, here).filter(([k, v]) => isNumber(v) && Number(v) === number + 1 && !PAGE_KEY.test(k));
-  return same.some(([k]) => first.some((u) => u.pathname === url.pathname && u.searchParams.get(k) === String(number)));
-}
+/** Whether a link asks for something with this number, and this page did not. */
+export const asksFor = (url: URL, here: URL, number: number): boolean => asked(url, here).some(([, v]) => v === String(number));

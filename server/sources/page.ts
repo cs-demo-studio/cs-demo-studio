@@ -4,8 +4,8 @@
 // What a link does is in links.ts.
 import { beginsLikeMap, dateInName, dateOfTime, datesInText, dayIsFirst, isMap, mapInHltvName, mapInName, mapsInText, oneMap, sizeInText, withoutMaps } from './facts.ts';
 import { decodeEntities, type Doc, type El, type Link, plain, queryEncoder, readDoc } from './html.ts';
-import { asked, asksOf, countsSomethingElse, doesSomething, endOf, folderOf, formOf, isNamed, judge, kindOf, mayBePage, namesOn, numberOf, type Names, pageFolder, PAGE_LINK, type PageLink, unescapeUrl, within } from './links.ts';
-import { about, DEMO, DOES, GET, LISTS, LOADS, MATCH, OTHER, SHOWS, speaks, UNKNOWN, wordsOf } from './words.ts';
+import { asked, asksFor, asksOf, doesSomething, endOf, folderOf, formOf, isNamed, judge, kindOf, namesOn, type Names, numberOf, pageFolder, PAGE_LINK, type PageLink, pagingOf, unescapeUrl, within } from './links.ts';
+import { about, ACTS, DEMO, DOES, GET, LISTS, LOADS, MATCH, OTHER, SHOWS, speaks, UNKNOWN, wordsOf } from './words.ts';
 
 export interface PageDemo {
   url: string;
@@ -16,6 +16,8 @@ export interface PageDemo {
   map: string;
   date: string;
   size: number;
+  /** Its link says clearly that it hands out the demo, and nothing else (links.ts). */
+  clear: boolean;
 }
 
 export interface OtherPage {
@@ -39,6 +41,10 @@ export interface DemoPage {
   inside: string[];
   /** It calls itself a page of demos. */
   about: boolean;
+  /** For the page about one demo: links that say "Download" or "Demo" and no more, wherever they stand, and whether the page
+   *  tells of the map and the day of that demo. */
+  hands: string[];
+  same: boolean;
 }
 
 const MAX_DEMOS = 20_000;
@@ -48,6 +54,8 @@ const MAX_CARD = 400;
 const MAX_ADDRESS = 2_000;
 /** Nobody makes links that ask for more things than this, nor a page with so many letters in the addresses of its links. */
 const MAX_QUESTIONS = 40;
+/** So much of the page about one demo is searched for its map and its day. */
+const MAX_ONE = 20_000;
 const MAX_LETTERS = 16 * 1024 * 1024;
 
 // ------------------------------------------------------------------ words and names
@@ -107,7 +115,7 @@ function filesOf(url: URL, link: { download: string; title: string }, text: stri
 export function demoAt(url: URL): PageDemo {
   const files = filesOf(url, { download: '', title: '' }, ''), hit = files.find((f) => DEMO_FILE.test(f.file)) ?? files.find((f) => PACKED_FILE.test(f.file));
   const name = hit ? withoutEnding(hit.file) : '';
-  return { url: url.href, name, file: !!hit, map: mapInName(name), date: dateInName(name), size: 0 };
+  return { url: url.href, name, file: !!hit, map: mapInName(name), date: dateInName(name), size: 0, clear: true };
 }
 
 // ------------------------------------------------------------------ what stands around a link
@@ -198,8 +206,9 @@ interface Found {
   /** The address without the query, and what the query asks. */
   path: string;
   asks: string;
-  /** It is called by a word that nobody knows, and that stands in its address, too. */
+  /** It may do something else, or nobody knows (links.ts). */
   doubtful: boolean;
+  clear: boolean;
 }
 
 /** Two links with the same file name lead to two demos when they are files in two folders, or when they ask for two
@@ -226,14 +235,14 @@ function namedDemos(doc: Doc, links: PageLink[], here: URL, names: Names, judged
       || (mapInName(withoutEnding(f.file)) !== '' && !beginsLikeMap(f.file) && !/\/maps?\//i.test(folder))));
     if (!hit) continue;
     judged.add(url.href);
-    const verdict = judge(l, here, names, hit.file, hit.by === 'attribute' || hit.by === 'path');
+    const { verdict, clear } = judge(l, here, names, hit.file, hit.by === 'attribute' || hit.by === 'path');
     if (verdict === 'command') continue;
     // (where the file is only asked for, nothing may speak of a demo: "?xyz=a.dem" that is called "Xyz", and links for sharing)
     const other = (s: string): string => s.split(hit.file).join(' ').split(withoutEnding(hit.file)).join(' '), gets = about(other(`${path} ${url.search ? [...url.searchParams].flat().join(' ') : ''} ${says}`)) & (DEMO | GET);
     const silent = hit.by !== 'attribute' && hit.by !== 'path' && !gets && !!(about(other(says)) & UNKNOWN) && !names.text(l);
     if (silent && hit.by === 'an address in the query') continue;
     const doubtful = silent || verdict === 'doubtful', rank = doubtful ? 0 : hit.by === 'attribute' ? 3 : hit.by === 'path' ? 2 : hit.by === 'an address in the query' ? 0 : hit.by !== 'query' || gets ? 1 : 0;
-    const it: Found = { el: link.el, url, file: hit.file, rank, path: url.origin + url.pathname, asks: asksOf(url), doubtful };
+    const it: Found = { el: link.el, url, file: hit.file, rank, path: url.origin + url.pathname, asks: asksOf(url), doubtful, clear: clear && !doubtful };
     const key = hit.file.toLowerCase(), others = byName.get(key) ?? { demos: [], byHref: new Map<string, Found>() };
     byName.set(key, others);
     // (hundreds of files with one name: they are compared by their address alone)
@@ -265,8 +274,11 @@ interface Likely {
   /** Its row must name a map: a date alone is no sign, because news and topics have one too. */
   needsMap: boolean;
   doubtful: boolean;
+  clear: boolean;
 }
 
+/** Something below a page of demos: "/demos/rapid-vs-nexus", "/download/final". */
+const BELOW_DEMOS = /(?:demos?|downloads?)\/[^/?#]{3,}/i;
 /** Servers, maps and days to choose from: "/server/3", "/demos/map/5", "?page=server&id=3", "/demos/2026-12-27". */
 const CHOICE = /(?:^|[/?&=_-])(?:servers?|maps?)(?=[/.=?&_-]|$)/i, ONE_CHOICE = /\/(?:servers?|srv|maps?|day|date|month|year)\/[^/?]+\/?$|[/=]\d{4}-\d{1,2}(?:-\d{1,2})?\/?$/i;
 /** What has a number at its beginning or its end, as site programs make addresses: "/69", "/match/69-rapid", "/90-week-1.html", "/week-1.90/". */
@@ -312,9 +324,9 @@ function likelyDemos(doc: Doc, links: PageLink[], here: URL, named: Found[], nam
     const mark = gets && (page || address || words || DEMO_ENDING.test(doc.text.slice(Math.max(0, link.el.from - MAX_ROW), link.el.to + MAX_ROW))) ? gets
       : address ? 2 : words ? 1 : page && !named.length && (shows || NUMBERED.test(path)) && !CHOICE.test(path) ? 0 : -1;
     // (a map or a server alone chooses which demos are shown, and is no demo)
-    if (mark < 0 || (url.pathname === here.pathname && asked(url, here).every(([k]) => FILTER.test(k))) || (!gets && !words && ONE_CHOICE.test(path)) || !(packed || below || /\d/.test(withoutMaps(path)) || /(?:demos?|downloads?)\/[^/?#]{3,}/i.test(path))) continue;
+    if (mark < 0 || (url.pathname === here.pathname && asked(url, here).every(([k]) => FILTER.test(k))) || (!gets && !words && ONE_CHOICE.test(path)) || !(packed || below || /\d/.test(withoutMaps(path)) || BELOW_DEMOS.test(path))) continue;
     if (OTHER_VERSION.test(`${path} ${text.slice(0, 40)}`) || (words && !address && !page && oneOfMany(formOf(url))) || (packed && !surely && beginsLikeMap(lastPart(path)))) continue;
-    const verdict = judge(l, here, names);
+    const { verdict, clear } = judge(l, here, names);
     // (somebody's page is no demo, but "/hltv/player/90" may be one)
     const person = !gets && !words && ofPerson(path);
     if (verdict === 'command' || (about(says) & (OTHER | DEMO)) === OTHER || (person && !address)) continue;
@@ -322,7 +334,7 @@ function likelyDemos(doc: Doc, links: PageLink[], here: URL, named: Found[], nam
     const doubtful = person || verdict === 'doubtful';
     // a row can link the demo, its match and its players: the best one counts, or several of the same kind
     // (a post of a blog has a date and speaks of demos, too)
-    const rest = best.get(key), it: Likely = { el: link.el, url, mark, needsMap: !mark || person || TOPIC.test(path) || !(surely || (speaks(path) || (words && (page || !tells(text)))) && !packed), doubtful };
+    const rest = best.get(key), it: Likely = { el: link.el, url, mark, needsMap: !mark || person || TOPIC.test(path) || !(surely || (speaks(path) || (words && (page || !tells(text)))) && !packed), doubtful, clear: clear && !doubtful };
     if (!rest || (rest[0].doubtful && !doubtful) || (rest[0].doubtful === doubtful && mark > rest[0].mark)) best.set(key, [it]);
     else if (rest[0].doubtful === doubtful && mark === rest[0].mark && kindOf(it.url) === kindOf(rest[0].url)) rest.push(it);
   }
@@ -338,11 +350,13 @@ export interface ReadOptions {
   number?: number;
   /** How the page is encoded, when that is not UTF-8. */
   charset?: string;
+  /** The demo that this page is about, as the list says it. */
+  one?: { map: string; date: string };
 }
 
 export function readDemoPage(html: string, address: string, o: ReadOptions = {}): DemoPage {
   // (every link would carry a page's endless address along)
-  if (address.length > MAX_ADDRESS) return { demos: [], files: false, next: null, number: 1, pages: [], inside: [], about: false };
+  if (address.length > MAX_ADDRESS) return { demos: [], files: false, next: null, number: 1, pages: [], inside: [], about: false, hands: [], same: false };
   const doc = readDoc(html, address), here = new URL(address), encode = queryEncoder(o.charset);
   here.hash = '';
   for (const { el } of doc.links) el.to = Math.min(el.to, el.from + MAX_ROW);
@@ -362,20 +376,20 @@ export function readDemoPage(html: string, address: string, o: ReadOptions = {})
   const names = namesOn(links, (l) => groupOf(doc, l.link.el)), judged = new Set<string>(), named = namedDemos(doc, links, here, names, judged);
   const likely = likelyDemos(doc, links, here, named, names, judged);
   let dayFirst: boolean | null | undefined;
-  const day = () => (dayFirst === undefined ? dayFirst = dayIsFirst(doc.text) : dayFirst);
+  const dayOrder = () => (dayFirst === undefined ? dayFirst = dayIsFirst(doc.text) : dayFirst);
 
   /** The demos of these links with all that is known about them. */
-  const read = (some: { el: El; url: URL; file?: string; needsMap?: boolean }[]): PageDemo[] => {
+  const read = (some: { el: El; url: URL; file?: string; needsMap?: boolean; clear: boolean }[]): PageDemo[] => {
     const spots = some.map((s) => s.el.from).sort((a, b) => a - b);
     const below = (at: number): number => { let a = 0, b = spots.length; while (a < b) { const m = (a + b) >> 1; if (spots[m] < at) a = m + 1; else b = m; } return a; };
     const count = (from: number, to: number): number => below(to) - below(from);
     const out: PageDemo[] = [];
-    for (const { el, url, file, needsMap } of some) {
+    for (const { el, url, file, needsMap, clear } of some) {
       const near = around(doc, el, count), own = near.filter((n) => n.own);
       const inRow = file ? '' : own.map((n) => fileInText(n.text, false)).find(Boolean) ?? '';
-      const name = withoutEnding(file || inRow), facts = factsOf(doc, el, name, !!name, near, day);
+      const name = withoutEnding(file || inRow), facts = factsOf(doc, el, name, !!name, near, dayOrder);
       if (!file && !inRow && !facts.map && (needsMap || !facts.date)) continue;
-      out.push({ url: url.href, name: name || rowName(doc, el, url, near), file: !!name, ...facts });
+      out.push({ url: url.href, name: name || rowName(doc, el, url, near), file: !!name, ...facts, clear });
     }
     return out;
   };
@@ -395,7 +409,13 @@ export function readDemoPage(html: string, address: string, o: ReadOptions = {})
   const besideDemo = ({ link, url }: PageLink): boolean => (!!url.search || /\d/.test(url.pathname)) && rows.has(groupOf(doc, link.el));
   const inside = [...new Set(others.filter((l) => l.link.kind !== 'link' && sameSite(l.url, here)).map((l) => l.url.href))].slice(0, MAX_INSIDE);
   const pages = otherPages(others.filter((l) => !known.has(l.url.href) && !besideDemo(l)), here, /^\s*index of\b/i.test(doc.title));
-  return { demos, files, number, next: nextPage(others.filter((l) => !known.has(l.url.href) && mayBePage(l, here, besideDemo(l))), here, number), pages, inside, about: speaks(endOf(here.pathname + here.search)) || !!((about(doc.title) | about(doc.heads)) & DEMO) };
+  const { one } = o, text = one ? doc.text.slice(0, MAX_ONE).toLowerCase() : '', day = one?.date.slice(0, 10) ?? '';
+  const hands = !one ? [] : [...new Set(links.filter((l) => {
+    const says = `${l.text} ${l.link.title}`, asks = within(l.url, here) + l.url.search;
+    return !known.has(l.url.href) && l.url.href !== here.href && (/\d/.test(asks) || BELOW_DEMOS.test(asks)) && !tells(says) && !!((about(says) & (LOADS | DEMO)) | (about(asks) & (LOADS | GET))) && judge(l, here, names).clear;
+  }).map((l) => l.url.href))];
+  const same = !!one && !!(one.map || day) && (!one.map || text.includes(one.map)) && (!day || [...datesInText(plain(text), dayOrder), ...timesIn(doc, 0, text.length)].some((d) => d.startsWith(day)));
+  return { demos, files, hands, same, number, next: nextPage(all.filter((l) => !known.has(l.url.href)), here, number, demos.length, besideDemo), pages, inside, about: speaks(endOf(here.pathname + here.search)) || !!((about(doc.title) | about(doc.heads)) & DEMO) };
 }
 
 /** What to call a demo when nothing names its file: what its row says, without the "Download" of the link. */
@@ -423,8 +443,10 @@ function inScripts(html: string, address: string, links: ReadonlySet<string>): P
     try { url = new URL(decodeEntities(said).replace(/\\u002f/gi, '/').replace(/\\\//g, '/'), address); } catch { continue; }
     const file = lastPart(unescapeUrl(url.pathname)), name = withoutEnding(file);
     url.hash = '';
-    if (!/^https?:$/.test(url.protocol) || !DEMO_FILE.test(file) || links.has(url.href) || judge({ link: NO_LINK, url, text: '' }, here, NO_NAMES, file, true) === 'command') continue;
-    if (!demos.has(url.href)) demos.set(url.href, { url: url.href, name, file: true, map: mapInName(name), date: dateInName(name), size: 0 });
+    if (!/^https?:$/.test(url.protocol) || !DEMO_FILE.test(file) || links.has(url.href) || judge({ link: NO_LINK, url, text: '' }, here, NO_NAMES, file, true).verdict === 'command') continue;
+    // (a script can also call "/api/finish/a.dem")
+    const clear = !(about(folderOf(unescapeUrl(url.pathname))) & (UNKNOWN | ACTS | DOES | OTHER));
+    if (!demos.has(url.href)) demos.set(url.href, { url: url.href, name, file: true, map: mapInName(name), date: dateInName(name), size: 0, clear });
   }
   return [...demos.values()];
 }
@@ -448,22 +470,28 @@ const sameSite = (a: URL, b: URL): boolean => {
   return x === y || x.endsWith(`.${y}`) || y.endsWith(`.${x}`);
 };
 
-function nextPage(links: PageLink[], here: URL, number: number): string | null {
+/** The next page of the list, null when there is none or when it is not sure enough: it is opened without a click.
+ *  `beside`: whether a link stands beside a demo, `count`: how many demos this page has. */
+function nextPage(all: PageLink[], here: URL, number: number, count: number, beside: (l: PageLink) => boolean): string | null {
   // ("next topic" is another list)
-  const mine = links.filter(({ link, url }) => link.kind === 'link' && sameSite(url, here) && !/prev_next=/.test(url.search));
-  const folder = here.pathname.endsWith('/') ? here.pathname : `${here.pathname}/`, stem = (u: URL): string => u.pathname.replace(/[-_.,:]?\d+/g, '');
-  // the same page with another number, or with another question
-  const paged = (url: URL): boolean => PAGE_LINK.test(url.pathname + url.search) || (url.pathname.startsWith(folder) && /^\d+\/?$/.test(url.pathname.slice(folder.length)))
-    || (/\d/.test(url.pathname) && url.pathname !== here.pathname && stem(url) === stem(here));
-  const same = (url: URL): boolean => url.pathname === here.pathname && url.search !== here.search, again = (url: URL): boolean => paged(url) || same(url);
-  const short = (s: string): string => (s.length > 40 ? '' : s), word = (l: (typeof mine)[number]): boolean => NEXT.test(bare(short(l.text))) || NEXT.test(bare(short(l.link.title)));
+  const mine = all.filter(({ link, url }) => link.kind === 'link' && url.href !== here.href && sameSite(url, here) && !/prev_next=/.test(url.search));
+  const base = here.pathname.replace(/(?:\.\w{2,5}|\/)$/, ''), stem = (u: URL): string => u.pathname.replace(/[-_.,:]?\d+/g, '');
+  // this page with another number in its path, or a number behind it: "/demos/2", "/demos-2.html"
+  const byPath = (url: URL): boolean => (url.pathname.startsWith(base) && /^[/_.,:-]?\d+(?:\.\w{2,5})?\/?$/.test(url.pathname.slice(base.length))) || (/\d/.test(url.pathname) && url.pathname !== here.pathname && stem(url) === stem(here));
+  const how = (l: PageLink): ReturnType<typeof pagingOf> => { const p = pagingOf(l, here, number, count); return p === 'plain' && byPath(l.url) && !beside(l) ? 'page' : p; };
+  const again = (l: PageLink): boolean => (l.url.pathname === here.pathname && l.url.search !== here.search) || byPath(l.url) || how(l) === 'page';
+  const said = (l: PageLink): string => [l.text, l.link.title].map((s) => (s.length > 40 ? '' : bare(s))).find((s) => NEXT.test(s)) ?? '';
+  // "Next page" and "Older posts" leave no doubt. "Next" can be the next map, and "Weiter" can go on with a recording.
+  const plainly = (l: PageLink): boolean => / \D*$/.test(said(l)) && how(l) !== 'command', next = (l: PageLink): boolean => !!said(l) && (how(l) === 'page' || (how(l) === 'plain' && again(l) && asksFor(l.url, here, number + 1)));
   // "2" leads to the second page when it is this page with another number: not a vote, not the two demos on a map
-  const numbered = (url: URL): boolean => [...url.searchParams].some(([k, v]) => /^\d+(?:\.\d+)?$/.test(v) && here.searchParams.get(k) !== v);
-  const digits = (s: string): string => bare(short(s)).replace(new RegExp(`^${PAGE_WORD} (?=\\d+$)`, 'i'), '');
-  const first = mine.filter((l) => digits(l.text) === String(number)).map((l) => l.url);
-  const counts = (l: (typeof mine)[number]): boolean => digits(l.text) === String(number + 1) && (same(l.url) ? numbered(l.url) : paged(l.url) && (stem(l.url) === stem(here) || !l.url.search)) && !countsSomethingElse(l.url, here, number, first);
-  const hit = mine.find((l) => /(?:^|\s)next(?:\s|$)/i.test(l.link.rel)) ?? mine.find((l) => again(l.url) && word(l)) ?? mine.find((l) => paged(l.url) && /(?:^|[\s_-])next(?:[\s_-]|$)/i.test(l.link.cls))
-    ?? mine.find(counts) ?? mine.find((l) => paged(l.url) && MORE.test(bare(short(l.text)))) ?? mine.find((l) => again(l.url) && /^[›→>]$/.test(l.text)) ?? mine.find(word) ?? mine.find((l) => again(l.url) && /^(?:»|>>)$/.test(l.text));
+  const digits = (s: string): string => (s.length > 40 ? '' : bare(s).replace(new RegExp(`^${PAGE_WORD} (?=\\d+$)`, 'i'), ''));
+  // (when "1" is this very page, "2" is the next one whatever its question is called)
+  const numbered = all.some((l) => l.url.href === here.href && digits(l.text) === String(number));
+  const counts = (l: PageLink): boolean => digits(l.text) === String(number + 1) && (l.url.pathname === here.pathname || byPath(l.url) || !l.url.search)
+    && (how(l) === 'page' || (numbered && how(l) !== 'command' && !beside(l) && asked(l.url, here).some(([, v]) => /^\d+$/.test(v))));
+  const hit = mine.find((l) => /(?:^|\s)next(?:\s|$)/i.test(l.link.rel) && how(l) !== 'command') ?? mine.find((l) => plainly(l) && again(l)) ?? mine.find(next) ?? mine.find((l) => /(?:^|[\s_-])next(?:[\s_-]|$)/i.test(l.link.cls) && how(l) === 'page')
+    ?? mine.find(counts) ?? mine.find((l) => MORE.test(l.text.length > 40 ? '' : bare(l.text)) && how(l) === 'page') ?? mine.find((l) => /^[\u203a\u2192>]$/.test(l.text) && how(l) === 'page') ?? mine.find(plainly)
+    ?? mine.find((l) => /^(?:\u00bb|>>)$/.test(l.text) && how(l) === 'page');
   return hit?.url.href ?? null;
 }
 
