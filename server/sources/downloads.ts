@@ -11,10 +11,11 @@ import { createGunzip } from 'node:zlib';
 import path from 'node:path';
 import type { SiteJob } from '../../src/contract/sites.ts';
 import { codeOf, EntryFile, heldByAnother, makeFolder, plainFileError, PlainError, renameWithRetry } from '../files.ts';
+import { readDemoMap } from '../demohead.ts';
 import { DATA_DIR, DEFAULT_DOWNLOAD_DIR } from '../paths.ts';
 import { BROKEN_ZIP, unpackEntry, zipEntries } from '../unzip.ts';
 import { readDemoPage } from './page.ts';
-import { findDemo, listed, siteOff } from './sites.ts';
+import { decodePage, findDemo, listed, siteOff } from './sites.ts';
 import { type Answer, ask, BY_HAND, connectionError, headerText, ofConnecting, patience, refusal } from './web.ts';
 
 // (the names are from when kill-zone.net was the only site; older versions read these too)
@@ -49,13 +50,6 @@ async function existing(file: unknown): Promise<string | null> {
 export async function downloadedDemoFiles(): Promise<string[]> {
   const files = await Promise.all(Object.values(await downloads.entries()).map((f) => existing(f)));
   return files.filter((f): f is string => !!f);
-}
-
-/** Whether a demo cannot be the listed one: it began later than the list says, or days before that. (The clocks of a site and of
- *  its server can be some hours apart, and a post about a match is written after it.) */
-function otherDay(listed: string, found: string): boolean {
-  const hours = listed.length > 10 && found.length > 10, at = (s: string): number => Date.parse(hours ? `${s.replace(' ', 'T')}Z` : s.slice(0, 10)), later = (at(found) - at(listed)) / 3_600_000;
-  return later > (hours ? 14 : 24) || later < -72;
 }
 
 /** The downloaded file of each of these demos of a site, null for one that is not on this PC, or that was
@@ -336,7 +330,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     timer = setTimeout(() => { stalled = why; ctrl.abort(); }, ms);
   };
   /** Fetches one file into the download folder. */
-  const fetchFile = async (url: string, from: string): Promise<{ part: string; name: string; url: string }> => {
+  const fetchFile = async (url: string, from: string): Promise<{ part: string; name: string; url: string; type: string }> => {
     asks(url);
     arm(patience.answer, `${site} did not answer. Check your internet connection and try again.`);
     const a = await ask(url, { signal: ctrl.signal, local, from });
@@ -362,29 +356,22 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     if (timer) clearTimeout(timer);
     checkStop();
     if (job.total && job.received !== job.total) throw new PlainError('The download was interrupted. Try again.');
-    return { part, name, url: a.url.href };
+    return { part, name, url: a.url.href, type: String(a.headers['content-type'] ?? '') };
   };
 
   try {
     await makeFolder(dir);
     let got = await fetchFile(demo.url, demo.page), kind = await kindOf(got.part);
     const noDemo = (): string => `${site} sent a web page instead of a demo. ${BY_HAND}`;
+    // whether the file is the listed demo by its name or its number, or only the one that fits
+    let sure = true;
     if (kind === 'page') {
-      // The link led to a page about the demo. That is good for one more step: to the demo with that name, or
-      // to the only one there when nothing speaks against it. (Many sites answer a dead link with their front page
-      // or with "deleted", and show their newest demo there. And nothing is asked without a click that may do something: such a
-      // page can have "Report" or "Finish", too.)
-      const html = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? await fsp.readFile(got.part, 'utf8') : '';
-      const { demos, hands, same } = readDemoPage(html, got.url, { one: demo }), at = new URL(got.url);
-      const astray = got.url === demo.page || (/^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search) || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(demo.url).pathname);
-      const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map) || otherDay(demo.date, d.date);
-      const next = demos.find((d) => d.clear && demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray && !other(demos[0]) ? demos[0] : undefined);
-      // (or a "Download" somewhere on the page: the one with the number of the match, or the only one when the page tells of the
-      // same map and day)
-      const numbers = new Set([demo.url, got.url].flatMap((u) => u.replace(/^\w+:\/\/[^/]*/, '').match(/\d+/g) ?? [])), its = hands.filter((h) => h.replace(/^\w+:\/\/[^/]*/, '').match(/\d+/g)?.some((n) => numbers.has(n)));
-      const file = next?.clear ? next.url : astray ? undefined : its.length === 1 ? its[0] : same && !demos.length && hands.length === 1 ? hands[0] : undefined;
+      // The link led to a page about the demo. That is good for one more step, to its file (page.ts).
+      const { html, charset } = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? decodePage(await fsp.readFile(got.part), got.type) : { html: '', charset: undefined };
+      const { file } = readDemoPage(html, got.url, { one: demo, charset });
       if (!file) throw new PlainError(noDemo());
-      got = await fetchFile(file, got.url);
+      sure = file.sure;
+      got = await fetchFile(file.url, got.url);
       kind = await kindOf(got.part);
     }
 
@@ -421,6 +408,11 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     if (kinds.includes('newer')) throw new PlainError('This is a demo of a newer Counter-Strike (Source, CS:GO or CS2). The program opens demos of Counter-Strike 1.6.');
     made = made.filter((_, i) => kinds[i] === 'demo');
     if (!made.length) throw new PlainError(kind === 'zip' ? 'The zip file from the site holds no demo.' : `${site} sent something that is neither a zip file nor a demo.`);
+
+    if (!sure && demo.map) {
+      const maps = (await Promise.all(made.map((m) => readDemoMap(m.part)))).map((m) => (/^[\w$!@.-]{2,64}$/.test(m) ? m.toLowerCase() : ''));
+      if (maps.every((m) => m && !m.startsWith(demo.map) && !demo.map.startsWith(m))) throw new PlainError(`The page about this demo has another one, on ${maps[0]}. ${BY_HAND}`);
+    }
 
     // a stop counts until the demos have their names; after that they are complete and kept
     checkStop();

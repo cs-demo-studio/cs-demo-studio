@@ -140,9 +140,13 @@ async function textOf(a: Answer): Promise<Omit<Page, 'url' | 'size'>> {
     }
     if (bytes > MAX_PAGE_BYTES) break;
   }
-  const all = Buffer.concat(chunks).subarray(0, MAX_PAGE_BYTES);
+  return decodePage(Buffer.concat(chunks).subarray(0, MAX_PAGE_BYTES), String(a.headers['content-type'] ?? ''));
+}
+
+/** The text of a page in the letters that it is written in. `type`: the Content-Type of the answer. */
+export function decodePage(all: Buffer, type: string): { html: string; charset?: string } {
   const said = /charset\s*=\s*["']?([\w-]+)/i;
-  const charset = said.exec(String(a.headers['content-type'] ?? ''))?.[1] ?? said.exec(all.toString('latin1', 0, 2048))?.[1];
+  const charset = said.exec(type)?.[1] ?? said.exec(all.toString('latin1', 0, 2048))?.[1];
   try { return { html: new TextDecoder(charset ?? 'utf-8', { fatal: !charset }).decode(all), charset }; } catch {
     return charset ? { html: all.toString('utf8') } : { html: all.toString('latin1'), charset: 'windows-1252' };
   }
