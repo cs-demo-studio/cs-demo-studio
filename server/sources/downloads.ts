@@ -372,14 +372,19 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     if (kind === 'page') {
       // The link led to a page about the demo. That is good for one more step: to the demo with that name, or
       // to the only one there when nothing speaks against it. (Many sites answer a dead link with their front page
-      // or with "deleted", and show their newest demo there.)
+      // or with "deleted", and show their newest demo there. And nothing is asked without a click that may do something: such a
+      // page can have "Report" or "Finish", too.)
       const html = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? await fsp.readFile(got.part, 'utf8') : '';
-      const { demos } = readDemoPage(html, got.url), at = new URL(got.url);
+      const { demos, hands, same } = readDemoPage(html, got.url, { one: demo }), at = new URL(got.url);
       const astray = got.url === demo.page || (/^\/(?:index\.\w+)?$/i.test(at.pathname) && !at.search) || /\.(?:dem|zip|gz|rar|7z|bz2)$/i.test(new URL(demo.url).pathname);
       const other = (d: (typeof demos)[number]): boolean => (demo.file && d.file) || (!!demo.map && !!d.map && demo.map !== d.map) || otherDay(demo.date, d.date);
-      const next = demos.find((d) => demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray && !other(demos[0]) ? demos[0] : undefined);
-      if (!next) throw new PlainError(noDemo());
-      got = await fetchFile(next.url, got.url);
+      const next = demos.find((d) => d.clear && demo.file && d.file && d.name.toLowerCase() === demo.name.toLowerCase()) ?? (demos.length === 1 && !astray && !other(demos[0]) ? demos[0] : undefined);
+      // (or a "Download" somewhere on the page: the one with the number of the match, or the only one when the page tells of the
+      // same map and day)
+      const numbers = new Set([demo.url, got.url].flatMap((u) => u.replace(/^\w+:\/\/[^/]*/, '').match(/\d+/g) ?? [])), its = hands.filter((h) => h.replace(/^\w+:\/\/[^/]*/, '').match(/\d+/g)?.some((n) => numbers.has(n)));
+      const file = next?.clear ? next.url : astray ? undefined : its.length === 1 ? its[0] : same && !demos.length && hands.length === 1 ? hands[0] : undefined;
+      if (!file) throw new PlainError(noDemo());
+      got = await fetchFile(file, got.url);
       kind = await kindOf(got.part);
     }
 

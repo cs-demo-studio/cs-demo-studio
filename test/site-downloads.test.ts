@@ -305,6 +305,32 @@ test('a link to a page about the demo: the demo on it, when there is exactly one
     ['one.dem', ...['two', 'none', 'round'].map(() => ({ error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` }))]);
 });
 
+test('the page about a match: its "Download" is found wherever it stands, and nothing else is opened', async () => {
+  const page = (...links: [string, string][]) => `<title>Rapid vs Nexus</title><h1>Rapid vs Nexus</h1><p>de_nuke, 27.12.2026, 16:12</p><div>${links.map(([href, text]) => `<a href="${href}">${text}</a>`).join(' ')}</div><p>Discuss it in the forum.</p>`;
+  let id = 700;
+  /** "#" is the number of the match. */
+  const open = async (match: string, file?: string) => {
+    const its = (s: string) => s.replaceAll('#', String(id));
+    id++;
+    Object.assign(site.pages, { '/hltv/': its('<title>HLTV</title><h1>HLTV matches</h1><li>27.12.2026 de_nuke <a href="/hltv/#">Rapid vs Nexus</a></li>'), [its('/hltv/#')]: its(match), ...(file ? { [its(file)]: DEM(file) } : {}) });
+    const found = await sites.lookAt(`${site.url}/hltv/`);
+    assert.ok('site' in found);
+    await sites.addSite(found.site.id);
+    const { demos: [d] } = await sites.listDemos(found.site.id);
+    site.asked = [];
+    const j = await over(kz.startDownload(found.site.id, d.id));
+    await sites.removeSite(found.site.id);
+    return [j.error ? 'no' : readFileSync(j.file!, 'utf8'), ...site.asked.slice(1).map((a) => a.replaceAll(String(id), '#'))];
+  };
+  for (const [href, text] of [['/hltv/#/download', 'Download'], ['/get.php?id=512', 'Скачать демо (25 MB)'], ['/get.php?id=512', '<img src="d.png" alt="Download">'], ['/download/rapid-cup-final/', 'Download'], ['/hltv/#/demo', 'HLTV demo']]) assert.deepEqual(await open(page([href, text], ['/hltv/#/players', 'Players'], ['/forum/7', 'Forum']), href), [DEM(href), href], text);
+  assert.deepEqual(await open(page(['/get.php?id=11', 'Download'], ['/get.php?id=#', 'Download']), '/get.php?id=#'), [DEM('/get.php?id=#'), '/get.php?id=#'], 'the one with the number of the match');
+  assert.deepEqual(await open(page(['/get.php?id=11', 'Download'], ['/get.php?id=12', 'Download'])), ['no'], 'nobody knows which one');
+  assert.deepEqual(await open('<title>x</title><p>This match was deleted.</p><p>Newest: <a href="/get.php?id=99">Download</a></p>'), ['no'], 'another demo');
+  // the download is a button of a form, and beside it stands something that nobody should click for a person
+  for (const [href, text] of [['/hltv/#/melden', 'Melden'], ['/hltv/#/finish', 'Finish'], ['/hltv/#/ta-bort', 'Ta bort'], ['/hltv/#/melden', 'Download melden'], ['/hltv/#/flag', '<i class="flag"></i>'], ['/hltv.php?finish=#', 'Finish'], ['/hltv.php?a=5&id=#', ''], ['/hltv/#/xyzzy', 'Demo'], ['/hltv/finish/HLTV-2612272105-de_nuke.dem', 'Finish'], ['/hltv.php?x=HLTV-2612272105-de_nuke.dem', '<i></i>']]) assert.deepEqual(await open(page([href, text])), ['no'], `${href} ${text}`);
+  assert.deepEqual(await open(`${page()}<script>fetch("/api/finish/HLTV-2612272105-de_nuke.dem")</script>`), ['no']);
+});
+
 test('a dead link that leads to the front page or a page of its own does not bring another demo', async () => {
   const latest = '<title>x</title><a href="/files/latest-de_inferno.dem">Latest demo</a>', no = { error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` };
   Object.assign(site.pages, { '/': latest, '/files/latest-de_inferno.dem': DEM('latest') });

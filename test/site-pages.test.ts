@@ -261,7 +261,7 @@ test('the next page: by its word in other languages, never this page, another si
   const next = (html: string, at = HERE) => readDemoPage(html, at).next;
   assert.equal(next('<a href="?page=9">Last »</a><a href="?page=2">Next »</a>'), 'https://site.test/demos/?page=2');
   assert.equal(next('<a href="?s=2">Далее</a>'), 'https://site.test/demos/?s=2');
-  assert.equal(next('<a href="?s=9">»</a><a href="?s=2">›</a>'), 'https://site.test/demos/?s=2');
+  assert.equal(next('<a href="?p=9">»</a><a href="?p=2">›</a>'), 'https://site.test/demos/?p=2');
   assert.equal(next('<head><link rel="next" href="/demos/p2"></head>'), 'https://site.test/demos/p2');
   assert.equal(next('<a href="?page=1">1</a><a href="?page=2">2</a><a href="?page=3">3</a>', `${HERE}?page=2`), 'https://site.test/demos/?page=3');
   assert.equal(next('<a href="#">Next</a><a href="https://other.test/?page=2">Next</a><a href="/team/2">2</a>'), null);
@@ -278,7 +278,7 @@ test('the next page: by its word in other languages, never this page, another si
   // a panel that numbers its recordings, and deletes the one whose number is clicked, has no second page
   const recordings = (href: (i: number) => string, pager = '') => readDemoPage(`<table>${[1, 2, 3].map((i) => `<tr><td><a href="${href(i)}">${i}</a></td><td><a href="/rec/HLTV-26122702${i}2-de_dust2.dem">Download</a></td></tr>`).join('')}</table>${pager}`, 'https://site.test/').next;
   for (const href of ['?delete=', '?weg=', '?page=1&del=', '?do=stop&id=']) assert.equal(recordings((i) => href + i), null, href);
-  assert.equal(recordings((i) => `?weg=${i}`, '<a href="?x=2">2</a>'), 'https://site.test/?x=2');
+  assert.equal(recordings((i) => `?weg=${i}`, '<a href="?x=2">2</a>'), null);
   assert.equal(recordings((i) => `?weg=${i}`, '<a href="?do=list&page=2">2</a>'), 'https://site.test/?do=list&page=2');
   // a page number with a name of its own, on a page whose address speaks of demos, too
   for (const at of ['/demos.php', '/hltv.php', '/index.php?site=demos', '/files.php']) for (const key of ['strona', 'sayfa', 'currentpage', 's', 'PAGEN_1', 'cstart', 'start_from', 'pageNum_rsDemos']) {

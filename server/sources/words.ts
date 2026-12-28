@@ -50,7 +50,7 @@ add(PAGE, `all alle alles wszystkie todos todas tous toutes toate vsechny hepsi 
   forum forums foro foros viewforum forumdisplay showforum board boards category categories kategoria kategorie kategorien kategori kategoriler categoria categorias
   categorie cat section sections dzial rubrik rubrique sekcja topic topics thread threads viewtopic showthread showtopic posts beitrag beitrage wpis wpisy article
   articles news tag tags media multimedia video videos movie movies clan clans klan team teams teamspeak community public private official
-  cs csgo cstrike counter strike counterstrike half life halflife hl goldsrc steam valve esports esport gaming gamers
+  wp cs csgo cstrike counter strike counterstrike half life halflife hl goldsrc steam valve esports esport gaming gamers
   php html htm shtml phtml asp aspx jsp cgi www com net org en ru tr fr es pt ro cz sk hu it nl us uk eu br ar pl lt lv ee fi se no dk rs hr bg ua english deutsch polski
   map maps karte karten mapa mapy mapas carte cartes harta harti harita haritalar карта карты date dates datum data fecha fechas tarih дата time times zeit czas hora heure
   name names nazwa nombre nom isim имя size sizes grosse groesse rozmiar tamano taille boyut размер sort sorted sortby asc desc dsc id ids nr no
@@ -70,7 +70,7 @@ add(PAGE, SMALL);
 add(PAGE | LISTS | MATCH, 'clanwar clanwars match matches matchs mecz mecze meczow mac maclar meci meciuri матч матчи матчей pug pugs');
 add(PAGE | LISTS, `result results wyniki ergebnis ergebnisse resultado resultados resultat
   resultats rezultate sonuc sonuclar vysledky результаты stat stats statistics statystyki statistik statistiken estadisticas estatisticas statistiques istatistik statistici
-  статистика downloads telechargements descargas descarcari dosyalar files datei dateien plik pliki fichier fichiers fisier fisiere dosya файл файлы файлов загрузки
+  статистика downloads telechargements descargas descarcari dosyalar files datei dateien plik pliki fichier fichiers fisier fisiere dosya файл файлы файлов загрузки uploads
   records recording recordings recorded nagrania aufnahmen aufzeichnungen grabaciones gravacoes enregistrements inregistrari kayitlar kayitlari nahravky записи zapisi`);
 
 // (whatever else a link says, one of these is enough to leave it alone)

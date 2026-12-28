@@ -145,10 +145,16 @@ test('the address of a command is not taken from the source of the page either',
 });
 
 test('the next page of a list, and numbers that are none', () => {
-  // "1 2 3" are the pages of a list when the first one is this page, or when the question says so
-  const numbers = (ask: string, from = 1) => page(`<title>HLTV</title><a href="/rec/x-de_nuke.dem">x</a><p>${[1, 2, 3].slice(from - 1).map((n) => `<a href="/hltv.php?${ask}${n}">${n}</a>`).join(' ')}</p>`, '/hltv.php').next;
-  assert.deepEqual(['rec=', 's=', 'start=', 'do=map&n='].map((ask) => numbers(ask)), [null, null, null, null]);
-  assert.deepEqual(['rec=', 'page=', 'strona='].map((ask) => numbers(ask, 2)), ['/hltv.php?rec=2', '/hltv.php?page=2', '/hltv.php?strona=2']);
+  // "1 2 3" are the pages of a list when their question says so: "Start HLTV: 1 (running) 2 3" are three servers
+  const numbers = (ask: string, first = 'link') => page(`<title>HLTV</title><a href="/rec/x-de_nuke.dem">x</a><p>${[1, 2, 3].map((n) => (n > 1 || first === 'link' ? `<a href="/hltv.php?${ask}${n}">${n}</a>` : first)).join(' ')}</p>`, '/hltv.php').next;
+  for (const ask of ['rec=', 's=', 'start=', 'do=map&n=', 'starten=', 'uruchom=', 'weg=', 'delay=', 'xyzzy=', 'delete&id=', 'stop&id=', 'rec&id=', 'page=start&id=', 'a=xyzzy&page=']) for (const first of ['link', '1 (running)', '<b>1</b>']) assert.equal(numbers(ask, first), null, `${ask} ${first}`);
+  assert.deepEqual(['page=', 'strona=', 'p='].map((ask) => numbers(ask, '<b>1</b>')), ['/hltv.php?page=2', '/hltv.php?strona=2', '/hltv.php?p=2']);
+  // or when "1" is this very page, whatever it is called
+  assert.deepEqual(['rec=', 's=', 'xyzzy='].map((ask) => numbers(ask, '<a href="/hltv.php">1</a>')), ['/hltv.php?rec=2', '/hltv.php?s=2', '/hltv.php?xyzzy=2']);
+  // "Weiter" can go on with a recording, and "Next" can be the next map
+  const word = (link: string) => page(`<title>HLTV</title><a href="/rec/x-de_nuke.dem">x</a> ${link}`, '/hltv.php').next;
+  for (const link of ['<a href="/hltv.php?weiter=1">Weiter</a>', '<a href="/hltv.php?s=1">Next</a>', '<a href="/hltv.php?next=1">&gt;</a>', '<a href="/hltv/start/2">2</a>', '<a href="/hltv.php?cmd=next">Next</a>', '<a rel="next" href="/hltv.php?stop=1">x</a>']) assert.equal(word(link), null, link);
+  for (const [link, to] of [['<a href="/hltv.php?s=2">Next</a>', '/hltv.php?s=2'], ['<a href="/search?updated-max=2026-12-20T10:00:00&max-results=7">Older Posts</a>', '/search?updated-max=2026-12-20T10:00:00&max-results=7'], ['<a href="/hltv.php?from=x&seen=5">Next page</a>', '/hltv.php?from=x&seen=5']]) assert.equal(word(link), to, link);
   for (const ask of ['page=', 'pageNumber=', 'currentpage=', 'pn=', 'stranica=']) assert.equal(numbers(ask), `/hltv.php?${ask}2`);
   // the order of a list is no command, nor is one that is switched off
   assert.deepEqual(['sort=rating&page=', 'orderby=rate&page=', 'edit=0&page=', 'del=&page='].map((ask) => numbers(ask)), ['sort=rating&page=2', 'orderby=rate&page=2', 'edit=0&page=2', 'del=&page=2'].map((s) => `/hltv.php?${s}`));
