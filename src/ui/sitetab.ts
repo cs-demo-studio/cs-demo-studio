@@ -1,10 +1,10 @@
 // One web site in the Open Demo window: the list of its demos, what is looked for in it, and how far it
 // was read. The site is only asked when the person does something: opens its tab or presses "Refresh".
 // A list of several pages is read page by page while its tab shows, so the first demos are there at once.
-import type { DemoSite, SiteDemo, SiteJob } from '../contract/sites.ts';
+import type { DemoSite, SiteDemo, SiteJob, SiteList } from '../contract/sites.ts';
 import type { SitesApi } from '../app/sitesapi.ts';
 import { errorText, formatBytes, h, setText } from './dom.ts';
-import { button, type Column, ListView } from './widgets.ts';
+import { button, type Column, ListView, messageBox } from './widgets.ts';
 
 export interface SiteTabOptions {
   api: SitesApi;
@@ -27,12 +27,14 @@ export class SiteTab {
   private o: SiteTabOptions;
   private list: ListView<SiteDemo>;
   private status = h('div.vg-label-dim.demobrowser-status');
-  private moreBtn = button('Read more', () => void this.read('more'), { title: 'Read the next pages of the list' });
+  private moreBtn = button('Read more', () => void (this.maybe ? this.readMaybe(this.maybe) : this.read('more')), { title: 'Read the next pages of the list' });
   private filter: HTMLInputElement;
   private all: SiteDemo[] = [];
   /** The list was read, and there is more of it. */
   private loaded = false;
   private more = false;
+  /** A link that may lead to more of it. */
+  private maybe: SiteList['maybe'];
   /** Pages that were read since the list was read anew, and so many are read without another click. */
   private pages = 0;
   private limit = PAGES;
@@ -92,24 +94,27 @@ export class SiteTab {
 
   /** Reads the list, page by page. `refresh`: also when it was read a moment ago; `more`: goes on behind
    *  what is there, also after so many pages. */
-  async read(how: 'known' | 'refresh' | 'more' = 'known'): Promise<void> {
+  async read(how: 'known' | 'refresh' | 'more' | 'trust' = 'known'): Promise<void> {
     const mine = ++this.turn;
     this.reading = true;
     this.moreBtn.hidden = true;
     // (the end of a list that is known is only looked at once more)
-    if (how === 'more' || (how === 'known' && this.loaded && !this.more)) this.limit = this.pages + PAGES;
+    const on = how === 'more' || how === 'trust';
+    if (on || (how === 'known' && this.loaded && !this.more)) this.limit = this.pages + PAGES;
     let got = false;
     try {
-      this.say(how === 'more' ? `${this.count()} so far. Reading on...` : 'Reading the list...');
+      this.say(on ? `${this.count()} so far. Reading on...` : 'Reading the list...');
       for (let next = how; ; next = 'more') {
-        const r = await this.o.api.demos(this.site.id, next);
+        const r: SiteList = next === 'trust' ? await this.o.api.trust(this.site.id) : await this.o.api.demos(this.site.id, next);
         if (mine !== this.turn) return;
         // (a list that got shorter begins anew)
-        if (next === 'refresh' || !this.pages || (next === 'known' && r.demos.length < this.all.length)) { this.pages = 1; this.limit = PAGES; } else if (next === 'more') this.pages++;
+        if (next === 'refresh' || !this.pages || (next === 'known' && r.demos.length < this.all.length)) { this.pages = 1; this.limit = PAGES; } else if (next === 'more' || next === 'trust') this.pages++;
         got = this.loaded = true;
         this.all = r.demos;
         this.more = r.more;
+        this.maybe = r.more ? undefined : r.maybe;
         this.showRows();
+        this.moreBtn.hidden = !this.maybe;
         if (!r.more || !this.o.inView()) break;
         if (this.pages >= this.limit) { this.moreBtn.hidden = false; break; }
         this.say(`${this.count()} so far. Reading on...`);
@@ -120,11 +125,17 @@ export class SiteTab {
       if (mine !== this.turn) return;
       this.reading = false;
       // the rows of the last good read stay, so a demo on this PC can still be opened here
-      if (got || how === 'more') { this.moreBtn.hidden = !this.more; this.say(`${this.count()} so far. ${errorText(err)}`); return; }
+      if (got || on) { this.moreBtn.hidden = !this.more && !this.maybe; this.say(`${this.count()} so far. ${errorText(err)}`); return; }
       this.loaded = false;
       if (!this.all.length) this.list.setRows([]);
       this.say(errorText(err));
     }
+  }
+
+  /** The program opens such a link only when the person says so: on the page of a server it can also start or stop something. */
+  private async readMaybe(link: { name: string; url: string }): Promise<void> {
+    const u = new URL(link.url), text = `Is "${link.name}" the next page of this list? The link leads to ${u.host}${u.pathname}${u.search}. The program cannot tell, and on the page of a game server such a link can also do something else.`;
+    if (await messageBox('Open Demo', text, ['Read it', 'Cancel']) === 0) await this.read('trust');
   }
 
   /** What was found for "Find", and how much there is. */
@@ -136,7 +147,7 @@ export class SiteTab {
     this.o.onSelect();
     if (this.reading) return;
     const have = this.all.filter((d) => d.localFile).length;
-    this.say(q ? `${rows.length} of ${this.count()}.` : `${this.count()} on ${this.site.name}${this.more ? ' so far' : ''}${have ? `, ${have} downloaded` : ''}.`);
+    this.say(q ? `${rows.length} of ${this.count()}.` : `${this.count()} on ${this.site.name}${this.more ? ' so far' : ''}${have ? `, ${have} downloaded` : ''}.${this.maybe ? ' There may be more.' : ''}`);
   }
 
   private count(): string {

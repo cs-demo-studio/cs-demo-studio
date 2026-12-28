@@ -53,6 +53,8 @@ export interface SiteList {
   demos: SiteDemo[];
   /** There is another page. */
   more: boolean;
+  /** A link of the page that may lead to the next one, when the program cannot tell: what it says, and its address. */
+  maybe?: { name: string; url: string };
 }
 
 export interface SiteJob {

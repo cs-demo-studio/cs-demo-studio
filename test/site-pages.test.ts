@@ -260,7 +260,7 @@ test('files with the same name: two folders are two demos, links for sharing are
 test('the next page: by its word in other languages, never this page, another site or the last one', () => {
   const next = (html: string, at = HERE) => readDemoPage(html, at).next;
   assert.equal(next('<a href="?page=9">Last »</a><a href="?page=2">Next »</a>'), 'https://site.test/demos/?page=2');
-  assert.equal(next('<a href="?s=2">Далее</a>'), 'https://site.test/demos/?s=2');
+  assert.equal(next('<a href="?p=2">Далее</a>'), 'https://site.test/demos/?p=2');
   assert.equal(next('<a href="?p=9">»</a><a href="?p=2">›</a>'), 'https://site.test/demos/?p=2');
   assert.equal(next('<head><link rel="next" href="/demos/p2"></head>'), 'https://site.test/demos/p2');
   assert.equal(next('<a href="?page=1">1</a><a href="?page=2">2</a><a href="?page=3">3</a>', `${HERE}?page=2`), 'https://site.test/demos/?page=3');

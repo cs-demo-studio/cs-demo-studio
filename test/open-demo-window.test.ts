@@ -33,6 +33,8 @@ let looks: Record<string, () => object | Promise<object>> = {};
 let local: Record<string, string> = {};
 let adding: Promise<Error | null> | null = null;
 let read: Record<string, number> = {};
+/** A link of a site that may lead to its next page. */
+let maybe: Record<string, { name: string; url: string }> = {};
 const match = (id: number): SiteDemo => ({ site: 'nyc', id: String(id), name: `match #${id}`, map: id === 11 ? 'de_dust2' : 'de_nuke', date: '2026-12-05 23:46', size: 0, page: `https://kz.test/${id}`, localFile: null, match: { id, scoreA: 16, scoreB: 10, server: 'x' } });
 const file = (site: string, name: string, i: number): SiteDemo => ({ site, id: `https://${site}/${name}`, name, map: name.split('-')[1] ?? '', date: `2026-12-${10 + i}`, size: (i + 1) * MB, page: `https://${site}/demos/`, localFile: null });
 globalThis.fetch = (async (input: string) => {
@@ -47,8 +49,11 @@ globalThis.fetch = (async (input: string) => {
       if (q('refresh') || !read[site]) read[site] = 1; else if (q('more')) read[site]++;
       const got = pages[site].slice(0, read[site]), bad = got.find((x) => x instanceof Error);
       if (bad) { read[site]--; return json({ error: (bad as Error).message }, 502); }
-      return json({ demos: (got as string[][]).flat().map((n, i) => file(site, n, i)).map((d) => ({ ...d, localFile: local[d.id] ?? null })), more: read[site] < pages[site].length });
+      // (a site with a page that only the person can call the next one)
+      const doubt = maybe[site] && read[site] === 1 && pages[site].length > 1;
+      return json({ demos: (got as string[][]).flat().map((n, i) => file(site, n, i)).map((d) => ({ ...d, localFile: local[d.id] ?? null })), more: !doubt && read[site] < pages[site].length, ...(doubt ? { maybe: maybe[site] } : {}) });
     }
+    case '/api/sites/trust': { const site = q('site'); read[site]++; return json({ demos: pages[site].slice(0, read[site]).flatMap((x) => x as string[]).map((n, i) => ({ ...file(site, n, i), localFile: null })), more: read[site] < pages[site].length }); }
     case '/api/sites/look': { const r = await looks[q('address')](); return r instanceof Error ? json({ error: r.message }, 502) : json(r); }
     case '/api/sites/leave': return json({});
     case '/api/sites/add': { const bad = await adding; if (bad) return json({ error: bad.message }, 502); }
@@ -128,7 +133,7 @@ async function onKz(w: Window_): Promise<void> {
 }
 
 beforeEach(() => {
-  saved.clear(); jobs = {}; asked = []; read = {}; looks = {}; local = {}; adding = null;
+  saved.clear(); jobs = {}; asked = []; read = {}; looks = {}; local = {}; adding = null; maybe = {};
   sites = [{ id: 'nyc', name: KZ, url: 'https://nyc.kill-zone.net/stats/', matches: true }, { id: TEN, name: TEN, url: `https://${TEN}/demos/`, matches: false }];
   pages = { [TEN]: [['a-de_nuke', 'b-de_train']] };
 });
@@ -443,6 +448,24 @@ test('opening the window again does not read further pages, and "Read more" does
   }
   press(shown(w), 'Read more');
   await until('the next ten', () => status(w) === '20 demos on ten.test so far.');
+});
+
+test('a link that may lead to the next page: the person is asked, and no page is read before', async () => {
+  pages[TEN] = [['a-de_nuke'], ['b-de_train'], ['c-de_cbble']];
+  maybe[TEN] = { name: '2', url: `https://${TEN}/demos.php?nr=2` };
+  const w = program(), box = () => body().querySelectorAll('.vg-frame').find((f) => f.textContent.includes('the next page of this list'));
+  await w.browser.show();
+  clickTab(w, TEN);
+  await until('the first page', () => status(w) === `1 demo on ${TEN}. There may be more.`);
+  press(shown(w), 'Read more');
+  assert.match(box()!.textContent, /Is "2" the next page of this list\? The link leads to ten\.test\/demos\.php\?nr=2\./);
+  press(box()!, 'Cancel');
+  await wait(20);
+  assert.deepEqual([status(w), asked.filter((u) => u.includes('trust')).length], [`1 demo on ${TEN}. There may be more.`, 0]);
+  press(shown(w), 'Read more');
+  press(box()!, 'Read it');
+  await until('all pages', () => status(w) === `3 demos on ${TEN}.`);
+  assert.deepEqual([buttons(shown(w)).some((b) => b.textContent === 'Read more'), rows(w).length], [false, 3]);
 });
 
 test('a site that does not answer says so, and the demos that were read stay', async () => {

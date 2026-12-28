@@ -20,12 +20,12 @@ async function withFiles(site: string, demos: Listed[]): Promise<SiteDemo[]> {
 }
 
 /** GET /api/sites, GET /api/sites/demos?site=[&refresh=1][&more=1], POST /api/sites/look?address=,
- *  POST /api/sites/leave (looks no further), POST /api/sites/add?site=, POST /api/sites/remove?site=, POST /api/sites/download?site=&demo=,
+ *  POST /api/sites/leave (looks no further), POST /api/sites/trust?site= (reads on where `maybe` leads), POST /api/sites/add?site=, POST /api/sites/remove?site=, POST /api/sites/download?site=&demo=,
  *  GET /api/sites/job?id=, POST /api/sites/cancel?id= */
 export async function siteRoutes(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
   if (url.pathname !== '/api/sites' && !url.pathname.startsWith('/api/sites/')) return false;
   const q = (name: string): string => url.searchParams.get(name) ?? '';
-  const does = /^\/api\/sites\/(?:look|leave|add|remove|download|cancel)$/.test(url.pathname);
+  const does = /^\/api\/sites\/(?:look|leave|trust|add|remove|download|cancel)$/.test(url.pathname);
   if (does) {
     if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
     // JSON only, so a page on another site cannot start downloads without a CORS preflight
@@ -37,7 +37,11 @@ export async function siteRoutes(req: IncomingMessage, res: ServerResponse, url:
         await sitesRead();
         return json(res, 200, (await allSites()).map(forPage));
       case '/api/sites/demos': {
-        const { site, demos, more } = await listDemos(q('site'), { refresh: q('refresh') === '1', more: q('more') === '1' });
+        const { site, demos, more, maybe } = await listDemos(q('site'), { refresh: q('refresh') === '1', more: q('more') === '1' });
+        return json(res, 200, { demos: await withFiles(site.id, demos), more, ...(maybe ? { maybe: { name: maybe.name, url: maybe.url } } : {}) } satisfies SiteList);
+      }
+      case '/api/sites/trust': {
+        const { site, demos, more } = await listDemos(q('site'), { more: true, trust: true });
         return json(res, 200, { demos: await withFiles(site.id, demos), more } satisfies SiteList);
       }
       case '/api/sites/look': {

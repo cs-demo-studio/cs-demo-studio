@@ -28,6 +28,9 @@ export class SitesApi {
     return getJson(await fetch(`/api/sites/demos?site=${encodeURIComponent(site)}${how === 'known' ? '' : `&${how}=1`}`), 'Reading the list');
   }
 
+  /** The person says that the link that may lead to the next page does: the list with that page. */
+  async trust(site: string): Promise<SiteList> { return getJson(await post(`/api/sites/trust?site=${encodeURIComponent(site)}`), 'Reading the list'); }
+
   /** What there is at an address. Nothing is added yet. */
   async look(address: string): Promise<Looked> {
     return getJson(await post(`/api/sites/look?address=${encodeURIComponent(address)}`), 'Looking for demos');
