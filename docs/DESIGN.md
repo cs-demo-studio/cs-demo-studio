@@ -84,10 +84,12 @@ Two kinds of demos:
   less than half of the shots and of the puffs that smoke grenades give off; with 88 a second a tenth of the shots is
   missing. The game plays such a demo with guns that stay silent. `src/demo/lostevents.ts` puts them back. A shot
   starts the shooting animation of the shooter's model anew (`sequence`, `frame`, `animtime`), in the same picture that
-  has its event. An animation without one is a lost shot, unless a jump started it once more. Kills with a gun always
-  have a shot. The silencer and the kick are those of the shots around it. In demos that have all their shots it finds
-  none (at most 1 of 3,000). Of complete demos thinned to 31 pictures a second, 95 to 98 % of the lost shots come back,
-  to about 0.01 s, and at most 1 in 1,000 is wrong.
+  has its event. An animation without one is a lost shot, unless a jump started it once more: the game then takes the
+  weapon that is in the hands now, also when what was going on was a slash, a throw or the planting of the bomb. Kills
+  with a gun always have a shot. The silencer and the kick are those of the shots around it. In HLTV demos that have all
+  their shots it finds none. Of complete demos thinned to 31 pictures a second, 95 to 98 % of the lost shots come back,
+  to about 0.01 s, and at most 1 in 1,000 is wrong. Such a shot is marked (`ShotEvent.found`): where a server sends gun
+  sounds of its own instead of the events, that sound is the one of the shot, and not the game's.
 
 ## Stack and layout
 

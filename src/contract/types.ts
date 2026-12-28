@@ -198,6 +198,8 @@ export interface ShotEvent {
   punch?: [number, number];
   /** The shooter's velocity as his own game had it (the recorder's own events only). */
   velocity?: Vec3;
+  /** The demo has no event of it: the shooter's body, or his kill, tells of it (src/demo/lostevents.ts). */
+  found?: boolean;
 }
 
 export interface SoundEvent {

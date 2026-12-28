@@ -27,6 +27,8 @@ attack('shieldgun', 16, 30, [92, 95]);
 attack('', 31, 45, [57, 59, 84, 86]);     // a grenade is thrown
 attack('', 41, 30, [74, 88]);             // the knife
 attack('', 41, 30, [76, 90], true);
+attack('', 151, 30, [63]);                // the bomb is planted, standing and crouched
+attack('', 121, 30, [61]);
 /** The left pistol of the dual Elites. */
 const LEFT_HAND = new Set([23, 27, 66, 70]);
 /** Leg animations of a jump. */
@@ -48,6 +50,8 @@ const GUNS: Record<string, { kind: string; cycle: number }> = {
 
 /** An animation that is this much (seconds) behind where it would be by now was started again. */
 const SLACK = 0.03;
+/** The bullets of one burst of the Glock are a hundredth of a second apart: so much shows that one more has come. */
+const AGAIN = 0.005;
 /** The clock of the animations is this much (seconds) behind the pictures, unless enough stored shots tell better. */
 const LAG = 0.012, ENOUGH = 20;
 /** Shots of one burst or spray are not further apart than this. */
@@ -80,14 +84,20 @@ export function bodyShots(tr: TrackData, ft: ArrayLike<number>, models: readonly
     if (q >= 0 && tr.seq[q] === seq && !Number.isNaN(before)) {
       // Still the same shot? One that does not run on stops at its last frame.
       const ran = tr.animtime[f] - before, behind = a.loops ? ran - age - Math.round((ran - age) / a.seconds) * a.seconds : Math.min(ran, a.seconds) - age;
-      if (behind < SLACK && (!a.loops || behind > -SLACK)) continue;
+      if (behind < SLACK && (!a.loops || behind > -SLACK)) {
+        // (the next bullet of the same burst starts it anew, too: from here on it is that one's)
+        if (behind > AGAIN && frame <= tr.frame[q] && tr.animtime[f] - tr.animtime[q] > AGAIN) start = tr.animtime[f] - age;
+        continue;
+      }
     }
     start = tr.animtime[f] - age;
     // (who comes into view may have shot long ago; and nobody knows when an animation began that is over)
     if (q < 0 || start < inView - SLACK || !a.kind || frame >= 255) continue;
-    // a jump starts the attack that is going on once more, and in a new round even the last one of the old round
+    // A jump starts the attack that is going on once more, with the weapon that is in the hands now: after a slash, a throw
+    // or the planting of the bomb, and in a new round even after the last attack of the old round. (That he landed in
+    // between, no picture may show.)
     const was = ATTACKS[tr.seq[q]];
-    if (isJump(tr.gait[f]) && !isJump(tr.gait[q]) && (was ? was.loops || tr.animtime[f] - before < was.seconds + SLACK : tr.seq[q] < FIRST_WITH_WEAPON)) continue;
+    if (isJump(tr.gait[f]) && (was ? !was.kind || (!isJump(tr.gait[q]) && (was.loops || tr.animtime[f] - before < was.seconds + SLACK)) : tr.seq[q] < FIRST_WITH_WEAPON)) continue;
     // Nobody shoots in the moment he takes up a weapon: when it changed in this picture, he shot with the one before.
     const weapon = gunOf(tr, tr.wmodel[f] === tr.wmodel[q] ? f : q, a.kind, models);
     if (weapon) out.push({ time: start, seen: ft[f], before: ft[q], weapon, left: LEFT_HAND.has(seq) });
@@ -162,7 +172,7 @@ function shotAt(tr: TrackData, ft: ArrayLike<number>, time: number, weapon: stri
   const between = (a: ArrayLike<number>): number => a[f] + (a[g] - a[f]) * k;
   // (a body bends a third as far as its eyes look up or down)
   const angles: Vec3 = [-3 * lerpAngleDeg(normAngle(tr.pitch[f]), normAngle(tr.pitch[g]), k), normAngle(lerpAngleDeg(tr.yaw[f], tr.yaw[g], k)), 0];
-  const shot: ShotEvent = { time, slot: tr.slot, weapon, origin: [between(tr.ox), between(tr.oy), between(tr.oz)], angles };
+  const shot: ShotEvent = { time, slot: tr.slot, weapon, origin: [between(tr.ox), between(tr.oy), between(tr.oz)], angles, found: true };
   if (left) shot.leftHand = true;
   return shot;
 }

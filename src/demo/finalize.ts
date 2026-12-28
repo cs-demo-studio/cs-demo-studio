@@ -773,7 +773,8 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
   shots.sort((a, b) => a.time - b.time);
   // (an HLTV proxy can leave out many)
   const lostShots = findLostShots({ frameTime: ft, tracks, models, shots, kills, recorderSlot: rec });
-  if (lostShots.length) { shots.push(...lostShots); shots.sort((a, b) => a.time - b.time); }
+  for (const s of lostShots) shots.push(s);
+  if (lostShots.length) shots.sort((a, b) => a.time - b.time);
   const sounds: SoundEvent[] = raw.sounds.map((s) => {
     let entity = s.entity;
     if (entity > maxc && PLAYER_SOUND.test(s.sample)) {
@@ -813,7 +814,8 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
   }
   effects.sort((a, b) => a.time - b.time);
   const lostPuffs = findLostPuffs(effects);
-  if (lostPuffs.length) { effects.push(...lostPuffs); effects.sort((a, b) => a.time - b.time); }
+  for (const e of lostPuffs) effects.push(e);
+  if (lostPuffs.length) effects.sort((a, b) => a.time - b.time);
 
   // -------------------------------------------------------------- chat, fades
   const chat: ChatEvent[] = [];

@@ -6,12 +6,14 @@ import { test } from 'node:test';
 import type { EffectEvent, KillEvent, ShotEvent, Vec3 } from '../src/contract/types.ts';
 import type { TrackData } from '../src/demo/data.ts';
 import { findLostPuffs, findLostShots } from '../src/demo/lostevents.ts';
+import { GameAudio } from '../src/audio/gameaudio.ts';
+import { mockTimeline } from './ui-mock.ts';
 
-const MODELS = ['', 'models/p_ak47.mdl', 'models/p_awp.mdl', 'models/p_knife.mdl', 'models/p_m4a1.mdl', 'models/p_xm1014.mdl', 'models/p_mp5.mdl', 'models/p_elite.mdl', 'models/shield/p_shield_usp.mdl', 'models/p_usp.mdl', 'models/p_hegrenade.mdl'];
-const [AK, AWP, KNIFE, M4, XM, MP5, ELITE, SHIELD, USP, HE] = MODELS.slice(1).map((_, i) => i + 1);
+const MODELS = ['', 'models/p_ak47.mdl', 'models/p_awp.mdl', 'models/p_knife.mdl', 'models/p_m4a1.mdl', 'models/p_xm1014.mdl', 'models/p_mp5.mdl', 'models/p_elite.mdl', 'models/shield/p_shield_usp.mdl', 'models/p_usp.mdl', 'models/p_hegrenade.mdl', 'models/p_c4.mdl', 'models/p_glock18.mdl'];
+const [AK, AWP, KNIFE, M4, XM, MP5, ELITE, SHIELD, USP, HE, C4, GLOCK] = MODELS.slice(1).map((_, i) => i + 1);
 /** Animations: number, seconds, whether they run on. */
 const AIM = 33, HURT = 99, DEAD = 106;
-const LENGTH: Record<number, [number, boolean?]> = { 1: [4, true], 81: [5 / 30], 34: [5 / 20], 52: [5 / 30, true], 40: [4 / 15], 27: [1], 28: [1], 95: [0.5], 20: [6 / 15], 57: [30 / 45], 76: [40 / 30, true] };
+const LENGTH: Record<number, [number, boolean?]> = { 1: [4, true], 81: [5 / 30], 34: [5 / 20], 52: [5 / 30, true], 40: [4 / 15], 27: [1], 28: [1], 95: [0.5], 20: [6 / 15], 57: [30 / 45], 63: [5], 76: [40 / 30, true] };
 
 /** What a player does: from a time on, his animation, his weapon, his legs; `from` / `to`: when he is in view. */
 interface Act { t: number; seq?: number; gun?: number; gait?: number }
@@ -90,8 +92,19 @@ test('a jump starts the animation of an attack once more: that is no shot', () =
   same(count([{ t: 0, gun: HE }, { t: 1, seq: 57 }, { t: 1.2, gun: USP }, { t: 1.3, seq: 20, gait: 6 }]), [], 'after a grenade');
   same(count([{ t: 0, gun: KNIFE }, { t: 1, seq: 76 }, { t: 1.2, gun: USP }, { t: 1.3, seq: 20, gait: 6 }]), [], 'after a stab');
   same(count([{ t: 0, gun: USP }, { t: 0.2, seq: 1 }, { t: 1, seq: 20, gait: 6 }]), [], 'at the begin of a round');
+  // he landed and jumped again between two pictures, and he has just planted the bomb
+  same(count([{ t: 0, gun: KNIFE, gait: 6 }, { t: 1, seq: 76 }, { t: 1.2, gun: AWP }, { t: 1.7, seq: 34 }]), [], 'from jump to jump');
+  same(count([{ t: 0, gun: C4 }, { t: 0.1, seq: 63 }, { t: 3.2, gun: AK }, { t: 3.6, seq: 81, gait: 6 }]), [], 'after planting');
   // who shoots in the moment he jumps does shoot, and in the air, too
   same(count([{ t: 0, gun: AWP }, { t: 1, seq: 34, gait: 6 }, { t: 2.6, seq: 34 }]), [1, 2.6], 'jumping');
+});
+
+test('a burst of the Glock has three bullets, not four', () => {
+  // (they come a hundredth of a second after each other, and each one starts the animation again)
+  for (const step of [0.01, 0.0145]) {
+    const burst = [1, 1 + step, 1 + 2 * step, 1.6, 1.6 + step, 1.6 + 2 * step], { ft, tr } = player(3, 3, [{ t: 0, gun: GLOCK }, ...burst.map((t) => ({ t, seq: 20 }))]);
+    assert.deepEqual(times(find(ft, tr, burst.map((t) => kept(ft, t, 'glock18')))), [], `${step}`);
+  }
 });
 
 test('who comes into view in the middle of a shot, or is the recorder himself, gets none', () => {
@@ -122,6 +135,23 @@ test('where he stood and looked at that moment, and what the shots around say ab
   assert.deepEqual([a.silenced, b.silenced, c.silenced], [true, true, true]);
   // a burst begins without a kick, and the one in the middle lies in the middle
   assert.deepEqual([a.punch, c.punch, b.punch!.map((x) => Math.round(x * 10) / 10)], [[0, 0], [0, 0], [-2, 1]]);
+});
+
+test('a server with gun sounds of its own: a shot that was found by the body does not bring back the sound of the game', () => {
+  const tl = mockTimeline(), sound = (time: number, entity: number, sample: string, channel = 1) => ({ time, entity, channel, sample, volume: 1, attenuation: 0.4, pitch: 100, origin: [0, 0, 0] as Vec3, stop: false, local: false });
+  const heard = (shots: ShotEvent[], sounds: ReturnType<typeof sound>[]): string[] => {
+    const audio = new GameAudio({} as never, { ...tl, shots, sounds } as never, null as never);
+    return (audio as unknown as { events: { time: number; entity: number; sample: string }[] }).events.filter((e) => e.entity === 3 && /weapons/.test(e.sample)).map((e) => `${e.time} ${e.sample}`);
+  };
+  const own = 'weapons/own/ak47_fire.wav';
+  // (the server keeps the event of the shot to itself, so only the body tells of it)
+  assert.deepEqual(heard([shot(5, 'ak47', { found: true })], [sound(5.004, 3, own)]), [`5.004 ${own}`]);
+  // the sound of somebody else, of another moment, or of something that is no gun does not count
+  for (const other of [sound(5, 4, own), sound(5.2, 3, own), sound(5, 3, 'weapons/dryfire_rifle.wav'), sound(5, 3, own, 3)]) {
+    assert.equal(heard([shot(5, 'ak47', { found: true })], [other]).filter((s) => s.startsWith('5 weapons/ak47')).length, 1, JSON.stringify(other));
+  }
+  // a shot that the demo has makes its sound in any case: the game plays both
+  assert.equal(heard([shot(5, 'ak47')], [sound(5.004, 3, own)]).length, 2);
 });
 
 // ------------------------------------------------------------------ smoke
