@@ -10,8 +10,10 @@ export const LISTS = 64, LOADS = 128;
 /** "view", "list"; "new", "next", "watch": it can also ask for something; "start", "upload": no demo is called so, but a
  *  question can be. */
 export const SHOWS = 256, FRESH = 512, DOES = 1024;
-/** Pictures and comments: often beside a demo, and never one. A command that nobody has in a name: "delete", not "kill". */
+/** Pictures, comments, people: often beside a demo, and never one. A command that nobody has in a name: "delete", not "kill". */
 export const OTHER = 4096, STRONG = 8192;
+/** A match: what is handed out for one is its demo. */
+export const MATCH = 16384;
 /** The Spanish "of the", and short for "delete". */
 const DEL = 2048;
 
@@ -59,14 +61,16 @@ add(PAGE, `all alle alles wszystkie todos todas tous toutes toate vsechny hepsi 
   uebersicht ubersicht round rounds part prev previous first nosteam awp aim fy`);
 add(PAGE, MAP_WORDS);
 add(PAGE | OTHER, `screenshot screenshots screen screens pic pics picture pictures image images photo photos foto fotos bild bilder zdjecie zdjecia obrazek gallery galerie galeria скриншот скриншоты фото
-  comment comments kommentar kommentare komentarz komentarze comentario comentarios commentaire commentaires комментарий комментарии`);
+  comment comments kommentar kommentare komentarz komentarze comentario comentarios commentaire commentaires комментарий комментарии
+  profile profiles profil profilu profili profilo perfil perfiles профиль профиля`);
 add(PAGE | DEL, 'del');
 /** What only stands between other words. ("forget" is not made of "for" and "get".) */
 const SMALL = `the a of and for from by in with to at as is here this und der die das dem den von vom mit im zu i z w na dla od de la el los las les des du le et y e o os dei delle della degli dello
   din si ve do da uri urile и в на с от для`;
 add(PAGE, SMALL);
 
-add(PAGE | LISTS, `clanwar clanwars match matches matchs mecz mecze meczow mac maclar meci meciuri матч матчи матчей pug pugs result results wyniki ergebnis ergebnisse resultado resultados resultat
+add(PAGE | LISTS | MATCH, 'clanwar clanwars match matches matchs mecz mecze meczow mac maclar meci meciuri матч матчи матчей pug pugs');
+add(PAGE | LISTS, `result results wyniki ergebnis ergebnisse resultado resultados resultat
   resultats rezultate sonuc sonuclar vysledky результаты stat stats statistics statystyki statistik statistiken estadisticas estatisticas statistiques istatistik statistici
   статистика downloads telechargements descargas descarcari dosyalar files datei dateien plik pliki fichier fichiers fisier fisiere dosya файл файлы файлов загрузки
   records recordings recorded nagrania aufnahmen aufzeichnungen grabaciones gravacoes enregistrements inregistrari kayitlar kayitlari nahravky записи zapisi`);
@@ -93,7 +97,7 @@ add(DOES | UNKNOWN, `start starts starten starte begin beginnen run launch recor
   старт запустить запуск включить добавить создать отправить подключиться войти вход записать`);
 
 /** Words of two letters that others are made with: "csdemos", "matchid". With any two letters nearly everything could be read. */
-const PIECES = new Set(['cs', 'cw', 'hl', 'dl', 'id']), NO_PIECES = new Set(fold(SMALL).split(/\s+/));
+const PIECES = new Set(['cs', 'cw', 'hl', 'dl', 'id']), NO_PIECES = new Set(`${fold(SMALL)} pro lan sub nav ref row cod kod`.split(/\s+/));
 const isPiece = (s: string): boolean => (s.length > 2 && !NO_PIECES.has(s)) || PIECES.has(s);
 
 /** What a word is about. One that is not known can be made of two or three that are: "demolist", "deleteall". */

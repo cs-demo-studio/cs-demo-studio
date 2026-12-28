@@ -1404,10 +1404,11 @@ and notes the built-in ones that they removed. A site is only asked when the per
   like in the path, the query, the `download` attribute, or in the text or title of the link (forums); a zip whose
   name, folder or text speaks of a demo. Two links with the same file name are two demos when they lead to two
   folders or ask one script for two things (`server=public`, `server=mix`), else one (`a=get`, `a=view`). Links that
-  name no file count when they are most of the page, one for each row: they speak of a demo, or they are a download on
-  a page about demos. Their row must have a map. A date is enough only when the page calls itself one of demos or the link
+  name no file count when they are most of the page, one for each row: they speak of a demo, they are a download on a
+  page about demos, or the download of a match ("/pugs/99910/download"). Their row must have a map. A date is enough only when the page calls itself one of demos or the link
   speaks of one, because news and forum topics have dates too. A page without any of these is searched for whole
-  addresses of demos in its scripts.
+  addresses of demos in its scripts. A list that a script draws later in the web browser cannot be read; the message
+  for a page about demos without one says so.
 - `links.ts` decides what a link does. In the panel of an HLTV one can delete a recording or stop a server, and no list
   of such words in all languages is ever complete. So it goes by how pages are made: a command is called the same in
   every row and says in its address what it does, and what differs from row to row is a name. A link with a word that

@@ -15,7 +15,7 @@ import { DATA_DIR } from '../paths.ts';
 import { parseMatchTable } from './killzone.ts';
 import { isPassing } from './links.ts';
 import { demoAt, readDemoPage, type ReadOptions } from './page.ts';
-import { type Answer, ask, connectionError, patience, refusal } from './web.ts';
+import { type Answer, ask, BY_HAND, connectionError, patience, refusal } from './web.ts';
 
 export interface Site extends DemoSite {
   /** The host of a site in the person's own network, else ''. */
@@ -163,7 +163,7 @@ async function askPage(address: string, site: { name: string; local: string }, s
   }
 }
 
-interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; near: string[] }
+interface List { matches: boolean; demos: Listed[]; files: boolean; next: string | null; number: number; near: string[]; about: boolean }
 
 /** Questions by which a link is only good for a while: until when, and a signature. A link without them and without the
  *  number of a session is the same at every visit, and a demo is known by it. Anything else says which demo it is:
@@ -189,7 +189,7 @@ export function readList(html: string, address: string, o: ReadOptions = {}): Li
   const matches = parseMatchTable(html, address);
   if (matches.length) {
     return {
-      matches: true, files: true, next: null, number: 1, near: [],
+      matches: true, files: true, next: null, number: 1, near: [], about: true,
       demos: matches.map((m) => ({
         id: String(m.id), name: `match #${m.id}`, file: false, map: m.map, date: m.date, size: 0, url: m.demoUrl, page: m.pageUrl,
         match: { id: m.id, scoreA: m.scoreA, scoreB: m.scoreB, server: m.server },
@@ -357,7 +357,7 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
   }
   if (page.html === null) return { demo: shelveLink(page.url, where.local, page.size) };
 
-  let best = { url: page.url, list: readList(page.html, page.url, { charset: page.charset }) };
+  let best = { url: page.url, list: readList(page.html, page.url, { charset: page.charset }) }, about = best.list.about;
   // The page that was typed counts when it has demos. Without any, or when it has just one or two links that may
   // be demos, one that it links to can have them. The front page of a site often has only the latest ones: then
   // the whole list is better.
@@ -368,12 +368,16 @@ export async function lookAt(typed: string): Promise<{ site: DemoSite } | { demo
       if (signal.aborted) throw new PlainError('Stopped.');
       if (!near?.html) continue;
       const list = readList(near.html, near.url, { charset: near.charset });
+      about ||= list.about;
       // (the page about the only match of a list is no better list)
       if (best.list.demos.some((d) => d.url === address || d.url === near.url) && list.demos.length <= best.list.demos.length) continue;
       if (worth(list) > worth(best.list)) best = { url: near.url, list };
     }
   }
-  if (!best.list.demos.length) throw new PlainError(`No demos were found on ${where.name}. Try the address of the page that has the links to the demos.`);
+  if (!best.list.demos.length) {
+    throw new PlainError(about ? `${where.name} has a page about demos, but the program finds none on it. Some sites draw their list with a script, which only a web browser can do. ${BY_HAND}`
+      : `No demos were found on ${where.name}. Try the address of the page that has the links to the demos.`);
+  }
   const url = new URL(best.url), own = builtIn(url);
   if (own) return { site: own };
   const id = idOf(url), shelf = newShelf(best.url);

@@ -118,9 +118,10 @@ the maker's signature.
      the match in your browser, **Web page** the page of the site that has the demo in its list.
    - **Add a site...** gives another web site a tab. Enter the address of the page that has the links to
      the demos; the front page of the site often works too. The program finds links to `.dem` files and to
-     `.zip` and `.gz` files with demos in them. It cannot read a site that wants you to sign in or lets
-     only web browsers in: download the demo there yourself and drop the `.dem` on the window. The address
-     of a single demo works too, it is downloaded and opened. **Remove site** takes a tab away.
+     `.zip` and `.gz` files with demos in them. It cannot read a site that wants you to sign in, lets
+     only web browsers in, or draws its list with a script: download the demo there yourself and drop the
+     `.dem` on the window. The address of a single demo works too, it is downloaded and opened.
+     **Remove site** takes a tab away.
 2. **Clips.** The **Clips** column on the right shows a thumbnail for every clip found
    automatically. Click a player on the left to see only theirs, or "All players" for everybody's.
    Click a thumbnail to play it; drag the handles on the timeline under the view (or press **I**
