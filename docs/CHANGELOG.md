@@ -23,6 +23,9 @@ All notable changes to this project are listed here. The format is based on
 
 ### Fixed
 
+- An exported demo file showed the wrong round time until the next round, and so did an HLTV demo that begins in a freeze
+  time.
+- In HLTV demos a round that begins with a time-out had its clock about a minute off, also in videos.
 - The length of a clip under the view was sometimes a second shorter than in the list.
 - A small click in a video where a clip starts while a sound is still ringing.
 - Dragging the edge of a clip over a cut and back left a scrap of a tenth of a second in the movie.

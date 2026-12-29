@@ -108,6 +108,38 @@ test('delta encode: fields equal to the base are not sent', () => {
   assert.equal(w.finish().length, 1, 'only the 3-bit empty mask');
 });
 
+// ------------------------------------------------------------------ made-up demos
+
+test('the round clock of a cut goes on from where it was, also when it starts in a freeze time', () => {
+  for (const [hltv, seconds] of [[false, 120], [true, 120], [false, 240], [true, 240]] as const) {
+    const made = makeDemo({ hltv, seconds, ...(seconds > 120 ? { kills: [{ time: 50, killer: 1, victim: 6 }], plants: [] } : {}) }).bytes, tl = new Timeline(finalize(new DemoParser(made, {}).run(), 0));
+    // (the rounds begin at 0, 30, 60 ..., or 0, 60, 120 ..., and the freeze time takes 3 seconds)
+    for (const start of [8, 12.5, 20, 30.8, 31.6, 60.8, 62, 78, 121]) {
+      if (start > seconds - 5) continue;
+      const cut = trimDemo(made, { start, end: Math.min(start + 40, seconds - 1) }), out = new Timeline(finalize(new DemoParser(cut.bytes, {}).run(), 0));
+      for (const t of [0, 0.7, 2.5, 6, 9, 24, 34, 39]) {
+        const a = tl.roundClockAt(t + cut.offset), b = out.roundClockAt(t), what = `${hltv ? 'HLTV' : 'own'} demo cut at ${start}, after ${t} s`;
+        if (t > cut.lastTime - cut.offset) continue;
+        assert.equal(b.phase, a.phase, what);
+        // (when a bomb goes off is only known from the demo that has it)
+        if (a.phase !== 'bomb') assert.ok(Math.abs(a.secondsLeft - b.secondsLeft) <= 1, `${what}: ${a.secondsLeft.toFixed(1)} and ${b.secondsLeft.toFixed(1)}`);
+      }
+    }
+  }
+});
+
+test('a round that begins with a time-out: the clock of the round starts when the freeze time is over', () => {
+  const made = makeDemo({ hltv: true, seconds: 360, rounds: 3, kills: [{ time: 50, killer: 1, victim: 6 }, { time: 230, killer: 2, victim: 7 }], plants: [] }).bytes;
+  const raw = new DemoParser(made, {}).run(), at = (t: number, seconds: number) => ({ t, k: 'roundtime' as const, seconds });
+  // the second round starts at 120: a minute that is counted down, 15 seconds of freeze time, then the round
+  const freezeEnd = raw.msgs.findIndex((m) => m.k === 'roundtime' && m.t > 120 && m.t < 125);
+  assert.equal((raw.msgs[freezeEnd] as { seconds: number }).seconds, 105);
+  raw.msgs.splice(freezeEnd, 1, ...Array.from({ length: 60 }, (_, i) => at(121 + i, 60 - i)), at(181, 15), at(196, 105));
+  const tl = new Timeline(finalize(raw, 0));
+  assert.deepEqual(tl.rounds.map((r) => [r.startTime, r.freezeEndTime]), [[0, 3], [120, 196], [240, 243]]);
+  assert.deepEqual([150, 200].map((t) => { const c = tl.roundClockAt(t); return [c.phase, Math.round(c.secondsLeft)]; }), [['freeze', 46], ['live', 101]]);
+});
+
 // ------------------------------------------------------------------ real demos
 
 function findDemos(): string[] {
