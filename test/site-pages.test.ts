@@ -361,6 +361,11 @@ test('sizes with a comma, a space or a letter only', () => {
   for (const [line, bytes] of [['a.dem  2026-12-27 03:08  7.3M ', 7.3 * MB], ['a.dem   27-Dec-2026 03:08   7626650', 7626650], ['a.dem  2026-12-27 03:08  -', 0]] as [string, number][]) assert.equal(sizeInText(line, true), Math.round(bytes), line);
 });
 
+test('a heading ends with the end tag of any other heading, as in web browsers', () => {
+  const rows = (map: string, ids: number[]) => ids.map((id) => `<p>27.12.2026 ${map} <a href="/get.php?id=${id}">Download</a></p>`).join('');
+  assert.equal(readDemoPage(`<title>Downloads</title><h2>Demos</h1>${rows('de_nuke', [1, 2, 3])}<h2>Maps</h3>${rows('de_train', [4, 5, 6])}`, 'https://site.test/files.php').demos.length, 3);
+});
+
 test('end tags that were left out, names of tags that mean something to JavaScript, and an endless base', () => {
   for (const tag of ['<p>', '<font color=red>', '<span><b>', '<div>']) assert.equal(readDemoPage(Array.from({ length: 300 }, (_, i) => `${tag}<a href="d${i}.dem">demo</a> de_nuke`).join('\n'), HERE).demos.length, 300, tag);
   assert.deepEqual(read('<constructor __proto__="x"><a href="a.dem">&constructor;</a></constructor>'), ['a |  |  |  | https://site.test/demos/a.dem']);
@@ -390,7 +395,8 @@ test('a page made to hang the program does not', () => {
     `<a href="a.dem">${fill('111 ')}</a>`, `${Array.from({ length: 190 }, (_, i) => `<button data-href="/demo/${i}">`).join('')}${fill('word ')}`,
     `<base href="/${fill('x')}">${rows((i) => `<a href=${i}>x</a>`)}`, `"/stats/match/<table><tr>${fill('<td><a href="/stats/match/1">1</a>')}`, `"/stats/match/<table>${rows(() => `<tr><td><a href="/stats/match/1">1</a><td>${'1'.repeat(60)}<td>- <td>x`)}`,
     `<title>Demos</title>${Array.from({ length: 200 }, (_, i) => `<a href="/go/${'a1'.repeat(950)}/x${i}">x</a>`).join('')}`, `<title>Demos</title>${rows((i) => `<a href="/${encodeURIComponent('\u0417\u0430\u043f\u0438\u0441\u0438 \u043d\u0430\u0448\u0435\u0433\u043e \u0441\u0435\u0440\u0432\u0435\u0440\u0430 \u0420\u0430\u043f\u0438\u0434 2026')}/${i}.dem">x</a>`)}`,
-    `<title>Demos</title>${rows((i) => `<a href="?page=2&k${i}=1">word${i}</a> `)}`, `<title>Demos</title>${rows((i) => `<h3>Tools</h3><a href="/x/${i}">Download</a>`)}`,
+    `<title>Demos</title>${Array.from({ length: 199 }, (_, i) => `<p><a href="/file/${'abcdefghij'.repeat(190)}/${i}/a.dem/file">Download</a></p>`).join('')}`,
+    `<title>Demos</title><ul><li>${'<span>'.repeat(20)}${rows((i) => `<b><a href="/x/${i}">HLTV ${i}x</a></b> `)}</li></ul>`, `<title>Demos</title>${rows((i) => `<a href="?page=2&k${i}=1">word${i}</a> `)}`, `<title>Demos</title>${rows((i) => `<h3>Tools</h3><a href="/x/${i}">Download</a>`)}`,
     rows((i) => `<a href="/${i}/a.dem">x</a>`), rows((i) => `<a href="/s?n=${i}&f=a.dem">x</a>`), rows((i) => `<tr><td>de_nuke 2026-12-01<td><a href="/demo/${i}">demo</a>`), rows((i) => `<a href="/de_${'_'.repeat(230)}${i}.dem">x</a><br>`));
   for (const html of pages) {
     const t = performance.now();

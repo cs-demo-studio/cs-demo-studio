@@ -57,12 +57,21 @@ export interface SiteList {
   maybe?: { name: string; url: string };
 }
 
+/** One of the downloads on the page about a demo. */
+export interface SiteChoice {
+  name: string;
+  map: string;
+  date: string;
+  size: number;
+}
+
 export interface SiteJob {
   id: string;
   site: string;
   /** SiteDemo.id */
   demo: string;
-  state: 'downloading' | 'unpacking' | 'done' | 'error';
+  /** "asks": it has ended with a question (`choices`), and the answer begins another job. */
+  state: 'downloading' | 'unpacking' | 'done' | 'asks' | 'error';
   /** Bytes so far. */
   received: number;
   /** Bytes in all once known, 0 before (or when the site does not say). */
@@ -72,6 +81,11 @@ export interface SiteJob {
   made: string[];
   /** How many demos the file held besides this one. They are in the download folder too. */
   others: number;
+  /** The site has a page about the demo, and the program cannot tell which download on it is the one: these are there, the
+   *  likeliest first. */
+  choices?: SiteChoice[];
+  /** Something speaks for the first of them. */
+  likely?: boolean;
   /** A plain sentence; "Stopped." when the download was stopped. */
   error: string | null;
 }

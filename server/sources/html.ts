@@ -150,7 +150,8 @@ export function readDoc(html: string, address: string): Doc {
     if (LINES.has(tag)) text += '\n'; else if (tag === 'td' || tag === 'th') text += '\t'; else if (tag !== 'wbr' && !capital) text += ' ';
 
     if (name[1]) {
-      if (open.get(tag)) for (let e = now; e.up; e = e.up) if (e.tag === tag) { end(e); break; }
+      // (web browsers end any heading with the end tag of any other: "<h2>Demos</h1>")
+      if (/^h[1-6]$/.test(tag)) { for (let e = now; e.up; e = e.up) if (/^h[1-6]$/.test(e.tag)) { end(e); break; } } else if (open.get(tag)) for (let e = now; e.up; e = e.up) if (e.tag === tag) { end(e); break; }
       continue;
     }
     if (tag === 'script' || tag === 'style' || tag === 'textarea' || tag === 'title') {

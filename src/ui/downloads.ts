@@ -1,6 +1,6 @@
 // Demo downloads as lines, one for each: how far it is with a bar and Stop, and once it has ended "Open
-// it", or why it did not work. The Open Demo window shows them while it is open, else the main window does,
-// under its top bar.
+// it", "Choose..." when the person has to say which download it is, or why it did not work. The Open Demo
+// window shows them while it is open, else the main window does, under its top bar.
 import { h, setText } from './dom.ts';
 import { button, ProgressBar } from './widgets.ts';
 
@@ -13,12 +13,14 @@ export interface DownloadLine {
   stop?: () => void;
   /** The demo is there: opens it. */
   open?: () => void;
+  /** The program cannot tell which download it is: asks the person. */
+  choose?: () => void;
   /** Takes the line away. */
   close?: () => void;
 }
 
 /** What a line has besides its text; another line is made when that changes. */
-const partsOf = (l: DownloadLine): string => [l.progress !== undefined, !!l.stop, !!l.open, !!l.close].join();
+const partsOf = (l: DownloadLine): string => [l.progress !== undefined, !!l.stop, !!l.open, !!l.choose, !!l.close].join();
 
 export class DownloadLines {
   readonly el: HTMLElement;
@@ -57,6 +59,7 @@ export class DownloadLines {
     const r = { row, text, bar, parts: partsOf(line), line };
     if (line.stop) row.append(button('Stop', () => r.line.stop?.(), { title: 'Stop this download' }));
     if (line.open) row.append(button('Open it', () => r.line.open?.(), { title: 'Open this demo in place of the open one' }));
+    if (line.choose) row.append(button('Choose...', () => r.line.choose?.(), { title: 'Say which download on the page is this demo' }));
     if (line.close) row.append(button('x', () => r.line.close?.(), { title: 'Close this line' }));
     return r;
   }

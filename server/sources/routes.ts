@@ -20,7 +20,7 @@ async function withFiles(site: string, demos: Listed[]): Promise<SiteDemo[]> {
 }
 
 /** GET /api/sites, GET /api/sites/demos?site=[&refresh=1][&more=1], POST /api/sites/look?address=,
- *  POST /api/sites/leave (looks no further), POST /api/sites/trust?site= (reads on where `maybe` leads), POST /api/sites/add?site=, POST /api/sites/remove?site=, POST /api/sites/download?site=&demo=,
+ *  POST /api/sites/leave (looks no further), POST /api/sites/trust?site= (reads on where `maybe` leads), POST /api/sites/add?site=, POST /api/sites/remove?site=, POST /api/sites/download?site=&demo=[&job=&choice=] (the answer to the question of a job),
  *  GET /api/sites/job?id=, POST /api/sites/cancel?id= */
 export async function siteRoutes(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
   if (url.pathname !== '/api/sites' && !url.pathname.startsWith('/api/sites/')) return false;
@@ -55,7 +55,7 @@ export async function siteRoutes(req: IncomingMessage, res: ServerResponse, url:
         await removeSite(q('site'));
         return json(res, 200, (await allSites()).map(forPage));
       case '/api/sites/download':
-        return json(res, 200, startDownload(q('site'), q('demo')));
+        return json(res, 200, startDownload(q('site'), q('demo'), q('job') ? { job: q('job'), n: Number(q('choice')) } : undefined));
       case '/api/sites/job': {
         const job = getJob(q('id'));
         return json(res, job ? 200 : 404, job ?? { error: 'no such job' });

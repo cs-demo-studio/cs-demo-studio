@@ -15,6 +15,8 @@ All notable changes to this project are listed here. The format is based on
   program finds the links to `.dem`, `.zip` and `.gz` files and reads lists of several pages; when it cannot tell
   whether a link leads to the next page, it asks you. The address of a single demo is downloaded and opened.
   "Remove site" takes a tab away.
+- When a site has a page for each match, the program finds the download of the demo on it. If the page has several and
+  it cannot be certain which one it is, it shows them and you pick one.
 
 ### Changed
 

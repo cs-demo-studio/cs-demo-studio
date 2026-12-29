@@ -135,7 +135,8 @@ src/render/map/ map geometry, lightmaps, sky, traces
 src/render/     viewer, studio models, players, effects, x-ray
 src/app/, src/ui/, index.html, src/main.ts   app shell and the CS 1.6 style UI
   src/app/sitesapi.ts     client of the routes for web sites with demos
-  src/ui/sitetab.ts, src/ui/addsite.ts   the tab of a site, and the window for adding one
+  src/ui/sitetab.ts, src/ui/addsite.ts, src/ui/whichdemo.ts   the tab of a site, the window for adding one,
+                          and "Which download is it?"
 server/         the local API
   server/api.ts           routes, settings, demo list, request checks
   server/content.ts       fetches a server's own files
@@ -150,9 +151,11 @@ server/         the local API
   server/address.ts       which addresses may be asked when a demo or a web page names them
   server/unzip.ts         the demos in a zip file
   server/sources/         web sites with demos: sites.ts (which there are, their lists), page.ts (finds the
-                          demos on any page) with html.ts (text and links of a page), links.ts (what a link does)
-                          with words.ts, and facts.ts (map, date, size), killzone.ts (the matches of
-                          kill-zone.net), web.ts (requests), downloads.ts, routes.ts
+                          demos on any page), onedemo.ts (the file on the page about one demo) and certain.ts
+                          (whether that is certain), with html.ts (text and links of a page), parts.ts (what
+                          stands around a link), links.ts (what a link does) with words.ts, and facts.ts (map,
+                          date, size), killzone.ts (the matches of kill-zone.net), web.ts (requests),
+                          downloads.ts, routes.ts
   server/main.ts          the program without the installer (Edge app window)
 electron/       installed program
   main.ts                 windows, messages from the page, the local server
@@ -1365,8 +1368,8 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
 | POST | `/api/sites/look?address=` | JSON `{}` | `{ site }` with demos at that address, not added yet, `{ demo }` when it is the address of a demo, or `{ pages }` to pick from when the demos are on another page |
 | POST | `/api/sites/leave` | JSON `{}` | `{}`; nobody waits for `look` any more, and the site is asked no further |
 | POST | `/api/sites/add?site=` / `/api/sites/remove?site=` | JSON `{}` | `DemoSite[]` afterwards; only a site that `look` has found can be added |
-| POST | `/api/sites/download?site=&demo=` | JSON `{}` | `SiteJob`; downloads and unpacks a demo that the site lists |
-| GET | `/api/sites/job?id=` | | `SiteJob` (`downloading`, `unpacking`, `done` with `file`, `error` with a plain sentence) |
+| POST | `/api/sites/download?site=&demo=[&job=&choice=]` | JSON `{}` | `SiteJob`; downloads and unpacks a demo that the site lists. `job` and `choice`: the answer to the question of an earlier job, by the number of the choice, so that nothing but what that page had can be fetched |
+| GET | `/api/sites/job?id=` | | `SiteJob` (`downloading`, `unpacking`, `done` with `file`, `asks` with `choices`: the page about the demo has several downloads and nobody can tell which it is, `error` with a plain sentence) |
 | POST | `/api/sites/cancel?id=` | JSON `{}` | `SiteJob` once the download has stopped and its `.part` files are deleted (`error` "Stopped."); a finished job stays as it is; 404 for an unknown job |
 
 Request rules: only the app's own pages may call the API. Requests with `Origin: null`, an Origin
@@ -1407,7 +1410,8 @@ and notes the built-in ones that they removed. A site is only asked when the per
   name, folder or text speaks of a demo. Two links with the same file name are two demos when they lead to two
   folders or ask one script for two things (`server=public`, `server=mix`), else one (`a=get`, `a=view`).
   Links that name no file count when they speak of a demo, are a download on a page about demos, or are the download
-  of a match ("/pugs/99910/download", "Download" on a page of clanwars). What stands over the column of a table counts
+  of a match ("/pugs/99910/download", "Download" on a page of clanwars). In a list of all files a match with a size
+  counts: "Rapid vs Nexus (de_nuke)", 45 MB. What stands over the column of a table counts
   like the text of its links, and a heading counts for what stands below it, up to the next one of its size: below
   "Demos" on a page of downloads, not below "Maps". (The title and the address of a page count for all of it.)
   Of each row the best link is taken, first by what it is known to do, then by what it says. The "Download" in
@@ -1436,6 +1440,8 @@ and notes the built-in ones that they removed. A site is only asked when the per
   listed when the page has hardly any others.
 - `words.ts` knows what the words of a link are about, in the languages of such sites: a demo, a download, something
   that only shows, something that is done. One that is not known can be made of others ("demolist").
+- `parts.ts` has what `page.ts`, `onedemo.ts` and `certain.ts` share: the names of files, the teams in a text, and what stands around
+  a link.
 - `facts.ts` reads map, date and size, first from the name of the file (the game's own
   `HLTV-<yymmddhhmm>-<map>`), then from what stands closest to the link: its line, its card, its row. What a row
   with several demos says counts only when it is one and the same for all. A value that is not certain is left
@@ -1446,10 +1452,11 @@ and notes the built-in ones that they removed. A site is only asked when the per
   it goes on by as many demos as the page has, or by 25 for "2" and 50 for "3", and it asks for nothing else that nobody
   knows. Whatever a link says, `/page/2/` behind the address of the list and `?paged=2` are its second page. `?page=2` is
   not: in a menu whose pages have numbers it can be "Stop HLTV". And what stands in the row of a demo is about that demo.
-  For a "2" that may be the next page, only that its address does not tell (`?nr=2`), and for a word that nobody knows
-  with `?page=2`, "Read more" asks the person. When that page goes on with the list, the name of the question is kept with
-  the site (`paging` in `demo-sites.json`): it counts for the script of the list, and only for a link that asks for
-  nothing else. A page without a new demo was not the next one: no other such link is opened, and nothing is kept.
+  For a "2" that may be the next page, only that its address does not tell (`?nr=2`), and for an arrow or a word that
+  nobody knows with `?page=2` or `/demos/2`, "Read more" asks the person. When that page goes on with the list, the name
+  of the question is kept with the site (`paging` in `demo-sites.json`, "/" for a number behind the address): it counts
+  for the script of the list, and only for a link that asks for nothing else. A page without a new demo was not the next
+  one: no other such link is opened, and nothing is kept.
   A list ends when it leads back, or after three pages in a row without a new demo. The window reads ten pages by
   itself and then has "Read more". A list that is read again after a while is looked at from the top: when the first
   page goes over into what is known, the rest is taken as it was, and only the last page is read once more (a thread has
@@ -1464,21 +1471,33 @@ and notes the built-in ones that they removed. A site is only asked when the per
   unless the site is there itself.
 - A demo is known by its link, without what changes at every visit: the number of a session, and a signature together
   with the moment until which it is good. A hash without such a moment says which file it is.
-- A link that leads to a page about the demo is good for one more step (`fileOf` in `page.ts`): to the demo with that
-  name, to the "Download" with the number or the title of the match in its address, to the only file that is called after
-  both teams, to the only demo or the only packed file there, or to the only "Download" when it follows the map and the day
-  of the demo without a heading in between. Only a link that says nothing but that it hands out the file is taken, because
-  such a page can also have "Report" or "Delete HLTV-2612272105-de_nuke.dem". A day in an address is no number of a match
-  (`/2026/12/27/` is in everything that a blog got that day), and two addresses that each have a number the other one
-  lacks are two matches.
-  Many sites show their newest demos where one was deleted, and nobody would notice that another one opened. So what is
-  surely another demo does not count: a file with another name than the listed one, other teams or another map in its name
-  or its row, the same address with another number, and what stands below "Latest demos", "Demo of the month" or
-  "Comments". The demo may be up to three days older than the list says (a post is written after the match), not newer. A
-  file that was found without its name or number must have been recorded on the map that the list says. When nothing is
-  left, the window says that the site sent a web page.
+- A link that leads to a page about the demo is good for one more step (`onedemo.ts`). Many sites show other demos on
+  such a page, above all where the one that was picked is gone, and nobody would notice that another one opened. So
+  the program goes on by itself only when that leaves no doubt. Else the window shows the downloads of the page, the
+  likeliest first, and the person picks one ("Which download is it?", `src/ui/whichdemo.ts`). Such a page can also have
+  "Report" or "Delete HLTV-2612272105-de_nuke.dem": what may do something is neither opened nor offered.
+  - What leaves no doubt (`certain.ts`): the file has the name that the list has. Or the match stands above the link, both
+    teams by the names of the list, each on its side of the "vs", dash or score, and nothing in between or beside it names
+    anybody else: no other pair, whatever sign or box it has, no other number, round or player ("Pug 168", "Semifinal 1",
+    "raz0r ace" for "kix ace"), no word in the row of the link that nobody knows, no other map, day, score or time, no line
+    such as "Latest demos", "Anticheat" or "Demo: expired". Or the name of the file has both teams. Or the address has the
+    number of the match, or the file its moment, and the title above the link is not the one of another match: two matches
+    of a league begin at the same time. Two links that pass ("HLTV" and "POV") are a question, and two mirrors are one file.
+  - Every rule there is a veto, because no program knows all the ways in which a site can name another match. One veto
+    too many costs a click, one too few opens the wrong demo. So a new rule belongs there only when it takes something
+    away.
+  - How likely the others are goes by what stands with them (`levels`), also by names that are only alike ("nxs" for
+    "Nexus", "navi_vs_mouz" for "Natus Vincere vs mousesports"). That puts the choices in order and marks the first.
+    Each is called by its own row or box, so that the person can tell them apart.
+  - The number of the match counts only in an address that can mean nothing else (`/match/170/download`,
+    `/demo.php?id=170`): many sites count matches and files apart. A day in an address is no number (`/2026/12/27/` is in
+    everything that a blog got that day).
+  - A file that was found and does not have the name of the listed one must have been recorded on the map that the
+    list says. One that the person picked is taken as it is. It is noted as that download and not as the demo of the
+    row, so the row asks again: a match can have a demo for each map, and a pick can be wrong.
 - A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 20,000
-  demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has can be downloaded.
+  demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has, or
+  that the page about a demo offered, can be downloaded.
 - `address.ts` is shared with "A server's own files": only http and https, and no address of this PC or the
   local network, also not after a redirect or by a name that resolves to one. The addresses of this PC and its
   own IPv6 network count as local, although they are on the internet. A site that is itself in the person's network

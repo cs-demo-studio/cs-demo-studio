@@ -1,6 +1,6 @@
 // Client for the routes of the web sites with demos (server/sources/routes.ts): the sites, their lists
 // and downloads.
-import type { DemoSite, Looked, SiteJob, SiteList } from '../contract/sites.ts';
+import type { DemoSite, Looked, SiteChoice, SiteJob, SiteList } from '../contract/sites.ts';
 
 async function getJson<T>(r: Response, what: string): Promise<T> {
   if (!r.ok) {
@@ -17,6 +17,10 @@ async function getJson<T>(r: Response, what: string): Promise<T> {
 
 /** JSON body: the server only does something for requests a browser cannot send from another site. */
 const post = (url: string): Promise<Response> => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+
+/** The `n`th choice of a job that asked. */
+export interface Answer { job: string; n: number }
+export type Fetched = (SiteJob & { state: 'done'; file: string }) | (SiteJob & { state: 'asks'; choices: SiteChoice[] });
 
 export class SitesApi {
   async sites(): Promise<DemoSite[]> {
@@ -43,8 +47,9 @@ export class SitesApi {
   async add(site: string): Promise<DemoSite[]> { return getJson(await post(`/api/sites/add?site=${encodeURIComponent(site)}`), 'Adding the site'); }
   async remove(site: string): Promise<DemoSite[]> { return getJson(await post(`/api/sites/remove?site=${encodeURIComponent(site)}`), 'Removing the site'); }
 
-  async download(site: string, demo: string): Promise<SiteJob> {
-    return getJson(await post(`/api/sites/download?site=${encodeURIComponent(site)}&demo=${encodeURIComponent(demo)}`), 'Starting the download');
+  /** `answer`: which of the choices of a job that ended with a question it is. */
+  async download(site: string, demo: string, answer?: Answer): Promise<SiteJob> {
+    return getJson(await post(`/api/sites/download?site=${encodeURIComponent(site)}&demo=${encodeURIComponent(demo)}${answer ? `&job=${encodeURIComponent(answer.job)}&choice=${answer.n}` : ''}`), 'Starting the download');
   }
 
   async job(id: string): Promise<SiteJob> {
@@ -59,14 +64,14 @@ export class SitesApi {
     return r.status === 404 ? null : getJson(r, 'Stopping the download');
   }
 
-  /** Downloads a demo and waits until it is unpacked; answers with the finished job. When `signal`
-   *  aborts, the download is stopped on the server (cancel) and an AbortError is thrown, unless the
-   *  demo was complete in that very moment. */
-  async fetchDemo(site: string, demo: string, onProgress: (job: SiteJob) => void, signal?: AbortSignal): Promise<SiteJob & { file: string }> {
+  /** Downloads a demo and waits until it is unpacked; answers with the finished job, or with one that asks
+   *  which download on the page about the demo it is. When `signal` aborts, the download is stopped on the
+   *  server (cancel) and an AbortError is thrown, unless the demo was complete in that very moment. */
+  async fetchDemo(site: string, demo: string, onProgress: (job: SiteJob) => void, signal?: AbortSignal, answer?: Answer): Promise<Fetched> {
     const stopped = () => new DOMException('Stopped', 'AbortError');
-    const complete = (j: SiteJob | null): j is SiteJob & { file: string } => j?.state === 'done' && !!j.file;
+    const complete = (j: SiteJob | null): j is Fetched => (j?.state === 'done' && !!j.file) || (j?.state === 'asks' && !!j.choices?.length);
     if (signal?.aborted) throw stopped();
-    let job = await this.download(site, demo);
+    let job = await this.download(site, demo, answer);
     try {
       for (;;) {
         if (signal?.aborted) throw stopped();
@@ -79,7 +84,7 @@ export class SitesApi {
     } catch (err) {
       if (!signal?.aborted) throw err;
       const last = await this.cancel(job.id).catch((e: unknown) => { console.warn('[sites] stopping the download failed', e); return null; });
-      if (complete(last)) return last;
+      if (last?.state === 'done' && complete(last)) return last;
       throw stopped();
     }
   }

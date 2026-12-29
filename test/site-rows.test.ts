@@ -174,3 +174,75 @@ test('a link for sharing beside each demo is no second demo', () => {
   const rows = (text: string) => table((i) => { const file = `/download.php?file=HLTV-26122${7 - i}2110-${MAPS[i]}.dem.zip`; return [`HLTV-26122${7 - i}2110-${MAPS[i]}.dem`, link(file, 'Download'), link(`https://share.test/sharer.php?u=${encodeURIComponent(SITE + file)}`, text)]; });
   for (const text of ['Share', 'Teilen', 'Payla\u015f', '\u041f\u043e\u0434\u0435\u043b\u0438\u0442\u044c\u0441\u044f', 'QR', '<img src="s.png" alt="Share">']) assert.equal(page(`<title>Demos</title>${rows(text)}`).length, 6, text);
 });
+
+test('rows that name no "de_" map and no day: the title of the match, "View", "Details" or a picture leads to the demo', () => {
+  const bare = (i: number) => [`Rapid vs ${TEAMS[i]}`, ['Inferno', 'Dust2', 'Nuke', 'Train', 'Cbble', 'Tuscan'][i], `16:${i}`, i < 3 ? `${i + 2} hours ago` : `${27 - i} Dec`];
+  for (const [text, make] of [['', (i: number) => `/demos/${90 - i}-${slug(i)}`], ['View', (i: number) => `/demo.php?id=${90 - i}`], ['Details', (i: number) => `/demo/${90 - i}`], ['<img src="d.png">', (i: number) => `/demo/${90 - i}`], ['Download (Mega)', (i: number) => `/demo/${90 - i}`]] as [string, (i: number) => string][])
+    for (const at of ['/demos', '/demos.php', '/index.php?page=demos']) assert.deepEqual(urls(`<title>Demos</title>${table((i) => (text ? [...bare(i), link(make(i), text)] : [link(make(i), bare(i)[0]), ...bare(i).slice(1)]))}`, at), ALL.map(make), `"${text}" ${at}`);
+  // the title and a button with a word that nobody knows: one demo for each row
+  assert.equal(page(`<title>Demos</title>${table((i) => [link(`/match.php?id=${900 - i}`, bare(i)[0]), ...bare(i).slice(1), link(`/demo.php?id=${90 - i}`, 'Download (Mega)')])}`).length, 6);
+});
+
+test('a side column before the list: its last heading says nothing about the rows', () => {
+  const rows = table((i) => [`Rapid vs ${TEAMS[i]}`, 'Inferno', `${27 - i} Dec`, link(`/demos/download/${90 - i}`, 'Download')]);
+  for (const last of ['Statistics', 'Gallery', 'Latest Comments', 'Videos', 'Maps', 'Tools', "Who's Online"]) assert.equal(page(`<title>Demos</title><table><tr><td><h3>Main Menu</h3><p>${link('/', 'Home')}</p><h3>${last}</h3><p>...</p></td><td><div class="componentheading">Demos</div>${rows}</td></tr></table>`).length, 6, last);
+});
+
+test('a thread of a forum: the demos of its posts, also with spaces in their names and a picture beside them', () => {
+  const names = ['kalle ace de_train.dem', 'final rapid nexus de_dust2.dem', 'clutch olle de_mirage.dem', 'my best round de_nuke.dem'], posts = (of: (id: number, name: string) => string) => `<title>HLTV demos</title><h1>HLTV demos</h1>${names.map((name, i) => `<div class="post"><p>Rapid clan member, ${day(i)}</p><p>Have a look.</p><div class="attachments">${of(40 + 2 * i, name)}<br>${of(41 + 2 * i, ['scoreboard.jpg', 'score.png', 'readme.txt', 'aim.cfg'][i])}</div></div>`).join('')}`;
+  const smf = (id: number, name: string) => `<a href="/index.php?action=dlattach;topic=9.0;attach=${id}"><img src="clip.gif" alt="*"> ${name}</a> (45 MB - downloaded 12 times.)`, mybb = (id: number, name: string) => `${link(`/attachment.php?aid=${id}`, name)} (Size: 45 MB / Downloads: 12)`;
+  for (const [of, at] of [[smf, '/index.php?topic=9.0'], [mybb, '/showthread.php?tid=9']] as [typeof smf, string][]) assert.deepEqual(page(posts(of), at).map((d) => [d.name, d.file, d.map]), names.map((n) => [n.replace('.dem', ''), true, /de_\w+/.exec(n)![0]]), at);
+});
+
+test('a short list of pugs without names of teams: the map of each one is not its demo, and a time is no score', () => {
+  const maps = ['de_dust2', 'de_dust2', 'de_nuke', 'de_train', 'de_train', 'de_inferno'], at = (i: number) => [`#${170 - i}`, `27.12.2026 2${i % 4}:10`];
+  assert.deepEqual(urls(`<title>Pugs</title>${table((i) => [...at(i), `${maps[i]} ${link(`/download.php?id=${4 + maps.indexOf(maps[i])}`, 'Download')}`, link(`/demo.php?id=${90 - i}`, 'Demo')])}`, '/pugs.php'), ALL.map((i) => `/demo.php?id=${90 - i}`));
+  assert.deepEqual(urls(`<title>Downloads - Rapid PUG</title>${table((i) => [['aim_ak_colt', 'awp_city', 'fy_snow2', 'de_forge', 'cs_deagle5', 'de_kabul'][i], `27.12.2026 2${i % 4}:10`, link(`/download.php?id=${40 + i}`, 'Download')])}`, '/downloads'), []);
+});
+
+test('the pager of a list is no row of it: arrows, "Page 3 of 7" and "Last"', () => {
+  const rows = table((i) => [...match(i), link(`/download/${900 - i}/`, 'Download')]), at = (n: number) => (n > 1 ? `/demos/page/${n}/` : '/demos/'), short = (n: number) => (n > 1 ? `/demos/${n}/` : '/demos/'), html = (n: number) => (n > 1 ? `/demos-${n}.html` : '/demos.html');
+  const navi = (to: (n: number) => string) => `<div class="wp-pagenavi"><span class="pages">Page 3 of 7</span>${link(to(2), '&laquo;')}${[1, 2].map((n) => `<a class="page smaller" title="Page ${n}" href="${to(n)}">${n}</a>`).join('')}<span class="current">3</span>${[4, 5].map((n) => `<a class="page larger" title="Page ${n}" href="${to(n)}">${n}</a>`).join('')}<span>...</span><a class="nextpostslink" rel="next" href="${to(4)}">&raquo;</a>${link(to(7), 'Last &raquo;')}</div>`;
+  const igniter = (to: (n: number) => string) => `<p>&nbsp;${link(to(2), '&lt;')}&nbsp;&nbsp;${link(to(1), '1')}&nbsp;${link(to(2), '2')}&nbsp;<strong>3</strong>&nbsp;${link(to(4), '4')}&nbsp;${link(to(5), '5')}&nbsp;${link(to(4), '&gt;')}&nbsp;&nbsp;${link(to(7), 'Last &rsaquo;')}</p>`;
+  const icons = (to: (n: number) => string) => `<p>Page 3 of 7 ${link(to(2), '<img src="prev.gif">')} ${link(to(4), '<img src="next.gif">')}</p>`;
+  for (const nav of [navi, igniter, icons]) for (const to of [at, short, html]) {
+    const r = readDemoPage(`<title>Demos</title><h1>Demos</h1>${rows}${nav(to)}`, SITE + to(3), { number: 3 });
+    assert.deepEqual(r.demos.map((d) => d.url.replace(SITE, '')), ALL.map((i) => `/download/${900 - i}/`), nav(to));
+    if (nav === navi) assert.equal(r.next, SITE + to(4), to(4));
+  }
+});
+
+test('a page that leads to lists, by the names of servers, leagues or parts, has no demos, and such links beside a list are none', () => {
+  const servers = ['Rapid Gaming - Public', 'Rapid Gaming - Dust2 only', 'Rapid Gaming - CSDM', 'Rapid Gaming - Mix'], leagues = ['ESL - EPS', 'ESL - Amateur Series', 'NGL - One', 'CPL - Winter'];
+  const index = [servers.map((n, i) => `<tr><td>${link(`/hltv/${i + 1}`, n)}</td><td>192.0.2.7:270${15 + i}</td><td>${120 - i * 7}</td></tr>`), ['LAN', 'Clanwars', 'Fun', 'Public'].map((n, i) => `<tr><td>${n}</td><td>${39 - i}</td><td>${link(`/demos/category/${i + 1}`, 'View')}</td></tr>`)];
+  for (const rows of index) assert.deepEqual(urls(`<title>HLTV demos</title><h1>HLTV demos</h1><table>${rows.join('')}</table>`, '/hltv'), [], rows[0]);
+  const list = table((i) => [...match(i), link(`/get.php?id=${900 - i}`, 'Download')]), side = (body: string) => `<div><h3>Categories</h3><ul>${body}</ul></div>`;
+  for (const box of [side(leagues.map((n, i) => `<li>${link(`/demos/category/${i + 1}`, n)} (${40 - i})</li>`).join('')), side(['Clanwars', 'LAN', 'Public', 'Fun'].map((n, i) => `<li>${link(`/demos/category/${i + 1}`, '<img src="folder.gif">')} ${link(`/demos/category/${i + 1}`, n)}</li>`).join(''))])
+    for (const body of [list + box, box + list]) assert.deepEqual(urls(`<title>Demos</title><h1>Demos</h1>${body}`, '/demos'), ALL.map((i) => `/get.php?id=${900 - i}`), box);
+});
+
+test('the title of a box in a bar of its own counts for the whole box: "Configs" are no demos', () => {
+  const demos = table((i) => [...match(i), link(`/download.php?id=${411 - i}`, 'Download')]), configs = table((i) => [['olle', 'kalle', 'nisse', 'pelle'][i], 'crosshair, rates', link(`/download.php?id=${31 + i}`, 'Download')], [], [0, 1, 2, 3]);
+  for (const box of [(h: string, body: string) => `<div class="panel"><div class="panel-heading"><h3 class="panel-title">${h}</h3></div>${body}</div>`, (h: string, body: string) => `<div class="card"><div class="card-header"><h2>${h}</h2></div><div class="card-body">${body}</div></div>`])
+    for (const other of ['Configs', 'Tools', 'Movies', 'Maps']) for (const body of [box('HLTV demos', demos) + box(other, configs), box(other, configs) + box('HLTV demos', demos)]) assert.equal(page(`<title>Demos</title><h1>Demos</h1>${body}`, '/demos').length, 6, other);
+  assert.deepEqual(urls(`<title>Configs - CS Demos</title><article><header><h1>Configs</h1></header><div>${configs}</div></article>`, '/configs/'), []);
+});
+
+test('the list of all files of a clan: a match with a size is a demo, whatever the page calls itself', () => {
+  const games = [0, 1, 2, 3], rows = (to: (i: number) => string, more = '') => `<table><tr><td>Name</td><td>Date</td><td>Size</td></tr>${games.map((i) => `<tr><td>${link(to(i), `Rapid vs ${TEAMS[i]} (${MAPS[i]})`)}</td><td>${day(i)}</td><td>45.23 MB</td></tr>`).join('')}${more}</table>`;
+  for (const to of [(i: number) => `/index.php?site=files&file=${815 - i}`, (i: number) => `/index.php?mod=files&action=view&where=${815 - i}`]) {
+    const other = `<tr><td>${link(to(9), 'Rapid config pack')}</td><td>${day(4)}</td><td>1.2 MB</td></tr><tr><td>${link(to(8), 'cs16_client')}</td><td>${day(4)}</td><td>240 MB</td></tr>`;
+    assert.deepEqual(urls(`<title>Clan Rapid - Files</title>${rows(to, other)}`, '/index.php?site=files&cat=3'), games.map(to), to(0));
+    // matches without a size are matches, and movies are no demos
+    assert.deepEqual(urls(`<title>Clan Rapid - Files</title>${rows(to).replaceAll('45.23 MB', '16:12')}`, '/index.php?site=files&cat=3'), []);
+    assert.deepEqual(urls(`<title>Clan Rapid - Movies</title><h1>Movies</h1>${rows(to)}`, '/index.php?site=movies'), []);
+  }
+  // a better link of the row stays the one
+  assert.deepEqual(urls(`<title>Matches</title>${table((i) => [day(i), link(`/match/${170 - i}`, `Rapid vs ${TEAMS[i]}`), MAPS[i], '45 MB', link(`/match/${170 - i}/download`, 'Download')])}`, '/matches'), ALL.map((i) => `/match/${170 - i}/download`));
+});
+
+test('rows with a size, a day of two digits or a number as link, and without a map, a "vs" or a score', () => {
+  const at = (i: number) => `/demo.php?id=${815 - i}`, who = ['Nexus', 'Kings', 'Orbit', '4Fun', 'Titans', 'Eagles'];
+  const lists: ((i: number) => string[])[] = [(i) => [`${27 - i}.12.26`, link(at(i), `Rapid - ${who[i]}`), 'ESL EPS', '41.2 MB', link(at(i), 'Download')], (i) => [`${27 - i}.12.26`, link(at(i), `Rapid - ${who[i]}`)], (i) => [['kix', 'raz0r', 'olle', 'kalle', 'nisse', 'pelle'][i], 'ESL EPS', '41.2 MB', link(at(i), '<img src="disk.gif">')], (i) => [link(at(i), String(815 - i)), 'Dust2', '16:0', `${i + 2} hours ago`], (i) => [link(at(i), `#${815 - i}`), 'Dust2', `${i + 2} hours ago`]];
+  for (const cells of lists) assert.deepEqual(urls(`<title>Rapid Gaming - Demos</title><h1>Demos</h1>${table(cells)}`, '/demos.php'), ALL.map(at), cells(0).join(' | '));
+});

@@ -38,7 +38,7 @@ const { patience } = await import('../server/sources/web.ts');
 Object.assign(sites.BUILT_IN[0], { url: `${site.url}/stats/`, local: '127.0.0.1' });
 kz.setDownloadDir(demos);
 const onThisPc = async () => { const all = await sites.listDemos('nyc'), files = await kz.localFiles('nyc', all.demos); return all.demos.filter((_, i) => files[i]).map((d) => Number(d.id)); };
-const over = async (job: SiteJob): Promise<SiteJob> => { for (let i = 0; i < 1000 && job.state !== 'done' && job.state !== 'error'; i++) await new Promise((r) => { setTimeout(r, 10); }); return job; };
+const over = async (job: SiteJob): Promise<SiteJob> => { for (let i = 0; i < 1000 && job.state !== 'done' && job.state !== 'asks' && job.state !== 'error'; i++) await new Promise((r) => { setTimeout(r, 10); }); return job; };
 
 test('two downloads that end while another program has the list open: both count at once, and no older one is lost', async (t) => {
   t.mock.method(console, 'warn', () => {});
@@ -157,8 +157,10 @@ test('Stop is heard while another program holds the new demo', async (t) => {
 
 let added = 0;
 /** Puts these files on a list of demos and downloads them one after the other. What came of each: the names
- *  of the demos in the download folder, or the error. */
-async function fromSite(files: Record<string, Reply>, o: { folder?: string } = {}): Promise<(string | { error: string })[]> {
+ *  of the demos in the download folder, the error, or what the person is asked ("* " before the likeliest). */
+type Came = string | { error: string } | { asks: string[] };
+const question = (job: SiteJob): string[] => job.choices!.map((c, i) => `${job.likely && !i ? '* ' : ''}${c.name}`);
+async function fromSite(files: Record<string, Reply>, o: { folder?: string } = {}): Promise<Came[]> {
   const at = `/list${++added}/`, dir = o.folder ?? mkdtempSync(path.join(root, 'folder-'));
   Object.assign(site.pages, Object.fromEntries(Object.entries(files).map(([k, v]) => [at + k, v])));
   site.pages[at] = Object.keys(files).filter((f) => !f.startsWith('_')).map((f) => `<li>de_nuke <a href="${at}${f}">${f}</a></li>`).join('');
@@ -166,10 +168,10 @@ async function fromSite(files: Record<string, Reply>, o: { folder?: string } = {
   assert.ok('site' in found);
   await sites.addSite(found.site.id);
   kz.setDownloadDir(dir);
-  const out: (string | { error: string })[] = [];
+  const out: Came[] = [];
   for (const d of (await sites.listDemos(found.site.id)).demos) {
     const job = await over(kz.startDownload(found.site.id, d.id));
-    out.push(job.error ? { error: job.error } : path.basename(job.file!) + (job.others ? ` +${job.others}` : ''));
+    out.push(job.error ? { error: job.error } : job.state === 'asks' ? { asks: question(job) } : path.basename(job.file!) + (job.others ? ` +${job.others}` : ''));
   }
   kz.setDownloadDir(demos);
   await sites.removeSite(found.site.id);
@@ -299,10 +301,10 @@ test('a name made to keep the program busy does not', async () => {
   assert.ok(worst < 1_000, `stood still for ${Math.round(worst)} ms`);
 });
 
-test('a link to a page about the demo: the demo on it, when there is exactly one', async () => {
+test('a link to a page about the demo: the demo on it with its name, and nothing by itself where that is missing', async () => {
   const link = (f: string) => `<!-- header --><title>x</title><a href="${f}">Download</a>`;
   assert.deepEqual(await fromSite({ 'one.php?f=one.dem': link('_file/one.dem'), '_file/one.dem': DEM('1'), 'two.php?f=two.dem': `${link('_file/one.dem')}<a href="_file/b.dem">b</a>`, 'none.php?f=none.dem': '<html>Please sign in', 'round.php?f=round.dem': link('_again.php?f=round.dem'), '_again.php?f=round.dem': link('_file/one.dem') }),
-    ['one.dem', ...['two', 'none', 'round'].map(() => ({ error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` }))]);
+    ['one.dem', { asks: ['one', 'b'] }, ...['none', 'round'].map(() => ({ error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` }))]);
 });
 
 test('the page about a match: its "Download" is found wherever it stands, and nothing else is opened', async () => {
@@ -320,12 +322,12 @@ test('the page about a match: its "Download" is found wherever it stands, and no
     site.asked = [];
     const j = await over(kz.startDownload(found.site.id, d.id));
     await sites.removeSite(found.site.id);
-    return [j.error ? 'no' : readFileSync(j.file!, 'utf8'), ...site.asked.slice(1).map((a) => a.replaceAll(String(id), '#'))];
+    return [j.error ? 'no' : j.state === 'asks' ? question(j).join(', ') : readFileSync(j.file!, 'utf8'), ...site.asked.slice(1).map((a) => a.replaceAll(String(id), '#'))];
   };
   for (const [href, text] of [['/hltv/#/download', 'Download'], ['/get.php?id=512', 'Скачать демо (25 MB)'], ['/get.php?id=512', '<img src="d.png" alt="Download">'], ['/download/rapid-cup-final/', 'Download'], ['/hltv/#/demo', 'HLTV demo']]) assert.deepEqual(await open(page([href, text], ['/hltv/#/players', 'Players'], ['/forum/7', 'Forum']), href), [DEM(href), href], text);
   assert.deepEqual(await open(page(['/get.php?id=11', 'Download'], ['/get.php?id=#', 'Download']), '/get.php?id=#'), [DEM('/get.php?id=#'), '/get.php?id=#'], 'the one with the number of the match');
-  assert.deepEqual(await open(page(['/get.php?id=11', 'Download'], ['/get.php?id=12', 'Download'])), ['no'], 'nobody knows which one');
-  assert.deepEqual(await open('<title>x</title><p>This match was deleted.</p><p>Newest: <a href="/get.php?id=99">Download</a></p>'), ['no'], 'another demo');
+  assert.deepEqual(await open(page(['/get.php?id=11', 'Download'], ['/get.php?id=12', 'Download part 2'])), ['* Rapid vs Nexus: Download, Rapid vs Nexus: Download part 2'], 'nobody knows which one');
+  assert.deepEqual(await open('<title>x</title><p>This match was deleted.</p><p>Newest: <a href="/get.php?id=99">Download</a></p>'), ['x: Newest'], 'another demo');
   // the download is a button of a form, and beside it stands something that nobody should click for a person
   for (const [href, text] of [['/hltv/#/melden', 'Melden'], ['/hltv/#/finish', 'Finish'], ['/hltv/#/ta-bort', 'Ta bort'], ['/hltv/#/melden', 'Download melden'], ['/hltv/#/flag', '<i class="flag"></i>'], ['/hltv.php?finish=#', 'Finish'], ['/hltv.php?a=5&id=#', ''], ['/hltv/#/xyzzy', 'Demo'], ['/hltv/finish/HLTV-2612272105-de_nuke.dem', 'Finish'], ['/hltv.php?x=HLTV-2612272105-de_nuke.dem', '<i></i>']]) assert.deepEqual(await open(page([href, text])), ['no'], `${href} ${text}`);
   assert.deepEqual(await open(`${page()}<script>fetch("/api/finish/HLTV-2612272105-de_nuke.dem")</script>`), ['no']);
@@ -355,6 +357,44 @@ test('the page about a match is read in its own letters, and a file that was onl
   assert.equal(await open(Buffer.from(page('\u00ddndir'), 'latin1'), recorded('de_nuke'), 'text/html; charset=iso-8859-9'), 'de_nuke');
 });
 
+test('the page has several downloads: the person picks one, and nothing else is fetched', async () => {
+  const demoOf = (map: string) => { const b = Buffer.alloc(300); b.write('HLDEMO', 0, 'latin1'); b.write(map, 16, 'latin1'); return b; };
+  const row = (id: number, ...cells: string[]) => `<tr>${cells.map((c) => `<td>${c}</td>`).join('')}<td><a href="/pick/${id}">Download</a></td></tr>`;
+  Object.assign(site.pages, {
+    '/cups/': '<title>Demos</title><li>27.12.2026 de_nuke <a href="/cups/170">Rapid vs Nexus</a></li><li>26.12.2026 de_train <a href="/cups/169">Kings vs Orbit</a></li>',
+    '/cups/170': `<title>Rapid vs Nexus</title><h1>Rapid vs Nexus</h1><p>27.12.2026</p><table>${row(1, 'Part 1', '45 MB')}${row(2, 'Part 2', '38 MB')}${row(3, 'Part 3', '12 MB')}</table>`,
+    '/pick/1': demoOf('de_nuke'), '/pick/2': demoOf('de_train'), '/pick/3': '<title>Rapid vs Nexus</title><h1>Rapid vs Nexus</h1><p>Map 3, de_dust2</p><p><a href="/part/4">Download part 1</a></p><p><a href="/part/5">Download part 2</a></p>', '/part/5': demoOf('de_dust2'),
+  });
+  const found = await sites.lookAt(`${site.url}/cups/`);
+  assert.ok('site' in found);
+  const dir = mkdtempSync(path.join(root, 'folder-')), id = found.site.id;
+  await sites.addSite(id);
+  kz.setDownloadDir(dir);
+  const [match, other] = (await sites.listDemos(id)).demos;
+  site.asked = [];
+  const asked = await over(kz.startDownload(id, match.id));
+  assert.deepEqual([asked.state, asked.error, asked.file, asked.likely], ['asks', null, null, true]);
+  assert.deepEqual(asked.choices!.map((c) => [c.name, c.map, Math.round(c.size / 1024 / 1024)]), [['Rapid vs Nexus: Part 1', '', 45], ['Rapid vs Nexus: Part 2', '', 38], ['Rapid vs Nexus: Part 3', '', 12]]);
+  while (kz.activeDownloadCount()) await new Promise((r) => { setTimeout(r, 5); });
+  assert.deepEqual([site.asked, readdirSync(dir), readdirSync(marks)], [['/cups/170'], [], []]);
+  // the person takes the second one, although it is on another map; the site hears where the link stands
+  const second = await over(kz.startDownload(id, match.id, { job: asked.id, n: 1 }));
+  assert.deepEqual([second.state, readFileSync(second.file!).toString('latin1', 16, 24), site.asked.slice(1), site.headers.referer], ['done', 'de_train', ['/pick/2'], `${site.url}/cups/170`]);
+  // The row is not tied to that pick: it asks again. A demo that was picked before is there without another download.
+  assert.deepEqual([await kz.localFiles(id, [match]), (await kz.downloadedDemoFiles()).includes(second.file!)], [[null], true]);
+  site.asked = [];
+  const twice = await over(kz.startDownload(id, match.id)), again = await over(kz.startDownload(id, match.id, { job: twice.id, n: 1 }));
+  assert.deepEqual([twice.state, again.state, again.file, site.asked], ['asks', 'done', second.file, ['/cups/170']]);
+  // a link can lead to one more page
+  const third = await over(kz.startDownload(id, match.id, { job: asked.id, n: 2 }));
+  assert.deepEqual([third.state, question(third)], ['asks', ['* Rapid vs Nexus: Download part 1', 'Rapid vs Nexus: Download part 2']]);
+  assert.equal(readFileSync((await over(kz.startDownload(id, match.id, { job: third.id, n: 1 }))).file!).toString('latin1', 16, 24), 'de_dust2');
+  // only what that page had can be fetched, and only for that demo
+  for (const [d, answer] of [[match, { job: asked.id, n: 3 }], [match, { job: asked.id, n: -1 }], [match, { job: asked.id, n: NaN }], [match, { job: 'd9999', n: 0 }], [match, { job: second.id, n: 0 }], [other, { job: asked.id, n: 0 }]] as const) assert.throws(() => kz.startDownload(id, d.id, answer), /Download the demo once more/);
+  kz.setDownloadDir(demos);
+  await sites.removeSite(id);
+});
+
 test('a dead link that leads to the front page or a page of its own does not bring another demo', async () => {
   const latest = '<title>x</title><a href="/files/latest-de_inferno.dem">Latest demo</a>', no = { error: `${site.host} sent a web page instead of a demo. Download the demo with your web browser, unpack it, and drop the .dem on this window.` };
   Object.assign(site.pages, { '/': latest, '/files/latest-de_inferno.dem': DEM('latest') });
@@ -364,7 +404,7 @@ test('a dead link that leads to the front page or a page of its own does not bri
   // "deleted" is said on a page, and the newest demo stands below it; every match shows the newest demo
   site.pages['/files/pug-de_inferno.dem'] = DEM('newest');
   const newest = (text: string) => `<title>x</title>${text} <a href="/files/pug-de_inferno.dem">pug-de_inferno.dem</a>`;
-  assert.deepEqual(await fromSite({ 'dl.php?f=cup-de_nuke.dem': newest('Sorry, this file was deleted. Newest demo:') }), [no]);
+  assert.deepEqual(await fromSite({ 'dl.php?f=cup-de_nuke.dem': newest('Sorry, this file was deleted. Newest demo:') }), [{ asks: ['pug-de_inferno'] }]);
   const matches = async (row: string, page: string) => {
     Object.assign(site.pages, { '/matches/': `<li>${row} <a href="/match/7">demo</a></li>`, '/match/7': page });
     const found = await sites.lookAt(`${site.url}/matches/`);
@@ -372,21 +412,19 @@ test('a dead link that leads to the front page or a page of its own does not bri
     await sites.addSite(found.site.id);
     const j = await over(kz.startDownload(found.site.id, (await sites.listDemos(found.site.id)).demos[0].id));
     await sites.removeSite(found.site.id);
-    return j.error ? 'no' : readFileSync(j.file!, 'utf8');
+    return j.error ? 'no' : j.state === 'asks' ? question(j).join() : readFileSync(j.file!, 'utf8');
   };
-  assert.equal(await matches('01.11.2026 de_nuke', newest('')), 'no', 'another map');
+  assert.equal(await matches('01.11.2026 de_nuke', newest('')), 'pug-de_inferno', 'another map');
   site.pages['/files/2026-12-27-de_nuke.dem'] = DEM('the match');
   const own = '<title>x</title><a href="/files/2026-12-27-de_nuke.dem">demo</a>';
-  assert.equal(await matches('01.11.2026 de_nuke', own), 'no', 'another day');
-  assert.equal(await matches('26.12.2026 de_nuke', own), DEM('the match'));
-  assert.equal(await matches('25.12.2026 de_nuke', own), 'no', 'two days before');
-  // (a post is written after the match)
-  assert.equal(await matches('29.12.2026 de_nuke', own), DEM('the match'), 'put up two days later');
-  assert.equal(await matches('31.12.2026 de_nuke', own), 'no', 'four days later');
-  // with a time of day on both sides it cannot be a later evening, but the clocks can differ
+  assert.equal(await matches('27.12.2026 de_nuke', own), DEM('the match'));
+  // the same map on another day: the program does not take it by itself, and marks it when it can be the one (a post is written after the match)
+  for (const [day, can] of [['01.11.', false], ['25.12.', false], ['26.12.', true], ['28.12.', true], ['29.12.', true], ['31.12.', false]] as [string, boolean][]) assert.equal(await matches(`${day}2026 de_nuke`, own), `${can ? '* ' : ''}2026-12-27-de_nuke`, day);
+  // the same with a time of day on both sides (the clocks of a site and of its server can differ)
+  rmSync(path.join(demos, '2026-12-27-de_nuke.dem'));
   site.pages['/files/pug_20261227_2105-de_nuke.dem'] = DEM('the pug');
   const pug = '<title>x</title>The demo: <a href="/files/pug_20261227_2105-de_nuke.dem">pug_20261227_2105-de_nuke.dem</a>';
-  for (const [row, right] of [['2026-12-27 21:05', true], ['2026-12-28 03:05', true], ['2026-12-28 19:30', true], ['2026-12-31 22:00', false], ['2026-12-26 19:00', false], ['2026-12-27 04:00', false]] as [string, boolean][]) assert.equal(await matches(`${row} de_nuke`, pug), right ? DEM('the pug') : 'no', row);
+  for (const [row, said] of [['2026-12-27 21:05', DEM('the pug')], ['2026-12-27 21:12', DEM('the pug')], ['2026-12-28 03:05', '* '], ['2026-12-28 19:30', '* '], ['2026-12-27 20:05', '* '], ['2026-12-31 22:00', ''], ['2026-12-26 19:00', ''], ['2026-12-27 04:00', '']]) assert.equal(await matches(`${row} de_nuke`, pug), said.length > 2 ? said : `${said}pug_20261227_2105-de_nuke`, row);
   // the page of a file host has other files too: the one with the name is meant
   assert.deepEqual(await fromSite({ 'share.php?file=mine.dem': `${latest}<a href="_d/mine.dem">Download</a>`, '_d/mine.dem': DEM('mine') }), ['mine.dem']);
 });

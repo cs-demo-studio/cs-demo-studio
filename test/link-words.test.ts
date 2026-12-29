@@ -258,6 +258,14 @@ test('the page behind this one by its address alone: "/page/2/" and "?paged=2", 
   const trusted = (link: string, at = '/hltv.php') => readDemoPage(`<title>HLTV demos</title>${files}<p>${link}</p>`, SITE + at, { trusted: 'nr' }).next?.replace(SITE, '') ?? null;
   assert.deepEqual([trusted('<a href="/hltv.php?nr=2">Verder</a>'), trusted('<a href="/hltv.php?nr=2">2</a>'), trusted('<a href="/hltv.php?nr=1">Terug</a> <a href="/hltv.php?nr=3">Verder</a>', '/hltv.php?nr=2')], ['/hltv.php?nr=2', '/hltv.php?nr=2', '/hltv.php?nr=3']);
   assert.deepEqual(['/server.php?nr=2', '/hltv.php?nr=2&hltv=aus'].map((href) => trusted(`<a href="${href}">2</a>`)), [null, null]);
+  // a number behind the address, and an arrow or a word that nobody knows: the person is asked once for the list
+  for (const [to, at] of [['/hltv/2', '/hltv'], ['/hltv-2.html', '/hltv.html'], ['/hltv/pagina/2', '/hltv']]) for (const text of ['Kitas', '<img src="next.gif">', '<i class="fa fa-angle-right"></i>']) {
+    const [next, maybe] = read([[to, text]], at);
+    assert.deepEqual([next, maybe && [maybe[1], maybe[2]]], [null, [to, '/']], `${to} ${text}`);
+    assert.equal(readDemoPage(`<title>HLTV demos</title>${files}<p><a href="${to}">${text}</a></p>`, SITE + at, { trusted: '/' }).next, SITE + to);
+  }
+  const behind = readDemoPage(`<title>HLTV demos</title>${files}<p><a href="/hltv/1">Atgal</a> <a href="/hltv/3">Kitas</a></p>`, `${SITE}/hltv/2`, { trusted: '/', number: 2 });
+  assert.equal(behind.next, `${SITE}/hltv/3`);
   // the rows of a panel: what stands beside a demo is about that demo ("odstrani" is "remove", not a "stran")
   for (const ask of ['odstrani=#', 'odstraneni=#', 'p=#&akcija=brisi', 'islem=yoket&p=#', 'page=#', 'strana=#&x=1']) {
     const p = page(`<title>HLTV</title><table>${MAPS.map((m, i) => `<tr><td>${m}</td><td><a href="/rec/${FILES[i]}">Prenesi</a></td><td><a href="/hltv.php?${ask.replace('#', String(i + 1))}">Bri\u0161i</a></td></tr>`).join('')}</table>`, '/hltv.php');

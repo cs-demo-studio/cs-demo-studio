@@ -120,10 +120,11 @@ the maker's signature.
      the demos. If you enter another page of the site, the front page for example, the program shows you the
      pages it links to, and you pick the one with the demos. The program finds links to `.dem` files and to
      `.zip` and `.gz` files with demos in them. A long list is read ten pages at a time, and **Read more**
-     goes on. It asks you when the program cannot tell whether a link leads to the next page. A site that
-     wants you to sign in, lets only web browsers in, or draws its list with a script cannot be read:
-     download the demo there yourself and drop the `.dem` on the window. The address of a single demo works
-     too, it is downloaded and opened. **Remove site** takes a tab away.
+     goes on. It asks you when the program cannot tell whether a link leads to the next page, or which
+     download is the demo when the page about a match has several. A site that wants you to sign in, lets only
+     web browsers in, or draws its list with a script cannot be read: download the demo there yourself and
+     drop the `.dem` on the window. The address of a single demo works too, it is downloaded and opened.
+     **Remove site** takes a tab away.
 2. **Clips.** The **Clips** column on the right shows a thumbnail for every clip found
    automatically. Click a player on the left to see only theirs, or "All players" for everybody's.
    Click a thumbnail to play it; drag the handles on the timeline under the view (or press **I**
