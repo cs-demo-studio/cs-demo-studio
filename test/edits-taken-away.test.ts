@@ -70,7 +70,7 @@ for (const [what, build] of Object.entries(BUILDS)) {
         const full = work(onDisk(key));
         assert.deepEqual(olderOnDisk(key), [], `nothing was kept so far (${say})`);
         await lose(x, slowly ? () => x.p.flush() : async () => {});
-        await x.p.saveForClose();
+        await x.p.flush();
         await wait(0);
         const left = work(onDisk(key));
         if (size(left) >= size(full) / 2 && left.movie.items.length >= full.movie.items.length / 2) continue;
