@@ -26,7 +26,7 @@ import {
   SOUND_NOMINAL_CLIP_DIST, type PlannedSound,
 } from './catalog.ts';
 import { commandSounds, radioSounds, viewModelNames, viewModelSounds, weaponMenuSounds, type AnimSequence } from './ownsounds.ts';
-import { CUT_FADE, MAX_LOOP, outAtDemo, PRE_ROLL, soundRuns, START_FRAME, tooFast, TOP_SPEED, type SoundRun } from './runs.ts';
+import { CUT_FADE, MAX_LOOP, outAtDemo, PRE_ROLL, SOFT_START, soundRuns, START_FRAME, tooFast, TOP_SPEED, type SoundRun } from './runs.ts';
 import { readCvars } from '../hud/formats.ts';
 import { parseMdl } from '../formats/mdl.ts';
 import { decodeWav } from './wav.ts';
@@ -723,8 +723,11 @@ export class GameAudio implements GameAudioApi {
     gr.connect(g.merger, 0, 1);
     const { times, rates, left, right } = v;
     src.playbackRate.setValueAtTime(rates[0], times[0]);
-    gl.gain.setValueAtTime(left[0], times[0]);
-    gr.gain.setValueAtTime(right[0], times[0]);
+    for (const [g, level] of [[gl.gain, left[0]], [gr.gain, right[0]]] as const) {
+      // (one that is joined in progress comes up softly)
+      g.setValueAtTime(v.offset > 0 ? 0 : level, times[0]);
+      if (v.offset > 0) g.linearRampToValueAtTime(level, times[0] + SOFT_START);
+    }
     for (let i = 1; i < times.length; i++) {
       src.playbackRate.linearRampToValueAtTime(rates[i], times[i]);
       gl.gain.linearRampToValueAtTime(left[i], times[i]);

@@ -12,7 +12,7 @@
 // interrupted again and again, so dragging the playhead or a handle is silent and does not stutter.
 import type { AudioRenderPlan, Listener } from '../contract/modules.ts';
 import { CHAN_AUTO, CHAN_STATIC, loopPhase, silences, type PlannedSound } from './catalog.ts';
-import { CUT_FADE, MAX_LOOP, PRE_ROLL, SoundRun, soundRuns, START_FRAME, tooFast, TOP_SPEED } from './runs.ts';
+import { CUT_FADE, MAX_LOOP, PRE_ROLL, SOFT_START, SoundRun, soundRuns, START_FRAME, tooFast, TOP_SPEED } from './runs.ts';
 
 /** Sounds are started this far ahead (seconds of real time). */
 const LOOKAHEAD = 0.15;
@@ -27,9 +27,6 @@ const JUMP = 0.12;
  */
 const EVEN = 0.05;
 const STEPS = 0.05;
-/** When playing starts in the middle of a clip, the sounds in progress come up over this time, so they
- *  do not tick. */
-const SOFT_START = 0.008;
 /** What began no longer ago than this when playing starts, a sound or the whole clip, starts from its
  *  beginning, a little late: the first picture of a clip comes a moment after its start, and a shot
  *  needs its first moment. */
@@ -270,7 +267,7 @@ export class VideoSound {
     src.buffer = buf;
     src.playbackRate.value = speedOf(ev, run.speedAt(u) * rate);
     if (loopStart !== undefined) { src.loop = true; src.loopStart = loopStart; src.loopEnd = buf.duration; }
-    const soft = into > 0 && u > run.start;
+    const soft = into > 0;
     for (const [g, level] of [[left.gain, l * ev.volume], [right.gain, r * ev.volume]] as const) {
       g.value = soft ? 0 : level;
       if (soft) { g.setValueAtTime(0, when); g.linearRampToValueAtTime(level, when + SOFT_START); }
@@ -324,7 +321,11 @@ export class VideoSound {
       this.stopVoice(v, at);
       return;
     }
-    for (const g of [v.left, v.right]) g.gain.setTargetAtTime(0, at, TAKEN_FADE / 4);
+    for (const g of [v.left, v.right]) {
+      // (it is still coming up: it does not go on with that)
+      if (at < v.from + SOFT_START) g.gain.cancelScheduledValues(at);
+      g.gain.setTargetAtTime(0, at, TAKEN_FADE / 4);
+    }
     this.stopVoice(v, at + TAKEN_FADE);
   }
 

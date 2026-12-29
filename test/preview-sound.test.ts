@@ -430,6 +430,43 @@ test('a clip starts with what rings at that moment, in the export and in the pre
   }
 });
 
+test('what rings where a clip starts comes up softly there, in the export and in the preview', async () => {
+  const st = await studio();
+  // an explosion rings where the second clip starts, and a shot is fired a moment after it does
+  const src = st.source([{ id: 'x', start: 100, end: 102, effects: [], transitionIn: 'cut' }, { id: 'y', start: 105.2, end: 108, effects: [], transitionIn: 'cut' }]);
+  const want = (await exported(st, src)).filter((x) => near(x.at, 2, 0.5));
+  st.s.app.setFrameSource(src);
+  st.s.run(3);
+  const zero = clock.now / 1000 - st.s.app.frameTime, got = played(0, zero).filter((x) => near(x.at, 2, 0.5));
+  for (const [what, list, z] of [['the export', want, 0], ['the preview', got, zero]] as const) {
+    const level = (x: Heard, ms: number) => x.src.path.left[0].at(z + x.at + ms / 1000), heard = list.filter((x) => level(x, 15) > 0.001);
+    const joined = heard.filter((x) => x.offset > 0), begun = heard.filter((x) => x.offset === 0);
+    assert.ok(joined.some((x) => x.name === 'weapons/c4_explode1.wav') && begun.length > 0, what);
+    for (const x of joined) {
+      assert.equal(level(x, 0), 0, `${what}: ${x.name}`);
+      assert.ok(near(level(x, 4) / level(x, 9), 0.5, 0.05), `${what}: ${x.name} ${level(x, 4)} of ${level(x, 9)}`);
+    }
+    for (const x of begun) assert.ok(level(x, 0) > 0.9 * level(x, 9), `${what}: ${x.name} has its attack`);
+  }
+});
+
+test('a ringing sound that loses its channel while it still comes up does not end with a tick', async () => {
+  const shot = (time: number): SoundEvent => ({ time, entity: 40, channel: 1, sample: 'weapons/ak47-1.wav', volume: 1, attenuation: 0.8, pitch: 100, origin: [0, 0, 0], stop: false, local: false });
+  const st = await studio([shot(110), shot(110.304)]);
+  st.s.tl.recorderViewAt = () => ({ origin: [60, 0, 0], angles: [0, 0, 0] }) as never;
+  // (at a cut: there the sounds are set up a moment ahead, each at its own time)
+  const src = st.source([{ id: 'x', start: 100, end: 102, effects: [], transitionIn: 'cut' }, { id: 'y', start: 110.3, end: 113, effects: [], transitionIn: 'cut' }]);
+  const want = await exported(st, src);
+  st.s.app.setFrameSource(src);
+  st.s.run(3);
+  for (const [what, list] of [['the export', want], ['the preview', played(0, 0)]] as const) {
+    const [rings, next] = list;
+    assert.ok(rings.offset > 0.29 && next.offset === 0 && list.length === 2, what);
+    const last = rings.src.loud(rings.src.end - 0.0003), full = next.src.loud(next.src.when + 0.01);
+    assert.ok(full > 0.2 && last < 0.1 * full, `${what}: ${last} at its end, and the next one ${full}`);
+  }
+});
+
 test('playing from the middle: what the export has ringing there is joined where it is by then', async () => {
   const st = await studio();
   const src = st.source(MOVIE);
