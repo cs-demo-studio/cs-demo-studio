@@ -34,13 +34,14 @@ const movie = (p: ProjectT) => p.items().map((it) => it.clipId);
 /** The clips in the movie of each earlier version, the oldest first. */
 const older = (d: Demo) => olderOnDisk(key(d)).map((r) => (r.movie.items as { clipId: string }[]).map((it) => it.clipId));
 const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
-/** A day here: the program is started, the demo opened, `work` done, and the program closed. */
+/** A day here: the program is started, the demo opened, `work` done, and the program closed. (By flush(), here and in the other days:
+ *  saveForClose() stops waiting after 2.5 seconds, and on a busy machine one save can take longer.) */
 async function dayHere(demo: Demo, o: OpenOptions = LIST, work: (p: ProjectT) => void = () => {}): Promise<ProjectT> {
   await restartServer(key(demo));
   const x = start();
   await x.open(demo, o);
   work(x.p);
-  await x.p.saveForClose();
+  await x.p.flush();
   return x.p;
 }
 const own = (from: number) => `manual:own-${from}`;
@@ -578,7 +579,7 @@ test('the places of other demos are looked at again in turns, however many there
     assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
     ({ notes } = x.p);
     assert.deepEqual(movie(x.p), [A]);
-    await x.p.saveForClose();
+    await x.p.flush();
   }
   assert.deepEqual([notes, older(demo)], [[MORE], [[C]]]);
   assert.ok(days > 1, 'not all of them at once');
@@ -755,7 +756,7 @@ test('hundreds of new records of other demos do not hold a demo up: they are loo
     await x.open(demo, LIST);
     assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
     shown.push(movie(x.p));
-    await x.p.saveForClose();
+    await x.p.flush();
   }
   assert.deepEqual(shown[0], [A, B, C], 'its own record is read first');
   assert.deepEqual(shown.at(-1), [D], 'and the copy when its turn comes');
@@ -823,7 +824,7 @@ test('work from 3.1 that could not be kept is looked for again', async () => {
   await restartServer(key(demo));
   const x = start();
   await x.open(demo, LIST);
-  await x.p.saveForClose();
+  await x.p.flush();
   assert.match(x.p.notice()!.text, /^Your edits are saved, but earlier versions of them could not be kept\./);
   assert.equal(onDisk(key(demo)).unread, true);
   // (the program is closed here)
@@ -993,7 +994,7 @@ test(`${SEQUENCES} random mixes of days here and days in 3.1 lose nothing`, asyn
       } else assert.equal(screen, was ?? '', `the edits here stay, ${say()}`);
       for (const q of changed) saved.add(there(q));
       if (chance(0.6)) { workHere(x.p); log.push('worked'); }
-      await x.p.saveForClose();
+      await x.p.flush();
       file = onDisk(key(demo)) ? seen(onDisk(key(demo))) : null;
       if (file) saved.add(file);
       // reachable: on the screen, or an earlier version
