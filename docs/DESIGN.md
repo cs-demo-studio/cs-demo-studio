@@ -1480,7 +1480,8 @@ and notes the built-in ones that they removed. A site is only asked when the per
     teams by the names of the list, each on its side of the "vs", dash or score, and nothing in between or beside it names
     anybody else: no other pair, whatever sign or box it has, no other number, round or player ("Pug 168", "Semifinal 1",
     "raz0r ace" for "kix ace"), no word in the row of the link that nobody knows, no other map, day, score or time, no line
-    such as "Latest demos", "Anticheat" or "Demo: expired". Or the name of the file has both teams. Or the address has the
+    such as "Latest demos", "Previous match", "Anticheat" or "Demo: expired". Of map, day, time and score the nearest above
+    the link counts, so the second map of a match is not taken for the first. Or the name of the file has both teams. Or the address has the
     number of the match, or the file its moment, and the title above the link is not the one of another match: two matches
     of a league begin at the same time. Two links that pass ("HLTV" and "POV") are a question, and two mirrors are one file.
   - Every rule there is a veto, because no program knows all the ways in which a site can name another match. One veto

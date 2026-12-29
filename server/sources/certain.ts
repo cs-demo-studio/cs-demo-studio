@@ -4,7 +4,7 @@
 //
 // No program knows all the ways in which a site can write another match. So whatever is not understood is a veto: one too many costs a
 // click, one too few opens the wrong demo. A new rule belongs here only when it takes something away.
-import { dateInName, isMonth, mapInName, mapsInText, withoutMaps } from './facts.ts';
+import { dateInName, isMonth, MAP_WORDS, mapInName, mapsInText, withoutMaps } from './facts.ts';
 import { type Doc, plain } from './html.ts';
 import type { Match, Offer, One } from './onedemo.ts';
 import { COMMON, EMPTY_WORDS, headingOver, isLike, isTitleOfOthers, MAX_CARD, MAX_ROW, MAX_STORY, nameWords, NO_TEAM, saysOf, tellsTeam, upToHere } from './parts.ts';
@@ -13,7 +13,7 @@ import { about, DEMO, GET, LOADS, MATCH, PAGE, SHOWS, UNKNOWN } from './words.ts
 // ------------------------------------------------------------------ words
 
 /** Small words that stand around a download in many languages, and never name anybody. */
-const SMALL = new Set(nameWords('vs versus gegen kontra contra contre proti tegen против version package icon starten start begin mirror checksum md5 license licence freeware quote reply attached expiry pending have fun enjoy was are we you your on an its good nice gg played won lost beat against please thanks thx uploaded posted author submitted added written source host length duration quality fps format '
+const SMALL = new Set(nameWords('vs versus gegen kontra contra contre proti tegen против version package icon starten start begin mirror checksum md5 license licence freeware quote reply attached expiry pending have fun enjoy was are we you your on an its good nice gg played won lost beat against please thanks thx back zuruck wstecz powrot retour volver zpet atras voltar назад uploaded posted author submitted added written source host length duration quality fps format '
   + 'ist unserem letzten viel spass ein eine wir haben gegen gewonnen verloren aufgenommen hochgeladen autor dauer tu masz demko naszego meczu milego ogladania przez dodano wygralismy przegralismy '
   + 'esta que lo disfruten con por para un una ganamos perdimos subido jogo divirtam se ganhamos perdemos enviado tamanho voici bon visionnage avec pour une nous avons gagne perdu auteur '
   + 'вот нашего матча приятного просмотра мы выиграли проиграли автор tady je naseho zapasu vyhrali prohrali velikost скачиваний cкачиваний загрузок просмотров файла прикреплен '
@@ -30,6 +30,21 @@ const STAGE = /^(?:(?:semi|quarter|halb|viertel|achtel|\u043f\u043e\u043b\u0443|
 const COUNTED = /^(?:pugs?|mix|cw|war|week|round|game|map|day|part|no|nr|spiel|spieltag|runde|mecz|kolejka|partida|jornada|\u043c\u0430\u0442\u0447|\u0442\u0443\u0440)$/, STATISTICS = /^(?:hits?|times|downloaded|downloads?|views?|viewed|votes?|repl(?:y|ies)|comments?|posts?|rating|aufrufe|antworten|odslon\p{L}*|pobra\p{L}*|visitas|descargas|vues|\u043f\u0440\u043e\u0441\u043c\u043e\u0442\u0440\p{L}*|\u0437\u0430\u0433\u0440\u0443\u0437\p{L}*|\u0441\u043a\u0430\u0447\u0438\u0432\p{L}*)$/u;
 /** A label before the title of a match: "Match: ...", "Title | ...". */
 const TITLE_LABEL = /^(?:title|name|event|titel|bezeichnung|nazwa|tytul|nombre|titulo|nome|titre|nom|nazev|\u043d\u0430\u0437\u0432\u0430\u043d\u0438\u0435)$/;
+
+/** What says who played, one team in each line: "Team 1: Kings", "Opponent | Kings". */
+const WHO = /^(?:(?:home|away|heim|gast|guest|enemy)?[ -]?(?:team|clan|squad)s?|opponents?|enemy|gegner|przeciwnik|rival|adversaire|advers[a\u00e1]rio|soupe\u0159|rakip|\u0441\u043e\u043f\u0435\u0440\u043d\u0438\u043a|\u043a\u043e\u043c\u0430\u043d\u0434\u0430|winner|loser|sieger|verlierer|home|away|heim|gast|guest)(?: ?[12ab])? ?[:\t]\s*(?=\S)/iu;
+/** The links to the matches beside this one: "Previous demo", "Next match: Kings". */
+const BESIDE = /(?:^|[|\t] ?)(?:the |download )?(?:previous|prev\.?|next|earlier)(?: (?:hltv )?(?:demos?|match(?:es)?|games?|wars?|cws?|pugs?|meetings?)(?!\p{L})| ?:)/iu;
+/** Labels of the day of a match. Any other can have a day of its own: "Uploaded: 28.12.2026", "Joined: 12.03.2009". */
+const DAY_LABEL = /^(?:date|day|time|played|when|match|kick-?off|start|beginn|datum|data|dzien|kiedy|termin|fecha|quando|jour|tarih|\u0434\u0430\u0442\u0430|\u0432\u0440\u0435\u043c\u044f)$/;
+/** Teams without a name: "Rapid vs Mix". */
+const NAMELESS = /^(?:mix|pugs?|randoms?)$/;
+/** Parts of a cup with a letter: "Group B", "Final II". */
+const LETTERED = /(?<!\p{L})(\p{L}{3,})[ .-]{1,2}([a-h]|i{1,3}|iv)(?![\p{L}\d])/giu;
+/** Maps without their "de_": "Nuke". */
+const BARE_MAPS = new Set(MAP_WORDS.split(' ').filter((w) => w.length > 3));
+/** A score that ends a match, not one of its halves. */
+const END_SCORE = /(?<![\d.:/-])(?:(?:1[3-9]|[2-9]\d)\s?[-:]\s?\d{1,2}|\d{1,2}\s?[-:]\s?(?:1[3-9]|[2-9]\d))(?![\d.:/-])/;
 
 /** What a forum writes behind an attached file, in its own language: "(45235.2 KB - runtergeladen 12 Mal.)", "Dateityp: zip", "application/zip". */
 const FILE_NOTE = /\b(?:mime[ -]?type:? *)?\b(?:application|audio|video|image|text)\/[\w.+-]+|\(\s*\d+(?:[.,]\d+)?\s?(?:[kmg]i?[bo]|[\u043a\u043c\u0433]\u0431|bytes?|\u043c\u0435\u0433\u0430\u0431\u0430\u0439\u0442)(?!\p{L})[^()]*\)(?:\s*[\p{L}. -]{3,30}:\s*\d+(?!\d))?|^\s*[\p{L} ]{3,30}:\s*(?:zip|rar|dem|gz|7z)(?![\p{L}\d])/giu;
@@ -71,9 +86,13 @@ function joined(lines: Line[]): Line[] {
   const cells = (l: Line | undefined): string[] => (l ? l.raw.trim().split(/\s*\t\s*/) : ['']), isShort = (s: string): boolean => s.length < 100 && /\p{L}/u.test(s) && !s.endsWith(':') && nameWords(s).length < 10, out: Line[] = [];
   for (let i = 0; i < lines.length; i++) {
     let n = i + 1;
+    // ("Author:" and "kix" below it)
+    if (/^[^\t:\d]{2,30}:$/.test(lines[i].raw.trim()) && n < lines.length && lines[n].raw.length < 100) { out.push({ from: lines[i].from, raw: `${lines[i].raw.trim()}\t${lines[n].raw.trim()}` }); i = n; continue; }
     while (n < lines.length && n < i + 5 && ALONE.test(lines[n].raw.trim())) n++;
     const between = lines.slice(i + 1, n).map((l) => l.raw.trim()).join(' '), sign = /[vx]/i.test(between) ? 'vs' : /^\d+\D+\d+$/.test(between) ? between.replace(/\D+/, ':') : between && !/\d/.test(between) ? '-' : !between && (ENDS_WITH_SIGN.test(lines[i].raw) || BEGINS_WITH_SIGN.test(lines[n]?.raw ?? '')) ? ' ' : '';
     const above = cells(lines[i]), below = cells(lines[n]), [a, b] = [above.at(-1)!, below[0]];
+    // ("Demo" and "-", or "Nuke" and "-": there is none)
+    if (sign === '-' && (about(a) & (DEMO | LOADS) || BARE_MAPS.has(nameWords(a).at(-1) ?? ''))) { out.push({ from: lines[i].from, raw: `${a}: -` }); i = n - 1; continue; }
     if (!sign || !isShort(a) || !isShort(b) || (sign !== ' ' && (pairingsIn(a).length || pairingsIn(b).length))) { out.push(lines[i]); continue; }
     out.push({ from: lines[i].from, raw: [...above.slice(0, -1), `${a} ${sign} ${b}`, ...below.slice(1)].join('\t') });
     i = n;
@@ -107,19 +126,23 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
   };
 
   // The two teams, as the list has them. Without any the title of the page says who played.
-  const isMatch = ({ sides, sign }: Pairing): boolean => (sign === 'dash' ? sides.every((s) => wordsIn(s).some(canBeName)) : sides.some((s) => wordsIn(s).some(tellsTeam))) && (sign === 'vs' || sides.some((s) => wordsIn(s).some((w) => canBeName(w) && !COMMON.has(w))));
+  const isMatch = ({ sides, sign }: Pairing): boolean => (sign === 'dash' ? sides.every((s) => wordsIn(s).some((w) => canBeName(w) || NAMELESS.test(w))) : sides.some((s) => wordsIn(s).some(tellsTeam))) && (sign === 'vs' || sides.some((s) => wordsIn(s).some((w) => canBeName(w) && !COMMON.has(w))));
   const team = (side: string, isLast: boolean): Team => { const words = wordsIn(side), near = isLast ? [...words].reverse() : words; return { words: new Set(words), key: near.find((w) => canBeName(w) && !COMMON.has(w)) ?? near.find((w) => canBeName(w) && tellsTeam(w)) ?? near[0] }; };
-  const ours = pairingsIn(tidy(one.name)).filter(isMatch).map(({ sides }) => [team(sides[0], true), team(sides[1], false)]), hasTeams = ours.length > 0, itsNames = wordsIn(one.name).filter(isUnknown), hasName = hasTeams || itsNames.length > 0;
-  const isTeamOf = (words: string[], t: Team): boolean => words.includes(t.key) && words.every((w) => t.words.has(w) || COMMON.has(w) || !(canBeName(w) || (/^\d+$/.test(w) && !listed.has(w))));
+  const itsNames = wordsIn(one.name).filter(isUnknown), teamsIn = (all: Pairing[]): Team[][] => all.filter(isMatch).map(({ sides }) => [team(sides[0], true), team(sides[1], false)]), inList = teamsIn(pairingsIn(tidy(one.name)));
+  // ("27.12.2026 de_nuke", or "Pug: Team A vs Team B". In the title of a page the name of the site can stand behind a dash.)
+  const ours = inList.length || itsNames.length ? inList : [doc.title, ...doc.heads.slice(0, 3).map((h) => h.text)].map((s) => teamsIn(pairingsIn(tidy(s)).filter((p) => p.sign !== 'dash'))).find((t) => t.length) ?? [], hasTeams = ours.length > 0, hasName = hasTeams || itsNames.length > 0;
+  // ("Rapid.B" is not "Rapid")
+  const isTeamOf = (words: string[], t: Team): boolean => words.includes(t.key) && !(/^[a-h]$/.test(words[words.indexOf(t.key) + 1] ?? '') && !t.words.has(words[words.indexOf(t.key) + 1])) && words.every((w) => t.words.has(w) || COMMON.has(w) || !(canBeName(w) || (/^\d+$/.test(w) && !listed.has(w))));
   /** Whether exactly these two play. (Two cells of the list can have the teams, without a sign between them: then both names have to be in it.) */
   const isOurs = ({ sides }: Pairing, its: ReadonlySet<string>): boolean => { const [a, b] = sides.map(wordsIn); return hasTeams ? ours.some(([x, y]) => (isTeamOf(a, x) && isTeamOf(b, y)) || (isTeamOf(a, y) && isTeamOf(b, x))) : [a, b].every((w) => w.some((x) => its.has(x) && canBeName(x)) && !w.some((x) => canBeName(x) && !its.has(x))); };
   const hasTeam = (words: string[]): boolean => ours.some((o) => o.some((t) => words.includes(t.key)));
-  /** Whether all of it can be a name: "Pro 100", but not "10 players". */
-  const isName = (words: string[]): boolean => !/^\d+$/.test(words[0]) && words.some(canBeName) && words.every((w) => w.length < 2 || /^\d+$/.test(w) || canBeName(w));
+  /** Whether all of it can be a name: "Pro 100" and "Mix", but not "10 players". */
+  const isNameless = (words: string[]): boolean => { const w = words.filter((x) => !COMMON.has(x) && !SMALL.has(x)); return w.length === 1 && NAMELESS.test(w[0]); };
+  const isName = (words: string[]): boolean => isNameless(words) || !/^\d+$/.test(words[0]) && words.some(canBeName) && words.every((w) => w.length < 2 || /^\d+$/.test(w) || canBeName(w));
 
   /** Words with a number: "pug 170", "week 3", "semifinal 2", and who made it: "demo by kix". */
   const countsIn = (s: string): string[][] => [...withoutMaps(s).matchAll(/(\p{L}{2,})([\s#.:-]{0,3})(\d{1,7})(?!\d|[.:/-]\d)/gu)].map((m) => [nameWords(m[1])[0] ?? '', String(Number(m[3])), m[2]]).filter(([w, , sign]) => !isMonth(w) && !SMALL.has(w) && !STATISTICS.test(w) && (!sign.includes(':') || COUNTED.test(w) || !!(about(w) & MATCH)))
-    .concat([...s.matchAll(/(\p{L}+ (?:by|von|przez|por|par)) ([\p{L}\d]+)/giu)].map((m) => [m[1].toLowerCase(), m[2].toLowerCase()]));
+    .concat([...s.matchAll(/(\p{L}+ (?:by|von|przez|por|par)) ([\p{L}\d]+)/giu), ...s.matchAll(LETTERED)].map((m) => [m[1].toLowerCase(), m[2].toLowerCase()]));
   const stagesIn = (s: string): string => { const w = nameWords(s.replace(/\bfinal (?:score|result|standings?)\b/gi, ' ')); return w.some((x) => STAGE.test(x)) ? [...new Set(w.filter((x) => STAGE.test(x) || WHICH_STAGE.test(x)))].sort().join(' ') : ''; };
   const itsCounts = countsIn(one.name), itsStage = stagesIn(one.name);
   /** Whether a line has such a word of the list with another number or name, or another stage of the cup. */
@@ -129,7 +152,7 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
   const titleWords = (s: string): string[] => wordsIn(s).filter((w) => /\p{L}/u.test(w) && !SMALL.has(w)), itsWords = new Set(titleWords(one.name));
   const rowWords = ` ${wordsIn(one.name).join(' ')} `, hasCount = (s: string): boolean => s.split(/\s+/).length < 4 && countsIn(s).some(([w, n]) => (COUNTED.test(w) || !!(about(w) & MATCH)) && itsCounts.some(([x, m]) => x === w && m === n));
   /** Whether a line is its title, or has it before a ":" or behind one: not "raz0r ace on de_nuke", nor "27.12.2026, kix". */
-  const isItsTitle = (line: string): boolean => !hasTeams && [line, ...line.split(/\t+|\s[-\u2013\u2014|\u00bb\u203a:]+\s|[:,]\s/)].some((s) => {
+  const isItsTitle = (line: string): boolean => !inList.length && [line, ...line.split(/\t+|\s[-\u2013\u2014|\u00bb\u203a:]+\s|[:,]\s/)].some((s) => {
     const w = titleWords(s), isPhrase = rowWords.includes(` ${wordsIn(s).join(' ')} `) || match.isTitle(line);
     return isPhrase && new Set(w.filter((x) => itsWords.has(x))).size >= Math.min(2, itsWords.size) && (hasName ? (strangers(s, NOBODY).length > 0 || match.isTitle(s)) && (itsNames.every((x) => w.includes(x)) || !strangers(s, listed).length) : hasCount(s) || match.isTitle(line));
   });
@@ -142,7 +165,7 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
   const valueOf = (line: string): string => { const m = /^([^\t:]{2,30}):\s+(?=\S)/.exec(line) ?? /^([^\t\d]{2,30})\t(?=[^\t]+$)/.exec(line); return !m || (!line.includes(':') && strangers(m[1], NOBODY).length) ? line : nameWords(m[1]).some((w) => TITLE_LABEL.test(w) || !!(about(w) & (MATCH | DEMO))) ? line.slice(m[0].length) : ''; };
   /** Whether a line is a title of the same kind: "Winter Cup Third place" for "Winter Cup Final", "raz0r ace" for "kix ace". */
   const isVariant = (line: string): boolean => {
-    if (hasTeams || pairingsIn(line).some((p) => p.sign !== 'dash')) return false;
+    if (inList.length || pairingsIn(line).some((p) => p.sign !== 'dash')) return false;
     const w = titleWords(valueOf(line)), same = w.filter((x) => itsWords.has(x)).length;
     return same > 0 && 2 * same >= w.length && w.some((x) => !its.has(x) && canBeName(x)) && [...titleOfPage].some((x) => !w.includes(x));
   };
@@ -154,12 +177,12 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
     if (p.sign === 'dash') return count < 9 && ((x && y && (s || t)) || (hasTeam(a) && y && (t || isName(b))) || (hasTeam(b) && x && (s || isName(a))));
     if (count > 11) return false;
     // (what stands right beside the sign is no name)
-    const speaks = (w: string[]): boolean => { const v = w.find((u) => u.length > 1 && /\p{L}/u.test(u)) ?? ''; return !tellsTeam(v) || SMALL.has(v) || NO_TEAM.test(v) || !!(about(v) & (MATCH | DEMO)); }, [c, d] = [speaks([...a].reverse()), speaks(b)];
+    const speaks = (w: string[]): boolean => { if (isNameless(w)) return false; const v = w.find((u) => u.length > 1 && /\p{L}/u.test(u)) ?? ''; return !tellsTeam(v) || SMALL.has(v) || NO_TEAM.test(v) || !!(about(v) & (MATCH | DEMO)); }, [c, d] = [speaks([...a].reverse()), speaks(b)];
     return s || t || !(p.sign === 'score' ? c || d : (c && hasTeam(b)) || (d && hasTeam(a)));
   };
   /** The numbers of matches in a line: "168" of "Pug 168" and of "#168", not the one of "Server #3" or "HLTV #1". */
   const numbersIn = (line: string): string[] => [...withoutFacts(line).matchAll(/(?:(\p{L}+)\s?)?(#\s?)?(?<![\d#])(\d{1,7})(?!\d)/gu)].filter((m) => (m[1] ? /^(?:pugs?|mix|match|matches|cw|war|spiel|mecz|partida|\u043c\u0430\u0442\u0447)$/iu.test(m[1]) : !!m[2])).map((m) => m[3]);
-  const isOtherTitle = (raw: string, line: string): boolean => isTitleOfOthers(plain(raw)) || OTHER_THINGS.test(line) || numbersIn(line).some((n) => !its.has(n));
+  const isOtherTitle = (raw: string, line: string): boolean => isTitleOfOthers(plain(raw)) || BESIDE.test(line) || OTHER_THINGS.test(line) || numbersIn(line).some((n) => !its.has(n));
 
   const known = new Map<string, Said>(), say = (raw: string): Said => {
     let it = known.get(raw);
@@ -169,13 +192,17 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
     const line = joinCells(tidy(raw)), count = Math.max(...line.split('\t').map((s) => nameWords(s).length)), all = pairingsIn(line), isPart = count < 12 && (isOtherPart(line) || isVariant(line)), others = all.filter((p) => isOtherPair(p, count));
     // ("Rapid - Nexus - kix" is this match, "Rapid - Nexus / Kings - Orbit" are two)
     const isIts = !isPart && names(line, all, its) && !others.some((p) => p.sign === 'vs' || !p.sides.some((s) => hasTeam(wordsIn(s))));
-    // ("Result: lost" is no lost demo)
-    const isGone = count < 9 && GONE.test(line) && (!!(about(line) & (DEMO | LOADS)) || /^(?!lost|gone|none|missing|n\/a|brak|kein)\S+$/i.test(line));
+    // ("Opponent: Kings", and "vs Kings" on the page of a clan)
+    const who = WHO.exec(line), opponent = who ? line.slice(who[0].length) : count < 6 ? (/^(?:vs?\.?|versus|gegen|kontra|contra|contre|proti|tegen|\u043f\u0440\u043e\u0442\u0438\u0432)\s+(?=\S)/iu.exec(line) ? line.replace(/^\S+\s+/, '') : '') : '', isOtherTeam = hasTeams && !!opponent && !all.length && isName(wordsIn(opponent)) && !hasTeam(wordsIn(opponent));
+    // ("Result: lost" is no lost demo, and "Demo: -" is none)
+    const isGone = (/^[^\t:]{2,30}[:\t]\s*[-\u2013\u2014?.x]+$/i.test(line) && !!(about(line) & (DEMO | LOADS))) || count < 9 && GONE.test(line) && (!!(about(line) & (DEMO | LOADS)) || /^(?!lost|gone|none|missing|n\/a|brak|kein)\S+$/i.test(line));
     // ("License: Freeware" and "Author | kix, raz0r" are facts of this match, and a sentence can have any word)
-    const isFact = /^[^\t:]{2,30}:[\t ]*\S/.test(line) || (/^[^\t:]{2,30}\t/.test(line) && !strangers(line.split('\t')[0], NOBODY).length && /\p{L}/u.test(line.split('\t')[0])), strange = isFact || count > 6 || (count > 3 && /[.!?](?:\s|$)/.test(line)) ? 0 : strangers(line, its).length, w = wordsIn(line), kinds = about(withoutMaps(line));
+    const isFact = /^[^\t:]{2,30}:[\t ]*\S/.test(line) || (/^[^\t:]{2,30}\t/.test(line) && !strangers(line.split('\t')[0], NOBODY).length && /\p{L}/u.test(line.split('\t')[0])), strange = isFact || count > 6 || (count > 3 && /[.!?](?:\s|$)/.test(line)) ? 0 : strangers(line, its).length, w = wordsIn(line).filter((x) => !/^\d{1,2}$/.test(x)), kinds = about(withoutMaps(line));
     it = {
-      its: isIts, other: isPart || isGone || (!isIts && (others.length > 0 || isOtherTitle(raw, line))), strange, isShort: !isFact && count < 5 && /\p{L}{3}/u.test(withoutFacts(line)) && !(kinds & (DEMO | GET | LOADS)) && (kinds & (MATCH | SHOWS)) !== (MATCH | SHOWS),
-      team: isFact || !w.length ? '' : ours.flat().find((t) => isTeamOf(w, t) && w.length <= t.words.size)?.key ?? '', isName: strange > 0 && w.length < 4,
+      its: isIts, other: isPart || isGone || isOtherTeam || (!isIts && (others.length > 0 || isOtherTitle(raw, line))), strange, isShort: !isFact && count < 5 && /\p{L}{3}/u.test(withoutFacts(line)) && !(kinds & (DEMO | GET | LOADS)) && (kinds & (MATCH | SHOWS)) !== (MATCH | SHOWS),
+      team: isFact || !w.length ? '' : ours.flat().find((t) => isTeamOf(w, t) && w.length <= t.words.size)?.key ?? '',
+      // ("Kings", "Kings 9" and "SK Gaming", but not "27.12.2026, kix")
+      isName: !isFact && w.length > 0 && w.length < 4 && nameWords(line).length <= w.length + 1 && isName(w) && (strange > 0 || (w.length > 1 && w.some((x) => COMMON.has(x) && canBeName(x)))) && !w.every((x) => its.has(x)),
     };
     known.set(raw, it);
     return it;
@@ -221,18 +248,50 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
     const p = pairingsIn(line)[0];
     return p ? p.sides.map((s) => strangers(s, NOBODY).sort().join()).sort().join() : said.other ? '' : strangers(l.raw, NOBODY).sort().join();
   };
-  /** Where the line stands that names this match above a link, -1 when something else comes first (`isOther`: another match). `twice`: the
-   *  row of the link names the match as well. Then a line like "Top 5" or "Head to head" begins a list, and the row can be an earlier
-   *  match of the same teams. */
-  const titleOver = (o: Offer, twice: boolean): { above: number; theirs: string; isOther: boolean } => {
-    const none = { above: -1, theirs: '', isOther: false }, h = headingOver(doc, o.el.from), teams = new Set<string>();
-    let theirs = '', hasMap = false, hasDay = false, found = -1, more = 0, hasNames = false;
+  /** The day of the match in a line, if it has one. (Not "Uploaded: 28.12.2026".) */
+  const momentsOf = ({ from, raw }: Line): string[] => { const label = /^([^\t:\d]{2,30})(?::|\t)/.exec(tidy(raw))?.[1]; return label && !nameWords(label).some((w) => DAY_LABEL.test(w)) ? [] : hints.momentsIn(from, from + raw.length); };
+  // ("27.12.2026, 16:12" can have a score behind the day)
+  const isItsMoment = (m: string): boolean => m.startsWith(day) && (m.length < 11 || one.date.length < 11 || match.isNow([m]) || !match.isOtherTime(m.slice(11, 16)));
+  /** Whether a text, or one of its cells, is another map: "de_train", "Map 2: Train". */
+  const isOtherMap = (s: string): boolean => {
+    const maps = mapsInText(s);
+    if (!one.map || maps.length) return !!one.map && !maps.includes(one.map);
+    return s.split(/[\t|]/).some((cell) => { const bare = nameWords(cell).filter((w) => !/^(?:maps?|mapa|karte|\d)$/.test(w)); return bare.length === 1 && BARE_MAPS.has(bare[0].replace(/\d+$/, '')) && !one.map.endsWith(`_${bare[0]}`); });
+  };
+  /** What a line says about when and where, and whether it is nothing but a score. (Many links have the same lines above them.) */
+  interface Facts { maps: string[]; isOtherMap: boolean; moments: string[]; isOtherTime: boolean; hasScore: boolean; isOtherScore: boolean; isScore: boolean; isOtherTitle: boolean; said: Said }
+  const facts = new Map<string, Facts>(), factsOf = (l: Line): Facts => {
+    const id = `${l.from} ${l.raw.length}`;
+    let it = facts.get(id);
+    if (it) return it;
+    const line = tidy(l.raw), maps = mapsInText(line), words = nameWords(line), hasScore = END_SCORE.test(line), said = say(l.raw);
+    it = {
+      said, maps, moments: day ? momentsOf(l) : [], hasScore, isOtherScore: hasScore && match.isOtherScore(line), isScore: hasScore && !words.some((w) => /\p{L}/u.test(w)), isOtherTime: one.date.length > 10 && match.isOtherTime(line), isOtherTitle: !said.its && isOtherTitle(l.raw, line),
+      isOtherMap: isOtherMap(line),
+    };
+    facts.set(id, it);
+    return it;
+  };
+  /** Where the line stands that names this match above a link, -1 when something else comes first (`isOther`: another match, `isElse`: one
+   *  that no name in the link's file can outweigh). `twice`: the row of the link names the match as well. Then a line like "Top 5" or "Head
+   *  to head" begins a list, and the row can be an earlier match of the same teams. */
+  interface Over { above: number; theirs: string; isOther: boolean; isElse: boolean }
+  const titleOver = (o: Offer, own: string, twice: boolean): Over => {
+    const none: Over = { above: -1, theirs: '', isOther: false, isElse: false }, h = headingOver(doc, o.el.from), teams = new Set<string>();
+    let theirs = '', hasMap = false, hasDay = false, found = -1, more = 0, hasNames = false, last: Said = PROSE, lastScore = false;
+    // The nearest map, day, time and score are the ones of the match that a link belongs to: in its own row, else in the lines above it.
+    let map = mapsInText(own).length > 0, moment = hints.momentsIn(lineAt(o.el.from).from, Math.max(lineAt(o.el.from).to, o.el.to)).length > 0, score = END_SCORE.test(own);
     for (const l of linesOver(o.el.from)) {
-      const said = say(l.raw), { from, raw } = l;
+      const f = factsOf(l), { said, isScore } = f, { from, raw } = l;
+      if (f.isOtherTitle || (!map && f.isOtherMap) || (!moment && (f.moments.length ? !f.moments.some(isItsMoment) : f.isOtherTime)) || (!score && f.isOtherScore)) return { ...none, isOther: true, isElse: true };
+      map ||= f.maps.length > 0; moment ||= f.moments.length > 0; score ||= f.hasScore;
+      // ("Kings" and "Orbit", or "Kings" and "16:9", one below the other)
+      if (hasTeams && ((said.isName && (last.isName || lastScore)) || (last.isName && isScore))) return { ...none, isOther: true };
+      last = said; lastScore = isScore;
       // ("Rapid" and "Kings" in two boxes)
       if (said.team) teams.add(said.team);
       hasNames ||= said.isName;
-      if (said.its) return teams.size === 1 && hasNames ? { ...none, isOther: true } : { above: from, theirs, isOther: false };
+      if (said.its) return teams.size === 1 && hasNames ? { ...none, isOther: true } : { ...none, above: from, theirs };
       if (twice && said.isShort) return none;
       // (where the list has a single name, "Nexus", another one is another match)
       if (!hasTeams && itsNames.length === 1 && itsWords.size === 1 && said.isName && nameWords(raw).length < 3) return { ...none, isOther: true };
@@ -247,11 +306,11 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
       if (!hasName && one.map && day) { hasMap ||= raw.toLowerCase().includes(one.map); hasDay ||= hints.momentsIn(from, from + raw.length).some((m) => m.startsWith(day)); if (hasMap && hasDay && found < 0) found = from; }
       if (h && h.at >= from && h.at <= from + raw.length && !match.isAbout(h.text) && saysOf(h.text, one.name)) return none;
     }
-    return found < 0 ? none : { above: found, theirs, isOther: false };
+    return found < 0 ? none : { ...none, above: found, theirs };
   };
   /** Whether the small box of a link names another match, above the link or below it, or has two names: a card with a box for each team. */
-  const isCardOfOthers = (o: Offer, above: number, theirs: string): boolean => {
-    let box = o.el, names = 0;
+  const isCardOfOthers = (o: Offer, above: number, theirs: string, isBelowTitle: boolean): boolean => {
+    let box = o.el, names = 0, alone = false;
     while (box.up && box.up.from > above && box.up.to - box.up.from <= MAX_CARD) box = box.up;
     const line = lineAt(o.el.from), teams = new Set<string>(), begin = Math.min(box.from, line.from);
     for (const [at, part] of [[box.from, doc.text.slice(box.from, Math.max(box.from, line.from))], [begin, ownLine(o)], [Math.min(box.to, line.to), doc.text.slice(Math.min(box.to, line.to), box.to)]] as const) for (const l of joined(part.split('\n').filter((s) => s.trim()).map((raw) => ({ from: at, raw })))) {
@@ -262,9 +321,10 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
         continue;
       }
       const cells = joinCells(tidy(l.raw)).split('\t');
-      for (const cell of cells.length > 2 ? cells : [l.raw]) if (cell.trim()) { const said = say(cell); if (said.team) teams.add(said.team); if (said.strange && ++names > 1) return true; }
+      for (const cell of cells.length > 2 ? cells : [l.raw]) if (cell.trim()) { const said = say(cell); if (said.team) teams.add(said.team); if ((said.strange || said.isName) && ++names > 1) return true; alone ||= said.isName; }
     }
-    return teams.size === 1 && names > 0;
+    // (one name can be the one of the opponent. But "Author" can stand above it.)
+    return names > 0 && isBelowTitle && (teams.size === 1 || (hasTeams && alone && !teams.size && !/(?<!\p{L})(?:author|autor|auteur|by|von|przez|posted|uploaded|added|\u0430\u0432\u0442\u043e\u0440)(?!\p{L})/iu.test(doc.text.slice(box.from, box.to))));
   };
   const isFileOfOther = (o: Offer): boolean => strangers(o.file.replace(/[_-]+/g, ' '), its).some((w) => /^\p{L}{5,}$/u.test(w) && !match.teams.some((t) => isLike(w, t)));
   const hasItsTeams = (o: Offer): boolean => { const w = nameWords(withoutMaps(o.file)); return hasTeams && match.teams.length === 2 && match.teams.every((t) => w.includes(t)); };
@@ -272,13 +332,15 @@ export function certainOnes(one: One, doc: Doc, offers: readonly Offer[], match:
 
   const inRows = new Set<string>(), passed = new Set<string>(), strong = new Set<string>(), sure = offers.filter((o) => { const is = isSure(o); if (is) passed.add(o.url); return is; });
   function isSure(o: Offer): boolean {
-    if (hints.isOut(o) || isFileOfOther(o) || match.isLater(dateInName(o.file))) return false;
-    const line = wholeLine(o), said = say(line), days = hints.momentsIn(lineAt(o.el.from).from, Math.max(lineAt(o.el.from).to, o.el.to)), { above, theirs, isOther } = titleOver(o, said.its && !days.length);
+    // (the file has to be of that day, but a match can go on past midnight)
+    const began = dateInName(o.file);
+    if (hints.isOut(o) || isFileOfOther(o) || match.isLater(began) || (began && day && !began.startsWith(day) && !match.isNow([began]) && !match.isNight(began))) return false;
+    const line = wholeLine(o), said = say(line), days = hints.momentsIn(lineAt(o.el.from).from, Math.max(lineAt(o.el.from).to, o.el.to)), { above, theirs, isOther, isElse } = titleOver(o, line, said.its && !days.length);
     if (said.other || match.isOtherScore(line) || (match.isOtherTime(line) && (!days.length || mapsInText(line).length > 0)) || match.otherMap(line) || (days.length && day && !days.some((d) => d.startsWith(day) && !match.isLater(d)))) return false;
-    if (strangers(line, its).length) return false;
+    if (strangers(line, its).length || isOtherMap(tidy(line))) return false;
     // (whatever a forum has in its box: "Junior Member", "Thread Modes")
-    if (hasItsTeams(o)) { strong.add(o.url); return true; }
-    if (!said.its && isCardOfOthers(o, above >= 0 ? above : o.el.from - MAX_ROW, theirs)) return false;
+    if (hasItsTeams(o)) { if (isElse) return false; strong.add(o.url); return true; }
+    if (!said.its && isCardOfOthers(o, above >= 0 ? above : o.el.from - MAX_ROW, theirs, above >= 0)) return false;
     // (the number of the match can be the one of another demo, and two matches of a league begin at the same time)
     if (!isOther && (hints.isItsNumber(o) || hasItsMoment(o))) { strong.add(o.url); return true; }
     // (a card of a list of matches, on the page about this one: it can be an earlier match of the same teams)

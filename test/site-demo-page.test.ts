@@ -333,16 +333,16 @@ test('a plain number beside a link is the one of another pug, a count of somethi
 });
 
 test('two other names, or one of the two teams and another one, with any sign between them and in any box: they do not open for this match', () => {
-  const get = link('/get.php?file=512', 'Download'), boxes: ((who: string, a: string, b: string) => string)[] = [(who) => `<h2>${who}</h2><p>We won.</p><p>${get}</p>`, (who) => `<div class="card"><h4>${who}</h4><p>de_nuke</p>${get}</div>`, (who) => `<p><b>${who}</b><br>de_nuke<br>${get}</p>`, (who) => `<p>${who}: ${get}</p>`, (who) => `<ul><li>${get} ${who}</li></ul>`,
+  const get = link('/get.php?file=512', 'Download'), boxes: ((who: string, a: string, b: string, score: string) => string)[] = [(who) => `<h2>${who}</h2><p>We won.</p><p>${get}</p>`, (who) => `<div class="card"><h4>${who}</h4><p>de_nuke</p>${get}</div>`, (who) => `<p><b>${who}</b><br>de_nuke<br>${get}</p>`, (who) => `<p>${who}: ${get}</p>`, (who) => `<ul><li>${get} ${who}</li></ul>`,
     (who) => `<table><tr><td>27.12.2026</td><td>${who}</td><td>de_nuke</td><td>${get}</td></tr></table>`, (who) => `<table><tr><td>Match:</td><td>${who}</td></tr><tr><td>Map:</td><td>de_nuke</td></tr><tr><td>Demo:</td><td>${get}</td></tr></table>`, (who) => `<figure>${get}<figcaption>${who}</figcaption></figure>`,
-    (_who, a, b) => `<div class="card"><div>${a}</div><div>16:9</div><div>${b}</div>${get}</div>`, (_who, a, b) => `<div class="card"><div>${a}</div><div>vs</div><div>${b}</div>${get}</div>`, (_who, a, b) => `<h3>${a} vs<br>${b}</h3><p>${get}</p>`];
+    (_who, a, b, score) => `<div class="card"><div>${a}</div><div>${score}</div><div>${b}</div>${get}</div>`, (_who, a, b) => `<div class="card"><div>${a}</div><div>vs</div><div>${b}</div>${get}</div>`, (_who, a, b) => `<h3>${a} vs<br>${b}</h3><p>${get}</p>`];
   // (teams are also called with words that every page has)
   for (const [a, b, c, d] of [['Rapid', 'Nexus', 'Kings', 'Orbit'], ['SK Gaming', 'fnatic', 'mousesports', 'a-Gaming'], ['Red Dragons', 'One Shot', 'Red Devils', 'Old School'], ['Pro 100', 'Zenith', 'Night Owls', 'SK Gaming'], ['[RPD]', '[NXS]', '[KGS]', '[ORB]'], ['-=Rapid=-', '-=Nexus=-', '-=Kings=-', '-=Orbit=-']]) for (const sign of [' vs ', ' vs. ', ' v ', ' x ', ' - ', ' &#8211; ', ' / ', ' &amp; ', ' : ', ' against ', ' gegen ', ' 16:12 ', ' [16:7] ']) {
-    const its = `${a}${sign}${b}`, one = { name: `27.12.2026 ${its.replace('&#8211;', '\u2013').replace('&amp;', '&')} de_nuke` }, head = `<h1>${its}</h1><p>27.12.2026, de_nuke</p>`;
+    const its = `${a}${sign}${b}`, one = { name: `27.12.2026 ${its.replace('&#8211;', '\u2013').replace('&amp;', '&')} de_nuke` }, head = `<h1>${its}</h1><p>27.12.2026, de_nuke</p>`, score = /\d+:\d+/.exec(sign)?.[0] ?? '16:9';
     for (const [i, box] of boxes.entries()) {
-      for (const [x, y] of [[c, d], [a, c], [c, b]]) assert.equal(file(`${head}${i % 2 ? '<p>Demo: expired</p>' : ''}${box(`${x}${sign}${y}`, x, y)}`, one, its), null, `${its}: ${x}${sign}${y} in box ${i}`);
+      for (const [x, y] of [[c, d], [a, c], [c, b]]) assert.equal(file(`${head}${i % 2 ? '<p>Demo: expired</p>' : ''}${box(`${x}${sign}${y}`, x, y, score)}`, one, its), null, `${its}: ${x}${sign}${y} in box ${i}`);
       // (names in signs that are broken over two lines are a question)
-      if (i < 10 || /^\w/.test(a)) assert.equal(file(`${head}${box(its, a, b)}`, one, its), '/get.php?file=512', `${its} in box ${i}`);
+      if (i < 10 || /^\w/.test(a)) assert.equal(file(`${head}${box(its, a, b, score)}`, one, its), '/get.php?file=512', `${its} in box ${i}`);
     }
   }
 });
@@ -369,4 +369,29 @@ test('facts of this match that look like something else: a lost match, its final
   assert.equal(file(`<h1>Winter Cup Semifinal 2</h1><p>27.12.2026, de_nuke</p><p>Final score: 16:12</p>${get}`, semi, 'Winter Cup Semifinal 2'), '/get.php?file=512');
   // but these say that the link below is something else
   for (const fact of ['<p>Demo: lost</p>', '<p>The demo is missing.</p>', '<p>Demo: n/a</p>', '<dl><dt>Demo</dt><dd>expired</dd></dl>', '<p>Rapid - Nexus / Kings - Orbit</p>', '<p>Rapid vs Nexus, then Kings vs Orbit</p>']) assert.equal(file(`${HEAD}${fact}${get}`), null, fact);
+});
+
+test('the lines between the title and a link say which match it is: its map, its day, its time, its score, and who played', () => {
+  const get = link('/get.php?file=512', 'Download'), PAIR = { name: '27.12.2026 Rapid vs Nexus de_nuke' }, SCORE = { name: '27.12.2026 Rapid vs Nexus 16:12', map: '' }, TIME = { name: '27.12.2026 21:00 de_nuke 16:12', date: '2026-12-27 21:00' }, H = '<h1>Rapid vs Nexus</h1>', D = '<p>27.12.2026</p>', facts = (...r: [string, string][]) => `<table>${r.map(([a, b]) => `<tr><td>${a}</td><td>${b}</td></tr>`).join('')}</table>`;
+  const others: [html: string, one?: Partial<typeof ONE>, title?: string][] = [
+    // the other maps of the same match
+    [H + facts(['Map 1', 'de_nuke'], ['Demo', '-'], ['Map 2', 'de_train'], ['Demo', get])], [`${H}<h4>de_nuke</h4><p>Demo: -</p><h4>de_train</h4><p>${get}</p>`], [`${H}<p>Map: de_train</p><p>${get}</p>`], [`${H}<h4>Nuke</h4><p>-</p><h4>Train</h4><p>${get}</p>`], [`${H}<p>Map 2: Train ${get}</p>`],
+    // who played, one team in each line, or only the other one
+    [`${H}<p>Team 1: Kings<br>Team 2: Orbit<br>Demo: ${get}</p>`], [H + facts(['Opponent', 'Kings'], ['Demo', get])], [`${H}<p>Gegner: Kings<br>Demo: ${get}</p>`], [`${H}<p>vs Kings</p><p>${get}</p>`], [`${H}<h4>Kings</h4><p>16:9</p><p>${get}</p>`], [`${H}<div>SK Gaming</div><div>fnatic</div><div>${get}</div>`], [`${H}<p>Demo later.</p><div class="m"><div>Kings</div><div>de_nuke</div><div>${get}</div></div>`],
+    [`${H}<p>Rapid vs Mix ${get}</p>`], [`${H}<div class="card"><h4>Rapid - PUG</h4>${get}</div>`], ['<h1>Rapid.A vs Nexus</h1>' + `<p>Rapid.B vs Nexus ${get}</p>`, { name: '27.12.2026 Rapid.A vs Nexus de_nuke' }, 'Rapid.A vs Nexus'], ['<h1>Winter Cup Group A</h1>' + `<p>Winter Cup Group B ${get}</p>`, { name: '27.12.2026 Winter Cup Group A de_nuke' }, 'Winter Cup Group A'],
+    // the same teams on another day, with another score, or in the match before
+    [`${H}${D}<h4>Rapid vs Nexus</h4><p>20.12.2026</p><p>${get}</p>`], [`${H}<p>16:12</p><h4>Rapid vs Nexus</h4><p>3:16</p><p>${get}</p>`, SCORE], [`${H}${D}<h4>Previous meeting</h4><p>20.12.2026, de_train</p><p>${link('/files/rapid_vs_nexus.zip', 'rapid_vs_nexus.zip')}</p>`],
+    ...['Previous demo', 'Next match', 'Earlier match'].map((s): [string] => [`${H}<p>${s}: ${get}</p>`]), [`${H}<p>27.12.2026, de_nuke</p><p>${link('/files/HLTV-2612262000-de_nuke.dem.zip', 'HLTV-2612262000-de_nuke.dem.zip')}</p>`],
+    // a list without names
+    [`<h1>Match details</h1><p>27.12.2026 21:00<br>de_nuke<br>16:12</p><p>27.12.2026 22:10<br>de_nuke<br>16:3<br>${get}</p>`, TIME, 'HLTV demos'], [`${H}<p>27.12.2026 21:00, de_nuke</p><p>Kings vs Orbit ${get}</p>`, TIME, 'HLTV demos'],
+  ];
+  for (const [html, one = PAIR, title] of others) assert.equal(file(html, one, title), null, html);
+  // and these are about the match itself
+  const its: [html: string, one?: Partial<typeof ONE>, title?: string][] = [
+    [H + facts(['Date', '27.12.2026'], ['Map', 'de_nuke'], ['Uploaded', '28.12.2026'], ['Demo', get])], [`${H}${D}<p>Map 1: Nuke ${get}</p>`], [`${H}<p>27.12.2026, 16:12</p><p>${get}</p>`, SCORE], [`${H}<p>27.12.2026, kix</p><p>We won 16:12 (9:6, 7:6).</p><p>${get}</p>`, SCORE], [`${H}<dl><dt>Author:</dt><dd>kix</dd><dt>Demo:</dt><dd>${get}</dd></dl>`],
+    [`<h1>Match details</h1><p>27.12.2026 21:00<br>de_nuke<br>16:12<br>${get}</p>`, TIME, 'HLTV demos'], [`<h1>\u0141owcy vs Nexus</h1><p>${link('/files/lowcy_vs_nexus.zip', 'Download')}</p>`, { name: '27.12.2026 \u0141owcy vs Nexus de_nuke' }, '\u0141owcy vs Nexus'],
+    // (its match began in the evening before)
+    [`${H}<p>27.12.2026, de_nuke</p><p>${link('/files/HLTV-2612262340-de_nuke.dem.zip', 'Download')}</p>`],
+  ];
+  for (const [html, one = PAIR, title] of its) assert.match(file(html, one, title) ?? '', /file=512|\.zip/, html);
 });
