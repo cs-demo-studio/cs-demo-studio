@@ -1,7 +1,7 @@
 // The Open Demo dialog with made-up sites, to look at in a web browser (test/ui-sites.html). Every request
 // to /api/sites is answered here and never reaches the local server or the network.
 //   kill-zone.test   a list of matches; #9001 is 87.6 MB, #9003 fails
-//   ten.test         files on four pages
+//   ten.test         files on four pages; the program cannot tell which download is the 1st, the 2nd and the 3rd demo
 //   slow.test        two seconds for each page
 //   shut.test        does not let programs in
 // "Add a site..." finds one at any address with a dot in it, nothing at "none.test", pages to pick from at "clan.test", and
@@ -25,6 +25,13 @@ function demosOf(site: string): SiteDemo[] {
       : { ...common, name: `GAME_202612${day}_20${String(i).padStart(2, '0')}-${map}`, size: (6 + (i % 9)) * MB };
   });
 }
+
+/** What stands on the pages about some demos. */
+const CHOICES: Record<string, Partial<SiteJob>> = {
+  0: { likely: true, choices: [{ name: 'Rapid vs Nexus: HLTV', map: 'de_dust2', date: '2026-12-28 20:00', size: 45.2 * MB }, { name: 'Rapid vs Nexus: POV', map: 'de_dust2', date: '2026-12-28 20:00', size: 12.8 * MB }, { name: 'Head to head: 12.10.2026 Rapid vs Nexus de_dust2 16:9', map: 'de_dust2', date: '2026-10-12', size: 0 }] },
+  1: { likely: false, choices: Array.from({ length: 24 }, (_, i) => ({ name: `Wolves vs ${['Orbit', 'Kings', 'Titans', 'A team with a name that is far too long for this column'][i % 4]}`, map: MAPS[i % 5], date: '', size: 0 })) },
+  2: { likely: true, choices: [{ name: 'Clutch: Download now', map: '', date: '', size: 0 }] },
+};
 
 const pagesRead = new Map<string, number>(), trusted = new Set<string>(), jobs = new Map<string, SiteJob>();
 async function answer(path: string, q: (k: string) => string): Promise<[number, unknown]> {
@@ -55,6 +62,7 @@ async function answer(path: string, q: (k: string) => string): Promise<[number, 
     case '/remove': return [200, sites = sites.filter((s) => s.id !== site)];
     case '/download': {
       const demo = q('demo'), job: SiteJob = { id: `${site} ${demo}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, made: [], others: 0, error: null };
+      if (site === 'ten.test' && CHOICES[demo] && !q('job')) Object.assign(job, { state: 'asks', ...CHOICES[demo] });
       jobs.set(job.id, job);
       return [200, job];
     }

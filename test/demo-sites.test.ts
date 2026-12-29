@@ -200,7 +200,13 @@ test('the answer to that question counts for this list alone, and only when the 
   assert.deepEqual(short(await sites.listDemos(other, { more: true, trust: true })), [10, false, null]);
   assert.deepEqual(short(await sites.listDemos(other, { refresh: true })), [10, false, '/panel.php?nr=2']);
   assert.deepEqual([paging(other), site.asked], [undefined, ['/panel.php?nr=2', '/panel.php']]);
+  // an arrow to "/list/2": one question for the whole list, and none after Refresh
+  site.pages = Object.fromEntries([1, 2, 3].map((n) => [`/list${n > 1 ? `/${n}` : ''}`, `<title>HLTV demos</title>${list(n * 10, n * 10 + 10, n < 3 ? `<a href="/list/${n + 1}"><img src="next.gif"></a>` : '')}`]));
+  const arrows = await add('/list');
+  assert.deepEqual(short(await sites.listDemos(arrows, { more: true, trust: true })), [20, true, null]);
+  assert.deepEqual([short(await sites.listDemos(arrows, { more: true })), short(await sites.listDemos(arrows, { refresh: true })), paging(arrows)], [[30, false, null], [10, true, null], '/']);
   // the site did not answer: the question is still there
+  site.pages = { '/panel.php': panel };
   site.pages['/panel.php?nr=2'] = { status: 503 };
   assert.match(await fails(sites.listDemos(other, { more: true, trust: true })), /HTTP 503/);
   assert.deepEqual(short(await sites.listDemos(other)), [10, false, '/panel.php?nr=2']);

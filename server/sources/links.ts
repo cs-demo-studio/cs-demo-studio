@@ -205,9 +205,12 @@ export interface Judged {
   vague: boolean;
 }
 
+const STARTS_LOADING = /^\W*(?:(?:start|begin)\s+(?:the\s+|your\s+|this\s+)?download|download\s+(?:jetzt\s+)?start(?:en)?|(?:iniciar|empezar|comenzar)\s+(?:la\s+|o\s+)?(?:descarga|download)|rozpocznij\s+pobieranie)\W*$/i;
 /** `file`: the demo file that the link names, `itself`: its address is the one of that file. */
 export function judge(l: PageLink, here: URL, names: Names, file = '', itself = false): Judged {
   const command: Judged = { verdict: 'command', clear: false, vague: false };
+  // ("Download starten" starts nothing but the download)
+  if (STARTS_LOADING.test(l.text)) l = { ...l, text: 'Download' };
   // (what is called by the name of the file is the file, also when only the beginning of it is shown: "HLTV-2612202054-kill..>")
   const shown = l.text.replace(/\s*(?:\.{2,3}>?|\u2026)$/, ''), begun = !!file && shown.length > 7 && file.startsWith(shown), called = begun || (!!file && l.text.includes(file));
   const without = (s: string): string => (file ? s.split(file).join(' ') : s).trim(), says = begun ? '' : without(saysOf(l)), what = about(says), words = wordsOf(says), name = names.text(l), told = !!(what & LOADS) || called || (!!(what & (DEMO | GET)) && !(what & (UNKNOWN | ACTS)));

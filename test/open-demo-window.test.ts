@@ -65,7 +65,7 @@ globalThis.fetch = (async (input: string) => {
     case '/api/sites/download': return json(jobs[q('demo')] = { id: q('demo'), site: q('site'), demo: q('demo'), state: 'downloading', received: MB, total: 100 * MB, file: null, made: [], others: 0, error: null });
     case '/api/sites/job': return json(jobs[q('id')]);
     // (one that has ended stays as it is)
-    case '/api/sites/cancel': if (jobs[q('id')].state !== 'done') jobs[q('id')] = { ...jobs[q('id')], state: 'error', error: 'Stopped.' }; return json(jobs[q('id')]);
+    case '/api/sites/cancel': if (!['done', 'asks'].includes(jobs[q('id')].state)) jobs[q('id')] = { ...jobs[q('id')], state: 'error', error: 'Stopped.' }; return json(jobs[q('id')]);
     default: throw new Error(`nobody answers ${url.pathname}`);
   }
 }) as unknown as typeof fetch;
@@ -875,4 +875,113 @@ test('a file with several demos opens none by itself: they are shown in the list
   await wait(20);
   assert.deepEqual([w.opened, inWindow(w), rows(w), status(w)], [[], [], ['map3', 'map2', 'map1'], 'b-de_train had 2 demos in it. One of them is marked, the others are in this list too.']);
   assert.equal(shown(w).querySelectorAll('.vg-list-row').find((r) => r.classList.contains('is-selected'))!.children[0].textContent, 'map2');
+});
+
+// ------------------------------------------------------------------ "Which download is it?"
+
+const pageBody = () => (globalThis as unknown as { document: { body: SmallElement } }).document.body;
+const asking = () => pageBody().querySelectorAll('.vg-frame').find((f) => f.querySelectorAll('.whichdemo').length);
+/** The page about a match has several downloads: the job ends with a question. */
+const asks = (id: number, likely = true, names = ['Rapid vs Nexus: HLTV', 'Rapid vs Nexus: POV']) => { jobs[id] = { ...jobs[id], state: 'asks', likely, choices: names.map((name, i) => ({ name, map: '', date: '', size: i ? 0 : 45 * MB })) }; };
+const saidThere = () => { const f = asking()!; return [f.querySelectorAll('.whichdemo-text')[0].textContent, ...f.querySelectorAll('.vg-list-row').map((r) => (r.classList.contains('is-selected') ? '* ' : '') + r.children.map((c) => c.textContent).filter(Boolean).join(' | '))]; };
+const answers = () => asked.filter((u) => u.includes('/download') && u.includes('choice='));
+
+test('the program cannot tell which download it is: the person picks one, and only that is fetched and opened', async () => {
+  const w = program();
+  await onKz(w);
+  await start(w, 11);
+  asks(11);
+  await until('the question', () => !!asking());
+  assert.deepEqual(saidThere(), ['The page about match #11 (de_dust2) has 2 downloads, and the program cannot tell which one is this demo. The likeliest is marked.', '* Rapid vs Nexus: HLTV | 45.0 MB', 'Rapid vs Nexus: POV']);
+  assert.deepEqual([w.opened, answers(), inWindow(w)], [[], [], []]);
+  // the second click of the double click that began the download, or an Enter pressed twice, picks nothing
+  const list = asking()!.querySelectorAll('.vg-list')[0], [first, second] = asking()!.querySelectorAll('.vg-list-row');
+  twice(first);
+  list.dispatchEvent(new SmallEvent('keydown', { key: 'Enter' }));
+  press(asking()!, 'Download and open');
+  assert.deepEqual([!!asking(), answers()], [true, []]);
+  await wait(540);
+  secondClick(second);
+  assert.deepEqual(answers(), [], 'a click that began somewhere else');
+  twice(second);
+  await until('its line', () => inWindow(w).some((l) => l.includes('of 100.0 MB')));
+  assert.deepEqual([asking(), answers()], [undefined, ['/api/sites/download?site=nyc&demo=11&job=11&choice=1']]);
+  ends(11);
+  await until('the demo', () => w.opened.length === 1);
+  assert.deepEqual([w.opened, w.browser.isOpen, inMain(w)], [[fileOf(11)], false, []]);
+  // the row is not tied to what was picked: it can be asked about once more
+  await w.browser.show();
+  await until('the matches', () => !!row(w, 11));
+  assert.equal(row(w, 11).children.at(-1)!.textContent, '');
+  await start(w, 11);
+  asks(11);
+  await until('the question', () => !!asking());
+  press(asking()!, 'Cancel');
+});
+
+test('nothing speaks for any of the downloads: none is marked, and "Cancel", Escape or the close box end it', async () => {
+  const w = program();
+  await onKz(w);
+  const ends_ = [() => press(asking()!, 'Cancel'), () => page.key('Escape'), () => asking()!.querySelectorAll('.vg-frame-close')[0].click()];
+  for (const [i, end] of ends_.entries()) {
+    await start(w, 11);
+    asks(11, false, i ? ['Kings vs Orbit'] : ['Kings vs Orbit', 'Titans vs 4Fun']);
+    await until('the question', () => !!asking());
+    assert.deepEqual(saidThere(), i ? ['The page about match #11 (de_dust2) has one download, but it seems to be something else.', 'Kings vs Orbit | 45.0 MB'] : ['The page about match #11 (de_dust2) has 2 downloads, but none of them seems to be this demo. If one is, pick it.', 'Kings vs Orbit | 45.0 MB', 'Titans vs 4Fun']);
+    const open = buttons(asking()!).find((b) => b.textContent === 'Download and open') as SmallElement & { disabled: boolean };
+    assert.equal(open.disabled, true);
+    asking()!.querySelectorAll('.vg-list')[0].dispatchEvent(new SmallEvent('keydown', { key: 'ArrowDown' }));
+    assert.deepEqual([open.disabled, saidThere()[1]], [false, '* Kings vs Orbit | 45.0 MB']);
+    end();
+    await wait(20);
+    assert.deepEqual([asking(), w.browser.isOpen, inWindow(w), answers(), w.opened], [undefined, true, [], [], []]);
+  }
+});
+
+test('the window was closed before the question came: it waits as a line, and "Choose..." brings both back', async () => {
+  const w = program();
+  await onKz(w);
+  await start(w, 11);
+  press(w.el, 'Cancel');
+  asks(11);
+  await until('the line', () => inMain(w)[0]?.includes('cannot tell'));
+  assert.deepEqual([asking(), inMain(w)], [undefined, ['Match #11 (de_dust2): the program cannot tell which download on its page it is. | Choose... | x']]);
+  press(w.main.el as unknown as SmallElement, 'Choose...');
+  await until('the question', () => !!asking());
+  assert.deepEqual([w.browser.isOpen, inWindow(w), inMain(w)], [true, [], []]);
+  await wait(540);
+  asking()!.querySelectorAll('.vg-list')[0].dispatchEvent(new SmallEvent('keydown', { key: 'Enter' }));
+  await until('its line', () => inWindow(w).some((l) => l.includes('of 100.0 MB')));
+  assert.deepEqual(answers(), ['/api/sites/download?site=nyc&demo=11&job=11&choice=0']);
+  ends(11);
+  await until('the demo', () => w.opened.length === 1);
+  assert.deepEqual([w.opened, inMain(w)], [[fileOf(11)], []]);
+});
+
+test('two questions come one after the other, and one that lost its window is still there as a line', async () => {
+  const w = program();
+  await onKz(w);
+  await start(w, 11);
+  await start(w, 12);
+  asks(11);
+  asks(12);
+  await until('the question', () => !!asking() && inWindow(w).length === 1);
+  await wait(300);
+  const first = saidThere()[0].includes('#11') ? 11 : 12, second = 23 - first;
+  assert.deepEqual([pageBody().querySelectorAll('.whichdemo').length, inWindow(w).length, inWindow(w)[0].includes(`#${second} `), inWindow(w)[0].endsWith('| Choose... | x')], [1, 1, true, true]);
+  // another demo opens meanwhile (one was dropped on the window)
+  w.browser.close(true);
+  await wait(20);
+  assert.deepEqual([asking(), inMain(w).length, inMain(w).every((l) => l.endsWith('| Choose... | x')), answers()], [undefined, 2, true, []]);
+});
+
+test('Stop pressed in the moment in which the question comes: nothing is asked', async () => {
+  const w = program();
+  await onKz(w);
+  await start(w, 11);
+  asks(11);
+  press(w.el, 'Stop');
+  await until('the end', () => !inWindow(w).length);
+  await wait(50);
+  assert.deepEqual([asking(), status(w), w.opened], [undefined, 'Match #11 (de_dust2): download stopped.', []]);
 });

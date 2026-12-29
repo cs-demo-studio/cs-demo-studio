@@ -106,6 +106,10 @@ function safeName(name: string): string {
 // ------------------------------------------------------------------ jobs
 
 const jobs = new Map<string, SiteJob>();
+/** For the jobs that ended with a question: the addresses to choose from, and the page that has them. */
+const offered = new Map<string, { urls: string[]; page: string }>();
+/** What the person answered: the `n`th choice of a job. */
+export interface Answered { job: string; n: number }
 
 /** A download that has not ended yet. `ctrl` aborts its requests and file streams (stop, stall);
  *  `done` settles once its partial files are deleted and the job has its final state. `marker`
@@ -118,16 +122,20 @@ export function getJob(id: string): SiteJob | null { return jobs.get(id) ?? null
 /** Downloads that have not ended yet. */
 export function activeDownloadCount(): number { return runs.size; }
 
-export function startDownload(site: string, demo: string): SiteJob {
+export function startDownload(site: string, demo: string, answer?: Answered): SiteJob {
   // a second request for the same demo gets the running job (unless that one is being stopped)
   const running = [...jobs.values()].find((j) => j.site === site && j.demo === demo && (j.state === 'downloading' || j.state === 'unpacking') && !runs.get(j.id)?.stopped);
   if (running) return running;
+  // (only what the page had: nobody can have the program fetch another address)
+  const asked = answer && jobs.get(answer.job), from = answer && offered.get(answer.job), url = from?.urls[answer!.n];
+  if (answer && (!url || asked?.site !== site || asked.demo !== demo)) throw new PlainError('The program was started anew since it asked. Download the demo once more.');
+  const chosen = url ? { url, page: from!.page } : null;
   const job: SiteJob = { id: `d${jobs.size + 1}`, site, demo, state: 'downloading', received: 0, total: 0, file: null, made: [], others: 0, error: null };
   jobs.set(job.id, job);
   const folder = downloadDir;
   const run: Run = { ctrl: new AbortController(), stopped: false, done: Promise.resolve(), marker: path.join(PART_MARKS, `${process.pid}-${job.id}.json`), parts: [] };
   runs.set(job.id, run);
-  run.done = cleanStaleDownloads().then(() => runDownload(job, run, folder)).catch((err) => {
+  run.done = cleanStaleDownloads().then(() => runDownload(job, run, folder, chosen)).catch((err) => {
     job.state = 'error';
     job.error = run.stopped ? STOPPED : plainError(err, folder, 'The site');
     if (!run.stopped && !(err instanceof PlainError)) console.warn(`[sites] download of ${inLog(job.site, job.demo)} failed: ${String((err as Error)?.message ?? err)} -> ${job.error}`);
@@ -305,12 +313,14 @@ function place(part: string, dir: string, name: string, signal: AbortSignal): Pr
 
 // ------------------------------------------------------------------ one download
 
-async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
+/** `chosen`: the download on the page about the demo that the person picked, and that page. */
+async function runDownload(job: SiteJob, run: Run, dir: string, chosen: { url: string; page: string } | null): Promise<void> {
   // the download was stopped: end here (the caller turns any error into STOPPED)
   const checkStop = () => { if (run.stopped) throw new PlainError(STOPPED); };
   checkStop();
-  const key = keyOf(job.site, job.demo);
-  const known = listed(job.site, job.demo);
+  // (One that the person picked is noted as that download, not as the demo of the row: the row asks again, for another map or after a
+  // wrong pick.)
+  const key = keyOf(job.site, job.demo) + (chosen ? ` ${chosen.url}` : ''), known = chosen ? undefined : listed(job.site, job.demo);
   const have = known ? (await localFiles(job.site, [known]))[0] : await existing((await downloads.entries())[key]);
   if (have) { job.file = have; job.state = 'done'; return; }
   if (siteOff()) throw new PlainError('Test run: no site is asked.');
@@ -361,16 +371,22 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
 
   try {
     await makeFolder(dir);
-    let got = await fetchFile(demo.url, demo.page), kind = await kindOf(got.part);
+    const link = chosen ?? { url: demo.url, page: demo.page };
+    let got = await fetchFile(link.url, link.page), kind = await kindOf(got.part);
     const noDemo = (): string => `${site} sent a web page instead of a demo. ${BY_HAND}`;
-    // whether the file is the listed demo by its name or its number, or only the one that fits
-    let sure = true;
+    // whether the file has the name of the listed demo or was picked by the person, or was found on the page about it in another way
+    let named = true;
     if (kind === 'page') {
-      // The link led to a page about the demo. That is good for one more step, to its file (page.ts).
+      // The link led to a page about the demo. That is good for one more step, to its file (onedemo.ts), or for a question.
       const { html, charset } = (await fsp.stat(got.part)).size <= MAX_PAGE_BYTES ? decodePage(await fsp.readFile(got.part), got.type) : { html: '', charset: undefined };
-      const { file } = readDemoPage(html, got.url, { one: demo, charset });
+      const { file, choices, likely } = readDemoPage(html, got.url, { one: { ...demo, ...link }, charset });
+      if (!file && choices.length) {
+        offered.set(job.id, { urls: choices.map((c) => c.url), page: got.url });
+        Object.assign(job, { state: 'asks', choices: choices.map(({ name, map, date, size }) => ({ name, map, date, size })), likely } satisfies Partial<SiteJob>);
+        return;
+      }
       if (!file) throw new PlainError(noDemo());
-      sure = file.sure;
+      named = file.named;
       got = await fetchFile(file.url, got.url);
       kind = await kindOf(got.part);
     }
@@ -409,7 +425,7 @@ async function runDownload(job: SiteJob, run: Run, dir: string): Promise<void> {
     made = made.filter((_, i) => kinds[i] === 'demo');
     if (!made.length) throw new PlainError(kind === 'zip' ? 'The zip file from the site holds no demo.' : `${site} sent something that is neither a zip file nor a demo.`);
 
-    if (!sure && demo.map) {
+    if (!named && demo.map) {
       const maps = (await Promise.all(made.map((m) => readDemoMap(m.part)))).map((m) => (/^[\w$!@.-]{2,64}$/.test(m) ? m.toLowerCase() : ''));
       if (maps.every((m) => m && !m.startsWith(demo.map) && !demo.map.startsWith(m))) throw new PlainError(`The page about this demo has another one, on ${maps[0]}. ${BY_HAND}`);
     }

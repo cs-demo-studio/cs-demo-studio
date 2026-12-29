@@ -10,12 +10,13 @@
 import type { DemoEntry, ServerApiClient } from '../contract/modules.ts';
 import type { DemoSite, SiteDemo, SiteJob } from '../contract/sites.ts';
 import type { OpenResult } from '../app/loaddemo.ts';
-import { SitesApi } from '../app/sitesapi.ts';
+import { type Answer, type Fetched, SitesApi } from '../app/sitesapi.ts';
 import { desktop } from '../app/desktop.ts';
 import { askForSite } from './addsite.ts';
 import { errorText, formatBytes, formatDate, h, pickDemoFiles, setText } from './dom.ts';
 import { DownloadLines, type DownloadLine } from './downloads.ts';
 import { downloadSize, SiteTab } from './sitetab.ts';
+import { askWhich } from './whichdemo.ts';
 import { button, Dialog, ListView, messageBox, Tabs } from './widgets.ts';
 
 export interface DemoBrowserOptions {
@@ -43,9 +44,11 @@ interface Download {
   /** The demo, once it is there, and how many came in the same file. */
   demo?: DemoEntry;
   others?: number;
+  /** The page about it has several downloads, and the person has to say which one it is. */
+  asks?: Extract<Fetched, { state: 'asks' }>;
   /** Why it did not work. */
   failed?: string;
-  /** The demo is being opened. */
+  /** The demo is being opened, or the person is being asked: no line for it. */
   opening?: boolean;
 }
 
@@ -90,6 +93,8 @@ export class DemoBrowser {
   private downloads = new Map<string, Download>(); // by keyOf
   /** "Add a site" is open. */
   private adding: AbortController | null = null;
+  /** "Which download is it?" is open. */
+  private asking: AbortController | null = null;
   private downloadLines = new DownloadLines();
 
   constructor(opts: DemoBrowserOptions) {
@@ -189,6 +194,7 @@ export class DemoBrowser {
     // downloads go on, but none of them opens its demo by itself any more
     for (const d of this.downloads.values()) if (d.job) d.leftAlone = true;
     this.adding?.abort();
+    this.asking?.abort();
     this.showDownloads();
     this.opts.onClosed?.(chosen);
   }
@@ -323,7 +329,8 @@ export class DemoBrowser {
     if (choice === 0) await this.openSiteDemo(d);
   }
 
-  private async openSiteDemo(of: SiteDemo): Promise<void> {
+  /** `answer`: the download that the person picked on the page about the demo. */
+  private async openSiteDemo(of: SiteDemo, answer?: Answer): Promise<void> {
     if (this.downloads.get(keyOf(of))?.job) return;
     if (of.localFile) {
       const entry = await this.entryFor(of.localFile, of);
@@ -342,18 +349,23 @@ export class DemoBrowser {
     const tab = () => this.sites.get(of.site);
     let stopped = false;
     try {
-      const { file, made, others } = await this.api.fetchDemo(of.site, of.id, (job) => {
+      const got = await this.api.fetchDemo(of.site, of.id, (job) => {
         if (d.stop.signal.aborted) return; // it says that it is being stopped until it is
         d.job = job;
         this.showDownloads();
         tab()?.update(of);
-      }, d.stop.signal);
-      of.localFile = file;
-      for (const m of made) for (const t of this.sites.values()) t.lost(m, m === file ? of : null);
-      tab()?.update(of, file);
-      await this.refresh();
-      d.demo = await this.entryFor(file, of);
-      d.others = others;
+      }, d.stop.signal, answer);
+      if (got.state === 'asks') d.asks = got;
+      else {
+        const { file, made, others } = got;
+        // (a picked one is not the demo of the row for good: the next time the program asks again)
+        if (!answer) of.localFile = file;
+        for (const m of made) for (const t of this.sites.values()) t.lost(m, m === file ? of : null);
+        tab()?.update(of, answer ? undefined : file);
+        await this.refresh();
+        d.demo = await this.entryFor(file, of);
+        d.others = others;
+      }
     } catch (err) {
       // Stop here (AbortError), or the server stopped the job ("Stopped.")
       stopped = (err as Error)?.name === 'AbortError' || /^stopped\.?$/i.test(errorText(err).trim());
@@ -363,8 +375,25 @@ export class DemoBrowser {
     tab()?.showRows();
     if (stopped) tab()?.say(`${Called(of)}: download stopped.`);
     // the person may have gone on with something else, or pressed Stop a moment too late: then the demo is offered, not opened
-    if (d.demo && !d.leftAlone && !d.stop.signal.aborted && this.dlg.isOpen) await this.openDownloaded(d);
-    else this.showDownloads();
+    if (d.demo && !d.leftAlone && !d.stop.signal.aborted && this.dlg.isOpen) { await this.openDownloaded(d); return; }
+    this.showDownloads();
+    if (d.asks && !d.leftAlone && !d.stop.signal.aborted && this.dlg.isOpen) await this.ask(d);
+  }
+
+  /** The person says which download on the page about a demo it is. (One question at a time: the others wait as lines.) */
+  private async ask(d: Download): Promise<void> {
+    if (this.asking || !d.asks) return;
+    const gone = this.asking = new AbortController();
+    d.opening = true;
+    if (!this.dlg.isOpen) { void this.show(); await this.ready; }
+    this.showDownloads();
+    const { id: job, choices, likely } = d.asks, n = await askWhich(called(d.of), choices, !!likely, gone.signal);
+    this.asking = null;
+    d.opening = false;
+    if (n !== null) { await this.openSiteDemo(d.of, { job, n }); return; }
+    // ("Cancel" is an answer too. When this window went away because another demo opened, the question is still there as a line.)
+    if (!gone.signal.aborted) this.forget(d);
+    this.showDownloads();
   }
 
   /** Opens a downloaded demo. When its file had several, the person chooses one in the list of this PC. */
@@ -399,6 +428,7 @@ export class DemoBrowser {
         };
       }
       if (d.demo) return { key, text: `${Called(d.of)} is downloaded.`, open: () => void this.openDownloaded(d), close };
+      if (d.asks) return { key, text: `${Called(d.of)}: the program cannot tell which download on its page it is.`, choose: () => void this.ask(d), close };
       return { key, text: `${Called(d.of)} could not be downloaded: ${d.failed}`, close };
     });
     this.downloadLines.show(this.dlg.isOpen ? lines : []);

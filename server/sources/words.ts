@@ -158,10 +158,12 @@ function kind(word: string): number {
   return k;
 }
 
-/** Everything that the words of a text are about, together. 0: it has none. (The same texts are asked about over and over.) */
-const texts = new Map<string, number>();
+/** Everything that the words of a text are about, together. 0: it has none. (The same texts are asked about over and over, also a long
+ *  address.) */
+const texts = new Map<string, number>(), longOnes = new Map<string, number>();
 export function about(text: string): number {
-  let all = texts.get(text);
+  const isLong = text.length >= 200;
+  let all = (isLong ? longOnes : texts).get(text);
   if (all !== undefined) return all;
   const words = wordsOf(text);
   all = /\d/.test(text) ? NUMBER : 0;
@@ -169,7 +171,8 @@ export function about(text: string): number {
   // ("del" stands alone or with one more word when it is short for "delete": "Del 1" and "Anden del" are parts of a match)
   if (all & DEL) all = (all & ~DEL) | (words.length < 3 && !(all & (NUMBER | UNKNOWN)) ? ACTS | STRONG : 0);
   if (texts.size > 20_000) texts.clear();
-  if (text.length < 200) texts.set(text, all);
+  if (longOnes.size > 500) longOnes.clear();
+  if (!isLong) texts.set(text, all); else if (text.length < 5_000) longOnes.set(text, all);
   return all;
 }
 
