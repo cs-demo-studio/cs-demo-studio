@@ -28,7 +28,7 @@ test('every place that cannot import the name has the same one', () => {
   assert.equal(JSON.parse(read('package-lock.json')).name, pkg.name);
   assert.deepEqual([pkg.build.win.artifactName, pkg.build.nsis.artifactName], [`${files}-\${version}-portable.\${ext}`, `${files}-Setup-\${version}.\${ext}`]);
   for (const page of ['index.html', 'electron/splash/index.html']) assert.ok(read(page).includes(`<title>${APP_NAME}</title>`), page);
-  const manifest = JSON.parse(read('public/manifest.webmanifest'));
+  const manifest = JSON.parse(read('assets/public/manifest.webmanifest'));
   assert.deepEqual([manifest.name, manifest.short_name], [APP_NAME, APP_NAME]);
   assert.ok(read('tools/smoke-report.ps1').includes(`page.title -ne '${APP_NAME}'`), 'the launch check waits for this title');
   for (const flow of ['ci', 'release']) {
@@ -39,13 +39,13 @@ test('every place that cannot import the name has the same one', () => {
 
 test('the old name is nowhere else', () => {
   // what is about the past, and what has to know the old name to find old things again
-  const may = [/^CHANGELOG\.md$/, /^docs\/release-notes\//, /^src\/core\/product\.ts$/, /^server\/names\.ts$/, /^test\/product-name\.test\.ts$/, /^tools\/upgrade-test\.ts$/];
+  const may = [/^docs\/CHANGELOG\.md$/, /^docs\/release-notes\//, /^src\/core\/product\.ts$/, /^server\/names\.ts$/, /^test\/product-name\.test\.ts$/, /^tools\/upgrade-test\.ts$/];
   const left: string[] = [];
   const look = (dir: string): void => {
     for (const e of readdirSync(path.join(ROOT, dir), { withFileTypes: true })) {
       const f = path.posix.join(dir, e.name);
       if (e.isDirectory()) { if (!/^(node_modules|dist|dist-electron|release|data|review|\.(?!github$).*)$/.test(e.name)) look(f); continue; }
-      if (!/\.(ts|cjs|js|css|html|json|webmanifest|md|yml|ps1|cmd|svg|py|example)$/.test(e.name) || may.some((m) => m.test(f))) continue;
+      if (!/\.(ts|cjs|js|css|html|json|webmanifest|md|yml|ps1|cmd|svg|py|env)$/.test(e.name) || may.some((m) => m.test(f))) continue;
       read(f).split('\n').forEach((line, i) => {
         // a line about the old version may name it; the format of the edits file keeps its name
         if (/\b3\.1\b|\bold\b/.test(line)) return;

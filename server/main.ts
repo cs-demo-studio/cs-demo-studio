@@ -59,7 +59,7 @@ function newestSource(): number {
     if (st.isDirectory()) { for (const n of readdirSync(p)) visit(path.join(p, n)); }
     else newest = Math.max(newest, st.mtimeMs);
   };
-  for (const p of ['src', 'assets', 'public', 'index.html', 'vite.config.ts', 'package.json', 'tsconfig.json']) visit(path.join(ROOT, p));
+  for (const p of ['src', 'assets', 'index.html', 'vite.config.ts', 'package.json', 'tsconfig.json']) visit(path.join(ROOT, p));
   return newest;
 }
 

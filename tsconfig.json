@@ -27,7 +27,6 @@
     "tools",
     "test",
     "vite.config.ts",
-    "electron",
-    "vite.electron.config.ts"
+    "electron"
   ]
 }

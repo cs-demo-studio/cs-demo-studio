@@ -26,7 +26,8 @@ the easiest to take in.
 
 You need [Node.js](https://nodejs.org/) 22.18 or newer (24 recommended) and Git. To see maps and players
 you need Counter-Strike 1.6 installed; the tests need neither the game nor a demo. For a demo to try
-things with, `node test/made-up-demo.ts match.dem` writes a whole made-up match.
+things with, `node test/made-up-demo.ts match.dem` writes a whole made-up match. And while `npm run dev` runs,
+http://127.0.0.1:5173/test/ui.html shows the whole window with a made-up match, without the game.
 
 ```powershell
 git clone https://github.com/cs-demo-studio/cs-demo-studio.git
@@ -46,7 +47,7 @@ npm test
 npm run build
 ```
 
-[docs/DESIGN.md](docs/DESIGN.md) explains how the program is put together. A few rules the code
+[docs/DESIGN.md](../docs/DESIGN.md) explains how the program is put together. A few rules the code
 follows:
 
 - TypeScript with only erasable syntax (no `enum`, `namespace`, parameter properties or
@@ -66,4 +67,4 @@ follows:
 - Add or update tests in `test/*.test.ts` when you change logic that can be tested without the game.
 - Make sure the CI build passes; it type-checks, runs the tests and builds the Windows installer.
 - By submitting a pull request you agree that your contribution is licensed under the
-  [MIT License](LICENSE) of this project.
+  [MIT License](../LICENSE) of this project.

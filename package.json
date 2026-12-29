@@ -20,7 +20,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:electron": "vite build --config vite.electron.config.ts",
+    "build:electron": "vite build --config electron/vite.config.ts",
     "start": "node server/main.ts",
     "app": "npm run build && npm run build:electron && electron .",
     "dist": "npm run build && npm run build:electron && electron-builder --win --publish never",
@@ -50,14 +50,14 @@
     "copyright": "Copyright 2026 CS Demo Studio",
     "directories": {
       "output": "release",
-      "buildResources": "build"
+      "buildResources": "electron/build"
     },
     "files": [
       "dist/**",
       "dist-electron/**",
       "electron/preload.cjs",
       "electron/splash/**",
-      "build/icon.ico",
+      "electron/build/icon.ico",
       "package.json"
     ],
     "extraFiles": [
@@ -66,7 +66,7 @@
         "to": "LICENSE.txt"
       },
       {
-        "from": "THIRD_PARTY_NOTICES.md",
+        "from": "docs/THIRD_PARTY_NOTICES.md",
         "to": "THIRD_PARTY_NOTICES.md"
       }
     ],
@@ -89,7 +89,7 @@
           ]
         }
       ],
-      "icon": "build/icon.ico",
+      "icon": "electron/build/icon.ico",
       "artifactName": "CS-Demo-Studio-${version}-portable.${ext}"
     },
     "nsis": {
