@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for helping with CS Demo Studio. Bug reports, ideas and pull requests are all welcome.
-By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+By taking part you agree to follow the [Code of Conduct](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/.github/CODE_OF_CONDUCT.md).
 
 ## Reporting a bug
 
@@ -14,7 +14,7 @@ useful reports also say:
 - for a demo that does not open or plays wrong: the map, whether it is your own recording or an HLTV
   demo, and if you can, a link to the demo file.
 
-Please do not post security problems in issues: see [SECURITY.md](SECURITY.md).
+Please do not post security problems in issues: see [SECURITY.md](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/.github/SECURITY.md).
 
 ## Suggesting a feature
 
@@ -47,7 +47,7 @@ npm test
 npm run build
 ```
 
-[docs/DESIGN.md](../docs/DESIGN.md) explains how the program is put together. A few rules the code
+[docs/DESIGN.md](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/DESIGN.md) explains how the program is put together. A few rules the code
 follows:
 
 - TypeScript with only erasable syntax (no `enum`, `namespace`, parameter properties or
@@ -67,4 +67,4 @@ follows:
 - Add or update tests in `test/*.test.ts` when you change logic that can be tested without the game.
 - Make sure the CI build passes; it type-checks, runs the tests and builds the Windows installer.
 - By submitting a pull request you agree that your contribution is licensed under the
-  [MIT License](../LICENSE) of this project.
+  [MIT License](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/LICENSE) of this project.

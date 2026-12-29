@@ -57,6 +57,11 @@ test('links to the main branch, as the texts of the releases have them, lead to 
   assert.deepEqual(dead, []);
 });
 
+test('the pages in .github have whole addresses: GitHub also shows them on tabs of its own, where a relative link leads nowhere', () => {
+  const relative = inFolder('.github', /\.md$/).flatMap((page) => targetsOf(read(page)).filter((t) => !/^(?:https?:|mailto:|#)/.test(t)).map((t) => `${page}: ${t}`));
+  assert.deepEqual(relative, []);
+});
+
 test('the names of headings are made as GitHub makes them', () => {
   assert.deepEqual([...placesOf('# A page\n## Can I get VAC banned for using it?\n## "Windows protected your PC"\n## What it writes, and why\n## What it writes, and why\n```\n# no heading\n```\n<a id="old-name"></a>')],
     ['a-page', 'can-i-get-vac-banned-for-using-it', 'windows-protected-your-pc', 'what-it-writes-and-why', 'what-it-writes-and-why-1', 'old-name']);
