@@ -37,7 +37,7 @@ PC.
 
 ## Steps
 
-1. Update `CHANGELOG.md` with the changes of the new version.
+1. Update `docs/CHANGELOG.md` with the changes of the new version.
 2. Set the version in `package.json` and `package-lock.json`. It must be higher than the last release,
    because installed copies never move to a lower or equal version:
 
@@ -45,10 +45,9 @@ PC.
    npm version 3.4.0 --no-git-tag-version
    ```
 
-   Two commands under "Check the file" in the README name the installer: give them the new number, too.
-
-3. Write the release notes into `docs/release-notes/v3.4.0.md`. They become the text of the GitHub
-   Release.
+3. Copy `docs/release-notes/TEMPLATE.md` to `docs/release-notes/v3.4.0.md` and fill it in. It becomes the text of
+   the GitHub Release, which is the first page many people see. When a screen on the page looks different in the
+   new version, make its picture in `docs/images` again.
 4. Commit and push, without a tag yet:
 
    ```powershell
@@ -136,7 +135,7 @@ demo, draws it and saves an edit, without a window coming up:
 .\tools\smoke-windows.ps1 -Exe "release\win-unpacked\CS Demo Studio.exe" -Version 3.4.0
 ```
 
-It takes about five seconds. It does not play, edit or export anything. How it works, and the upgrade test that
+It takes about five seconds. It does not play the demo and makes no video or demo file: that is for you to try. How it works, and the upgrade test that
 starts a published 3.1.0 and this version on the same data, is in [DESIGN.md](DESIGN.md#testing). If PowerShell
 says that running scripts is disabled, allow them once with `Set-ExecutionPolicy -Scope CurrentUser
 RemoteSigned`.
@@ -147,19 +146,22 @@ RemoteSigned`.
   and desktop shortcuts named CS Demo Studio. An upgrade from version 3.1 or older stays in the folder it
   is in (`killzone-demo-studio`) and gives the old shortcuts the new name. There the program file keeps its
   old name as a second one (a hard link), so a person's own shortcuts and taskbar pins go on working. These
-  steps are in `build/installer.nsh`.
+  steps are in `electron/build/installer.nsh`.
 - The app id in `package.json` still has the old name in it. It must never change: the installer and
   Windows know the program by it, and with another one an update would be installed next to the old copy.
 - Settings, saved edits, the log and fetched server files live in `%APPDATA%\CS Demo Studio`, videos in
   `Videos\CS Demo Studio`, downloaded demos in `Downloads\CS Demo Studio` (Windows' own folders, also when
   they were moved; both can be changed in Settings). Folders with the program's old name stay in use.
-- Removing the program leaves settings, edits, videos and demos where they are.
+- Removing the program deletes its folder, its icons and its entry in the list of programs. Everything in
+  `%APPDATA%\CS Demo Studio` stays, and so do the videos, the demos and the updater's copies of the installer in
+  `%LOCALAPPDATA%\cs-demo-studio-updater`.
 - `LICENSE.txt` and `THIRD_PARTY_NOTICES.md` are installed next to the program.
 - Only the English Chromium language pack is included (`electronLanguages` in `package.json`).
 
 ## No publisher name in Windows
 
-The files have no code signing certificate, so Windows names no publisher and SmartScreen may warn at the
-first start. The signature of `latest.yml` is something else: it protects updates, and Windows knows
-nothing of it. How people can check a file they downloaded is in the
-[README](../README.md#check-the-file).
+The files have no code signing certificate, so Windows cannot vouch for a publisher and SmartScreen may warn at
+the first start. (The list of installed programs says CS Demo Studio, but that is only what the installer wrote
+there.) The signature of `latest.yml` is something else: it protects updates, and Windows knows
+nothing of it. How people can check a file they downloaded is in
+[SAFETY.md](SAFETY.md#check-the-file).
