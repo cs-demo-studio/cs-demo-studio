@@ -33,5 +33,5 @@ Things that are in scope:
 ## Is the download the real one?
 
 The files have no code signing certificate, so Windows cannot tell you who made them. Only download them
-from this repository's Releases page. [Is it safe?](../docs/SAFETY.md#check-the-file) shows how to check a
-file, and [Build it yourself](../docs/BUILDING.md) how to do without ours.
+from this repository's Releases page. [Is it safe?](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#check-the-file) shows how to check a
+file, and [Build it yourself](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/BUILDING.md) how to do without ours.
