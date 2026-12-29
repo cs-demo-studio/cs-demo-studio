@@ -498,13 +498,13 @@ export class DemoParser {
 
   protected readHeader(): void {
     const b = this.b;
-    if (cstr(b, 0, 8) !== 'HLDEMO') throw new Error('Not a GoldSrc demo (no HLDEMO header)');
+    if (cstr(b, 0, 8) !== 'HLDEMO') throw new Error('This is not a demo of Counter-Strike 1.6.');
     if (b.length < 544) throw new Error(`The demo file is cut off (${b.length} bytes, shorter than the demo header).`);
     this.demoProtocol = this.dv.getInt32(8, true);
     this.netProtocol = this.dv.getInt32(12, true);
     this.mapName = cstr(b, 16, 260);
     this.gameDir = cstr(b, 276, 260);
-    if (this.netProtocol !== 48) throw new Error(`Unsupported network protocol ${this.netProtocol} (only 48 is supported)`);
+    if (this.netProtocol !== 48) throw new Error(`This demo has the network protocol ${this.netProtocol}${this.netProtocol > 0 && this.netProtocol < 48 ? ', from before the update of October 2008' : ''}. The program only opens demos with the protocol 48.`);
     const dirOff = this.dv.getInt32(540, true);
     let ok = false;
     if (dirOff > 544 && dirOff + 4 <= b.length) {

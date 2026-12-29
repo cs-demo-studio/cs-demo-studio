@@ -22,6 +22,15 @@ import { dropDamaged, prepareServerFiles, reportNote, settleReport, type ServerF
 /** sidecar: a "<name>.studio.json" dropped together with the demo file. */
 export type DemoSource = { kind: 'server'; entry: DemoEntry } | { kind: 'file'; file: File; sidecar?: File };
 
+/** What a file is that does not start like a demo of Counter-Strike 1.6. */
+function whatItIs(bytes: Uint8Array): string {
+  const start = String.fromCharCode(...bytes.subarray(0, 8));
+  if (!start) return 'is empty.';
+  if (/^(?:HL2DEMO|PBDEMS2)/.test(start)) return 'is a demo of a newer Counter-Strike (Source, CS:GO or CS2). The program opens demos of Counter-Strike 1.6.';
+  if (/^(?:PK\x03\x04|Rar!|7z\xbc\xaf|BZh|\x1f\x8b|\xfd7zXZ)/.test(start)) return 'is a packed file. Unpack it first, then open the .dem that is in it.';
+  return 'is not a demo of Counter-Strike 1.6.';
+}
+
 /** The edits file next to the demo, as JSON (null when there is none or it cannot be read). */
 async function readSidecar(src: DemoSource): Promise<unknown> {
   try {
@@ -171,9 +180,7 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
     }
     if (cancelled) return 'cancelled';
     // only the magic here: a file that starts right but is too short is a cut-off demo (the parser says so)
-    if (String.fromCharCode(...bytes.subarray(0, 6)) !== 'HLDEMO') {
-      throw new Error(`${name} is not a Half-Life demo (the file does not start with HLDEMO).`);
-    }
+    if (String.fromCharCode(...bytes.subarray(0, 6)) !== 'HLDEMO') throw new Error(`${name} ${whatItIs(bytes)}`);
     // what its saved edits are kept under: taken now, the bytes go to the worker next
     const demoId = await demoIdOf(bytes).catch((err: unknown) => { console.warn('[studio] the demo has no key; its edits are kept under its name', err); return null; });
 

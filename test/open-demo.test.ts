@@ -282,6 +282,13 @@ for (const [kind, demo, tl] of BOTH) {
   });
 }
 
+test('a demo with an older network protocol says so, and a file that is no demo, too', () => {
+  const old = own.bytes.slice();
+  new DataView(old.buffer).setInt32(12, 47, true);
+  assert.throws(() => parseDemo(old), { message: 'This demo has the network protocol 47, from before the update of October 2008. The program only opens demos with the protocol 48.' });
+  assert.throws(() => parseDemo(new TextEncoder().encode('a letter')), { message: 'This is not a demo of Counter-Strike 1.6.' });
+});
+
 test('who is alive is also known from the kills and the round starts alone', () => {
   // the same demo with the status messages under a name nobody knows
   const bytes = own.bytes.slice(), name = [...new TextEncoder().encode('ScoreAttrib')];
