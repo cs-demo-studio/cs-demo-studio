@@ -1,10 +1,11 @@
 // Bundles the Electron main process (electron/main.ts + the server modules it loads) into
-// dist-electron/main.mjs. The app page itself is built by vite.config.ts into dist/.
+// dist-electron/main.mjs. The app page itself is built by ../vite.config.ts into dist/. All paths are
+// from the main folder of the project, where npm runs this.
 import { defineConfig } from 'vite';
 import { builtinModules } from 'node:module';
 
 export default defineConfig({
-  publicDir: false, // public/ belongs to the app page build
+  publicDir: false, // assets/public belongs to the app page build
   build: {
     outDir: 'dist-electron',
     emptyOutDir: true,

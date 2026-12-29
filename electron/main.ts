@@ -100,7 +100,7 @@ for (const [env, name] of [['KZDS_VIDEOS_DIR', 'videos'], ['KZDS_DOWNLOADS_DIR',
 
 const APP_ROOT = app.getAppPath(); // ...\resources\app.asar when installed
 const DIST = path.join(APP_ROOT, 'dist');
-const ICON = path.join(APP_ROOT, 'build', 'icon.ico');
+const ICON = path.join(APP_ROOT, 'electron', 'build', 'icon.ico');
 const PAGE_ORIGIN = 'http://kzds.localhost';
 const PAGE_URL = `${PAGE_ORIGIN}/`;
 const MIME: Record<string, string> = {

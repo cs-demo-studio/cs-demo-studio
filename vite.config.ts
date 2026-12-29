@@ -12,6 +12,7 @@ export default defineConfig({
       },
     },
   ],
+  publicDir: 'assets/public',
   worker: { format: 'es' },
   build: { target: 'es2022', chunkSizeWarningLimit: 4000 },
 });

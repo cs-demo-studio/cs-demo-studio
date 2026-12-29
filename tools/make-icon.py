@@ -7,17 +7,16 @@ a red spot in the title bar:
   icon-16, icon-24                the reel is set dot by dot
   icon-splash-192                 for the start-up screen: the shoulder fades into the black
   icon-maskable-512               on a tile, for launchers that cut icons to their own shape
-Writes public/favicon.ico (16/32/48), public/apple-touch-icon.png (180), public/icon-192.png,
-public/icon-512.png, public/icon-splash-192.png, public/icon-maskable-512.png and build/icon.ico (program +
-installer).
+Writes favicon.ico (16/32/48), apple-touch-icon.png (180), icon-192.png, icon-512.png, icon-splash-192.png and
+icon-maskable-512.png into assets/public, and electron/build/icon.ico (program + installer).
 Run: python tools/make-icon.py"""
 import struct
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / 'assets' / 'icons'
-PUBLIC = ROOT / 'public'
-BUILD = ROOT / 'build'
+PUBLIC = ROOT / 'assets' / 'public'
+BUILD = ROOT / 'electron' / 'build'
 
 
 def picture(name):
@@ -46,4 +45,4 @@ write_ico(BUILD / 'icon.ico', [16, 24, 32, 48, 64, 128, 256])
 (PUBLIC / 'apple-touch-icon.png').write_bytes(picture('icon-180'))
 for name in ('icon-192', 'icon-512', 'icon-splash-192', 'icon-maskable-512'):
     (PUBLIC / f'{name}.png').write_bytes(picture(name))
-print('wrote public/favicon.ico, apple-touch-icon.png, icon-192/512/splash-192/maskable-512.png and build/icon.ico')
+print('wrote favicon.ico, apple-touch-icon.png, icon-192/512/splash-192/maskable-512.png in assets/public and electron/build/icon.ico')

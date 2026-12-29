@@ -13,7 +13,6 @@ data/
 # local configuration and secrets
 .env
 .env.*
-!.env.example
 *.pfx
 *.p12
 *.pem

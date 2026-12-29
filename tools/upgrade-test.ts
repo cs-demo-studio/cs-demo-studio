@@ -451,7 +451,7 @@ async function withInstallers(oldSetup: string, newSetup: string): Promise<void>
   assert.deepEqual(after.programs, [{ DisplayName: APP_NAME, DisplayVersion: version, Publisher: APP_NAME }], 'one program in the list, with the new name');
   assert.deepEqual(after.links.map((l) => [l.place, l.name, l.target]), [['Desktop', APP_NAME, newExe], ['Programs', APP_NAME, newExe]], 'the shortcuts start the new program');
   assert.deepEqual([existsSync(newExe), existsSync(path.join(folder, '..', 'cs-demo-studio'))], [true, false], 'it is in the folder of the old one');
-  // (build/installer.nsh) the old file name is a second name of the program, so these still start it
+  // (electron/build/installer.nsh) the old file name is a second name of the program, so these still start it
   assert.ok(existsSync(oldExe) && statSync(oldExe, { bigint: true }).ino === statSync(newExe, { bigint: true }).ino, 'the old file name leads to the new program');
   for (const f of own) assert.ok(existsSync(f), `${f} is still there`);
   assert.equal(existsSync(path.join(process.env.APPDATA!, APP_NAME)), false, 'and it goes on in the old data folder');

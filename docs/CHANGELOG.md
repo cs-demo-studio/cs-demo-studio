@@ -1,8 +1,7 @@
 # Changelog
 
 All notable changes to this project are listed here. The format is based on
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
-[Semantic Versioning](https://semver.org/).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [3.4.0] - 2026-12-28
 
@@ -778,7 +777,8 @@ First public open-source release.
   as a trimmed `.dem` demo file.
 - Optional editing tools: trim, split, delete pieces, x-ray, zoom, slow motion and speed ramps, HUD
   and camera changes over a range, and stitching clips with transitions.
-- Windows installer (per user, updates itself from GitHub Releases) and portable zip.
+- Windows installer (per user) and portable zip. (The update check of this version and of 1.0.1 does not
+  work, see 1.0.2.)
 - kill-zone.net tab in Open Demo: lists the matches of the kill-zone.net pug stats site and downloads
   and opens their HLTV demos, with progress and Stop.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
