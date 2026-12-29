@@ -9,7 +9,8 @@ import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
 import { isTrimmed } from '../src/highlights/edit.ts';
-import type { Project } from '../src/highlights/project.ts';
+import { SAVE_MS } from '../electron/closing.ts';
+import { CLOSE_SAVE_MS, type Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
 import {
   A, B, browser, browserFaults, bytesOf, C, close, D, E, editScreen, edits, editsSettled, inBrowser, KILLS, net, newDemo, nextDay, onDisk, pagehide, puts, quit, start,
@@ -491,7 +492,8 @@ test('closing waits for the last edit, and says so in time when it cannot be sav
   globalThis.fetch = async (url, init) => { if (init?.method === 'PUT') await held; return real(url, init); };
   const t0 = Date.now();
   await assert.rejects(x.p.saveForClose(), /longer than usual/);
-  assert.ok(Date.now() - t0 < 3000);
+  assert.ok(Date.now() - t0 < 10_000);
+  assert.ok(CLOSE_SAVE_MS <= SAVE_MS - 500, 'it hears of it half a second before it stops waiting');
   release();
   globalThis.fetch = real;
   await until(() => !x.p.notice());

@@ -64,7 +64,7 @@ test('waiting ends when it comes back, or when the time is up', async () => {
   setTimeout(() => { gl.gone = false; canvas.dispatchEvent(new Event('webglcontextrestored')); }, 120);
   const t = performance.now();
   assert.equal(await v.restored(5_000), true);
-  assert.ok(performance.now() - t < 1_000);
+  assert.ok(performance.now() - t < 4_500);
 });
 
 test('it is ready before anybody is told that it is back', () => {

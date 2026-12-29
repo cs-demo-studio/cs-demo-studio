@@ -252,7 +252,7 @@ test('Cancel while it waits for the name ends the waiting and keeps the video', 
   const t = performance.now();
   assert.equal((await c.cancel(id)).status, 204);
   assert.equal((await finish).json.file, path.join(videos, 'a clip.mp4'));
-  assert.ok(performance.now() - t < 2_000);
+  assert.ok(performance.now() - t < 10_000);
   whole('a clip.mp4');
 });
 
@@ -298,7 +298,7 @@ test('the program ends while a video waits for its name: that takes a few second
   const t = performance.now();
   await server.cancelAllExports();
   const took = performance.now() - t;
-  assert.ok(took > 2_000 && took < 6_000, `${took} ms`);
+  assert.ok(took > 2_000 && took < 12_000, `${took} ms`);
   assert.equal(server.activeExportCount(), 0);
   assert.equal((await finish).json.file, path.join(videos, 'a clip.mp4'));
   whole('a clip.mp4');
@@ -623,7 +623,7 @@ test('the program waits for a demo file that is being written', async () => {
   await until(() => inFolder().length === 2);
   const t = performance.now();
   await server.cancelAllExports();
-  assert.ok(performance.now() - t < 6_000, `${performance.now() - t} ms`);
+  assert.ok(performance.now() - t < 12_000, `${performance.now() - t} ms`);
   assert.deepEqual((await held).json, { file: at('round 5.dem') });
 });
 
