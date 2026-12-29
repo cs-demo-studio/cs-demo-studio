@@ -10,6 +10,7 @@
 import type { DemoEntry, ServerApiClient } from '../contract/modules.ts';
 import type { DemoSite, SiteDemo, SiteJob } from '../contract/sites.ts';
 import type { OpenResult } from '../app/loaddemo.ts';
+import { SAMPLE } from '../app/sample.ts';
 import { type Answer, type Fetched, SitesApi } from '../app/sitesapi.ts';
 import { desktop } from '../app/desktop.ts';
 import { askForSite } from './addsite.ts';
@@ -62,7 +63,7 @@ function savedTab(): string {
   try { const t = localStorage.getItem(TAB_KEY) || PC; return t === 'kz' ? 'nyc' : t; } catch { return PC; }
 }
 
-const NO_DEMOS = 'The program looks in your Counter-Strike folder, in the download folder and in the demo folders of Settings. "Browse..." opens a demo from anywhere, and the other tabs have the demos of web sites.';
+const NO_DEMOS = 'You have no demos here yet. The program looks in your Counter-Strike folder, in the download folder and in the demo folders of Settings. "Browse..." opens a demo from anywhere, and the other tabs have the demos of web sites.';
 
 const keyOf = (d: SiteDemo): string => `${d.site}/${d.id}`;
 /** "match #69 (de_dust2)"; the map only when the name does not say it. */
@@ -105,7 +106,7 @@ export class DemoBrowser {
     this.list = new ListView<DemoEntry>([
       { key: 'name', title: 'Demo', value: (d) => d.name.replace(/\.dem$/i, ''), sort: (d) => d.name.toLowerCase(), title_: (d) => d.path },
       { key: 'map', title: 'Map', width: 130, value: (d) => d.map || '?', sort: (d) => d.map.toLowerCase() },
-      { key: 'date', title: 'Date', width: 130, value: (d) => formatDate(d.mtime), sort: (d) => d.mtime },
+      { key: 'date', title: 'Date', width: 130, value: (d) => (d.mtime ? formatDate(d.mtime) : ''), sort: (d) => d.mtime },
       { key: 'size', title: 'Size', width: 74, align: 'right', value: (d) => formatBytes(d.size), sort: (d) => d.size },
     ], {
       onSelect: () => this.updateButtons(),
@@ -302,13 +303,15 @@ export class DemoBrowser {
 
   private applyFilter(): void {
     const q = this.filter.value.trim().toLowerCase();
-    const rows = q ? this.all.filter((d) => d.name.toLowerCase().includes(q) || d.map.toLowerCase().includes(q)) : this.all;
+    // (who has no demo yet finds the sample match here)
+    const demos = this.all.length ? this.all : [SAMPLE];
+    const rows = q ? demos.filter((d) => d.name.toLowerCase().includes(q) || d.map.toLowerCase().includes(q)) : demos;
     this.list.setRows(rows, (a, b) => a.path === b.path);
     this.updateButtons();
     const total = this.all.reduce((s, d) => s + d.size, 0);
-    setText(this.status, q
+    setText(this.status, !this.all.length ? NO_DEMOS : q
       ? `${rows.length} of ${this.all.length} demos match.`
-      : this.all.length ? `${this.all.length} demo${this.all.length === 1 ? '' : 's'}, ${formatBytes(total)}.` : NO_DEMOS);
+      : `${this.all.length} demo${this.all.length === 1 ? '' : 's'}, ${formatBytes(total)}.`);
   }
 
   // ---------------------------------------------------------------- demos of web sites

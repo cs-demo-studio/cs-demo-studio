@@ -117,6 +117,7 @@ export class SmallElement {
     return ev;
   }
   blur() {} select() {} scrollIntoView() {} setPointerCapture() {} releasePointerCapture() {} hasPointerCapture() { return false; }
+  getClientRects(): object[] { return this.isConnected && !this.hidden ? [{}] : []; }
   getBoundingClientRect() { return { left: 0, top: 0, right: this.clientWidth, bottom: this.clientHeight, width: this.clientWidth, height: this.clientHeight }; }
   getContext() { return new Proxy({} as Record<string, unknown>, { get: (o, k) => (k in o ? o[k as string] : () => ({ width: 0 })), set: (o, k, v) => { o[k as string] = v; return true; } }); }
 }

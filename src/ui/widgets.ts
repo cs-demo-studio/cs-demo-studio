@@ -70,6 +70,7 @@ export class Dialog {
   private opts: DialogOptions;
   private closeBox: HTMLButtonElement | null = null;
   private onKey = (ev: KeyboardEvent) => {
+    if (ev.key === 'Tab' && this.isTop()) this.keepTab(ev);
     // Escape closes only the topmost dialog (a message box over the Open Demo dialog, for example)
     if (ev.key !== 'Escape' || ev.defaultPrevented || !this.isTop()) return;
     ev.preventDefault();
@@ -133,6 +134,16 @@ export class Dialog {
     if (this.below?.isConnected) this.below.focus();
     this.below = null;
     if (byUser) this.opts.onClose?.();
+  }
+
+  /** Tab stays in the window: after the last thing in it comes the first one again. */
+  private keepTab(ev: KeyboardEvent): void {
+    const all = [...this.frame.querySelectorAll<HTMLElement>('button,input,select,textarea,[tabindex]')]
+      .filter((x) => x.tabIndex >= 0 && !(x as HTMLButtonElement).disabled && x.getClientRects().length > 0);
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    if (!all.length || (at >= 0 && at !== (ev.shiftKey ? 0 : all.length - 1))) return;
+    ev.preventDefault();
+    all[ev.shiftKey ? all.length - 1 : 0].focus();
   }
 
   private isTop(): boolean {

@@ -323,12 +323,14 @@ export interface StudioConfig {
    *  Missing in answers from older servers: on. */
   fetchServerFiles?: boolean;
   /** In answers from /api/config only (never saved): false when no Counter-Strike 1.6 was found
-   *  in gameDir, which is then only a guess. */
+   *  in gameDir, which is then only a guess, or missingGameDir. */
   gameFound?: boolean;
+  /** In answers only: nobody has worked with the program on this PC yet. */
+  firstStart?: boolean;
   /** In answers only: demo folders that are not there right now (a drive that is not connected). */
   missingDemoDirs?: string[];
-  /** In answers only: the game folder the person chose, when it is not there right now and gameDir is
-   *  another one that was found. */
+  /** In answers only: the game folder the person chose, when the game is not there right now. gameDir is
+   *  another one that was found, or the same. */
   missingGameDir?: string;
   /** In answers only: another program has the settings file open. These are not the person's settings,
    *  and nothing is written until the file can be read. */
@@ -343,6 +345,9 @@ export interface ExportFileBegin { name: string; info?: string }
 export interface ServerApiClient {
   config(): Promise<StudioConfig>;
   saveConfig(patch: Partial<StudioConfig>): Promise<StudioConfig>;
+  /** Looks for the game once more: in or near the folder a person picked, or everywhere. `quick`: only where it
+   *  usually is. An error is a sentence for the person. */
+  findGame(where?: { dir?: string; quick?: boolean }): Promise<StudioConfig>;
   demos(): Promise<DemoEntry[]>;
   // ffmpeg export (fallback when the page cannot encode H.264): frames and a WAV go to ffmpeg on the server
   exportBegin(req: ExportBegin): Promise<{ id: string }>;

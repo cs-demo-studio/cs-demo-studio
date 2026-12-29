@@ -21,6 +21,13 @@ from Valve's photo of him with a valve on the back of his head, known from the s
 That photo belongs to Valve Corporation and is not covered by the license of this project. The film
 reel in place of the valve was made for this program.
 
+## The sample match and the pictures of the game
+
+The sample match in the program (`assets/sample`) is a stretch of a recording of a real match. There are
+no files of the game in it. Its two pictures, like the ones in the documents, show the maps, models and
+HUD of Counter-Strike, which belong to Valve Corporation. The recording and these pictures are not
+covered by the license of this project.
+
 ## Electron (the program runtime)
 
 Electron 45.6.1, MIT license, https://github.com/electron/electron. Electron includes Chromium and other

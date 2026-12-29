@@ -17,6 +17,7 @@ registerHooks({
 });
 smallPage();
 const { openStand } = await import('./view-stand.ts');
+const { NO_GAME } = await import('../src/app/app.ts');
 const { MainWindow } = await import('../src/ui/mainwindow.ts');
 const { ViewArea } = await import('../src/ui/viewarea.ts');
 const { Project } = await import('../src/highlights/project.ts');
@@ -29,7 +30,7 @@ const body = () => (globalThis as unknown as { document: { body: SmallElement } 
 test('the Edit screen needs a demo; the Export screen needs one or something in the queue', async () => {
   const { app, tl, audio } = await openStand({ demo: false });
   Object.assign(app.viewer, { canvas: new SmallElement('canvas') });
-  const w = new MainWindow(app, { openBrowser() {}, openSettings() {}, openFile() {} });
+  const w = new MainWindow(app, { openBrowser() {}, openSample() {}, findGame() {}, openSettings() {}, openFile() {} });
   const can = () => el(w.el).querySelector('.studio-screens')!.children.filter((b) => !b.disabled).map((b) => b.textContent);
   assert.deepEqual(can(), ['Clips']);
   app.exportsWait = true;
@@ -45,19 +46,19 @@ test('the Edit screen needs a demo; the Export screen needs one or something in 
 test('without a demo the start screen goes on in the view, and it opens the list of demos', async () => {
   const s = await openStand({ demo: false }), { app, tl, audio } = s;
   Object.assign(app.viewer, { canvas: new SmallElement('canvas') });
-  let opened = 0;
-  const view = el(new MainWindow(app, { openBrowser() { opened++; }, openSettings() {}, openFile() {} }).view.el), empty = view.querySelector('.view-empty')!;
+  const opened: string[] = [];
+  const view = el(new MainWindow(app, { openBrowser() { opened.push('demos'); }, openSample() { opened.push('sample'); }, findGame() { opened.push('game'); }, openSettings() {}, openFile() {} }).view.el), empty = view.querySelector('.view-empty')!;
   // the same words as electron/splash/index.html, which cannot import them
   const start = readFileSync(new URL('../electron/splash/index.html', import.meta.url), 'utf8');
   const [first, last] = empty.querySelector('.view-empty-title')!.children.map((x) => x.textContent);
   assert.ok(start.includes(`<div class="name">${first}</div>`) && start.includes(`<div class="sub">${last}</div>`), `${first} / ${last}`);
   const date = (x: SmallElement) => x.querySelector('.is-date')!.textContent;
   assert.ok(date(empty) && start.includes(`${date(empty)} &middot; v`), date(empty));
-  empty.querySelector('button')!.click();
-  assert.equal(opened, 1);
+  for (const b of empty.querySelectorAll('button')) b.click();
+  assert.deepEqual(opened, ['game', 'demos', 'sample']);
   // the installed program says its version
   Object.assign(globalThis, { kzds: { version: '9.8.7' } });
-  assert.equal(date(el(new ViewArea(app, '16:9', () => {}).el)), `${date(empty)} \u00b7 v9.8.7`);
+  assert.equal(date(el(new ViewArea(app, '16:9', { openDemos() {}, openSample() {}, findGame() {} }).el)), `${date(empty)} \u00b7 v9.8.7`);
   Object.assign(globalThis, { kzds: undefined });
   // app.css shows it only without this
   s.run(1);
@@ -65,6 +66,50 @@ test('without a demo the start screen goes on in the view, and it opens the list
   app.setDemo(tl, null, audio, 'mock.dem');
   s.run(1);
   assert.equal(view.classList.contains('has-demo'), true);
+});
+
+test('without the game the view says only that, with a button for it, and no word about every file', async () => {
+  const s = await openStand(), { app } = s;
+  Object.assign(app.viewer, { canvas: new SmallElement('canvas') });
+  let asked = 0;
+  const view = el(new MainWindow(app, { openBrowser() {}, openSample() {}, findGame() { asked++; }, openSettings() {}, openFile() {} }).view.el);
+  const says = () => { s.run(1); return view.querySelector('.view-notes')!.children.map((x) => x.textContent); };
+  app.problems.map = 'Map de_dust2 not shown: no file';
+  app.problems.hud = 'HUD: no file';
+  assert.deepEqual([says(), view.classList.contains('no-game')], [['Map de_dust2 not shown: no file', 'HUD: no file'], false]);
+  app.problems.game = NO_GAME;
+  assert.deepEqual([says(), view.classList.contains('no-game')], [[`${NO_GAME}Find the game...`], true]);
+  view.querySelector('.view-notes')!.querySelector('button')!.click();
+  assert.equal(asked, 1);
+});
+
+test('one button shows the way on: a video of the picked clip, and the movie once a clip is kept', async () => {
+  const { app } = await openStand();
+  Object.assign(app, { fs: { read: async () => null, readText: async () => null } });
+  const project = new Project(app);
+  for (let i = 0; i < 100 && !project.ready; i++) await new Promise((r) => { setTimeout(r, 10); });
+  const panel = el(new ClipsPanel(app, project, { show() {}, busy: () => false } as never).el);
+  const way = () => panel.querySelectorAll('.is-next-step').map((b) => b.textContent);
+  assert.deepEqual(way(), []);
+  assert.match(panel.textContent, /Click a clip to play it\. "Export this clip\.\.\." then makes a video of it\./);
+  const clip = project.addManual(500, 508)!;
+  project.select(clip.id);
+  assert.deepEqual(way(), ['Export this clip...']);
+  project.keep(clip.id, true);
+  assert.deepEqual(way(), ['Edit movie']);
+  project.keep(clip.id, false);
+  assert.deepEqual(way(), ['Export this clip...']);
+});
+
+test('without a demo Tab goes from button to button; with one it is the scoreboard', async () => {
+  const { app, tl, audio } = await openStand({ demo: false });
+  Object.assign(app.viewer, { canvas: new SmallElement('canvas') });
+  new MainWindow(app, { openBrowser() {}, openSample() {}, findGame() {}, openSettings() {}, openFile() {} });
+  assert.deepEqual([body().press('Tab').defaultPrevented, app.scoreboardHeld], [false, false]);
+  app.setDemo(tl, null, audio, 'mock.dem');
+  body().press('Tab');
+  assert.equal(app.scoreboardHeld, true);
+  app.scoreboardHeld = false;
 });
 
 test('the question about a clip goes away when another demo begins to open, and the clip stays', async () => {

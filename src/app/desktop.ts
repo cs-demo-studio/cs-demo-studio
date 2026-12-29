@@ -17,7 +17,8 @@ export interface UpdateStatus {
 
 export interface DesktopBridge {
   version: string;
-  pickFolder(start?: string): Promise<string | null>;
+  /** `title` is what the window of Windows says at its top. */
+  pickFolder(start?: string, title?: string): Promise<string | null>;
   checkForUpdates(): Promise<void>;
   downloadUpdate(): void;
   installUpdate(): void;

@@ -9,13 +9,13 @@ import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { handleExportRoutes, isNetworkPath } from './export.ts';
 import { DATA_DIR, DEFAULT_OUTPUT_DIR, DEFAULT_DOWNLOAD_DIR } from './paths.ts';
-import { detectGameDir, findGameDirs, isGameDir } from './gamedir.ts';
+import { detectGameDir, gameNear, isGameDir, isLaterGame, USUAL_GAME_DIR } from './gamedir.ts';
 import { readDemoMap } from './demohead.ts';
 import { heldByAnother, plainFileError, putAside, readJsonFile, renameWithRetry, writeJsonFile } from './files.ts';
 import { downloadedDemoFiles, setDownloadDir } from './sources/downloads.ts';
 import { siteRoutes } from './sources/routes.ts';
 import { contentFile, contentRoutes, isFetched } from './content.ts';
-import { editsRoutes } from './edits.ts';
+import { EDITS_DIR, editsRoutes } from './edits.ts';
 import { APP_NAME } from '../src/core/product.ts';
 import { SIDECAR_BYTES } from '../src/core/sidecar.ts';
 
@@ -29,7 +29,6 @@ export interface StudioConfig {
 }
 
 const CONFIG_FILE = path.join(DATA_DIR, 'settings.json');
-const DEFAULT_GAME_DIR = 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life';
 export const SEARCH_DIRS = ['cstrike', 'cstrike_downloads', 'valve', 'valve_downloads'];
 
 /** The settings in use, once the file was read. */
@@ -91,7 +90,7 @@ function rightKinds(v: Record<string, unknown>): SavedConfig {
 async function inUse(saved: SavedConfig): Promise<StudioConfig> {
   const chosen = process.env.CS16_DIR || saved.gameDir || '';
   return {
-    gameDir: chosen && await isGameDir(chosen) ? chosen : (await detectGameDir()) || chosen || DEFAULT_GAME_DIR,
+    gameDir: chosen && await isGameDir(chosen) ? chosen : (await detectGameDir()) || chosen || USUAL_GAME_DIR,
     demoDirs: saved.demoDirs ?? [],
     outputDir: saved.outputDir ?? DEFAULT_OUTPUT_DIR,
     downloadDir: saved.downloadDir ?? DEFAULT_DOWNLOAD_DIR,
@@ -151,8 +150,8 @@ const typed = (p: string): string => p.trim().replace(/^"+|"+$/g, '').trim();
 async function changesOf(next: Partial<StudioConfig>, cur: StudioConfig): Promise<SavedConfig> {
   const out: SavedConfig = {};
   const folder = (v: unknown, now: string): string | undefined => (typeof v === 'string' && !samePath(typed(v), now) ? typed(v) : undefined);
-  const game = folder(next.gameDir, cur.gameDir), above = game && await gameFolderOf(game);
-  if (above !== undefined && !samePath(above, cur.gameDir)) out.gameDir = above;
+  const game = folder(next.gameDir, cur.gameDir), meant = game && (await gameNear(game) ?? game);
+  if (meant !== undefined && !samePath(meant, cur.gameDir)) out.gameDir = meant;
   const video = folder(next.outputDir, cur.outputDir);
   if (video !== undefined) out.outputDir = video;
   const downloads = folder(next.downloadDir, cur.downloadDir);
@@ -176,9 +175,14 @@ async function checkChange(c: SavedConfig, cur: StudioConfig): Promise<void> {
   for (const [what, p] of changed) {
     if (!path.isAbsolute(p)) throw new ApiError(400, `The ${what} ${p ? `"${p}" ` : ''}must be a full path, for example ${EXAMPLE[what]}`);
   }
-  if (c.gameDir !== undefined && !(await isDir(path.join(c.gameDir, 'cstrike')))) {
-    throw new ApiError(400, `There is no cstrike folder in ${c.gameDir}. Choose the Half-Life folder that contains cstrike and valve.`);
-  }
+  if (c.gameDir !== undefined && !(await isGameDir(c.gameDir))) throw new ApiError(400, await whyNoGame(c.gameDir));
+}
+
+/** Why a folder that was picked is not the game's. */
+async function whyNoGame(dir: string): Promise<string> {
+  if (await isLaterGame(dir)) return `This is a later Counter-Strike (Source, Global Offensive or 2), not 1.6: ${dir}.`;
+  if (await isDir(path.join(dir, 'cstrike'))) return `The "cstrike" in this folder has no maps and no models in it: ${dir}.`;
+  return `There is no "cstrike" in this folder: ${dir}.`;
 }
 const EXAMPLE: Record<string, string> = {
   'game folder': 'C:\\Program Files (x86)\\Steam\\steamapps\\common\\Half-Life',
@@ -186,13 +190,6 @@ const EXAMPLE: Record<string, string> = {
   'download folder': 'C:\\Users\\you\\Downloads',
   'demo folder': 'D:\\demos',
 };
-
-/** The Half-Life folder when the cstrike folder inside it was picked. */
-async function gameFolderOf(dir: string): Promise<string> {
-  if (isNetworkPath(dir) || !/[\\/]cstrike[\\/]*$/i.test(dir) || await isDir(path.join(dir, 'cstrike'))) return dir;
-  const up = path.dirname(dir.replace(/[\\/]+$/, ''));
-  return await isDir(path.join(up, 'cstrike')) ? up : dir;
-}
 
 const HELD_ERROR = 'Another program is using the settings file. Try again in a moment.';
 
@@ -228,18 +225,36 @@ async function save(next: Partial<StudioConfig>): Promise<StudioConfig> {
   return useConfig({ ...cur, ...changes });
 }
 
+/** Looks for the game once more: it may have been installed since the program was started, or the drive with it
+ *  connected. */
+async function lookForGame(quick: boolean): Promise<StudioConfig> {
+  const cfg = await loadConfig();
+  if (!configCache || await isGameDir(cfg.gameDir)) return cfg;
+  await detectGameDir(quick ? 'quick' : 'everywhere');
+  const { gameDir } = await inUse(configSaved);
+  return configCache = { ...configCache, gameDir };
+}
+
+/** Nobody has worked with the program on this PC yet: there are no settings, no edits, and no log of an earlier
+ *  start (electron/main.ts says so in KZDS_STARTED_BEFORE). */
+async function isFirstStart(): Promise<boolean> {
+  const none = (p: string) => fsp.stat(p).then(() => false, (err: NodeJS.ErrnoException) => err.code === 'ENOENT');
+  return !process.env.KZDS_STARTED_BEFORE && !stopgap && !configNote && await none(CONFIG_FILE) && await none(EDITS_DIR);
+}
+
 /** What /api/config answers: the settings and what the Settings dialog says about them. */
-async function configAnswer(cfg: StudioConfig): Promise<StudioConfig & { gameFound: boolean; missingDemoDirs: string[]; missingGameDir?: string; unread?: true; note?: string }> {
+async function configAnswer(cfg: StudioConfig): Promise<StudioConfig & { gameFound: boolean; firstStart: boolean; missingDemoDirs: string[]; missingGameDir?: string; unread?: true; note?: string }> {
   // a drive that is not connected can take Windows long to answer for: that is "not there" too
   const soon = (d: string) => Promise.race([isDir(d), new Promise<boolean>((r) => { setTimeout(() => r(false), 1_500).unref(); })]);
   const there = await Promise.all(cfg.demoDirs.map(soon));
-  const chosen = process.env.CS16_DIR ? undefined : configSaved.gameDir;
+  const chosen = process.env.CS16_DIR ? undefined : configSaved.gameDir, gameFound = await isGameDir(cfg.gameDir);
   return {
     ...cfg,
-    // false when no Counter-Strike 1.6 was found (gameDir is then only a guess)
-    gameFound: await isGameDir(cfg.gameDir),
+    // false when no Counter-Strike 1.6 was found (gameDir is then only a guess, or what was chosen once)
+    gameFound,
+    firstStart: await isFirstStart(),
     missingDemoDirs: cfg.demoDirs.filter((_, i) => !there[i]),
-    ...(chosen && !samePath(chosen, cfg.gameDir) ? { missingGameDir: chosen } : {}),
+    ...(chosen && !(gameFound && samePath(chosen, cfg.gameDir)) ? { missingGameDir: chosen } : {}),
     ...(stopgap ? { unread: true as const } : {}),
     ...(configNote ? { note: configNote } : {}),
   };
@@ -312,6 +327,18 @@ async function sendFile(res: ServerResponse, file: string, cache: boolean) {
   res.setHeader('Cache-Control', cache && !/\.cfg$/i.test(file) ? 'max-age=3600' : 'no-store');
   // pipeline closes the file also when the page stops reading (demo load cancelled, page closed)
   await pipeline(createReadStream(file), res);
+}
+
+/** The object a page sent. JSON only: another site cannot send that without a CORS preflight, which is never
+ *  allowed. */
+async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
+  if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new ApiError(415, 'The body must be JSON (Content-Type: application/json)');
+  let body: unknown;
+  try { body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}'); } catch (err) {
+    throw err instanceof ApiError ? err : new ApiError(400, 'Body must be JSON');
+  }
+  if (!body || typeof body !== 'object') throw new ApiError(400, 'Body must be JSON');
+  return body as Record<string, unknown>;
 }
 
 async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
@@ -389,9 +416,15 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         await sendFile(res, file, !isFetched(file));
         return true;
       }
-      case '/api/gamedirs':
-        sendJson(res, 200, await findGameDirs());
+      case '/api/game': {
+        // looks for the game once more: in the folder a person picked, or everywhere
+        if (req.method !== 'POST') { sendJson(res, 405, { error: '/api/game takes POST' }); return true; }
+        const { dir, quick } = await readJson(req), picked = typeof dir === 'string' ? typed(dir) : '';
+        // (also when it is the folder that is in use already, which nothing is saved for)
+        if (path.isAbsolute(picked) && !isNetworkPath(picked) && !(await gameNear(picked))) throw new ApiError(400, await whyNoGame(picked));
+        sendJson(res, 200, await configAnswer(picked ? await saveConfig({ gameDir: picked }) : await lookForGame(quick === true)));
         return true;
+      }
       case '/api/demos':
         sendJson(res, 200, await listDemos());
         return true;
@@ -423,13 +456,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
       case '/api/config': {
         let cfg: StudioConfig;
         if (req.method === 'PUT') {
-          // JSON only: another site cannot send that without a CORS preflight, which is never allowed
-          if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new ApiError(415, 'The body must be JSON (Content-Type: application/json)');
-          let body: Partial<StudioConfig>;
-          try { body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}'); } catch (err) {
-            throw err instanceof ApiError ? err : new ApiError(400, 'Body must be JSON');
-          }
-          cfg = await saveConfig(body);
+          cfg = await saveConfig(await readJson(req) as Partial<StudioConfig>);
         } else if (req.method === 'GET' || req.method === 'HEAD') {
           cfg = await loadConfig();
         } else {

@@ -17,6 +17,7 @@
 import type { StudioApp } from '../app/app.ts';
 import { desktop } from '../app/desktop.ts';
 import { demoIsLoading, openDemo, type DemoSource } from '../app/loaddemo.ts';
+import { demoAt } from '../app/sample.ts';
 import { clearEl, el, Modal, Progress, statusText, vgButton } from '../clips/dom.ts';
 import { exportJob } from '../clips/exporter.ts';
 import type { DemoEntry } from '../contract/modules.ts';
@@ -201,7 +202,7 @@ export class ExportQueue {
 
   private async findDemo(path: string): Promise<DemoEntry | null> {
     try {
-      return (await this.app.api.demos()).find((d) => d.path === path) ?? null;
+      return await demoAt(this.app.api, path);
     } catch (err) {
       console.warn('[queue] the demo list could not be read', err);
       return null;

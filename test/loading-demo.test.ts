@@ -19,7 +19,9 @@ registerHooks({
     return next(url, context);
   },
 });
-const { openDemo, reopenDemo, waitWhilePicking } = await import('../src/app/loaddemo.ts');
+const { NO_GAME } = await import('../src/app/app.ts');
+const { SAMPLE } = await import('../src/app/sample.ts');
+const { openDemo, reopenDemo, sourceOfOpen, waitWhilePicking } = await import('../src/app/loaddemo.ts');
 const { openServerFiles } = await import('../src/ui/serverfiles.ts');
 const { openVersions } = await import('../src/highlights/versions.ts');
 const { noteDamaged, takeDamaged } = await import('../src/core/damaged.ts');
@@ -288,6 +290,14 @@ test('a demo that was moved, deleted or changed is said in plain words', async (
   assert.deepEqual([titles(), said('.vg-label')], [['Open Demo'], gone]);
 });
 
+test('the sample match can be loaded once more, although the list of demos does not have it', async () => {
+  const p = program();
+  Object.assign(p.app, { timeline: {}, state: { ...p.app.state, demoPath: SAMPLE.path } });
+  assert.deepEqual(await sourceOfOpen(p.app), { kind: 'server', entry: SAMPLE });
+  p.app.state.demoPath = 'C:\\demos\\gone.dem';
+  assert.equal(await sourceOfOpen(p.app), null);
+});
+
 test('the edits file next to a demo comes along, but not one of any size', async () => {
   const p = program(), edits = () => (p.app as unknown as { demoSidecar: unknown }).demoSidecar;
   const read: number[] = [];
@@ -321,6 +331,18 @@ test('"Open without them" is there while files are fetched, stops that, and open
   assert.deepEqual(p.app.serverFiles!.missing.map((f) => [f.path, f.why]), [['maps/kz_custom.bsp', 'You did not wait for it'], ['models/b.mdl', 'You did not wait for it']]);
   // the server is told everything the demo uses, so that nothing of it is deleted to make room
   assert.deepEqual(asked.find((a) => a.path === '/api/content/fetch')!.body, { address, files: FILES.map((f) => ({ path: f, name: f })), keep: needs, again: false });
+});
+
+test('without the game no server is asked for files, and the demo opens with one word about it', async () => {
+  const p = program();
+  needs = [...FILES, 'models/w_ak47.mdl'];
+  mapFails = 'Map file maps/kz_custom.bsp was not found in cstrike, cstrike_downloads or valve';
+  p.app.problems.game = NO_GAME;
+  const warned: string[] = [], r = openDemo(p.app, listed('a.dem'));
+  await until('the warning', () => { const w = said('.loading-warnings'); if (w) warned.push(w); return !!w; });
+  assert.equal(await r, 'open');
+  assert.deepEqual([asked.filter((a) => a.path.startsWith('/api/content/')).length, warned[0]], [0, NO_GAME]);
+  assert.deepEqual(p.app.serverFiles, { address: '', missing: [], fetched: [] });
 });
 
 test('asking again says so to the server, and Cancel stops the fetch', async () => {

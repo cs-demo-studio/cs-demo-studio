@@ -1,5 +1,6 @@
 # Manual
 
+- [The first start](#the-first-start)
 - [Your first video](#your-first-video)
 - [Open a demo](#open-a-demo)
 - [Clips](#clips)
@@ -11,10 +12,29 @@
 
 What about VAC, what does it send, how do I check the download: see [Is it safe?](SAFETY.md)
 
+## The first start
+
+![The window of the first start: a moving picture of the sample match with the button "Watch the sample match", below it the lines "Your demos" and "Your game"](images/first-start.webp)
+
+**Watch the sample match** plays two rounds of a real match on de_inferno. It comes with the program, for a first try, and
+you can make clips and videos of it like of any other demo. The players and the server have other names in it, and the chat
+and the server's own models and sounds are left out. While no demo is open, **SAMPLE MATCH** in the view opens it again.
+
+The program draws a demo with the maps, models and sounds of your own Counter-Strike 1.6. It only reads them and never
+starts the game. It looks for the game by itself: in the folders of Steam, in the usual folders on the drives C to F, and
+in the folders of the programs that are installed.
+
+When it does not find the game, a window says so, and you choose the folder: the one with `cstrike` in it. A folder near it
+works too, for example the Steam folder. To see where your game is, right-click the icon you start it with, then **Open
+file location**. In Steam, right-click Counter-Strike, then **Manage** and **Browse local files**. It has to be
+Counter-Strike 1.6, which Steam calls just "Counter-Strike": Counter-Strike 2, Global Offensive and Source have other files.
+Without the game the picture is black and there is no sound.
+
 ## Your first video
 
-1. Start the program and click **Open Demo...** at the top left. **On this PC** lists the demos in your game's
-   `cstrike` folder. Double-click one.
+1. Start the program. The first time, click **Watch the sample match**, or **Open a demo...** for one of your own. Later
+   the window **Open Demo** comes up by itself. **On this PC** in it lists the demos in your game's `cstrike` folder:
+   double-click one.
 2. On the right are the clips the program found. Click one to watch it.
 3. Drag the two handles under the picture to set where it starts and ends.
 4. Click **Export this clip...**, then **Export clip**. The video lands in `Videos\CS Demo Studio`.
@@ -215,8 +235,8 @@ Into its `cstrike` folder, under the name you gave after `record` in the console
 **On this PC** lists that folder.
 
 **The program did not find my game.**
-Settings has the folder. Choose the Half-Life folder that contains `cstrike` and `valve`, for example
-`C:\Program Files (x86)\Steam\steamapps\common\Half-Life`.
+Choose its folder, in the window that says so or later in Settings: the one with `cstrike` and `valve` in it, for example
+`D:\Games\Counter-Strike`. [The first start](#the-first-start) says how to see where it is.
 
 **A server's own map or models are missing.**
 They are read from the game's downloads folder when you have played on that server. When you have not, the program

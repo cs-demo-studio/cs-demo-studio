@@ -1,5 +1,6 @@
 // Client for the local server API (server/api.ts). Same origin in dev (Vite) and in the app (server/main.ts).
 import type { DemoEntry, ExportBegin, ExportFileBegin, ServerApiClient, StudioConfig } from '../contract/modules.ts';
+import { readSample, SAMPLE } from './sample.ts';
 
 async function check(r: Response, what: string): Promise<Response> {
   if (r.ok) return r;
@@ -11,13 +12,13 @@ async function check(r: Response, what: string): Promise<Response> {
   throw new Error(msg);
 }
 
-/** A request of an export. What went wrong is a sentence for the person: the server's own, or that it
- *  does not answer. */
+/** What went wrong with such a request is a sentence for the person: the server's own, or that it does not
+ *  answer. */
 async function ask(url: string, init: RequestInit, what: string): Promise<Response> {
   let r: Response;
   try { r = await fetch(url, init); } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
-    console.warn(`[export] ${what}: no answer from the local server`, err);
+    console.warn(`[api] ${what}: no answer from the local server`, err);
     throw new Error('The program does not answer. Close it and start it again.');
   }
   if (r.ok) return r;
@@ -49,6 +50,10 @@ export class HttpServerApi implements ServerApiClient {
       body: JSON.stringify(patch),
     });
     return (await check(r, 'Saving the settings')).json();
+  }
+
+  async findGame(where: { dir?: string; quick?: boolean } = {}): Promise<StudioConfig> {
+    return (await ask(`${this.base}/api/game`, postJson(where), 'Looking for the game')).json();
   }
 
   async demos(): Promise<DemoEntry[]> {
@@ -149,6 +154,7 @@ export const DEMO_GONE = 'The demo is not in its folder any more. Open it again 
 
 /** Download a demo from the server with progress and cancel. */
 export async function downloadDemo(path: string, onProgress: (loaded: number, total: number) => void, signal: AbortSignal): Promise<Uint8Array> {
+  if (path === SAMPLE.path) return readSample(signal);
   const r = await fetch(`/api/demo?path=${encodeURIComponent(path)}`, { signal });
   if (r.status === 404) throw new Error(DEMO_GONE);
   await check(r, 'Loading the demo file');
@@ -182,6 +188,7 @@ export async function saveDemoSidecar(demoFile: string, sidecar: unknown): Promi
 
 /** The "<name>.studio.json" next to a listed demo, or null when it has none. */
 export async function fetchDemoSidecar(path: string): Promise<unknown | null> {
+  if (path === SAMPLE.path) return null;
   const r = await fetch(`/api/demo/sidecar?path=${encodeURIComponent(path)}`);
   if (r.status === 204 || r.status === 404) return null;
   await check(r, 'Reading the edits file');

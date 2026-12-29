@@ -27,9 +27,14 @@ export interface ViewSurface {
   readonly overlay: HTMLCanvasElement;
 }
 
+/** What the view says while there is no game, with a demo or without. */
+export const NO_GAME = 'Counter-Strike 1.6 was not found: no picture and no sound.';
+
 /** Problems shown by the UI in the area they belong to. */
 export interface ModuleProblems {
   viewer: string | null;
+  /** Counter-Strike 1.6 was not found: nothing else is said about the files that are missing then. */
+  game: string | null;
   map: string | null;
   /** The models of the demo could not be loaded. */
   models: string | null;
@@ -115,7 +120,7 @@ export class StudioApp implements AppContext {
     screen: 'clips',
     volume: 0.8,
   };
-  readonly problems: ModuleProblems = { viewer: null, map: null, models: null, hud: null, audio: null, analysis: null, render: null, hudDraw: null };
+  readonly problems: ModuleProblems = { viewer: null, game: null, map: null, models: null, hud: null, audio: null, analysis: null, render: null, hudDraw: null };
 
   /** Last camera the viewer used (for free camera start, audio listener, "not in demo" note). */
   lastCamera: CameraResult | null = null;

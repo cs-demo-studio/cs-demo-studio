@@ -16,7 +16,7 @@ ipcRenderer.on('kzds:save', async (_ev, id) => {
 
 contextBridge.exposeInMainWorld('kzds', {
   version: process.argv.find((a) => a.startsWith('--kzds-version='))?.slice(15) ?? '',
-  pickFolder: (start) => ipcRenderer.invoke('kzds:pickFolder', start),
+  pickFolder: (start, title) => ipcRenderer.invoke('kzds:pickFolder', start, title),
   checkForUpdates: () => ipcRenderer.invoke('kzds:checkForUpdates'),
   downloadUpdate: () => ipcRenderer.send('kzds:downloadUpdate'),
   installUpdate: () => ipcRenderer.send('kzds:installUpdate'),

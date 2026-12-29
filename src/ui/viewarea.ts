@@ -21,8 +21,15 @@ export function lostText(seconds: number): string {
     : 'The graphics card restarted. Close and open the program if the picture does not come back.';
 }
 
+export interface ViewActions {
+  openDemos: () => void;
+  openSample: () => void;
+  /** The window that says what to do about it. */
+  findGame: () => void;
+}
+
 /** The tape has stopped: the start screen in large. Its picture and its lines are in app.css (.view-empty). */
-function emptyView(openDemos: () => void): HTMLElement {
+function emptyView(actions: ViewActions): HTMLElement {
   const name = APP_NAME.toUpperCase(), last = name.lastIndexOf(' '), version = desktop()?.version;
   const osd = (corner: string, text: string): HTMLElement => h(`div.osd.${corner}` as 'div', null, text);
   return h('div.view-empty', null,
@@ -32,7 +39,10 @@ function emptyView(openDemos: () => void): HTMLElement {
     osd('is-stop', 'STOP'),
     osd('is-counter', 'SP 0:00:00'),
     osd('is-date', `SEP.15 2003${version ? ` \u00b7 v${version}` : ''}`),
-    h('button.osd.is-open', { type: 'button', title: 'Choose a demo to open', onclick: openDemos }, 'OPEN A DEMO'));
+    h('div.view-empty-menu', null,
+      h('button.osd.is-game', { type: 'button', title: 'Counter-Strike 1.6 was not found: what to do about it', onclick: actions.findGame }, 'FIND THE GAME'),
+      h('button.osd.is-open', { type: 'button', title: 'Choose a demo to open', onclick: actions.openDemos }, 'OPEN A DEMO'),
+      h('button.osd.is-sample', { type: 'button', title: 'Two rounds that come with the program, to try everything with', onclick: actions.openSample }, 'SAMPLE MATCH')));
 }
 
 export class ViewArea implements ViewSurface {
@@ -41,6 +51,7 @@ export class ViewArea implements ViewSurface {
   readonly overlay: HTMLCanvasElement;
   private app: StudioApp;
   private notes: HTMLElement;
+  private findGame: HTMLButtonElement;
   private presence: HTMLElement;
   private center: HTMLElement;
   /** Shown in the top bar whenever the view is not the demo itself: on the Edit and Export
@@ -54,18 +65,19 @@ export class ViewArea implements ViewSurface {
   /** When the 3D view was first seen to be gone (0 = it is there). */
   private lostAt = 0;
 
-  constructor(app: StudioApp, aspect: Aspect, openDemos: () => void) {
+  constructor(app: StudioApp, aspect: Aspect, actions: ViewActions) {
     this.app = app;
     this.aspect = aspect;
     this.overlay = h('canvas.view-overlay');
     this.notes = h('div.view-notes');
+    this.findGame = button('Find the game...', () => actions.findGame(), { cls: 'is-small', title: 'What to do about it' });
     this.presence = h('div.view-presence');
     this.center = h('div.view-center');
     this.backBtn = button('Back to the demo', () => app.backToDemo(), { title: 'Return to watching the demo, where you left it' });
     this.backBtn.classList.add('view-back');
     this.stage = h('div.view-stage', null, app.viewer.canvas, this.overlay, this.presence);
     app.viewer.canvas.classList.add('view-viewer');
-    this.el = h('div.view-area', null, this.stage, emptyView(openDemos), this.center, this.notes);
+    this.el = h('div.view-area', null, this.stage, emptyView(actions), this.center, this.notes);
     new ResizeObserver(() => this.layout()).observe(this.el);
     app.on('tick', () => this.updateNotes());
     app.on('state', () => {
@@ -121,17 +133,21 @@ export class ViewArea implements ViewSurface {
     const hasDemo = !!app.timeline;
     const lines: string[] = [];
     if (p.viewer) lines.push(p.viewer);
-    if (hasDemo && p.map) lines.push(p.map);
-    if (hasDemo && p.models) lines.push(p.models);
-    if (p.hud) lines.push(p.hud);
+    if (p.game) lines.push(p.game);
+    else {
+      if (hasDemo && p.map) lines.push(p.map);
+      if (hasDemo && p.models) lines.push(p.models);
+      if (p.hud) lines.push(p.hud);
+    }
     if (hasDemo && p.hudDraw) lines.push(p.hudDraw);
     if (hasDemo && p.render) lines.push(p.render);
     const key = lines.join('\n');
     if (key !== this.lastNoteKey) {
       this.lastNoteKey = key;
-      this.notes.replaceChildren(...lines.map((l) => h('div', null, l)));
+      this.notes.replaceChildren(...lines.map((l) => h('div', null, l, l === p.game ? this.findGame : null)));
     }
     toggleClass(this.el, 'has-demo', hasDemo);
+    toggleClass(this.el, 'no-game', !!p.game);
 
     // the camera's player has no data in the demo at this moment: say so instead of pretending
     let presence = '';

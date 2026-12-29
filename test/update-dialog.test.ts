@@ -131,7 +131,7 @@ test('the addresses are those of the repository the updater reads, and the form 
 });
 
 test('the report names the open demo and what the view complains about', () => {
-  const none = { viewer: null, map: null, hud: null, audio: null, analysis: null, render: null, models: null, hudDraw: null };
+  const none = { viewer: null, game: null, map: null, hud: null, audio: null, analysis: null, render: null, models: null, hudDraw: null };
   assert.deepEqual(openDemoFacts({ timeline: null, problems: none }), ['Open demo: none']);
   const timeline = { info: { mapName: 'de_inferno', startTime: 100, endTime: 2152.4, hltv: true } } as never;
   assert.deepEqual(openDemoFacts({ timeline, problems: { ...none, hud: 'HUD: sprites/hud.txt not found in the game folders' } }), [

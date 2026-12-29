@@ -6,6 +6,7 @@
 #   $Shows    how many players, rounds and clips of the demo must be on screen
 function Get-ReportProblem($Report, [string]$Version, $Shows) {
   $problems = @()
+  $sample = @{ players = 10; rounds = 2; clips = 8 }   # what the sample match has in it
   if ($Report.version -ne $Version) { $problems += "version is $($Report.version), expected $Version" }
   if ($Report.page.error) { $problems += "page error: $($Report.page.error)" }
   else {
@@ -15,19 +16,22 @@ function Get-ReportProblem($Report, [string]$Version, $Shows) {
     if ($Report.page.text -match 'could not start') { $problems += 'the page says that it could not start' }
     if ($Report.missing) { $problems += "did not come: $($Report.missing)" }
     elseif ($Report.windows -notcontains 'Open Demo') { $problems += 'the Open Demo window did not come' }
+    elseif ($Report.windows[0] -eq 'Open Demo' -and ($Report.page.config.firstStart -or -not $Report.page.config.gameFound)) { $problems += 'the window of the first start did not come' }
+    elseif ($Report.windows[0] -ne 'Open Demo' -and -not $Report.sample) { $problems += 'the sample match was not opened' }
     elseif (-not $Report.demo) { $problems += 'the demo was not opened' }
     else {
       foreach ($what in 'players', 'rounds', 'clips') {
         if ($Report.demo.$what -ne $Shows.$what) { $problems += "$($Report.demo.$what) $what on screen, expected $($Shows.$what)" }
+        if ($Report.sample -and $Report.sample.$what -ne $sample.$what) { $problems += "$($Report.sample.$what) $what of the sample match on screen, expected $($sample.$what)" }
       }
       if ($Report.demo.clips -and -not $Report.saved) { $problems += 'an edit was gone after the page was loaded again' }
     }
   }
-  # Without Counter-Strike 1.6 there is no map and no HUD, and both say so. That is normal on a PC
+  # Without Counter-Strike 1.6 there is no map and no HUD, and the program says all that. That is normal on a PC
   # without the game; anything else the program says about itself is not.
   $noGame = -not $Report.page.config.gameFound
   foreach ($text in $Report.problems) {
-    if ($noGame -and $text -match '^Map \S+ not shown: Map file \S+ was not found|^HUD: sprites/hud\.txt not found in the game folders') { continue }
+    if ($noGame -and $text -match '^Counter-Strike 1\.6 was not found|^Map \S+ not shown: Map file \S+ was not found|^HUD: sprites/hud\.txt not found in the game folders') { continue }
     $problems += "the program says '$text'"
   }
   # Its console. An error means that something failed, and so does a warning of the program, which starts

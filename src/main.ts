@@ -4,18 +4,20 @@ import './ui/vgui.css';
 import './ui/app.css';
 import { HttpGameFS } from './core/gamefs.ts';
 import { APP_NAME } from './core/product.ts';
-import type { StudioConfig, ViewerApi } from './contract/modules.ts';
+import type { ViewerApi } from './contract/modules.ts';
 import { HttpServerApi } from './app/api.ts';
-import { StudioApp } from './app/app.ts';
-import { openDemo, waitWhilePicking } from './app/loaddemo.ts';
+import { NO_GAME, StudioApp } from './app/app.ts';
+import { openDemo, waitWhilePicking, whenDemoOpens } from './app/loaddemo.ts';
 import { loadModule } from './app/modules.ts';
+import { SAMPLE } from './app/sample.ts';
 import { StubViewer } from './app/stubviewer.ts';
 import { DemoBrowser } from './ui/demobrowser.ts';
 import { errorText, h } from './ui/dom.ts';
 import { loadMarlett } from './ui/gameres.ts';
 import { MainWindow } from './ui/mainwindow.ts';
 import { openDemoFacts, setReportFacts } from './ui/report.ts';
-import { NO_GAME, openSettings } from './ui/settings.ts';
+import { openSettings } from './ui/settings.ts';
+import { showWelcome, welcomeWaits, type WelcomeChoice } from './ui/welcome.ts';
 import { messageBox } from './ui/widgets.ts';
 
 async function boot(): Promise<void> {
@@ -60,17 +62,41 @@ async function boot(): Promise<void> {
     return [...openDemoFacts(app), `Counter-Strike 1.6: ${found ? 'found' : 'not found'}`];
   });
   const settings = () => void openSettings(api, {
-    onSaved: (_cfg, gameChanged) => {
+    onSaved: (cfg, gameChanged) => {
       if (browser.isOpen) void browser.refresh();
-      if (gameChanged) {
-        void messageBox('Settings', 'The game folder changed.', ['Reload now', 'Later'])
+      // (it was not found when the page was loaded, and is there now)
+      const came = !!app.problems.game && cfg.gameFound;
+      if (gameChanged || came) {
+        void messageBox('Settings', came ? 'Counter-Strike 1.6 was found.' : 'The game folder changed.', ['Reload now', 'Later'])
           .then((i) => { if (i === 0) void reloadPage(); });
       }
     },
   });
 
+  const openSample = async (): Promise<void> => {
+    browser.close(true);
+    if (await openDemo(app, { kind: 'server', entry: SAMPLE }) === 'open') app.play();
+  };
+  /** The window of the first start, also when the game is looked for. One at a time. */
+  let welcoming = false;
+  const welcome = async (): Promise<void> => {
+    if (welcoming) return;
+    welcoming = true;
+    // (without the game: it may have come since the program was started)
+    const noGame = !!app.problems.game, now = await (noGame ? api.findGame() : api.config()).catch(() => null);
+    let choice: WelcomeChoice = 'closed';
+    if (noGame && now?.gameFound) choice = 'game'; else if (now) choice = await showWelcome(api, now, whenDemoOpens);
+    welcoming = false;
+    if (choice === 'sample') void openSample();
+    else if (choice === 'demos') void browser.show();
+    else if (choice === 'settings') settings();
+    else if (choice === 'game') void reloadPage();
+  };
+
   const win = new MainWindow(app, {
     openBrowser: () => void browser.show(),
+    openSample: () => void openSample(),
+    findGame: () => void welcome(),
     openSettings: settings,
     openFile: (f, sidecar) => { browser.close(true); void openDemo(app, { kind: 'file', file: f, sidecar }); },
   });
@@ -104,20 +130,14 @@ async function boot(): Promise<void> {
     });
 
   const cfg = await api.config().catch((err: unknown) => {
-    console.warn('[studio] /api/config could not be read; looking for the game files instead', err);
+    console.warn('[studio] the settings could not be asked for', err);
     return null;
   });
   if (cfg?.unread) {
     if (await messageBox('Settings', UNREAD, ['Try again', 'Go on']) === 0) { location.reload(); return; }
   } else if (cfg?.note) await messageBox('Settings', cfg.note);
-  // no game files (first run on a PC where the game folder was not found): ask for the folder first
   // (while the settings cannot be read, the right folder is most likely in them)
-  if (!cfg?.unread && !(await gameFilesFound(cfg, fs))) {
-    await openSettings(api, {
-      note: NO_GAME,
-      onSaved: (_cfg, gameChanged) => { if (gameChanged) location.reload(); },
-    });
-  }
+  if (cfg?.gameFound === false && !cfg.unread) app.problems.game = NO_GAME;
 
   const auto = params.get('demo');
   if (auto) {
@@ -130,7 +150,8 @@ async function boot(): Promise<void> {
       void messageBox('Open Demo', errorText(err));
     }
   }
-  void browser.show(true);
+  if (!cfg?.unread && welcomeWaits(cfg)) void welcome();
+  else void browser.show(true);
 }
 
 const UNREAD = 'Another program is using the settings file, so your settings cannot be read right now. Nothing in them was changed.\n\nWait a moment and press "Try again". If you go on without them, the program uses its own folders for now and gets no server files.';
@@ -146,14 +167,6 @@ async function reloadPage(): Promise<void> {
     if (i !== 1) return;
   }
   location.reload();
-}
-
-/** Whether the game folder in the settings has Counter-Strike 1.6. The server says so in /api/config
- *  (gameFound); a server without that field is asked for two game files instead. */
-async function gameFilesFound(cfg: StudioConfig | null, fs: HttpGameFS): Promise<boolean> {
-  if (typeof cfg?.gameFound === 'boolean') return cfg.gameFound;
-  const found = await Promise.all(['liblist.gam', 'sprites/hud.txt'].map((p) => fs.read(p).then((b) => !!b, () => false)));
-  return found.some(Boolean);
 }
 
 boot().catch((err) => {

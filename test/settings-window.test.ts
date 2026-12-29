@@ -19,6 +19,7 @@ const base: StudioConfig = { gameDir: HL, demoDirs: ['D:\\demos', 'E:\\more demo
 const body = () => (globalThis as unknown as { document: { body: SmallElement } }).document.body;
 const turn = () => new Promise((r) => { setTimeout(r, 5); });
 const windows = () => body().querySelectorAll('.vg-modal-layer');
+const NOT_FOUND = 'Counter-Strike 1.6 was not found. Choose the game folder, the one with "cstrike" in it.';
 interface Shown {
   /** Game folder, demo folders, download folder, video folder. */
   fields: SmallElement[];
@@ -29,10 +30,10 @@ interface Shown {
   says: () => string[];
   press(text: string): Promise<void>;
 }
-async function open(t: { after: (f: () => void) => void }, cfg: Partial<StudioConfig> = {}, answer: (patch: Partial<StudioConfig>) => Partial<StudioConfig> = () => ({}), note?: string): Promise<Shown> {
+async function open(t: { after: (f: () => void) => void }, cfg: Partial<StudioConfig> = {}, answer: (patch: Partial<StudioConfig>) => Partial<StudioConfig> = () => ({})): Promise<Shown> {
   const sent: Partial<StudioConfig>[] = [], now = { ...base, ...cfg };
   const api = { config: async () => now, saveConfig: async (patch: Partial<StudioConfig>) => { sent.push(patch); return { ...now, ...patch, ...answer(patch) }; } } as unknown as ServerApiClient;
-  const done = openSettings(api, { note });
+  const done = openSettings(api);
   await turn();
   const el = windows()[0], press = async (text: string) => { windows().at(-1)!.querySelectorAll('.dlg-btn').find((b) => b.textContent === text)!.click(); await turn(); };
   t.after(async () => { while (windows().length) await press(windows().length > 1 ? 'OK' : 'Cancel').catch(() => windows().at(-1)!.remove()); await done; });
@@ -67,6 +68,11 @@ test('the chosen game folder is not there: it is named, and OK does not put anot
   assert.deepEqual(s.says(), ['Not there right now: Q:\\Half-Life. Until it is back, the program uses the folder above.', 'Not there right now: E:\\more demos']);
   await s.press('OK');
   assert.deepEqual(s.sent, [{}]);
+  // nor is there another one: it stays the person's own choice, and OK asks nothing
+  const none = await open(t, { gameDir: 'Q:\\Half-Life', missingGameDir: 'Q:\\Half-Life', gameFound: false });
+  assert.deepEqual(none.says(), [NOT_FOUND, 'Not there right now: Q:\\Half-Life']);
+  await none.press('OK');
+  assert.deepEqual([windows().length, none.sent], [0, [{}]]);
 });
 
 test('the game was not found: OK does not pass for a yes to the folder that was only guessed', async (t) => {
@@ -75,7 +81,7 @@ test('the game was not found: OK does not pass for a yes to the folder that was 
   await s.press('OK');
   assert.match(asks(), /^Counter-Strike 1\.6 is not in C:\\games\\hl\./);
   await s.press('Choose the folder');
-  assert.deepEqual([windows().length, s.sent.length, s.says()], [1, 0, ['Counter-Strike 1.6 was not found. Choose the Half-Life folder.']], 'the window stays and says why, and nothing was saved');
+  assert.deepEqual([windows().length, s.sent.length, s.says()], [1, 0, [NOT_FOUND]], 'the window stays and says why, and nothing was saved');
   // the other settings can be changed all the same
   s.fields[3].value = 'E:\\videos';
   await s.press('OK');
@@ -106,11 +112,8 @@ test('settings that cannot be read right now: it says that these are not the per
   assert.equal(windows().length, 0, 'and it asks nothing about a folder that may not be theirs');
 });
 
-test('a note about the settings is at the top, unless the program asks for something itself', async (t) => {
-  const reset = await open(t, { note: 'Your settings were reset.' });
-  assert.deepEqual(reset.says(), ['Your settings were reset.']);
-  await reset.press('Cancel');
-  assert.deepEqual((await open(t, { note: 'Your settings were reset.' }, undefined, 'Choose the Half-Life folder.')).says(), ['Choose the Half-Life folder.']);
+test('a note about the settings is at the top', async (t) => {
+  assert.deepEqual((await open(t, { note: 'Your settings were reset.' })).says(), ['Your settings were reset.']);
 });
 
 test('what could not be saved is said, and the window stays with what was typed', async (t) => {

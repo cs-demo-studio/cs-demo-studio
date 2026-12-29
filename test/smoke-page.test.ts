@@ -53,11 +53,13 @@ interface Broken {
   warnings?: number;
   /** The program has no list of what does not work. */
   list?: 'gone';
+  /** The sample match does not open. */
+  sample?: 'gone';
   crash?: boolean;
 }
 
-/** A window with the program in it, on a PC without the game. */
-function program(broken: Broken = {}): WebContents {
+/** A window with the program in it, on a PC without the game, or on one where the program was used before. */
+function program(broken: Broken = {}, used = false): WebContents {
   const page = new EventEmitter();
   const say = (level: 'error' | 'warning', message: string): void => { page.emit('console-message', { level, message }); };
   /** The edits on the disk. */
@@ -74,8 +76,10 @@ function program(broken: Broken = {}): WebContents {
       root.children.push(w);
       return w;
     };
-    const openDemo = (): void => {
-      document.title = 'made-up.dem';
+    const openDemo = (name = 'made-up.dem'): void => {
+      document.title = name;
+      studio.lastCamera = null;
+      root.children = root.children.filter((c) => !/players-row|rounds-list|hl-card/.test(c.kind));
       let kept = saved;
       const tick = new El('input.hl-check', '', [], () => { kept = tick.checked; });
       tick.checked = kept;
@@ -88,6 +92,7 @@ function program(broken: Broken = {}): WebContents {
         new El('div.hl-card', '', [tick]), new El('div.hl-card', '', [new El('input.hl-check')]),
       );
       problems.map = 'Map de_dust2 not shown: no game';
+      if (name !== 'made-up.dem') { studioProject.ready = true; studio.lastCamera = {}; return; }
       if (broken.models) problems.render = 'Models could not be loaded: broken';
       if (broken.again && saved) problems.audio = 'No game sound: broken';
       studioProject.ready = true;
@@ -113,10 +118,12 @@ function program(broken: Broken = {}): WebContents {
     root.children.push(new El('div.studio', '', [title]), new El('div.vg-frame.hidden', '', [new El('div.vg-frame-title', 'Open Demo')]));
     page.emit('did-finish-load');
     if (broken.again === 'nothing' && saved) return;
-    const settings = dialog('Settings', new El('button', 'Cancel', [], () => {
-      close(settings);
-      const list = new El('div'), open: El = dialog('Open Demo', new El('button', 'On this PC', [], () => { list.children = [new El('div.vg-list-row', '', [new El('span', 'made-up')])]; }), list, new El('button', 'Open', [], () => { close(open); openDemo(); }));
-    }));
+    const list = (): void => {
+      const rows = new El('div'), open: El = dialog('Open Demo', new El('button', 'On this PC', [], () => { rows.children = [new El('div.vg-list-row', '', [new El('span', 'made-up')])]; }), rows, new El('button', 'Open', [], () => { close(open); openDemo(); }));
+    };
+    root.children.push(new El('button', 'Open Demo...', [], list), new El('button', 'SAMPLE MATCH', [], () => { if (!broken.sample) openDemo('Sample match.dem'); }));
+    if (used) list();
+    else { const noGame = dialog('Counter-Strike 1.6', new El('button', 'Go on without the game', [], () => close(noGame))); }
     for (let i = 0; i < (broken.warnings ?? 0); i++) say('warning', `made up ${i}`);
     if (broken.warnings) { say('error', 'Uncaught Error: broken'); say('error', 'Uncaught Error: broken'); }
     if (broken.crash) page.emit('render-process-gone', {}, { reason: 'crashed' });
@@ -127,19 +134,30 @@ function program(broken: Broken = {}): WebContents {
 
 const NORMAL = ['HUD: no game', 'Map de_dust2 not shown: no game'];
 /** (what comes out of the page is from another world, where assert finds nothing equal) */
-const check = async (broken?: Broken, demo = 'made-up.dem') => JSON.parse(JSON.stringify(await checkPage(program(broken), demo))) as Awaited<ReturnType<typeof checkPage>>;
+const check = async (broken?: Broken, demo = 'made-up.dem', used = false) => JSON.parse(JSON.stringify(await checkPage(program(broken, used), demo))) as Awaited<ReturnType<typeof checkPage>>;
 
 describe('the launch check inside the program', { concurrency: true }, () => {
-  test('a good program: its windows, the demo, an edit that is still there after the page was loaded again', async () => {
+  test('a good program: its windows, the sample match, the demo, an edit that is still there after the page was loaded again', async () => {
     const r = await check();
-    assert.deepEqual([r.missing, r.windows, r.saved, r.problems, r.log], ['', ['Settings', 'Open Demo'], true, NORMAL, []]);
+    assert.deepEqual([r.missing, r.windows, r.saved, r.problems, r.log], ['', ['Counter-Strike 1.6', 'Open Demo'], true, NORMAL, []]);
     assert.deepEqual(r.demo, { name: 'made-up.dem', title: 'No demo open', players: 2, rounds: 1, clips: 2 });
+    assert.deepEqual(r.sample, { ...r.demo, name: 'Sample match.dem' });
     assert.deepEqual([r.page.title, r.page.bridge, r.page.config], ['CS Demo Studio', '1.2.3', { asked: '/api/config' }]);
   });
 
   test('without a demo to open it ends at the Open Demo window', async () => {
     const r = await check({}, '');
-    assert.deepEqual([r.missing, r.windows, r.demo, r.saved], ['', ['Settings', 'Open Demo'], null, undefined]);
+    assert.deepEqual([r.missing, r.windows, r.demo, r.saved], ['', ['Counter-Strike 1.6', 'Open Demo'], null, undefined]);
+  });
+
+  test('where the program was used before Open Demo comes at once, and the sample match is left alone', async () => {
+    const r = await check({}, undefined, true);
+    assert.deepEqual([r.missing, r.windows, r.sample, r.saved], ['', ['Open Demo'], null, true]);
+  });
+
+  test('a sample match that does not open', async () => {
+    const r = await check({ sample: 'gone' });
+    assert.deepEqual([r.missing, r.windows, r.sample, r.demo], ['Sample match.dem on screen', ['Counter-Strike 1.6'], null, null]);
   });
 
   test('a problem that the next picture takes back is in the report', async () => {

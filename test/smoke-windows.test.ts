@@ -9,7 +9,10 @@ import { spawn } from 'node:child_process';
 import { closeSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NO_GAME } from '../src/app/app.ts';
+import { SAMPLE, SAMPLE_FACTS } from '../src/app/sample.ts';
 import type { GameFS } from '../src/core/gamefs.ts';
+import { APP_NAME } from '../src/core/product.ts';
 import { loadHud } from '../src/hud/index.ts';
 import { loadMap } from '../src/render/map/index.ts';
 import { DEFAULT_SHOWS } from './made-up-demo.ts';
@@ -88,17 +91,19 @@ const BROWSER = [
   'warning: [.WebGL-0x611c0043b600]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels',
   'warning: []Automatic fallback to software WebGL has been deprecated.', 'warning: Electron Security Warning (Insecure Resources) This renderer process\nloads resources',
 ];
-/** What the program reports on a PC without the game, where Settings comes first. */
+interface Shown { name: string; title: string; players: number; rounds: number; clips: number }
+/** What the program reports at its first start on a PC without the game. */
 const good = () => ({
   url: 'http://kzds.localhost/', server: 'http://127.0.0.1:1/', version: VERSION, userData: 'x',
   page: {
-    title: 'CS Demo Studio', origin: 'http://kzds.localhost', bridge: VERSION as string | false, dialogs: ['Open Demo', 'Settings'],
-    text: 'Open Demo...\nClips\nEdit\nExport\nNo demo open', config: { outputDir: 'C:\\x', gameFound: false } as object | string, sites: [],
+    title: 'CS Demo Studio', origin: 'http://kzds.localhost', bridge: VERSION as string | false, dialogs: ['Open Demo', 'Counter-Strike 1.6'],
+    text: 'Open Demo...\nClips\nEdit\nExport\nNo demo open', config: { outputDir: 'C:\\x', gameFound: false, firstStart: true } as object | string, sites: [],
   } as Record<string, unknown>,
-  windows: ['Settings', 'Open Demo'],
-  demo: { name: 'made-up.dem', title: 'made-up  ·  de_dust2', ...DEFAULT_SHOWS } as { name: string; title: string; players: number; rounds: number; clips: number } | null,
+  windows: ['Counter-Strike 1.6', 'Open Demo'],
+  sample: { name: SAMPLE.name, title: 'Sample match  ·  de_inferno', ...SAMPLE_FACTS } as Shown | null,
+  demo: { name: 'made-up.dem', title: 'made-up  ·  de_dust2', ...DEFAULT_SHOWS } as Shown | null,
   saved: true,
-  problems: [`HUD: ${NO_HUD}`, NO_MAP],
+  problems: [`HUD: ${NO_HUD}`, NO_MAP, NO_GAME],
   missing: '',
   log: [
     ...BROWSER, ...MISSING, 'warning: [viewer] sprite not found: sprites/blood.spr', 'warning: [audio] 11 of 11 sounds not found or unreadable: player/die1.wav',
@@ -110,8 +115,8 @@ type Report = ReturnType<typeof good>;
 /** The same on a PC with the game. */
 const withGame = (): Report => {
   const r = good();
-  r.page.config = { outputDir: 'C:\\x', gameFound: true };
-  Object.assign(r, { windows: ['Open Demo'], problems: [], log: BROWSER.slice() });
+  r.page.config = { outputDir: 'C:\\x', gameFound: true, firstStart: true };
+  Object.assign(r, { windows: [APP_NAME, 'Open Demo'], problems: [], log: BROWSER.slice() });
   return r;
 };
 
@@ -119,7 +124,11 @@ const withGame = (): Report => {
 const BROKEN: [string, (r: Report) => Report | void, (string | RegExp)[]][] = [
   ['the window stays empty', (r) => { r.page.text = ''; r.windows = []; r.demo = null; r.missing = 'the main window'; }, ['did not come: the main window']],
   ['a page that says it could not start', (r) => { r.page.text = 'CS Demo Studio could not start: x is not a function'; r.missing = 'the main window'; r.demo = null; }, ['the page says that it could not start', 'did not come: the main window']],
-  ['the hint for dropped files is taken for the Open Demo window', (r) => { r.windows = ['Settings']; r.demo = null; }, ['the Open Demo window did not come']],
+  ['the hint for dropped files is taken for the Open Demo window', (r) => { r.windows = [APP_NAME]; r.demo = null; }, ['the Open Demo window did not come']],
+  ['the window of the first start does not come', () => ({ ...withGame(), windows: ['Open Demo'], sample: null }), ['the window of the first start did not come']],
+  ['the window about the missing game does not come', (r) => { r.windows = ['Open Demo']; r.sample = null; r.page.config = { outputDir: 'C:\\x', gameFound: false, firstStart: false }; }, ['the window of the first start did not come']],
+  ['the sample match was not even tried', (r) => { r.sample = null; }, ['the sample match was not opened']],
+  ['a clip of the sample match is missing', (r) => { r.sample!.clips--; }, [`${SAMPLE_FACTS.clips - 1} clips of the sample match on screen, expected ${SAMPLE_FACTS.clips}`]],
   ['the demo does not open', (r) => { r.demo = null; r.missing = 'made-up.dem on screen (broken)'; r.log.push('error: [studio] opening the demo failed Error: broken'); }, ['did not come: made-up.dem on screen (broken)', "the page reported 'error: [studio] opening the demo failed Error: broken'"]],
   ['the demo was not even tried', (r) => { r.demo = null; }, ['the demo was not opened']],
   ['a player is missing', (r) => { r.demo!.players = 9; }, ['9 players on screen, expected 10']],
@@ -128,7 +137,7 @@ const BROKEN: [string, (r: Report) => Report | void, (string | RegExp)[]][] = [
   ['a script the page may not run', (r) => { r.log = ['warning: Loading the script \'x.js\' violates the following Content Security Policy directive: "script-src \'none\'"']; }, [/^the page reported 'warning: Loading the script/]],
   ['a script of the wrong kind', (r) => { r.log = ['warning: Failed to load module script: Expected a JavaScript module script']; }, [/^the page reported 'warning: Failed to load module script/]],
   ['a map part that does not load', (r) => { r.problems[1] = 'Map de_dust2 not shown: Map loader: src/render/map/index.ts failed to load (x).'; }, ["the program says 'Map de_dust2 not shown: Map loader: src/render/map/index.ts failed to load (x).'"]],
-  ['no map and no HUD although the game is there', () => ({ ...withGame(), problems: [NO_MAP, `HUD: ${NO_HUD}`], log: [NO_HUD_LINE] }), [`the program says '${NO_MAP}'`, `the program says 'HUD: ${NO_HUD}'`, `the page reported '${NO_HUD_LINE}'`]],
+  ['no map and no HUD although the game is there', () => ({ ...withGame(), problems: [NO_GAME, NO_MAP, `HUD: ${NO_HUD}`], log: [NO_HUD_LINE] }), [`the program says '${NO_GAME}'`, `the program says '${NO_MAP}'`, `the program says 'HUD: ${NO_HUD}'`, `the page reported '${NO_HUD_LINE}'`]],
   ['no game sound, and models that could not be loaded', (r) => { r.problems.push('No game sound: broken', 'Models could not be loaded: broken'); }, ["the program says 'No game sound: broken'", "the program says 'Models could not be loaded: broken'"]],
   ['edits that are not saved', (r) => { r.saved = false; }, ['an edit was gone after the page was loaded again']],
   ['a report that does not say whether edits are saved', (r) => { delete (r as Partial<Report>).saved; }, ['an edit was gone after the page was loaded again']],
@@ -147,7 +156,9 @@ const BROKEN: [string, (r: Report) => Report | void, (string | RegExp)[]][] = [
 // add up to minutes.
 describe('the launch check', { concurrency: true, skip: !windows && 'needs Windows' }, () => {
   test('what is wrong with a program, going by its report', async () => { await Promise.all(shells.map(async (shell) => {
-    const cases: [string, Report, (string | RegExp)[]][] = [['good, without the game', good(), []], ['good, with the game', withGame(), []]];
+    const cases: [string, Report, (string | RegExp)[]][] = [
+      ['good, without the game', good(), []], ['good, with the game', withGame(), []], ['good, used before', { ...withGame(), page: { ...withGame().page, config: { outputDir: 'C:\\x', gameFound: true, firstStart: false } }, windows: ['Open Demo'], sample: null }, []],
+    ];
     for (const [name, change, expected] of BROKEN) { const r = good(); cases.push([name, change(r) ?? r, expected]); }
     const problems = await judge(cases.map(([, report]) => report), shell), wrong: string[] = [];
     cases.forEach(([name, , expected], i) => {

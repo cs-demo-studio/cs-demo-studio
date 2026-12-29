@@ -71,7 +71,7 @@ You can also save a kill as a small `.dem` and send it to a friend, who watches 
 ## What you need
 
 - Windows 10 or 11, 64-bit
-- Counter-Strike 1.6 on the same PC. Its maps, models and sounds belong to Valve, so they are not in the download: the
+- Counter-Strike 1.6 on the same PC (Steam calls it just "Counter-Strike"). Its maps, models and sounds belong to Valve, so they are not in the download: the
   program takes them from your game.
 - A demo recorded since October 2008 (protocol 48), your own or HLTV. Older ones do not open yet.
 
@@ -87,7 +87,8 @@ The program can also download demos from kill-zone.net, the10man.net and other s
 3. Windows will probably show a warning ("Windows protected your PC"), as for every program that few people have used so far. This
    one also has no certificate with a name on it: that costs money every year, and the program is free. If the check found nothing
    wrong, **More info** and then **Run anyway** starts it.
-4. It finds your game by itself. If not, open Settings and choose your game folder, the one with `cstrike` in it.
+4. It finds your game by itself. If not, it asks you for the game folder, the one with `cstrike` in it.
+5. No demo yet? A sample match comes with the program: two rounds with eight clips to try everything on.
 
 ## Is it safe?
 
@@ -122,6 +123,6 @@ can switch it off in Settings. It does not send your name, your demos or your vi
 [Build it yourself](docs/BUILDING.md) · [Help with the code](.github/CONTRIBUTING.md) · [How it works inside](docs/DESIGN.md)
 
 This project is not affiliated with or endorsed by Valve. Counter-Strike and Half-Life are trademarks of Valve Corporation, and
-the bald man in the logo belongs to Valve. Everything else here is under the [MIT license](LICENSE). The program also contains
-[software by others](docs/THIRD_PARTY_NOTICES.md), which has its own licenses. The matches in the pictures are real, only the
-names of the players were changed.
+the bald man in the logo belongs to Valve. The program is under the [MIT license](LICENSE), which does not cover him, the pictures
+of the game and the sample match. It also contains [software by others](docs/THIRD_PARTY_NOTICES.md), which has its own licenses.
+The matches in the pictures and the sample match are real, and the players have other names in them.
