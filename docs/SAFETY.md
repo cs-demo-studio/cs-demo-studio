@@ -1,5 +1,6 @@
 # Is it safe?
 
+- [Who makes it?](#who-makes-it)
 - [Is it a virus?](#is-it-a-virus)
 - [Can I get VAC banned for using it?](#can-i-get-vac-banned-for-using-it)
 - [Is the x-ray a wallhack?](#is-the-x-ray-a-wallhack)
@@ -8,6 +9,12 @@
 - [What goes over the network](#what-goes-over-the-network)
 - [Why does it need my game?](#why-does-it-need-my-game)
 - [What it writes on my PC, and how to remove it](#what-it-writes-on-my-pc-and-how-to-remove-it)
+
+## Who makes it?
+
+jean, the owner of this project on GitHub. You can
+[ask a question or report a problem](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) here. That is public, so for
+a security problem there is [a private way](../.github/SECURITY.md).
 
 ## Is it a virus?
 
@@ -62,7 +69,7 @@ Only download the program from this project's
 
 **Is something bad in it?** Let a virus scanner look at it, your own or [virustotal.com](https://www.virustotal.com/), which asks
 many of them at once. If one complains, do not start the file, and
-[tell us](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) which scanner it was.
+[report it](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) with the name of the scanner.
 
 **Was it built from the public source code?** Since version 3.2.0 GitHub keeps a signed record of the files it built for this
 project. You can compare your file with it, without an account:
@@ -79,8 +86,8 @@ project. You can compare your file with it, without an account:
    **Subjects**, at the end of that page, the setup file has to have the same number. (Capital or small letters make no difference,
    and "sha256:" in front does not belong to it. If a version is listed twice, one of the two has to match.)
 
-If the number is not there, do not start the file, and tell us. If it is, GitHub built your file from the public code, and nobody
-changed it afterwards. This does not show that the code is good: that you can only see by reading it. Developers can
+If the number is not there, do not start the file, and report that, too. If it is, GitHub built your file from the public code,
+and nobody changed it afterwards. This does not show that the code is good: that you can only see by reading it. Developers can
 [build the program themselves](BUILDING.md).
 
 GitHub's command line tool, [gh](https://cli.github.com/), does the same in one step. It needs a free GitHub account, and
@@ -94,8 +101,8 @@ When all is well it says `Verification succeeded!` and names `cs-demo-studio/cs-
 
 For the portable zip put its name in the place of the setup file, and have only one of these files in the folder.
 
-**What about updates?** From version 3.2.0 on the program only takes an update that is signed with the project's own key. The
-owner of the project signs every version on their own PC, and the key is not on GitHub. So somebody who gets into the GitHub
+**What about updates?** From version 3.2.0 on the program only takes an update that is signed with the project's own key. jean
+signs every version on their own PC, and the key is not on GitHub. So somebody who gets into the GitHub
 account could put a file there, but installed copies would not take it. (This key is not the certificate Windows looks for.)
 
 ## What goes over the network

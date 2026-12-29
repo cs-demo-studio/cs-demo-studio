@@ -7,7 +7,7 @@ Open a demo, watch it in 3D through the players' eyes, and save the kills you li
 
 <p align="center">Free and open source. No account, no watermark. It changes nothing in your game.<br>
 For Windows 10 and 11, with Counter-Strike 1.6 installed. Opens demos recorded since October 2008.<br>
-<a href="#is-it-safe">Is it safe?</a></p>
+Made by jean · <a href="#is-it-safe">Is it safe?</a></p>
 
 <p align="center">
   <picture>
@@ -90,6 +90,9 @@ The program can also download demos from kill-zone.net, the10man.net and other s
 4. It finds your game by itself. If not, open Settings and choose your game folder, the one with `cstrike` in it.
 
 ## Is it safe?
+
+**Who makes it?** jean. You can
+[ask a question or report a problem](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) here on GitHub.
 
 **Is it a virus?** No. The code is public, and GitHub builds the installer from it, not somebody's PC.
 [You can check that](docs/SAFETY.md#check-the-file). It installs nothing else and needs no administrator rights. It never asks
