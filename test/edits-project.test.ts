@@ -9,6 +9,7 @@ import { demoIdOf, ID_BYTES } from '../src/core/demoid.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { makeSidecar } from '../src/highlights/demoexport.ts';
 import { isTrimmed } from '../src/highlights/edit.ts';
+import { factsOf } from '../src/highlights/facts.ts';
 import { SAVE_MS } from '../electron/closing.ts';
 import { CLOSE_SAVE_MS, type Project } from '../src/highlights/project.ts';
 import type { Highlight, HighlightEffect } from '../src/highlights/types.ts';
@@ -31,6 +32,7 @@ const key = (d: Demo) => d.id!.key;
 const clipOf = (p: ProjectT, id: string) => p.byId(id)!;
 const range = (x: { start: number; end: number }) => [x.start, x.end];
 const itemsOf = (p: ProjectT, id: string) => p.items().filter((it) => it.clipId === id);
+const undoSteps = (p: ProjectT): number => (p as unknown as { undoStack: string[] }).undoStack.length;
 const xray = (id: string, from: number, to: number): HighlightEffect => ({ id, type: 'xray', start: from, end: to, strength: 1, look: 'steady' });
 const FULL = 'The disk is full.';
 const MORE = 'There are more edits of this demo, made with a version before 3.2. They are under "Earlier versions...".';
@@ -1093,7 +1095,7 @@ test('a clutch that was won without a kill is not listed twice next to its own e
   const y = await nextDay(x.p, demo, { sidecar });
   assert.deepEqual(listed(y.p), ['manual:import:auto:1:6:clutch:1209.00']);
   y.p.removeManual('manual:import:auto:1:6:clutch:1209.00');
-  assert.deepEqual(listed(y.p), [found.id]);
+  assert.deepEqual(listed(y.p), ['auto:1:1:round:209.00', found.id]);
 });
 
 test('an imported clip that ends with the demo is not called trimmed the next day', async () => {
@@ -1472,4 +1474,284 @@ test('nor does one stay whose edits could not be read', async () => {
   await x.open(await newDemo());
   for (let i = 0; i < 40 && before.deref(); i++) { await wait(5); cleanUp(); }
   assert.equal(before.deref(), undefined);
+});
+
+// ---------------------------------------------------------------- the list of clips (since 3.5)
+
+/** Player 1: a 3K with a wait in it, then a headshot in the next round. Player 3: a fast 3K. */
+const MATCH = { kills: [
+  { t: 220, by: 1, dies: 6, hs: true }, { t: 250, by: 1, dies: 7 }, { t: 251, by: 1, dies: 8 }, { t: 430, by: 1, dies: 9, hs: true },
+  { t: 640, by: 3, dies: 6 }, { t: 640.8, by: 3, dies: 7 }, { t: 641.5, by: 3, dies: 8 },
+] };
+const R = 'auto:1:1:round:220.00', IN = 'auto:1:1:multi:250.00', FIRST = 'auto:1:1:special:220.00', NEXT = 'auto:1:2:special:430.00', FAST = 'auto:3:3:multi:640.00';
+const listed = (p: ProjectT) => p.visible().list.map((h) => h.id);
+
+test('the list is in the order of the match, and a round stands in it for what lies in it', async () => {
+  const x = start();
+  const p = await x.open(await newDemo(MATCH));
+  assert.deepEqual(listed(p), [R, NEXT, FAST]);
+  // a clip in it is there by itself as soon as something is done with it
+  p.keep(IN, true);
+  assert.deepEqual(listed(p), [R, IN, NEXT, FAST]);
+  p.keep(IN, false);
+  p.trimClip(clipOf(p, IN), 246, 254);
+  assert.deepEqual(listed(p), [R, IN, NEXT, FAST]);
+  p.resetClip(clipOf(p, IN));
+  p.discard(FIRST);
+  assert.deepEqual([listed(p), p.visible().discarded], [[R, NEXT, FAST], 1]);
+  p.showDiscarded = true;
+  assert.deepEqual(listed(p), [R, FIRST, NEXT, FAST]);
+  p.showDiscarded = false;
+  p.select(IN, false);
+  assert.ok(listed(p).includes(IN), 'the picked clip is always in the list');
+});
+
+test('a round that is ticked is in the movie in its parts, and raw', async () => {
+  const x = start(), p = await x.open(await newDemo(MATCH));
+  for (const id of listed(p)) p.keep(id, true);
+  assert.deepEqual(p.items().map((it) => [it.clipId, it.start, it.end]), [[R, 217, 223], [R, 247, 254], [NEXT, 427, 433], [FAST, 637, 644.5]]);
+  assert.deepEqual([R, NEXT, FAST].map((id) => p.clipEdited(id)), [false, false, false], 'a round in its parts is raw');
+  p.keep(R, false);
+  p.keep(R, true);
+  assert.deepEqual(p.items().map((it) => it.clipId), [NEXT, FAST, R, R], 'at the end, like every clip that is ticked');
+  // with shift: everything between two clips
+  for (const id of listed(p)) p.keep(id, false);
+  p.keepRange(R, FAST);
+  assert.deepEqual(p.items().map((it) => it.clipId), [R, R, NEXT, FAST]);
+});
+
+test('the waiting of a round is shown and left out again, one undo step each, also over days', async () => {
+  const demo = await newDemo(MATCH), x = start(), p = await x.open(demo), h = () => clipOf(p, R);
+  p.keep(R, true);
+  p.setWhole(h(), true);
+  assert.deepEqual([p.items().map(range), isTrimmed(h()), p.clipEdited(R)], [[[217, 254]], true, false]);
+  p.undo();
+  assert.deepEqual([p.items().map(range), !!h().whole], [[[217, 223], [247, 254]], false]);
+  p.redo();
+  const y = await nextDay(p, demo);
+  assert.deepEqual([y.p.items().map(range), clipOf(y.p, R).whole], [[[217, 254]], true]);
+  y.p.resetClip(clipOf(y.p, R));
+  assert.deepEqual([y.p.items().map(range), isTrimmed(clipOf(y.p, R))], [[[217, 223], [247, 254]], false]);
+  // a clip that has no waits has nothing to show
+  y.p.setWhole(clipOf(y.p, FAST), true);
+  assert.equal(clipOf(y.p, FAST).whole, undefined);
+});
+
+test('a trim of a round goes over its parts, and the view stays at the same moment', async () => {
+  const x = start(), p = await x.open(await newDemo(MATCH));
+  p.keep(R, true);
+  p.select(R, false);
+  await wait(40);
+  const at = () => Math.round(p.demoTime() * 100) / 100;
+  for (const [to, there] of [[218, 218], [235, 247], [250, 250], [253, 253]]) { p.seekDemo(to); assert.equal(at(), there, `${to}`); }
+  p.seekDemo(251);
+  p.trimClip(clipOf(p, R), 248, 254);
+  await wait(60);
+  assert.deepEqual([p.items().map(range), at()], [[[248, 254]], 251]);
+  p.trimClip(clipOf(p, R), 215, 254);
+  p.seekDemo(215.5);
+  await wait(60);
+  assert.deepEqual([p.items().map(range), at()], [[[215, 223], [247, 254]], 215.5]);
+  // an edge that is put into the waiting jumps over it
+  p.trimClip(clipOf(p, R), 215, 240);
+  assert.deepEqual([range(clipOf(p, R)), p.items().map(range)], [[215, 223], [[215, 223]]]);
+  p.trimClip(clipOf(p, R), 215, 254);
+  p.trimClip(clipOf(p, R), 230, 254);
+  assert.deepEqual([range(clipOf(p, R)), p.items().map(range)], [[247, 254], [[247, 254]]]);
+});
+
+test('a trim handle that is dragged over a part of an edited round and back changes nothing', async () => {
+  const x = start(), p = await x.open(await newDemo(MATCH)), h = () => clipOf(p, R);
+  p.keep(R, true);
+  p.setTransition(p.items()[1].id, 'fade');
+  const before = JSON.stringify(p.items()), steps = undoSteps(p);
+  for (const t of [220, 224, 240, 249, 240, 222, 217]) p.trimClip(h(), t, 254);
+  p.commit();
+  assert.deepEqual([JSON.stringify(p.items()), isTrimmed(h()), undoSteps(p)], [before, false, steps], 'no step to undo either');
+  // released behind the first part: that one is not in the movie any more, and the second starts there
+  for (const t of [220, 249]) p.trimClip(h(), t, 254);
+  p.commit();
+  assert.deepEqual([p.items().map(range), p.items()[0].transitionIn, undoSteps(p)], [[[249, 254]], 'fade', steps + 1]);
+  p.undo();
+  assert.deepEqual([JSON.stringify(p.items()), isTrimmed(h())], [before, false]);
+  // the other way round: the end is set in the first part, and "Reset trim" brings the second back with its fade
+  p.trimClip(h(), 217, 222);
+  p.commit();
+  assert.deepEqual([p.items().map(range), p.clipEdited(R)], [[[217, 222]], true]);
+  p.resetClip(h());
+  assert.deepEqual([JSON.stringify(p.items()), JSON.stringify((p as unknown as { demo: { drafts: object } }).demo.drafts)], [before, '{}']);
+  // the same with the pieces that wait while the clip is not in the movie
+  p.keep(R, false);
+  const waiting = JSON.stringify((p as unknown as { demo: { drafts: object } }).demo.drafts);
+  for (const t of [230, 253, 217]) p.trimClip(h(), t, 254);
+  p.commit();
+  assert.equal(JSON.stringify((p as unknown as { demo: { drafts: object } }).demo.drafts), waiting);
+});
+
+test('where the pieces of a clip end up does not depend on the number of trims, nor on undo between them', async () => {
+  const x = start(), p = await x.open(await newDemo(MATCH)), h = () => clipOf(p, R);
+  const state = () => JSON.stringify([p.items(), p.movie().markers, (p as unknown as { demo: { drafts: object } }).demo.drafts]);
+  p.keep(R, true);
+  await editScreen(x);
+  // the second part shortened, its last kill shown once more in slow motion, the first part split and one half taken out
+  const [a, b] = p.items();
+  p.trimItem(b.id, 'start', 249.7);
+  p.sel = { kind: 'item', id: b.id };
+  p.addEffect('xray');
+  await wait(60);
+  p.seekItem(a.id, 219);
+  assert.ok(p.splitAtPlayhead());
+  await wait(20);
+  p.removeItem(a.id);
+  p.setTransition(b.id, 'fade');
+  p.commit();
+  x.app.set({ screen: 'clips' });
+  const before = state();
+  const ways = [[[217, 222], [217, 249]], [[218, 254], [248, 254]], [[248, 254], [251, 252]], [[217, 218], [217, 250.5], [250, 250.5]]];
+  for (const way of ways) {
+    for (const [s, e] of way) { p.trimClip(h(), s, e); p.commit(); }
+    p.resetClip(h());
+    assert.equal(state(), before, JSON.stringify(way));
+    // the same after some of the trims were undone
+    for (const [s, e] of way) { p.trimClip(h(), s, e); p.commit(); }
+    p.undo();
+    p.trimClip(h(), 220, 251);
+    p.commit();
+    p.resetClip(h());
+    assert.equal(state(), before, `${JSON.stringify(way)} with undo`);
+  }
+  // undone while the handle is still held: the next step of the drag goes on from there
+  p.trimClip(h(), 230, 254);
+  p.undo();
+  p.undo();
+  const undone = p.items().map(range).length;
+  p.trimClip(h(), 217, 253.5);
+  p.commit();
+  p.resetClip(h());
+  assert.equal(p.items().length, undone);
+});
+
+test('trims on different days bring back no part twice and none that was taken out', async () => {
+  const demo = await newDemo(MATCH), x = start(), p = await x.open(demo);
+  p.keep(R, true);
+  p.setTransition(p.items()[1].id, 'fade');
+  p.removeItem(p.items()[0].id);
+  // over the first part, which is out, and past the second
+  let q = p;
+  for (const [s, e] of [[218, 254], [248, 254], [217, 222], [217, 249], [217, 254]]) {
+    q = (await nextDay(q, demo)).p;
+    q.trimClip(clipOf(q, R), s, e);
+    q.commit();
+  }
+  q = (await nextDay(q, demo)).p;
+  assert.deepEqual([q.items().map((it) => [it.start, it.end, it.transitionIn]), isTrimmed(clipOf(q, R))], [[[247, 254, 'fade']], false]);
+  // the piece that is left is removed while the clip is trimmed: the tick brings back what the cut has
+  q.trimClip(clipOf(q, R), 248, 254);
+  q.commit();
+  q.removeItem(q.items()[0].id);
+  q.keep(R, true);
+  assert.equal(q.items().filter((it) => it.start > 240).length, 1);
+});
+
+test('a clip that is ticked while the cut has none of its pieces is in the movie raw until they come back', async () => {
+  const demo = await newDemo(MATCH), x = start();
+  let p = await x.open(demo);
+  p.keep(R, true);
+  p.trimItem(p.items()[1].id, 'start', 249.7);
+  p.setTransition(p.items()[1].id, 'fade');
+  p.removeItem(p.items()[0].id);
+  p.keep(R, false);
+  p.trimClip(clipOf(p, R), 247, 248.5);
+  p.commit();
+  // (over a day: then nothing but what is saved says where the pieces belong)
+  p = (await nextDay(p, demo)).p;
+  p.keep(R, true);
+  assert.deepEqual(p.items().map(range), [[247, 248.5]]);
+  p = (await nextDay(p, demo)).p;
+  p.resetClip(clipOf(p, R));
+  assert.deepEqual(p.items().map((it) => [it.start, it.end, it.transitionIn]), [[249.7, 254, 'fade']]);
+});
+
+test('a clip that the user marked knows the kills it has after a trim', async () => {
+  const x = start(), p = await x.open(await newDemo(MATCH));
+  x.app.set({ watched: 1 });
+  const own = p.addManual(212, 218)!;
+  assert.deepEqual([own.kills.length, factsOf(own)], [0, 'no kill']);
+  p.trimClip(own, 212, 221);
+  assert.equal(factsOf(clipOf(p, own.id)), '1 kill, 1 headshot');
+  p.resetClip(own);
+  assert.equal(factsOf(clipOf(p, own.id)), 'no kill');
+});
+
+test('the waiting of a round is off limits as soon as the timeline has something else than its parts', async () => {
+  const x = start(), p = await x.open(await newDemo(MATCH)), h = () => clipOf(p, R);
+  // the end of the whole round is trimmed on the Edit screen: the tick would not take the waiting out of that
+  p.keep(R, true);
+  p.setWhole(h(), true);
+  assert.equal(p.clipEdited(R), false);
+  p.trimItem(p.items()[0].id, 'end', 253);
+  p.commit();
+  const items = p.items().map(range);
+  p.setWhole(h(), false);
+  assert.deepEqual([p.clipEdited(R), !!h().whole, p.items().map(range)], [true, true, items]);
+  assert.equal(p.trimmed(h()), false, 'nothing for "Reset trim" to do');
+  p.resetClip(h());
+  assert.deepEqual([!!h().whole, p.items().map(range)], [true, items]);
+  // "Reset clip" on the Edit screen makes it raw, and the tick is free again
+  assert.ok(p.startOver(R));
+  assert.deepEqual([p.clipEdited(R), p.items().map(range)], [false, [[217, 254]]]);
+  p.setWhole(h(), false);
+  assert.deepEqual(p.items().map(range), [[217, 223], [247, 254]]);
+  // another clip between its parts
+  p.keep(NEXT, true);
+  assert.ok(p.moveItem(p.items()[2].id, 1));
+  p.setWhole(h(), true);
+  assert.deepEqual([p.clipEdited(R), !!h().whole, p.items().map((it) => it.clipId)], [true, false, [R, NEXT, R]]);
+  assert.ok(p.canStartOver(R) && p.startOver(R));
+  assert.deepEqual([p.clipEdited(R), p.items().map((it) => it.clipId)], [false, [R, R, NEXT]]);
+});
+
+test('an edit on a kill that is only found with the map stays on it when the map is missing', async () => {
+  // (player 2 has a second kill in that round, so his round is one clip, with the map and without)
+  const demo = await newDemo({ kills: [...WALLBANG.kills!, { t: 280, by: 2, dies: 9 }] }), x = start(), p = await x.open(demo, { map: wall });
+  const round = 'auto:2:1:round:250.52';
+  p.keep(B, true);
+  assert.ok(p.byId(round));
+  const on = (q: ProjectT) => [q.items().map((it) => it.clipId), q.kept(round), isTrimmed(clipOf(q, round))];
+  const y = await nextDay(p, demo);
+  assert.deepEqual(on(y.p), [[B], false, false], 'without the map');
+  y.p.discard(E, true);
+  assert.deepEqual(on((await nextDay(y.p, demo, { map: wall })).p), [[B], false, false], 'and with it again');
+});
+
+test('an edited round keeps its edit when the rough cut changes', async () => {
+  const x = start(), p = await x.open(await newDemo(MATCH));
+  p.keep(R, true);
+  await editScreen(x);
+  p.setTransition(p.items()[1].id, 'fade');
+  assert.equal(p.clipEdited(R), true);
+  p.trimClip(clipOf(p, R), 215, 253);
+  assert.deepEqual([p.items().map(range), p.items()[1].transitionIn], [[[215, 223], [247, 253]], 'fade']);
+  p.resetClip(clipOf(p, R));
+  assert.deepEqual([p.items().map(range), p.items()[1].transitionIn], [[[217, 223], [247, 254]], 'fade']);
+  // one of its parts is thrown out: that is an edit too, and it stays out when the clip is ticked anew
+  p.setTransition(p.items()[1].id, 'cut');
+  p.removeItem(p.items()[0].id);
+  p.keep(R, false);
+  p.keep(R, true);
+  assert.deepEqual([p.items().map(range), p.clipEdited(R)], [[[247, 254]], true]);
+});
+
+test('in a recording of one\'s own the list starts with one\'s own clips, once', async () => {
+  const own = async (slot: number) => { const demo = await newDemo(MATCH); Object.assign(demo.tl.info, { hltv: false, recorderSlot: slot }); return demo; };
+  const demo = await own(3), x = start(), p = await x.open(demo);
+  assert.deepEqual([x.app.state.highlightPlayer, listed(p)], [3, [FAST]]);
+  x.app.set({ highlightPlayer: null });
+  assert.equal(listed(p).length, 3);
+  // one without a clip, and an HLTV demo, start with everybody
+  const y = start();
+  await y.open(await own(5));
+  assert.equal(y.app.state.highlightPlayer, null);
+  await y.open(await newDemo(MATCH));
+  assert.equal(y.app.state.highlightPlayer, null);
 });

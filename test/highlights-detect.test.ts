@@ -1,9 +1,14 @@
 // Unit tests for automatic highlight detection (src/highlights/detect.ts). Run with:
 //   node test/highlights-detect.test.ts
 import assert from 'node:assert/strict';
-import type { DemoTimeline, EffectEvent, KillEvent, PlayerState, RoundInfo, ShotEvent, Team, Vec3 } from '../src/contract/types.ts';
+import type { BombEvent, DemoTimeline, EffectEvent, KillEvent, PlayerState, RoundInfo, ShotEvent, Team, Vec3 } from '../src/contract/types.ts';
 import { detectHighlights, killTags } from '../src/highlights/detect.ts';
 import { CALM_END, CALM_OUTSIDE, CALM_REACH, CALM_START, CLIP_PAD_AFTER, CLIP_PAD_BEFORE, CLUTCH_MAX_LEAD, MULTIKILL_GAP } from '../src/highlights/config.ts';
+import type { Highlight } from '../src/highlights/types.ts';
+
+/** What versions before 3.5 found: the clips without the whole rounds. */
+const pieces = (hs: Highlight[]): Highlight[] => hs.filter((h) => h.kind !== 'round');
+const rounds = (hs: Highlight[]): Highlight[] => hs.filter((h) => h.kind === 'round');
 
 let passed = 0;
 let failed = 0;
@@ -44,6 +49,7 @@ interface Fake {
   kills: KillEvent[];
   shots?: ShotEvent[];
   effects?: EffectEvent[];
+  bomb?: BombEvent[];
   endTime?: number;
   /** Per player state overrides (origin, ducking, gait, ...). */
   state?: (slot: number, t: number) => Partial<PlayerState> | null;
@@ -89,7 +95,7 @@ function fakeTimeline(f: Fake): DemoTimeline {
     effects: f.effects ?? [],
     chat: [],
     screenFades: [],
-    bombEvents: [],
+    bombEvents: f.bomb ?? [],
     resources: { models: [], sounds: [], events: [], decals: [] },
     sample: (time: number) => ({ time, frameIndex: 0, players: slots.map((s) => playerAt(s, time)), entities: [], pov: null }),
     playerAt,
@@ -114,7 +120,7 @@ test('kills within MULTIKILL_GAP make one clip, a bigger gap splits', () => {
     rounds: [R1],
     kills: [kill(220, 1, 6), kill(225, 1, 7), kill(225 + MULTIKILL_GAP, 1, 8), kill(225 + MULTIKILL_GAP * 2 + 0.5, 1, 9)],
   });
-  const hs = detectHighlights(tl);
+  const hs = pieces(detectHighlights(tl));
   assert.equal(hs.length, 1);
   const h = hs[0];
   assert.equal(h.kind, 'multi');
@@ -146,7 +152,46 @@ test('two groups in one round give two clips', () => {
     kills: [kill(210, 1, 6), kill(212, 1, 7), kill(250, 1, 8), kill(251, 1, 9)],
   });
   const hs = detectHighlights(tl);
-  assert.deepEqual(hs.map((h) => h.badges[0]), ['2K', '2K']);
+  assert.deepEqual(pieces(hs).map((h) => h.badges[0]), ['2K', '2K']);
+});
+
+// ---------------------------------------------------------------- whole rounds
+
+/** The parts of a round clip, from its first second to its last. */
+const partsOfRound = (h: Highlight): number[][] => {
+  const cuts = [h.start, ...(h.waits ?? []).flatMap((w) => [w.start, w.end]), h.end];
+  return Array.from({ length: cuts.length / 2 }, (_, i) => [cuts[i * 2], cuts[i * 2 + 1]]);
+};
+
+test('everything a player did in a round is one clip, without the waiting between', () => {
+  const tl = fakeTimeline({ rounds: [R1], kills: [kill(210, 1, 6), kill(212, 1, 7), kill(250, 1, 8), kill(251, 1, 9, { headshot: true })] });
+  const [h, ...more] = rounds(detectHighlights(tl));
+  assert.deepEqual([more.length, h.id, h.badges, h.kills.map((k) => k.time)], [0, 'auto:1:1:round:210.00', ['4K'], [210, 212, 250, 251]]);
+  assert.deepEqual(partsOfRound(h), [[210 - CLIP_PAD_BEFORE, 212 + CLIP_PAD_AFTER], [250 - CLIP_PAD_BEFORE, 251 + CLIP_PAD_AFTER]]);
+  assert.deepEqual([h.autoStart, h.autoEnd, h.coverage], [h.start, h.end, 1]);
+  // each part is what its own clip shows
+  assert.deepEqual(pieces(detectHighlights(tl)).map((p) => [p.start, p.end]), partsOfRound(h));
+});
+
+test('a kill that makes no clip by itself is in the clip of its round', () => {
+  const hs = detectHighlights(fakeTimeline({ rounds: [R1], kills: [kill(220, 1, 6), kill(250, 1, 7, { headshot: true })] }));
+  assert.deepEqual(pieces(hs).map((h) => h.badges), [['Headshot']]);
+  assert.deepEqual(rounds(hs).map((h) => [h.badges, h.kills.length, partsOfRound(h).length]), [[['2K'], 2, 2]]);
+});
+
+test('a round that one clip holds already gets no second one', () => {
+  const near12 = [kill(220, 1, 6), kill(220 + MULTIKILL_GAP, 1, 7), kill(220 + MULTIKILL_GAP * 2, 1, 8)];
+  assert.deepEqual(detectHighlights(fakeTimeline({ rounds: [R1], kills: near12 })).map((h) => h.kind), ['multi']);
+  assert.deepEqual(detectHighlights(fakeTimeline({ rounds: [R1], kills: [kill(220, 1, 6, { headshot: true })] })).map((h) => h.kind), ['special']);
+  // two players in one round: each has his own
+  const two = detectHighlights(fakeTimeline({ rounds: [R1], kills: [kill(210, 1, 6), kill(240, 1, 7), kill(212, 8, 2), kill(250, 8, 3)] }));
+  assert.deepEqual(rounds(two).map((h) => h.slot), [1, 8]);
+});
+
+test('the parts of a round do not end or start in the middle of a fight', () => {
+  const shots = [213, 214, 215.5, 247.2].map((time) => ({ time, slot: 1, weapon: 'ak47' }) as unknown as ShotEvent);
+  const [h] = rounds(detectHighlights(fakeTimeline({ rounds: [R1], shots, kills: [kill(212, 1, 6), kill(250, 1, 7)] })));
+  assert.deepEqual(partsOfRound(h), [[212 - CLIP_PAD_BEFORE, 215.5 + CALM_END], [247.2 - CALM_START, 250 + CLIP_PAD_AFTER]]);
 });
 
 test('five kills are an ACE', () => {
@@ -223,6 +268,46 @@ test('a won 1v3 clutch is one clip with the multi-kill badge', () => {
   const m = hs.find((h) => h.slot === 1 && h.kind === 'multi');
   assert.ok(m);
   assert.deepEqual(m.badges, ['2K']);
+});
+
+test('a clutch with long waits is there as its round without them', () => {
+  const others = [kill(205.5, 2, 6), kill(206, 3, 7), ...clutchKills().filter((k) => k.killer !== 1)];
+  const kills = [...others, kill(237, 1, 8), kill(270, 1, 9), kill(272, 1, 10)], rs = [round({ number: 1, endTime: 273 })];
+  const hs = detectHighlights(fakeTimeline({ rounds: rs, kills })).filter((h) => h.slot === 1);
+  assert.deepEqual(hs.map((h) => [h.kind, h.badges]), [['clutch', ['1v3 clutch', '3K']], ['round', ['1v3 clutch', '3K']]]);
+  assert.equal(hs[0].waits, undefined, 'the clutch itself is as it was in every version');
+  assert.deepEqual(partsOfRound(hs[1]), [[230 - CLIP_PAD_BEFORE, 237 + CLIP_PAD_AFTER], [270 - CLIP_PAD_BEFORE, 273 + CLIP_PAD_AFTER]]);
+  // what he does with the bomb is no waiting
+  const bomb = [{ time: 252, type: 'begin_defuse', slot: 1, origin: null }, { time: 255, type: 'dropped', slot: 1, origin: null }, { time: 258, type: 'planted', slot: 9, origin: null }] as BombEvent[];
+  const [with_] = rounds(detectHighlights(fakeTimeline({ rounds: rs, kills, bomb })).filter((h) => h.slot === 1));
+  assert.deepEqual(partsOfRound(with_), [[227, 240], [249, 255], [267, 276]]);
+});
+
+test('what he does with the bomb is in it from the moment he is alone, also long before he shoots', () => {
+  // alone at 230, he plants while the last two look for him, and shoots them half a minute later
+  const kills = [kill(210, 6, 2), kill(212, 7, 3), kill(214, 6, 4), kill(230, 7, 5), kill(222, 1, 6), kill(224, 1, 7), kill(226, 1, 8), kill(290, 1, 9), kill(292, 1, 10)];
+  const bomb = [{ time: 244, type: 'begin_plant', slot: 1, origin: null }, { time: 247, type: 'planted', slot: 1, origin: null }] as BombEvent[];
+  const [h] = rounds(detectHighlights(fakeTimeline({ rounds: [round({ number: 1, endTime: 292 })], kills, bomb })).filter((x) => x.slot === 1));
+  assert.deepEqual([h.badges, partsOfRound(h)], [['ACE', '1v2 clutch'], [[219, 229], [241, 250], [277, 295]]]);
+});
+
+test('a round is not joined when the demo hardly shows the player in one of its parts', () => {
+  const kills = [kill(210, 1, 6), kill(240, 1, 7), kill(270, 1, 8), kill(271, 1, 9)];
+  const seen = (from: number, to: number) => detectHighlights(fakeTimeline({ rounds: [R1], kills, state: (slot, t) => (slot === 1 && (t < from || t > to) ? { present: false } : null) })).filter((h) => h.slot === 1);
+  assert.deepEqual(seen(0, 900).map((h) => h.badges[0]), ['4K', '2K']);
+  // out of sight until 262: the 2K is a clip as ever, and no clip has a part without him
+  assert.deepEqual(seen(262, 900).map((h) => [h.badges[0], h.coverage]), [['2K', 1]]);
+  // half of one part is enough, as for every clip
+  assert.deepEqual(rounds(seen(209.9, 900)).map((h) => h.coverage < 1 && h.coverage > 0.8), [true]);
+});
+
+test('the bigger part of a round comes first in its name', () => {
+  const early = [kill(210, 1, 6), kill(211, 1, 7), kill(212, 1, 8)];
+  const down = [2, 3, 4, 5].map((v, i) => kill(230 + i, 9, v));
+  const badges = (kills: KillEvent[]) => rounds(detectHighlights(fakeTimeline({ rounds: [round({ number: 1, endTime: 262 })], kills }))).find((h) => h.slot === 1)?.badges;
+  // three of them, then alone against the last two
+  assert.deepEqual(badges([...early, ...down, kill(260, 1, 9), kill(261, 1, 10)]), ['ACE', '1v2 clutch']);
+  assert.deepEqual(badges([kill(210, 1, 6), ...down, kill(255, 1, 7), kill(256, 1, 8), kill(257, 1, 9), kill(258, 1, 10)]), ['1v4 clutch', 'ACE']);
 });
 
 test('a long wait before the first clutch kill is cut to CLUTCH_MAX_LEAD', () => {
@@ -404,7 +489,9 @@ test('more time around the kills puts no other kills into a clip', () => {
   // the last kill of the 2K is 2.4 s before the clutch\'s own seconds begin: two clips, as in every version
   const kills = [...clutchKills().filter((k) => k.killer !== 1), kill(222, 1, 6), kill(224.6, 1, 7), kill(240, 1, 8)];
   const hs = detectHighlights(fakeTimeline({ rounds: [round({ number: 1, endTime: 250 })], kills })).filter((h) => h.slot === 1);
-  assert.deepEqual(hs.map((h) => h.id), ['auto:1:1:multi:222.00', 'auto:1:1:clutch:240.00']);
+  assert.deepEqual(pieces(hs).map((h) => h.id), ['auto:1:1:multi:222.00', 'auto:1:1:clutch:240.00']);
+  // the clip of the round has all three kills, and the clutch begins soon enough after the 2K to stay in one part
+  assert.deepEqual(rounds(hs).map((h) => [h.id, h.badges, h.kills.length, h.waits]), [['auto:1:1:round:222.00', ['1v3 clutch', '3K'], 3, undefined]]);
 });
 
 // ---------------------------------------------------------------- ids and order

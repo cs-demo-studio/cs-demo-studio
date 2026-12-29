@@ -30,7 +30,7 @@ leave out shots: the program works most of them out from how the players move, a
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/clips-small.webp">
-  <img src="docs/images/clips.webp" width="838" alt="The Clips screen: players and rounds on the left, an ace playing in the middle, and the eleven clips of one player with their pictures on the right">
+  <img src="docs/images/clips.webp" width="838" alt="The Clips screen: players and rounds on the left, an ace playing in the middle, and the twelve clips of one player with their pictures on the right">
 </picture>
 
 ## Shows a kill from any angle

@@ -47,7 +47,7 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
     kills. The user adds their own with mark in / mark out and "Add clip". A clip only has a rough cut
     here: its start and end, set with the handles of the timeline under the view (`timeline.ts`). A
     ticked clip is kept: it goes on the movie's timeline. A clip can be thrown away (and brought back),
-    or sent straight to Export.
+    or sent straight to Export. See also "Whole rounds".
   - Edit (`src/edit/`): the movie timeline (`timeline.ts`) shows the kept clips one after another
     in movie time. It is magnetic: positions come from the render plan, so after a split, trim,
     delete or reorder everything closes up, and an item's effects and markers move with it. Under
@@ -298,6 +298,50 @@ the round clock is, apart from that freeze time second, sometimes a second off t
 the rig, not the Studio: the rig skips ahead with `startmovie` at 4 frames a second, so the game
 reads a RoundTime that arrives during the skip on the next quarter second and its clock runs up to a
 quarter second late. The Studio anchors the clock at the message's own time.
+
+## Whole rounds
+
+Next to the clips it always found (multi-kills, clutches, special kills, with the ids that saved edits use)
+`detectHighlights` makes a clip of kind `round` for a player and a round: when none of the others holds all of
+the two or more kills he made in it, or when a clutch has a long wait in it. The clip goes from the first of its
+parts to the last, and `waits` are the stretches between them. A part is a group of kills with at most
+`MULTIKILL_GAP` seconds from one to the next. In a clutch the seconds before his first kill alone
+(`CLUTCH_MAX_LEAD`), his work on the bomb from the moment he is alone and the end of the round belong to it too.
+Each part has the edges a clip of its own would have, and less than `WAIT_LEAST` seconds of waiting are not worth
+a cut. When the demo shows the player in less than `MIN_SHOWN_COVERAGE` of one of the parts, which happens in a
+person's own recording, there is no clip of the round.
+
+`partsOf` (`edit.ts`) is the one place that makes parts out of a rough cut: the cut without the waits. What plays,
+measures, draws, keeps or exports a clip asks it. The edges of a trim jump over a wait (`overWaits`), so a shorter
+cut never makes a longer clip. `whole` is the tick in the box of the picked clip: it shows the waiting.
+
+On the movie timeline a round is one raw item for each part, one right after the other (`liesRaw`). Anything else
+there is an edit: then the tick is off limits, and "Reset trim" leaves `whole` alone. A trim on the Clips screen
+goes on to the timeline with `followParts`. While the round is raw it is there with its new parts. Once it is
+edited:
+
+- A piece follows the edges of the part it is in, and keeps the edges the person gave it.
+- A piece that the cut has passed waits with the clip and comes back, with its effects, when the cut takes it in
+  again. Its `after` has a ">" in it (`passedOf`). What the person has cut out stays out.
+- A part that comes into the clip comes raw, unless there is a piece for it already.
+- A trim never takes a clip out of the movie. When nothing would be left, raw pieces stand in, and they leave when
+  another one comes back.
+
+Where the pieces end up must not depend on the way: not on what a handle has passed while it was dragged, and not on
+the number of trims. So every step starts from the state in which the person left the clip before the first of them
+(`Project.cutTo`, which remembers that state while the demo is open). `test/edits-project.test.ts` and
+`test/highlights-edit.test.ts` hold these rules.
+
+The list (`Project.listed`) leaves out the clips that lie in the clip of their round, unless something is done with
+them: picked, trimmed, kept, edited or thrown away. An edit from before 3.5 is on such a clip and stays there. In a
+recording of one's own the list starts with the clips of the player who recorded it. `factsOf` (`facts.ts`) says in
+words what is in a clip.
+
+Saved are the `waits` with the copy of a clip that has an edit, and `whole` with its rough cut (`trims`). The
+version of the record is still 7: to 3.4 and older the clip of a round is one that their search does not find, so
+they show it by its copy and leave its items alone, and only `whole` is forgotten when they save. An edit keeps the
+`waits` of its copy when a later search puts them elsewhere; parts that the round got since, because the demo was
+still being recorded, are added (`waitsThen`). The edits file next to an exported demo has the `waits` in its clip.
 
 ## Camera paths and field of view
 

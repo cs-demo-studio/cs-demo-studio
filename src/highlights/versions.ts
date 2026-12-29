@@ -37,7 +37,7 @@ export async function openVersions(project: Project): Promise<void> {
   const list = new ListView<OlderVersion>([
     // (several of those may have come one after the other, so the list says when each was found)
     { key: 'date', title: 'Saved', value: (v) => (v.date ? formatDate(Date.parse(v.date)) : v.found ? `Before ${formatDate(Date.parse(v.found))}` : 'Before version 3.2') },
-    { key: 'items', title: 'Clips in the movie', width: 120, align: 'right', value: (v) => String(v.items) },
+    { key: 'items', title: 'Parts in the movie', width: 120, align: 'right', value: (v) => String(v.items) },
     { key: 'clips', title: 'Clips kept', width: 90, align: 'right', value: (v) => String(v.clips) },
     // (added by hand, trimmed, with an edit but not in the movie, thrown away)
     { key: 'others', title: 'Other clips changed', width: 130, align: 'right', value: (v) => String(v.others) },

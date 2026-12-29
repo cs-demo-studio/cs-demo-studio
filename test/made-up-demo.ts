@@ -76,7 +76,7 @@ export interface MadeUpDemo {
 }
 
 /** How much of the default match the program must show. */
-export const DEFAULT_SHOWS = { players: 10, rounds: 4, clips: 3 };
+export const DEFAULT_SHOWS = { players: 10, rounds: 4, clips: 5 };
 
 const NAMES = [
   'Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo',

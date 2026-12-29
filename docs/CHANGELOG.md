@@ -3,6 +3,31 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- A round is one clip. All kills of a player in one round are together, also when they are far apart: the clip leaves
+  out the waiting and is as long as its parts. Without the tick at "Leave out ... of waiting" it shows everything.
+  In a recording of your own the rounds of other players are only joined when you saw all of their kills.
+- The box of the picked clip and the tooltips say what is in a clip, for example "4 kills, 3 of them in 3.1 s,
+  4 headshots with the Deagle".
+
+### Changed
+
+- A recording of your own opens with your own clips in the list. "All players" shows everybody's.
+- The row of clips on the Edit screen has a picture of its own for every part of a clip, and says how many clips and
+  parts there are. The Export screen counts clips, like the Clips screen.
+- When you trim an edited round on the Clips screen, the parts that you take away wait with their effects. They are there
+  again when you pull the edge back or press "Reset trim".
+
+### Fixed
+
+- The length of a clip under the view was sometimes a second shorter than in the list.
+- A small click in a video where a clip starts while a sound is still ringing.
+- Dragging the edge of a clip over a cut and back left a scrap of a tenth of a second in the movie.
+- A clip that you marked yourself did not know the kills that a later trim took in.
+
 ## [3.4.0] - 2026-12-28
 
 ### Added

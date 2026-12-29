@@ -147,6 +147,8 @@ async function lookAround(demo: string, edit: boolean): Promise<Seen> {
       await until('the first picture of the demo', 20, () => program.studio?.lastCamera);
       // whatever goes wrong while the next ones are drawn belongs in the report too
       if (edit) await pause(1500);
+      // (the list of a person's own recording starts with their own clips)
+      all('.players-all')[0]?.click();
       seen.demo = {
         name: demo, title: all('.studio-title')[0]?.textContent ?? '',
         players: all('.players-row:not(.players-all)').length, rounds: all('.rounds-list .vg-list-row').length, clips: all('.hl-card').length,

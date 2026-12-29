@@ -210,7 +210,7 @@ for (const hltv of [false, true]) {
 }
 
 test('its last clip has its seconds, and an older version is asked about the recorded ones', () => {
-  const tl = stopped(55.1, { from: 30 }), [last] = detectHighlights(tl, null);
+  const tl = stopped(55.1, { from: 30 }), last = detectHighlights(tl, null).find((h) => h.kind === 'clutch')!;
   assert.deepEqual([last.badges, last.kills.map((k) => Math.round(k.time))], [['1v2 clutch', '2K'], [22, 25]]);
   near(last.end - last.kills[1].time, 3, 0.002);
   near(last.foundAs!.end, tl.info.recordedEnd!, 0.001);

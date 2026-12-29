@@ -4,6 +4,7 @@ import type { StudioApp } from '../app/app.ts';
 import type { CameraControl } from '../app/cameracontrol.ts';
 import { SPEEDS } from '../app/app.ts';
 import { isLiveRound, nextKill, nextRound, prevKill, prevRound } from '../app/nav.ts';
+import { fmtLength } from '../clips/dom.ts';
 import { h, setText, formatDuration } from './dom.ts';
 import { iconImg } from './gameres.ts';
 import { roundName } from './roundslist.ts';
@@ -142,7 +143,8 @@ export class TransportBar {
     const app = this.app;
     let text = '0:00 / 0:00', round = '';
     if (app.frameSource) {
-      text = `${formatDuration(app.frameTime)} / ${formatDuration(app.frameSource.duration)}`;
+      // (its length as the list of the clips says it)
+      text = `${formatDuration(app.frameTime)} / ${fmtLength(app.frameSource.duration)}`;
       round = app.state.screen === 'clips' ? 'clip' : 'preview';
     } else if (app.timeline) {
       const info = app.timeline.info;

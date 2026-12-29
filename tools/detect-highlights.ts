@@ -12,6 +12,7 @@ import { parseBsp } from '../src/formats/bsp.ts';
 import { WorldTracer } from '../src/render/map/trace.ts';
 import { findGameDirs } from '../server/gamedir.ts';
 import { detectHighlights, killTags } from '../src/highlights/detect.ts';
+import { clipLength } from '../src/highlights/edit.ts';
 import type { Vec3 } from '../src/contract/types.ts';
 
 const args = process.argv.slice(2);
@@ -80,7 +81,7 @@ for (const h of hs) {
   counts[h.kind] = (counts[h.kind] ?? 0) + 1;
   const kills = h.kills.map((k) => `${fmtTime(k.time)}${k.tags.length ? ' [' + k.tags.join(',') + ']' : ''}`).join('; ');
   for (const k of h.kills) for (const t of k.tags) tagCounts[t] = (tagCounts[t] ?? 0) + 1;
-  console.log(`  ${h.playerName.padEnd(20).slice(0, 20)} r${String(h.liveRound).padStart(2)}  ${h.kind.padEnd(7)} ${h.badges.join(' + ').padEnd(22)} ${fmtTime(h.start)}-${fmtTime(h.end)} (${(h.end - h.start).toFixed(1)} s, cov ${h.coverage.toFixed(2)})  ${kills}`);
+  console.log(`  ${h.playerName.padEnd(20).slice(0, 20)} r${String(h.liveRound).padStart(2)}  ${h.kind.padEnd(7)} ${h.badges.join(' + ').padEnd(22)} ${fmtTime(h.start)}-${fmtTime(h.end)} (${clipLength(h).toFixed(1)} s, cov ${h.coverage.toFixed(2)})  ${kills}`);
 }
 console.log(`\n${Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);
 console.log(`kill tags in highlights: ${Object.entries(tagCounts).map(([k, v]) => `${k} ${v}`).join(', ') || 'none'}`);

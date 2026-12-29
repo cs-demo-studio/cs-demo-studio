@@ -2,10 +2,10 @@
 // trim, reorder), markers, effects and render jobs.  node test/highlights-edit.test.ts
 import assert from 'node:assert/strict';
 import {
-  addClip, addMarker, cameraKey, cloneEffect, comingBack, coverMore, emptyMovie, fitKeys, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isTrimmed,
+  addClip, addMarker, cameraKey, clipLength, clipState, cloneEffect, comingBack, coverMore, emptyMovie, fitKeys, followParts, followRoughCut, fovKey, inMovie, isEditedItem, isPath, isRawDraft, isTrimmed, liesRaw, overWaits,
   itemsOfClip, jobForClip, jobForItems, keyAt, makeEffect, MIN_KEY_GAP, moveEffect, moveItem, moveKey, newFov, newItem, newPath,
-  piecesOf, putCameraKey, putFovKey, readEffect, removeClip, removeEffect, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect,
-  splitItem, takeOff, trimClip, trimItem, validEffect, victimsOf,
+  partsOf, piecesOf, putBack, putCameraKey, putFovKey, readEffect, readWaits, removeClip, removeEffect, removeKey, removeMarker, resetClip, resizeEffect, shiftEffect,
+  splitItem, takeOff, trimClip, trimItem, validEffect, victimsOf, waitingIn,
 } from '../src/highlights/edit.ts';
 import { evalPath } from '../src/clips/campath.ts';
 import { planJob } from '../src/clips/plan.ts';
@@ -513,6 +513,248 @@ test('a bad key costs the key, not the effect, in every camera mode', () => {
   assert.ok(fov?.type === 'fov');
   assert.deepEqual(fov.keys.map((k) => k.time), [1, 3], 'what is left is in order');
   for (const x of [null, 5, 'x', [], { type: 'xray' }, { id: 'x', type: 'xray', start: 2, end: 1 }]) assert.equal(readEffect(x), null);
+});
+
+// ---------------------------------------------------------------- a round in parts
+
+/** A round of 60 seconds in which nothing happens from 106 to 130 and from 136 to 150. */
+const inParts = (over: Partial<Highlight> = {}): Highlight => hl({ id: 'r', kind: 'round', autoStart: 100, autoEnd: 160, start: 100, end: 160, waits: [{ start: 106, end: 130 }, { start: 136, end: 150 }], ...over });
+const ranges = (l: readonly { start: number; end: number }[]) => l.map((p) => [p.start, p.end]);
+
+test('a clip plays without its waits, and is as long as what plays', () => {
+  assert.deepEqual(ranges(partsOf(inParts())), [[100, 106], [130, 136], [150, 160]]);
+  assert.deepEqual([clipLength(inParts()), waitingIn(inParts())], [22, 38]);
+  assert.deepEqual([ranges(partsOf(inParts({ whole: true }))), clipLength(inParts({ whole: true })), waitingIn(inParts({ whole: true }))], [[[100, 160]], 60, 38]);
+  assert.deepEqual([ranges(partsOf(hl())), waitingIn(hl())], [[[97, 106]], 0]);
+});
+
+test('the shorter the cut, the shorter the clip: waiting is left out wherever the edges are', () => {
+  assert.deepEqual(ranges(partsOf(inParts({ start: 120 }))), [[130, 136], [150, 160]]);
+  assert.deepEqual(ranges(partsOf(inParts({ end: 140 }))), [[100, 106], [130, 136]]);
+  assert.deepEqual(ranges(partsOf(inParts({ start: 105.95 }))), [[130, 136], [150, 160]], 'no part of less than a tenth of a second');
+  assert.deepEqual(ranges(partsOf(inParts({ start: 90, end: 170 }))), [[90, 106], [130, 136], [150, 170]]);
+  let last = Infinity;
+  for (let end = 160; end > 100.2; end -= 0.07) { const l = clipLength(inParts({ end })); assert.ok(l <= last + 1e-9, `${end}`); last = l; }
+  // there is nothing but waiting in the cut: then that is what the user wants to see
+  assert.deepEqual([ranges(partsOf(inParts({ start: 110, end: 128 }))), waitingIn(inParts({ start: 110, end: 128 }))], [[[110, 128]], 0]);
+});
+
+test('the edges of a trim jump over the waiting', () => {
+  const to = (start: number, end: number, over: Partial<Highlight> = {}) => { const r = overWaits(inParts(over), start, end); return [r.start, r.end]; };
+  assert.deepEqual([to(103, 155), to(120, 160), to(100, 140), to(100, 130), to(106, 160), to(105.95, 160), to(100, 150.05)], [[103, 155], [130, 160], [100, 136], [100, 106], [130, 160], [130, 160], [100, 136]]);
+  assert.deepEqual(to(107, 149), [130, 136]);
+  assert.deepEqual([to(110, 128), to(130, 130.1)], [[110, 128], [130, 130.1]], 'not when nothing would be left');
+  assert.deepEqual(to(120, 140, { whole: true }), [120, 140]);
+});
+
+test('waits from a file are used when they are whole and in order', () => {
+  const good = [{ start: 106, end: 130 }, { start: 136.00049, end: 150 }];
+  assert.deepEqual(readWaits(good, 100, 160), [{ start: 106, end: 130 }, { start: 136, end: 150 }]);
+  assert.deepEqual(readWaits([null, 5, { start: 'x', end: 3 }, { start: 90, end: 104 }, { start: 110, end: 105 }, good[0], { start: 120, end: 140 }, { start: 155, end: 160 }], 100, 160), [good[0]]);
+  for (const none of [undefined, null, 'x', {}, []]) assert.equal(readWaits(none, 100, 160), undefined);
+});
+
+test('a round is on the timeline in its parts, raw until one of them is edited', () => {
+  const m = emptyMovie(), h = inParts();
+  assert.deepEqual(ranges(addClip(m, h)), [[100, 106], [130, 136], [150, 160]]);
+  assert.ok(m.items.every((it) => it.clipId === 'r' && it.transitionIn === 'cut' && !it.effects.length));
+  assert.equal(isRawDraft(piecesOf(m, 'r'), h), true);
+  assert.deepEqual(jobForClip(h, null, DEFAULT_OUTPUT, 'x.dem').clips.map((c) => [c.id, c.demoStart, c.demoEnd]), [['r#0', 100, 106], ['r#1', 130, 136], ['r#2', 150, 160]]);
+  m.items[1].transitionIn = 'fade';
+  assert.equal(isRawDraft(piecesOf(m, 'r'), h), false);
+  m.items[1].transitionIn = 'cut';
+  // a part that the user cut out is an edit, also when the others leave the timeline after it
+  const waiting = takeOff(m, 'r', [], m.items[1].id);
+  const all = takeOff(m, 'r', waiting);
+  assert.deepEqual([ranges(all), isRawDraft(all, h), ranges(comingBack(all))], [[[100, 106], [130, 136], [150, 160]], false, [[100, 106], [150, 160]]]);
+});
+
+test('a raw round on the timeline follows its rough cut, with more or fewer parts', () => {
+  const m = emptyMovie(), h = inParts();
+  addClip(m, h);
+  addClip(m, hl({ id: 'o', start: 300, end: 306 }));
+  const ids = m.items.map((it) => it.id), now = () => ranges(m.items);
+  const change = (over: Partial<Highlight>): void => { const was = { ...h }; Object.assign(h, over); assert.deepEqual(followParts(m, h, was), []); };
+  change({ start: 98 });
+  assert.deepEqual([now(), m.items.map((it) => it.id)], [[[98, 106], [130, 136], [150, 160], [300, 306]], ids]);
+  change({ start: 132 });
+  assert.deepEqual([now(), m.items.map((it) => it.id)], [[[132, 136], [150, 160], [300, 306]], ids.slice(1)], 'the parts that are left are the same items');
+  change({ start: 98 });
+  assert.deepEqual([now(), m.items.slice(1).map((it) => it.id)], [[[98, 106], [130, 136], [150, 160], [300, 306]], ids.slice(1)]);
+  change({ whole: true });
+  assert.deepEqual(now(), [[98, 160], [300, 306]]);
+  change({ whole: false });
+  assert.equal(now().length, 4);
+  // with an edge in the waiting that is shown: when it is left out again, the clip starts at the next part
+  change({ whole: true, start: 120 });
+  assert.deepEqual(now(), [[120, 160], [300, 306]]);
+  change({ whole: false });
+  assert.deepEqual(now(), [[130, 136], [150, 160], [300, 306]]);
+  change({ start: 151, whole: true });
+  change({ start: 140 });
+  change({ whole: false });
+  assert.deepEqual(now(), [[150, 160], [300, 306]]);
+  change({ start: 98 });
+  assert.equal(now().length, 4);
+  // an edited one stays as the user made it
+  m.items[1].effects.push({ id: 'x', type: 'xray', start: 131, end: 132, strength: 1, look: 'flash' });
+  const edited = JSON.stringify(m.items);
+  change({ whole: true });
+  assert.equal(JSON.stringify(m.items), edited);
+});
+
+test('a round whose parts were moved apart is not put together again', () => {
+  const m = emptyMovie(), h = inParts();
+  addClip(m, h);
+  assert.equal(liesRaw(m, 'r', h), true);
+  addClip(m, hl({ id: 'o', start: 300, end: 306 }));
+  moveItem(m, 0, 3);
+  assert.equal(liesRaw(m, 'r', h), false);
+  const was = { ...h };
+  followParts(m, Object.assign(h, { end: 158 }), was);
+  assert.deepEqual(m.items.map((it) => [it.clipId, it.start, it.end]), [['r', 130, 136], ['r', 150, 158], ['o', 300, 306], ['r', 100, 106]]);
+});
+
+/** The round on the timeline with an x-ray in its second part and a fade into the third. */
+function editedRound() {
+  const m = emptyMovie(), h = inParts();
+  addClip(m, hl({ id: 'a', start: 50, end: 55 }));
+  addClip(m, h);
+  addClip(m, hl({ id: 'o', start: 300, end: 306 }));
+  m.items[2].effects.push({ id: 'x', type: 'xray', start: 131, end: 132, strength: 1, look: 'flash' });
+  m.items[3].transitionIn = 'fade';
+  addMarker(m, m.items[1].id, 103);
+  const s = { m, h, waiting: [] as DraftItem[], trim: (over: Partial<Highlight>) => {
+    const was = { ...h };
+    s.waiting = followParts(m, Object.assign(h, over), was, s.waiting);
+    return ranges(itemsOfClip(m, 'r'));
+  } };
+  return s;
+}
+/** Everything the round has on the timeline and waiting. */
+const all = (s: ReturnType<typeof editedRound>) => JSON.stringify([s.m, s.waiting]);
+
+test('the pieces of an edited round follow a trim part by part', () => {
+  const s = editedRound(), { m, trim } = s, before = all(s), ids = m.items.map((it) => it.id);
+  assert.deepEqual(trim({ start: 98, end: 159 }), [[98, 106], [130, 136], [150, 159]]);
+  // the cut passes the first part: it waits with its marker, and the second starts at the new edge
+  assert.deepEqual(trim({ start: 131.5 }), [[131.5, 136], [150, 159]]);
+  assert.deepEqual([m.items.map((it) => it.id), m.markers.length, s.waiting.map((w) => [w.id, w.after, w.markers?.length])], [[ids[0], ids[2], ids[3], ids[4]], 0, [[ids[1], '>', 1]]]);
+  // and back: everything is as it was
+  assert.deepEqual(trim({ start: 100, end: 160 }), [[100, 106], [130, 136], [150, 160]]);
+  assert.equal(all(s), before);
+  // an edge in a wait passes the part before it
+  assert.deepEqual(trim({ start: 120 }), [[130, 136], [150, 160]]);
+  // to the first part only, then a bit more than there was
+  assert.deepEqual([trim({ start: 100, end: 104 }), s.waiting.map((w) => w.after)], [[[100, 104]], [`>${ids[1]}`, `>${ids[2]}`]]);
+  assert.deepEqual(trim({ end: 162 }), [[100, 106], [130, 136], [150, 162]]);
+  assert.deepEqual([m.items[2].effects.length, m.items[3].transitionIn, s.waiting.length], [1, 'fade', 0]);
+});
+
+test('a part comes back as far as the cut takes it in', () => {
+  const s = editedRound();
+  s.trim({ end: 106 });
+  assert.deepEqual(s.trim({ end: 133 }), [[100, 106], [130, 133]]);
+  assert.deepEqual([s.m.items[2].effects.length, ranges(s.waiting)], [1, [[150, 160]]]);
+  assert.deepEqual(s.trim({ end: 160 }), [[100, 106], [130, 136], [150, 160]]);
+});
+
+test('a part that was split passes and comes back with both pieces, and what the user cut out stays out', () => {
+  const s = editedRound(), { m, trim } = s;
+  const second = splitItem(m, m.items[1].id, 103)!;
+  second.transitionIn = 'whip';
+  assert.deepEqual(trim({ start: 99 }), [[99, 103], [103, 106], [130, 136], [150, 160]]);
+  // the user takes the middle part out
+  s.waiting = takeOff(m, 'r', s.waiting, m.items[3].id);
+  assert.deepEqual(trim({ start: 140 }), [[150, 160]]);
+  assert.deepEqual([trim({ start: 99 }), m.items[2].transitionIn, ranges(s.waiting)], [[[99, 103], [103, 106], [150, 160]], 'whip', [[130, 136]]]);
+});
+
+test('a piece that the cut passes inside a part waits too, and no scrap of it stays', () => {
+  const s = editedRound(), { m, trim } = s;
+  assert.ok(splitItem(m, m.items[1].id, 102));
+  const before = all(s);
+  assert.deepEqual([trim({ start: 104 }), ranges(s.waiting)], [[[102, 106], [130, 136], [150, 160]], [[100, 102]]], 'where the user cut it himself, his cut stays');
+  trim({ start: 100 });
+  assert.equal(all(s), before);
+  // one that the user shortened on the Edit screen
+  trimItem(m.items[4], 'end', 155, 0, 900);
+  assert.deepEqual(trim({ start: 157 }), [[157, 160]], 'behind it: the clip is in the movie with what the cut says');
+  assert.deepEqual([trim({ start: 100 }), s.waiting.length], [[[100, 102], [102, 106], [130, 136], [150, 155]], 0], 'and then as it was');
+  // also when the clip has left the movie and come back meanwhile
+  trim({ start: 157 });
+  s.waiting = takeOff(m, 'r', s.waiting);
+  const back = comingBack(s.waiting);
+  assert.deepEqual(ranges(back), [[157, 160]]);
+  addClip(m, s.h, back, 1);
+  s.waiting = s.waiting.filter((w) => !back.includes(w));
+  assert.deepEqual([trim({ start: 100 }), s.waiting.length], [[[100, 102], [102, 106], [130, 136], [150, 155]], 0]);
+  // the raw piece that stood in for it has an edit by now: it stays, and no moment is there twice
+  trim({ start: 157 });
+  itemsOfClip(m, 'r')[0].transitionIn = 'whip';
+  assert.deepEqual([trim({ start: 100 }), ranges(s.waiting)], [[[100, 102], [102, 106], [130, 136], [150, 160]], [[150, 155]]]);
+});
+
+test('a trim to what had been cut out of the clip does not take the clip out of the movie', () => {
+  const s = editedRound(), { m, trim } = s;
+  s.waiting = takeOff(m, 'r', s.waiting, m.items[1].id);
+  const before = all(s);
+  assert.deepEqual([trim({ end: 104 }), s.waiting.length], [[[100, 104]], 3], 'a raw piece stands in');
+  assert.deepEqual([trim({ end: 134 }), ranges(s.waiting)], [[[130, 134]], [[100, 106], [150, 160]]], 'and leaves when another is there again');
+  trim({ end: 160 });
+  assert.equal(all(s), before, 'what the user cut out has stayed out');
+});
+
+test('a piece keeps the edges that the user gave it, however the cut goes through it', () => {
+  const s = editedRound(), { m, trim } = s;
+  // pulled over the waiting, from the first part into the second
+  trimItem(m.items[1], 'end', 133, 0, 900);
+  trimItem(m.items[2], 'start', 134, 0, 900);
+  const before = all(s);
+  for (const [start, end] of [[100, 104], [100, 132], [100, 135], [131, 160], [135.5, 160], [155, 160], [100, 102], [130, 132.5], [100, 160]]) trim({ start, end });
+  assert.equal(all(s), before);
+  // no part comes raw where a piece shows some of it already
+  trim({ end: 106 });
+  assert.deepEqual(trim({ end: 160 }), [[100, 133], [134, 136], [150, 160]]);
+  // the cut is a bit shorter first, and then passes the piece: it has its first edge again when it comes back
+  trim({ start: 101 });
+  trim({ start: 140 });
+  assert.deepEqual(trim({ start: 100 }), [[100, 133], [134, 136], [150, 160]]);
+});
+
+test('with the waiting shown a round is one part, for what waits as well', () => {
+  const m = emptyMovie(), h = inParts({ whole: true });
+  addClip(m, h);
+  trimItem(m.items[0], 'start', 128, 0, 900);
+  let waiting: DraftItem[] = [];
+  const trim = (over: Partial<Highlight>) => { const was = { ...h }; waiting = followParts(m, Object.assign(h, over), was, waiting); return ranges(m.items); };
+  assert.deepEqual([trim({ end: 107 }), trim({ end: 160 }), waiting.length], [[[100, 107]], [[128, 160]], 0]);
+});
+
+test('pieces that wait with a round follow in the same way', () => {
+  const s = editedRound(), { m, h, trim } = s;
+  s.waiting = takeOff(m, 'r');
+  const before = JSON.stringify(s.waiting), back = () => comingBack(s.waiting);
+  trim({ start: 128 });
+  assert.deepEqual([ranges(back()), s.waiting.length], [[[130, 136], [150, 160]], 3], 'the first part does not come back with the clip');
+  trim({ start: 97 });
+  assert.deepEqual([ranges(back()), m.items.map((it) => it.clipId)], [[[97, 106], [130, 136], [150, 160]], ['a', 'o']]);
+  trim({ start: 100 });
+  assert.equal(JSON.stringify(s.waiting), before);
+  assert.deepEqual(ranges(addClip(m, h, back())), [[100, 106], [130, 136], [150, 160]]);
+});
+
+test('a clip that is put back is as it was, whatever a drag has passed', () => {
+  const s = editedRound(), { m, h, trim } = s;
+  s.waiting = [{ id: 'w', start: 140, end: 141, effects: [], after: 'x' }];
+  const before = JSON.stringify([m, h, s.waiting]), from = clipState(m, h, s.waiting);
+  trim({ start: 155 });
+  trim({ start: 90, end: 105 });
+  const back = putBack(m, h, from);
+  assert.equal(JSON.stringify([m, h, back]), before);
+  // it can be put back again with every step
+  m.items[1].start = 0;
+  assert.equal(JSON.stringify([m, h, putBack(m, h, from)]), before);
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

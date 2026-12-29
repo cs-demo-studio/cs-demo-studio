@@ -26,7 +26,7 @@ import type { DemoTimeline } from '../contract/types.ts';
 import { coverageOf, multiKillLabel } from '../demo/analysis.ts';
 import { speedToLine, upgradeItem } from './convert.ts';
 import type { DemoPart } from './demoexport.ts';
-import { addClip, cloneEffect, isRawDraft, MIN_PIECE, newId, readEffect, removeClip, round3, sameTime, trimClip, validEffect } from './edit.ts';
+import { addClip, cloneEffect, isRawDraft, killsOf, MIN_PIECE, newId, readEffect, readWaits, removeClip, round3, sameTime, trimClip, validEffect, type Cut } from './edit.ts';
 import { checkSpeedLine, cloneSpeedLine } from './speedline.ts';
 import {
   TRANSITION_ORDER,
@@ -37,6 +37,9 @@ import {
 export const RECORD_VERSION = 7;
 
 interface Range { start: number; end: number }
+
+/** A rough cut as it is saved. `whole`: with the waiting that the clip leaves out by itself (since 3.5). */
+type SavedCut = Range & { whole?: true };
 
 /** The demo a record belongs to. The record is found by the demo's key (src/core/demoid.ts); this is
  *  for people and for later. */
@@ -72,8 +75,8 @@ export interface SavedProject {
   fileName: string;
   /** The recorded end of the demo (DemoInfo.recordedEnd). */
   endTime: number;
-  /** Rough cuts of found clips that differ from the range they were found with. */
-  trims: Record<string, Range>;
+  /** Rough cuts of found clips that differ from the one they were found with. */
+  trims: Record<string, SavedCut>;
   /** Clips added by hand, whole. */
   manual: Highlight[];
   /** Clips thrown away on the Clips screen. */
@@ -112,7 +115,7 @@ interface Rest {
   markers: object[];
   /** `at`: its place among the pieces that wait with the clip. */
   drafts: Record<string, { raw: object; at: number }[]>;
-  trims: Record<string, Range>;
+  trims: Record<string, SavedCut>;
   discarded: string[];
   manual: unknown[];
   clips: unknown[];
@@ -220,22 +223,26 @@ export function newerRecord(raw: unknown): SavedProject {
 /** Kills closer than this (seconds) are the same kill. */
 const SAME_KILL = 0.05;
 
-/** A copy of a clip for the list or a record; what only its search knows (`foundAs`) stays there. */
+/** A copy of a clip for the list or a record; the range it had before version 3.3 (`foundAs`) stays with the found one. */
 export function cloneClip({ foundAs: _, ...h }: Highlight): Highlight {
-  return { ...h, badges: [...h.badges], kills: h.kills.map((k) => ({ ...k, tags: [...k.tags] })) };
+  return { ...h, badges: [...h.badges], kills: h.kills.map((k) => ({ ...k, tags: [...k.tags] })), ...(h.waits ? { waits: h.waits.map((w) => ({ ...w })) } : {}) };
 }
 
 /** The range a found clip had for the version that saved an edit without a copy of the clip (before 3.2). */
-const foundBefore = (h: Highlight): Range => h.foundAs ?? { start: h.autoStart, end: h.autoEnd };
+const foundBefore = (h: Highlight): Cut => h.foundAs ?? { start: h.autoStart, end: h.autoEnd, waits: h.waits };
+
+/** Rounds are joined to one clip since 3.5. */
+const isRound = (id: string): boolean => readAutoId(id)?.kind === 'round';
 
 /** The found clips as versions before 3.3 found them. */
 export function asFoundBefore(detected: readonly Highlight[]): Highlight[] {
-  return detected.map((h) => { const r = foundBefore(h); return { ...h, autoStart: r.start, autoEnd: r.end, ...r }; });
+  return detected.filter((h) => !isRound(h.id)).map((h) => { const r = foundBefore(h); return { ...h, autoStart: r.start, autoEnd: r.end, ...r }; });
 }
 
-/** By round, then the time the clip was found at (so a trim does not move it in the list), then player. */
+/** By round, then the time the clip was found at (so a trim does not move it in the list), then player. A whole round
+ *  stands before the clips that lie in it. */
 export function sortHighlights(list: Highlight[]): void {
-  list.sort((a, b) => (a.round || 1e9) - (b.round || 1e9) || a.autoStart - b.autoStart || a.slot - b.slot);
+  list.sort((a, b) => (a.round || 1e9) - (b.round || 1e9) || a.autoStart - b.autoStart || a.slot - b.slot || Number(b.kind === 'round') - Number(a.kind === 'round'));
 }
 
 /** A clip from a record (one added by hand, or the copy of a found one), or null when it is not whole.
@@ -245,12 +252,13 @@ function readClip(raw: unknown): Highlight | null {
   if (!obj(raw)) return null;
   const m = raw as Partial<Highlight>;
   if (typeof m.id !== 'string' || !m.id || !fin(m.autoStart) || !fin(m.autoEnd) || !fin(m.slot) || !Array.isArray(m.kills)) return null;
-  const own = fin(m.start) && fin(m.end) && m.end > m.start;
+  const own = fin(m.start) && fin(m.end) && m.end > m.start, waits = readWaits(m.waits, round3(m.autoStart), round3(m.autoEnd));
   return {
     id: m.id, kind: typeof m.kind === 'string' ? m.kind : 'manual', badges: Array.isArray(m.badges) ? m.badges.map(String) : ['Manual'],
     slot: m.slot, playerName: String(m.playerName ?? ''), round: fin(m.round) ? m.round : 0, liveRound: fin(m.liveRound) ? m.liveRound : 0,
     kills: m.kills.filter((k) => obj(k) && fin(k.time)).map((k) => ({ ...k, tags: Array.isArray(k.tags) ? [...k.tags] : [] })),
     autoStart: round3(m.autoStart), autoEnd: round3(m.autoEnd), start: own ? m.start! : m.autoStart, end: own ? m.end! : m.autoEnd, coverage: fin(m.coverage) ? m.coverage : 1,
+    ...(waits ? { waits, ...(m.whole === true ? { whole: true } : {}) } : {}),
   };
 }
 
@@ -264,12 +272,6 @@ function readAutoId(id: string): { slot: number; kind: HighlightKind; time: numb
 function sameMoment(a: string, b: string): boolean {
   const x = readAutoId(a), y = readAutoId(b);
   return !!x && !!y && x.slot === y.slot && x.kind === y.kind && Math.abs(x.time - y.time) < SAME_KILL;
-}
-
-/** The player's kills between two demo times. */
-function killsOf(tl: DemoTimeline, slot: number, from: number, to: number): Highlight['kills'] {
-  return tl.kills.filter((k) => k.killer === slot && k.victim !== slot && !k.teamKill && k.time >= from && k.time <= to)
-    .map((k) => ({ time: k.time, victim: k.victim, weapon: k.weapon, headshot: k.headshot, tags: k.headshot ? ['headshot' as const] : [] }));
 }
 
 /** What is known of a clip the search did not find: whose it is and its kills. */
@@ -287,16 +289,26 @@ function lostClip(id: string, range: Range, tl: DemoTimeline): Lost | null {
 /**
  * The found clip an edit moves over to when its own clip is not found: one of the same player that
  * has all of its kills and that no other edit is on. A clip with only some of the kills is not it:
- * the edit would lose the others (its name, its kill marks, the victims to choose from).
+ * the edit would lose the others (its name, its kill marks, the victims to choose from). Nor is the
+ * whole round it lies in: that one is another clip next to it.
  */
 function heirOf(was: Lost, found: readonly Highlight[], taken: ReadonlySet<string>): Highlight | null {
   let best: Highlight | null = null;
   for (const h of found) {
-    if (h.slot !== was.slot || taken.has(h.id)) continue;
+    if (h.slot !== was.slot || taken.has(h.id) || (isRound(h.id) && !isRound(was.id))) continue;
     const same = was.kills.length ? was.kills.every((t) => h.kills.some((k) => Math.abs(k.time - t) < SAME_KILL)) : sameMoment(was.id, h.id);
     if (same && (!best || h.kills.length < best.kills.length)) best = h;
   }
   return best;
+}
+
+/** An edit is on the parts the round had when it was made (`was`, the copy in the record), wherever the search puts their
+ *  edges now. Around them the round can have more parts by now: the demo was still being recorded. (3.4 and older leave
+ *  the waits out of the copy.) */
+function waitsThen(was: Highlight | undefined, now: Highlight): Highlight['waits'] {
+  if (!was?.waits) return now.waits;
+  const around = (now.waits ?? []).flatMap((w) => [{ start: w.start, end: Math.min(w.end, was.autoStart) }, { start: Math.max(w.start, was.autoEnd), end: w.end }]);
+  return [...was.waits, ...around.filter((w) => w.end > w.start)].sort((a, b) => a.start - b.start);
 }
 
 /** A clip for edits whose clip is gone and was not saved along: over the part of the demo they are on,
@@ -330,14 +342,18 @@ export function editedIn(p: SavedProject): string[] {
   return [...(p.movie.items as unknown[]).filter(obj).map((it) => String(it.clipId)), ...Object.keys(p.drafts), ...Object.keys(p.trims)];
 }
 
-/** A found clip that shows the same moment as an imported one: the same player and a kill in common.
- *  A clutch can be won without one: then it is a clip of the same kind in the same part of the demo. */
+/** A found clip that shows the same moment as an imported one: the same player and a kill in common, for a whole
+ *  round all of its kills. A clutch can be won without one: then it is a clip of the same kind in the same part of
+ *  the demo. */
 function isTwin(h: Highlight, imported: Highlight): boolean {
   if (h.kind === 'manual' || h.slot !== imported.slot) return false;
+  if (imported.kills.length && h.kind === 'round') return h.kills.length > 0 && h.kills.every((k) => imported.kills.some((m) => Math.abs(m.time - k.time) < SAME_KILL));
   if (imported.kills.length) return h.kills.some((k) => imported.kills.some((m) => Math.abs(m.time - k.time) < SAME_KILL));
   const was = readAutoId(imported.id.replace(/^manual:(import:)+/, ''));
   const both = Math.min(h.autoEnd, imported.autoEnd) - Math.max(h.autoStart, imported.autoStart);
-  return was?.kind === h.kind && both > Math.min(h.autoEnd - h.autoStart, imported.autoEnd - imported.autoStart) / 2;
+  // (a round without a kill is a clutch)
+  const kindOf = (k: HighlightKind | undefined): HighlightKind | undefined => (k === 'round' && !h.kills.length ? 'clutch' : k);
+  return !!was && kindOf(was.kind) === kindOf(h.kind) && both > Math.min(h.autoEnd - h.autoStart, imported.autoEnd - imported.autoStart) / 2;
 }
 
 // ---------------------------------------------------------------- record -> project
@@ -397,10 +413,10 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
   };
   for (const it of saved.movie.items as unknown[]) if (inDemo(it) && typeof it.clipId === 'string') spread(it.clipId, it);
   for (const [id, list] of Object.entries(saved.drafts)) for (const p of list as unknown[]) if (inDemo(p)) spread(id, p);
-  const trims = new Map<string, Range>();
+  const trims = new Map<string, Range>(), whole = new Set<string>();
   for (const [id, t] of Object.entries(saved.trims) as [string, unknown][]) {
-    if (inDemo(t) && t.end > t.start) trims.set(id, t);
-    else if (obj(t) && fin(t.start) && fin(t.end)) rest.trims[id] = { start: t.start, end: t.end };
+    if (inDemo(t) && t.end > t.start) { trims.set(id, t); if (t.whole === true) whole.add(id); }
+    else if (obj(t) && fin(t.start) && fin(t.end)) rest.trims[id] = { start: t.start, end: t.end, ...(t.whole === true ? { whole: true as const } : {}) };
   }
   const wanted = new Set([...pieces.keys(), ...trims.keys()]);
 
@@ -464,6 +480,8 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
     // (only a trim the user made is taken to the last digit)
     const asFound = r && (trims.has(h.id) ? r.start === h.autoStart && r.end === h.autoEnd : sameTime(r.start, h.autoStart) && sameTime(r.end, h.autoEnd));
     if (r && !asFound) cut(h, r);
+    if (edited.has(h.id) && isRound(h.id)) h.waits = waitsThen(copies.get(h.id), h);
+    if (h.waits && [...whole].some((id) => clipOf.get(id) === h.id)) h.whole = true;
   }
   sortHighlights(all);
   const listed = new Set(all.map((h) => h.id));
@@ -565,9 +583,12 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
   for (const h of p.all) {
     const r = range(h.id, h);
     if (h.kind === 'manual') { manual.push({ ...cloneClip(h), ...r }); continue; }
-    const trimmed = r.start !== h.autoStart || r.end !== h.autoEnd;
-    if (trimmed) trims[h.id] = r;
-    if (trimmed || onTimeline.has(h.id) || p.drafts[h.id] || !found.has(h.id)) clips.push({ ...cloneClip(h), start: h.autoStart, end: h.autoEnd });
+    const trimmed = r.start !== h.autoStart || r.end !== h.autoEnd || !!h.whole;
+    if (trimmed) trims[h.id] = h.whole ? { ...r, whole: true } : r;
+    if (trimmed || onTimeline.has(h.id) || p.drafts[h.id] || !found.has(h.id)) {
+      const { whole: _, ...copy } = cloneClip(h);
+      clips.push({ ...copy, start: h.autoStart, end: h.autoEnd });
+    }
   }
 
   const items: MovieItem[] = p.movie.items.map((it) => ({
@@ -637,10 +658,10 @@ export function workText(p: SavedProject, detected: readonly Highlight[]): strin
       end: was && h.autoEnd !== was.end && sameTime(r.end, h.autoEnd) ? was.end : r.end,
     };
   };
-  const found = new Map<string, Range>([...clips(p.clips), ...detected].map((h) => [h.id, foundBefore(h)]));
+  const found = new Map<string, Cut>([...clips(p.clips), ...detected].map((h) => [h.id, foundBefore(h)]));
   const own = clips(p.manual);
-  const trimmed = Object.entries(p.trims).flatMap(([id, t]) => (obj(t) ? [[id, old(id, t as Range)] as const] : []));
-  const cuts = new Map<string, Range>([...found, ...own.map((h) => [h.id, h] as const), ...trimmed]);
+  const trimmed = Object.entries(p.trims).flatMap(([id, t]) => (obj(t) ? [[id, { ...old(id, t as Range), waits: found.get(id)?.waits, whole: t.whole === true }] as const] : []));
+  const cuts = new Map<string, Cut>([...found, ...own.map((h) => [h.id, h] as const), ...trimmed]);
   const piece = (clip: unknown, x: Record<string, unknown>, markers: unknown[]): DraftItem => ({
     ...rounded(old(clip, { start: Number(x.start), end: Number(x.end) })),
     effects: (Array.isArray(x.effects) ? x.effects : []).flatMap((e) => readEffect(e) ?? []),
@@ -660,12 +681,12 @@ export function workText(p: SavedProject, detected: readonly Highlight[]): strin
   });
   const trims = trimmed.flatMap(([clip, t]) => {
     const was = found.get(clip);
-    return was && sameTime(was.start, t.start) && sameTime(was.end, t.end) ? [] : [[clip, round3(t.start), round3(t.end)] as const];
+    return was && sameTime(was.start, t.start) && sameTime(was.end, t.end) && !t.whole ? [] : [[clip, round3(t.start), round3(t.end), ...(t.whole ? ['whole'] : [])] as const];
   });
   const byName = (a: readonly unknown[], b: readonly unknown[]): number => (String(a[0]) < String(b[0]) ? -1 : 1);
   return plainJson([
     movie, waiting.sort(byName), trims.sort(byName),
-    own.map((h) => [h.id, h.slot, h.autoStart, h.autoEnd, round3(h.start), round3(h.end)]).sort(byName),
+    own.map((h) => [h.id, h.slot, h.autoStart, h.autoEnd, round3(h.start), round3(h.end), ...(h.whole ? ['whole'] : [])]).sort(byName),
     [...new Set(p.discarded)].sort(),
   ]);
 }
@@ -682,9 +703,10 @@ export const workSum = (p: SavedProject, detected: readonly Highlight[]): string
 /**
  * What 3.1 makes of a record when it opens it and writes it again, which it does by itself with the ones of
  * 1.0 to 1.5 and else after any change: everything on clips that its search does not find is gone, and an
- * effect with one bad key. `detected` are the clips it finds.
+ * effect with one bad key. `now` are the clips that are found; it did not know whole rounds.
  */
-export function rewrittenBy31(p: SavedProject, detected: readonly Pick<Highlight, 'id'>[], tl: DemoTimeline): SavedProject {
+export function rewrittenBy31(p: SavedProject, now: readonly Pick<Highlight, 'id'>[], tl: DemoTimeline): SavedProject {
+  const detected = now.filter((h) => !isRound(h.id));
   const min = tl.info.startTime, max = tl.info.recordedEnd ?? tl.info.endTime;
   const ids = new Set(detected.map((h) => h.id));
   const manual = p.manual.filter((raw) => !!readClip(raw) && !ids.has(raw.id));
