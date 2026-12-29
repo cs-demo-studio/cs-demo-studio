@@ -3,13 +3,15 @@
 // preview plays is what the export makes:
 //  - a run is a stretch of the video where one stretch of the demo goes on: a clip with its own
 //    slow motion and transitions, or a clip that was split and still plays on;
-//  - it starts with the sounds that are ringing at that moment of the demo, and at its end what still
-//    rings fades out quickly instead of running over the next clip;
+//  - it starts with the sounds that are ringing at that moment of the demo, which come up softly, and at
+//    its end what still rings fades out quickly instead of running over the next clip;
 //  - two runs overlap while two clips share a transition, each at the level its segment says.
 import type { AudioRenderPlan, AudioSegment, Listener } from '../contract/modules.ts';
 
 /** Sounds that began this long before a run starts are joined in progress. */
 export const PRE_ROLL = 0.6;
+/** They come up over this time: a sound that starts in the middle of a wave at its full level ticks. */
+export const SOFT_START = 0.008;
 /** At the end of a run, sounds still ringing fade out over this time. */
 export const CUT_FADE = 0.2;
 /** A sound's audibility at its start is taken from the listener this long before it (one frame of a demo). */
