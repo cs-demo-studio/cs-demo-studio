@@ -16,14 +16,14 @@ export const registry = {
   query(words: string[], utf8 = false): Promise<string> {
     if (process.platform !== 'win32') return Promise.resolve('');
     const reg = windowsTool('reg.exe'), options = { windowsHide: true, timeout: 4000, maxBuffer: 16 * 1024 * 1024 };
-    return new Promise((resolve) => {
+    return new Promise<string>((resolve) => {
       const done = (err: Error | null, out: string | Buffer): void => resolve(err ? '' : String(out));
       if (!utf8) execFile(reg, ['query', ...words], options, done);
       else {
         const line = `"${windowsTool('chcp.com')}" 65001>nul & "${reg}" query ${words.map((w) => `"${w}"`).join(' ')}`;
         execFile(windowsTool('cmd.exe'), ['/d', '/s', '/c', `"${line}"`], { ...options, windowsVerbatimArguments: true }, done);
       }
-    });
+    }).catch(() => ''); // (a security program does not let it start: the usual folders are looked at all the same)
   },
 };
 
