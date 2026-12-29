@@ -11,17 +11,18 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   (newest first); "Browse..." or drag and drop opens a `.dem` from anywhere. Each web site with demos has a
   tab of its own: kill-zone.net, the10man.net and the ones the person added ("Web sites with demos"). A
   demo is downloaded and unpacked into the download folder before it opens.
-- Network traffic: those tabs, and only after a click (at a start they wait for one, also when it is the tab
-  used last); the missing server files of a demo ("A server's own files"); the update check of the built
-  program ("Updates and releases"). Nothing else.
+- Network traffic: those tabs, and only when the person does something there, such as a click or typing in
+  "Find" (at a start they wait for that, also when it is the tab used last); the missing server files of a
+  demo ("A server's own files"); the update check of the built program ("Updates and releases"). Nothing
+  else.
 - Parses the whole demo once (Web Worker, progress bar), then plays it with random access.
 - 3D view: the map (BSP + WAD textures + lightmaps + sky), players (studio models with CS
   animations, held weapons), first-person weapon, grenades/bomb/doors, smoke clouds, explosions,
   corpses, and what shots and hits leave: bullet holes, wall puffs, sparks, shell casings,
   blood sprays, headshot blood jets, blood and scorch marks, spray logos, the pieces of broken
   crates, glass and grates, the light of explosions and muzzle flashes, the round shadow under
-  players, and the flashbang whiteout (see "Bullets and blood" below). First person of any player (exact camera for the player who recorded), third
-  person chase, free camera.
+  players, and the flashbang whiteout (see "Bullets and blood" below). First person of any player
+  (exact camera for the player who recorded), third person chase, free camera.
 - X-ray toggle: players through walls in team colours (CS2 style glow).
 - CS 1.6 HUD drawn from the game's own sprites: health, armor, clock, money, ammo, kill feed with
   weapon icons, crosshair, chat and radio lines, the game's centre messages, plant and defuse bar,
@@ -37,15 +38,16 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   - Clips (`src/highlights/`): highlights are found automatically per player (`detect.ts`, numbers
     in `config.ts`): multi-kills (kills in a round at most `MULTIKILL_GAP` apart, one clip: 2K / 3K
     / 4K / ACE), won 1vX clutches, and single kills with a tag from `SPECIAL_KILLS` (headshot,
-    wallbang, noscope, through smoke, jump shot). A clip has at least `CLIP_PAD_BEFORE` seconds
-    before its first kill and `CLIP_PAD_AFTER` after its last, and an edge that lies in a fight of the
-    player (his shots, his death, hits he takes in his own recording) moves outwards to a calm moment
-    (`calmEdge`). When he is killed a moment later the clip ends before that, if it has `CLIP_PAD_LEAST`
-    seconds by then. Which kills make up a clip is worked out with the narrower ranges of older versions,
-    because a clip's id is made of its kills. The user adds their own with mark in / mark out
-    and "Add clip". A clip only has a rough cut here: its start and end, set with the handles of
-    the timeline under the view (`timeline.ts`). A ticked clip is kept: it goes on the movie's
-    timeline. A clip can be thrown away (and brought back), or sent straight to Export.
+    wallbang, noscope, through smoke, jump shot). A clip has at least `CLIP_PAD_BEFORE` seconds before
+    its first kill and `CLIP_PAD_AFTER` after its last, or fewer where the freeze time or the next round
+    is closer than that, and an edge that lies in a fight of the player (his shots, his death, hits he
+    takes in his own recording) moves outwards to a calm moment (`calmEdge`). When he is killed a moment
+    later the clip ends before that, if it has `CLIP_PAD_LEAST` seconds by then. Which kills make up a
+    clip is worked out with the narrower ranges of older versions, because a clip's id is made of its
+    kills. The user adds their own with mark in / mark out and "Add clip". A clip only has a rough cut
+    here: its start and end, set with the handles of the timeline under the view (`timeline.ts`). A
+    ticked clip is kept: it goes on the movie's timeline. A clip can be thrown away (and brought back),
+    or sent straight to Export.
   - Edit (`src/edit/`): the movie timeline (`timeline.ts`) shows the kept clips one after another
     in movie time. It is magnetic: positions come from the render plan, so after a split, trim,
     delete or reorder everything closes up, and an item's effects and markers move with it. Under
@@ -57,8 +59,9 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
     settings of what is picked: see "The side panel of the Edit screen". Camera paths are drawn in
     the 3D view (`pathview.ts`); see also "Camera paths and field of view", "Orbit and follow
     cameras", "The speed line" and "Motion blur and depth of field" below.
-  - Export (`src/export/`): what is exported (the movie, or one clip by itself), format, size,
-    frame rate, blur quality and the export.
+  - Export (`src/export/`): what is exported (the movie, or one clip by itself), format, size, the
+    view of a vertical picture, frame rate, quality, HUD and blur quality, the export itself and the
+    render queue.
   - Data (`types.ts`): a `Highlight` is a clip with its rough cut; a `MovieItem` is a continuous
     demo range of one clip on the timeline with its effects, its speed line and the transition
     into it; splitting an item makes two. Edits are data, changed by the pure functions of `edit.ts`,
@@ -68,7 +71,8 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   into output frames, `src/clips/compositor.ts` draws them (also the
   preview in the main view), WebCodecs encodes, `src/clips/mp4/` writes the MP4 and streams it to
   the server, which only writes the bytes into the video folder (`/api/export/file/*`). ffmpeg on
-  the server is a fallback for pages without an H.264 encoder; players' PCs normally have no ffmpeg.
+  the server is a fallback for pages without an H.264 or an AAC encoder (Windows editions with an N have
+  no AAC). Players' PCs normally have no ffmpeg: without it a video from such an edition has no sound.
 
 Two kinds of demos:
 
@@ -88,9 +92,10 @@ Two kinds of demos:
   weapon that is in the hands now, also when what was going on was a slash, a throw or the planting of the bomb. Kills
   with a gun always have a shot. The silencer and the kick are those of the shots around it (without any, a USP is loud
   and an M4A1 is not). Where a server has a model of its own for a gun, the shots that the demo has say which gun it is.
-  In HLTV demos that have all their shots it finds none. Of complete demos thinned to 31 pictures a second, 95 to 98 % of the lost shots come back,
-  to about 0.01 s, and at most 1 in 1,000 is wrong. Such a shot is marked (`ShotEvent.found`): where a server sends gun
-  sounds of its own instead of the events, that sound is the one of the shot, and not the game's.
+  In HLTV demos that have all their shots it finds none. Of complete demos thinned to 31 pictures a second, 95 to 98 %
+  of the lost shots come back, to about 0.01 s, and at most 1 in 1,000 is wrong. Such a shot is marked
+  (`ShotEvent.found`): where a server sends gun sounds of its own instead of the events, that sound is the one of the
+  shot, and not the game's.
 
 ## Stack and layout
 
@@ -100,7 +105,7 @@ Two kinds of demos:
   parameter properties, decorators): `src/demo/**`, `server/**` and `tools/**` must run in plain
   Node (`node file.ts`) too.
 - Installed program: Electron (`electron/main.ts`, built into `dist-electron/main.mjs` by
-  `vite.electron.config.ts`; installer by electron-builder, settings in `package.json` "build").
+  `electron/vite.config.ts`; installer by electron-builder, settings in `package.json` "build").
   It runs the local API on 127.0.0.1 at a free port and shows the page at the fixed address
   http://kzds.localhost/, whose requests it passes to that server (`protocol.handle`), so the
   page's localStorage (kept per address) survives restarts. `electron/preload.cjs` gives the page
@@ -108,11 +113,11 @@ Two kinds of demos:
   the text of a problem report). See "Closing, the log and problem reports" and "Updates and
   releases".
 - Without the installer: `server/main.ts` serves the built app on http://127.0.0.1:27080 and opens
-  it in an Edge app window (`msedge --app=...`); `CS Demo Studio.cmd` starts it. During development
+  it in an Edge app window (`msedge --app=...`); `tools/CS Demo Studio.cmd` starts it. During development
   `npm run dev` (Vite on http://127.0.0.1:5173) mounts the same API.
 - Where files go (`server/paths.ts`): development keeps settings, temp files and the download
-  index in `data/` and downloads in `data/demos` (or the folders set in `.env`, see
-  `.env.example`). The installed program sets `KZDS_DATA_DIR` (%APPDATA%\CS Demo Studio),
+  index in `data/` and downloads in `data/demos` (or the folders set in `.env` in the main folder, a copy
+  of `docs/example.env`). The installed program sets `KZDS_DATA_DIR` (%APPDATA%\CS Demo Studio),
   `KZDS_VIDEOS_DIR` and `KZDS_DOWNLOADS_DIR` (Windows' real Videos and Downloads folders) before it
   loads the server; videos go to `Videos\CS Demo Studio`, downloads to
   `Downloads\CS Demo Studio`.
@@ -140,6 +145,7 @@ src/app/, src/ui/, index.html, src/main.ts   app shell and the CS 1.6 style UI
 server/         the local API
   server/api.ts           routes, settings, demo list, request checks
   server/content.ts       fetches a server's own files
+  server/demohead.ts      the map in the first bytes of a demo
   server/edits.ts         /api/edits: the saved edits and their earlier versions
   server/env.ts           loads .env when running from source
   server/export.ts        /api/export/* and /api/reveal
@@ -164,7 +170,9 @@ electron/       installed program
   log.ts, report.ts       logs/studio.log and the text of a problem report
   said.ts                 what a person is told once
   smoke.ts                the launch check of a build
+  madeupupdate.ts         an update that does not exist, to try the start screen with (development only)
   preload.cjs, splash/    what the pages get of the program; the start screen
+  vite.config.ts, build/  how main.ts is built; the icon and the installer's own steps
 src/hud/, src/audio/    CS 1.6 HUD and game sound
 src/highlights/ highlight detection, the project (clips, movie, undo, saving), the Clips screen
 src/edit/       the Edit screen
@@ -182,8 +190,8 @@ src/clips/      render and export engine
   src/clips/pictures.ts   the pictures of a video through the encoder, past a lost graphics card
   src/clips/card.ts, wait.ts   whether the graphics card is there; waiting that has an end
   src/clips/mp4/          MP4 writer, WebCodecs encoders, upload to /api/export/file/*
-tools/          node scripts (parse-demo.ts, detect-highlights.ts, map checks, make-icon.py), the launch
-                check and the upgrade test, the owner's release tools
+tools/          CS Demo Studio.cmd (starts server/main.ts), node scripts (parse-demo.ts, detect-highlights.ts,
+                map checks, make-icon.py), the launch check and the upgrade test, the owner's release tools
 test/           unit tests (*.test.ts, run with npm test) and browser test pages (served by Vite at /test/...)
 ```
 
@@ -284,21 +292,24 @@ were read out of the game's client library; the function they come from is named
 The game shows the ammo count of a demo when the server's CurWeapon message arrives, not at the
 shot: it does not predict the clip while it plays a demo. The Studio does the same.
 
-Apart from that freeze time second, the round clock of the comparison clips is sometimes a
-second off the game's. That is the rig, not the Studio: the rig skips ahead with `startmovie` at 4 frames a second, so the game reads a
-RoundTime that arrives during the skip on the next quarter second and its clock runs up to a
+The comparison rig is a private set of tools, not in this repository: it records stretches of a demo
+with the real game and lays the program's picture and sound beside them. In these comparison clips
+the round clock is, apart from that freeze time second, sometimes a second off the game's. That is
+the rig, not the Studio: the rig skips ahead with `startmovie` at 4 frames a second, so the game
+reads a RoundTime that arrives during the skip on the next quarter second and its clock runs up to a
 quarter second late. The Studio anchors the clock at the message's own time.
 
 ## Camera paths and field of view
 
-A camera effect of a movie item is first person of a player (`pov`, `victim`) or a camera path
-(`path`). A path is a list of keys, each `{ id, time, origin, angles, fov }`: a demo time, a place,
-GoldSrc angles and the CS fov at 4:3 (90 = normal). A field of view effect (`fov`) is a list of
-`{ id, time, fov }` for the first person view. Both kinds of effect span from their first key to
-their last (`start` / `end` follow the keys, `fitKeys` in `src/highlights/edit.ts`); with a single
-key they hold that key over the span they were given, so one camera key is a still camera. Keys
-are demo times of their item: they stay put when the item is trimmed or moved, and a split gives
-both halves a copy of an effect that crosses it, with every key, so the motion goes on over the cut.
+A camera effect of a movie item is first person of a player (`pov`, `victim`), a camera path
+(`path`), or an orbit or follow camera (`orbit`, `follow`, see "Orbit and follow cameras"). A path
+is a list of keys, each `{ id, time, origin, angles, fov }`: a demo time, a place, GoldSrc angles
+and the CS fov at 4:3 (90 = normal). A field of view effect (`fov`) is a list of `{ id, time, fov }`
+for the first person view. Both kinds of effect span from their first key to their last (`start` /
+`end` follow the keys, `fitKeys` in `src/highlights/edit.ts`); with a single key they hold that key
+over the span they were given, so one camera key is a still camera. Keys are demo times of their
+item: they stay put when the item is trimmed or moved, and a split gives both halves a copy of an
+effect that crosses it, with every key, so the motion goes on over the cut.
 
 `src/clips/campath.ts` works the camera out, as a pure function of demo time (no clock, no state,
 no DOM), so the preview and the export get the same picture:
@@ -340,9 +351,11 @@ frame and draws the clip under the playhead from that camera, without HUD or tra
 and a dot where the path camera is. A square can be dragged: the key moves in the view plane. The
 exporter never passes `lookFrom`, and while the movie plays the preview is always the movie itself,
 so neither an export nor the path camera's own picture can show the paths. A camera key (C, or the
-diamond in the settings) stores the fly camera at the playhead, replacing a key that is there (`MIN_KEY_GAP`); the first
-key of an item makes its path, later ones join the picked path, else the one the playhead is in,
-else the nearest. Picking a key puts the playhead on it and the fly camera in it.
+diamond in the settings) stores the fly camera at the playhead, replacing a key that is there
+(`MIN_KEY_GAP`); the first key of an item makes its path, later ones join the picked path, else the
+one the playhead is in, else the nearest. A path with another camera between it and the playhead is
+not joined: the key starts one of its own (`keyReaches`). Picking a key puts the playhead on it and
+the fly camera in it.
 
 ## The side panel of the Edit screen
 
@@ -438,11 +451,11 @@ listener of the sound) treats both alike: no weapon in hand, no crosshair, and t
 body is drawn. A plan made without a `MoveWorld` (layouts) has the same times and shows the
 clip's first person in place of a move.
 
-Picking "Path" on an orbit or a follow camera (`moveToPath`) puts a key about every 0.4 seconds along the move (and at
-least one per 90 degrees of an orbit) with the camera the move has there, and makes the effect a
-`path`. The path is on the move's camera at every key and eases in and out at its two ends; where
-the wall pull-in changes the camera's distance at once, the path runs smoothly between the two
-keys instead.
+Picking "Path" on an orbit or a follow camera (`moveToPath`) puts a key about every 0.4 seconds
+along the move, every 0.2 when it has a flight (and at least one per 90 degrees of an orbit), with
+the camera the move has there, and makes the effect a `path`. The path is on the move's camera at
+every key and eases in and out at its two ends; where the wall pull-in changes the camera's distance
+at once, the path runs smoothly between the two keys instead.
 
 ## The speed line
 
@@ -464,10 +477,10 @@ DOM):
   handles that fill the stretch one smooth S, and handles too long for the stretch are shortened
   together;
 - for the two clocks the line is cut into straight pieces (an ease into pieces of about 4 ms of
-  demo). On a straight piece the video seconds are a logarithm of the speeds and the way back is
-  an exponential, so demo time <-> video time is exact both ways, continuous and never runs
-  backwards. `speedSegments` gives those pieces for a demo range and `outputLength` the video
-  seconds the range takes.
+  demo, 8 to 96 of them). On a straight piece the video seconds are a logarithm of the speeds and
+  the way back is an exponential, so demo time <-> video time is exact both ways, continuous and
+  never runs backwards. `speedSegments` gives those pieces for a demo range and `outputLength` the
+  video seconds the range takes.
 
 The planner (`src/clips/plan.ts`) takes its segments from there (`buildSegments`), so the preview,
 the exporter and the sound all use one clock. Every output frame is drawn at its own demo time:
@@ -589,24 +602,25 @@ hardly move, so this is what keeps an export with motion blur fast. Frames with 
 are drawn once, as always.
 
 The viewer does the averaging (`ViewerApi.blend`, `src/render/viewer.ts`): each sample is drawn
-onto the canvas as any frame, copied into a texture and added to a 32 bit float texture; the sum
-divided by the count is drawn back onto the canvas. A sum in floats gives every sample its full
-weight however many there are, which mixing 8 bit pictures one over the other does not. The
-samples are mixed as the picture's own values (gamma space), as frame blending of recorded frames
-does. `RenderOptions.frameTime` tells the viewer how long a frame of the video is, so a muzzle
-flash (which the game shows for one drawn frame) lasts one frame of the video however many
-samples that frame is made of. Samples that differ only in their point of the lens (depth of
+onto the canvas as any frame, copied into a texture and added to a float texture (32 bit, or 16
+bit where the graphics card cannot blend into those; with neither there is no motion blur and no
+focus); the sum divided by the count is drawn back onto the canvas. A sum in floats gives every
+sample its full weight however many there are, which mixing 8 bit pictures one over the other does
+not. The samples are mixed as the picture's own values (gamma space), as frame blending of
+recorded frames does. `RenderOptions.frameTime` tells the viewer how long a frame of the video is,
+so a muzzle flash (which the game shows for one drawn frame) lasts one frame of the video however
+many samples that frame is made of. Samples that differ only in their point of the lens (depth of
 field without motion blur) show the same scene: after the first the viewer leaves the scene as it
 is and only moves the camera.
 
 Three ways to draw (`BlendMode` in `src/clips/compositor.ts`): an export draws every sample of
 every frame; playback draws one picture per frame without either effect, because it has to keep
 up; the paused preview draws that one picture when a frame is first shown (so scrubbing costs
-what it did) and then adds samples for 24 ms per screen refresh, showing the average as it grows,
-until all are in (`FrameSource.settled`), and then rests. A seek is a new frame and an edit a new
-source, so both start it again, and so does a file that arrives late (`ViewerApi.contents`). The
-paused frame ends as exactly the picture the export makes, at the size of the view. The fly
-camera's view has neither effect.
+what it did) and then adds samples for 24 ms each time the view is drawn, showing the average as
+it grows, until all are in (`FrameSource.settled`), and then rests. A seek is a new frame and an
+edit a new source, so both start it again, and so does a file that arrives late
+(`ViewerApi.contents`). The paused frame ends as exactly the picture the export makes, at the size
+of the view. The fly camera's view has neither effect.
 
 What it costs, measured on the development PC (10 seconds of 1280x720 at 60 frames a second, one
 first person clip with a lot of movement; a 1920x1080 export took the same time, the work is in
@@ -623,9 +637,9 @@ filling the scene, not in the pixels):
 On the Edit screen both are range effects with a lane each. Motion blur has one slider (Amount).
 A focus effect shows a diamond per key; G or the diamond in its settings puts a key at the playhead
 with the target and strength the focus has there, a double click on the Focus lane does the same at the
-mouse, and the key's settings pick the player or the distance and the strength. A new focus
-effect starts on the player killed first in its range (on the clip's own player under a path or
-a move camera), at a fixed distance when nobody was killed.
+mouse, and the key's settings pick the player or the distance and the strength. A new focus effect
+starts on the player killed first in its range, else on the last one killed before it (on the clip's
+own player under a path or a move camera), and at a fixed distance when there is neither.
 
 ## When the view is drawn
 
@@ -679,7 +693,7 @@ sound comes back when the playhead has rested for 0.1 s, and up to 0.5 s after r
 
 Sounds are read like in the game: plain PCM files, and nothing else (`src/audio/wav.ts`). A browser could play
 packed ones too, but a few kilobytes of those can hold hours of silence. All sounds of a demo together have
-at most 128 million samples (`MAX_SAMPLES`). A file that cannot be read costs only its own sound.
+at most 134 million samples (`MAX_SAMPLES`). A file that cannot be read costs only its own sound.
 
 ## Export formats, vertical video and the render queue
 
@@ -710,9 +724,10 @@ every size at every frame rate is tried with a real one-frame encode (`encoderOf
 `src/clips/mp4/webcodecs.ts`, about twelve seconds in the background on the development PC). The
 answer is yes, no or failed. Only a no of the encoder itself greys a format out for good, with one line
 that says why. A try that went wrong (the graphics card restarted, no picture came in time) is made
-again after 3 seconds, up to four times, at the next visit of the screen, and when the 3D view has come
+again after 3 seconds, up to three times, at the next visit of the screen, and when the 3D view has come
 back. A size larger than the graphics card's largest drawing buffer is greyed out too. When nothing at
-all encodes in the page (exports then go through ffmpeg) nothing is greyed out.
+all encodes in the page, nothing is greyed out: the export then goes through ffmpeg where the PC has it,
+or says why it cannot be made.
 
 Measured on the development PC (GeForce RTX 2070, Chromium 156), H.264 High, hardware and software
 asked for separately, each with `VideoEncoder.isConfigSupported` and a real encode of six frames.
@@ -794,9 +809,10 @@ then. The server tries for 15 seconds, then gives the file its name as a second 
 works while the file is open), then copies it. When nothing of that works the complete file stays under
 its `.part` name, and the export says where it is. A marker (`<data>/tmp/<pid>-<id>.part.json`) says what
 each `.part` file is: by it the next start deletes what never got finished and gives a complete video its
-name. Demo files are written in the same way. An export that nothing was heard of for ten minutes of awake
-time is given up; a slow one says every minute that it is still there. When the program ends, unfinished files
-are deleted, and one that is just getting its name has three more seconds.
+name. Demo files are written in the same way, but one that cannot get its name is deleted and its export
+fails. An export that nothing was heard of for ten minutes of awake time is given up; a slow one says every
+minute that it is still there. When the program ends, unfinished files are deleted, and one that is just
+getting its name has three more seconds.
 
 ### Vertical pictures
 
@@ -812,9 +828,9 @@ cropped out of finished pixels.
   which opens the camera of the scene by it. The picture that is drawn decides, not the job: the
   same job drawn into the 16:9 view of the Edit screen is not widened.
 - The weapon in hand keeps the game's own projection at every step. Its model ends just below the
-  game's picture, so a wider angle would show where the arm stops. Shell casings and tracers,
-  which start at the weapon but are drawn in the scene, start a little nearer the middle of a
-  widened picture than the weapon is.
+  game's picture, so a wider angle would show where the arm stops. Shell casings, which start at
+  the weapon but are drawn in the scene, start a little nearer the middle of a widened picture
+  than the weapon is.
 - HUD: the HUD's scale is `min(height / 600, width / 800)` (`hudScale` in `src/hud/hudlogic.ts`),
   so a picture of 4:3 or wider is laid out as before and a narrower one is laid out by its width:
   the virtual screen is 800 wide and as tall as the shape makes it, and every part is placed from
@@ -876,10 +892,10 @@ What the game's client adds when it draws another player, and where the Studio d
   `ex_interp` comes from their config (`src/app/netcvars.ts`, clamped as the game clamps it:
   at least 1 / `cl_updaterate`, at most 0.1). The player who recorded is not delayed, and in HLTV
   demos nothing is added, because there the watched player is delayed just like the others.
-  Measured on the comparison rig (own-glock): the shirt of a running player fits the game's
-  recording within a quarter of a frame. Grenades, dropped weapons and doors use the same delay
-  (`entitiesAt`); between two states that follow each other within 0.15 s they are on the line
-  from one to the next.
+  Measured on the comparison rig: the shirt of a running player fits the game's recording within a
+  quarter of a frame. Grenades, dropped weapons and doors use the same delay (`entitiesAt`);
+  between two states that follow each other within 0.15 s they are on the line from one to the
+  next.
 - Legs (`src/render/gait.ts`, from the game's StudioEstimateGait and StudioProcessGait). The
   game keeps a state per player: the yaw of the legs, the frame of the leg cycle and where he was
   drawn last. Every drawn frame: the step from the last place gives the speed (three axes; below
@@ -949,11 +965,11 @@ the same. `ShotEvent` carries the event's spread (`fparam1/2`) and punch angle (
 `src/render/bullets.ts` walks each bullet through the map as `EV_HLDM_FireBullets` does (view
 angles + punch + spread, penetration per weapon and bullet kind, texture type from
 `sound/materials.txt`, players and solid brush entities in the way), and `src/render/effects.ts`
-draws what the game's effect code spawns with the engine's numbers: a bullet hole (`{shot1-5`, `{bproof1`, `{break1-3`) plus an exit hole behind thin walls,
-dust and sparks, and the wall puff sprite tinted by the material. Shells are `src/render/shells.ts`
-(the weapon event, or the game's `Brass` message for AWP / Scout / pump shotgun). The per-shot
-work (bullet paths, shell flights) lives in `src/render/shotsim.ts` so the picture and the
-sound use the same results.
+draws what the game's effect code spawns with the engine's numbers: a bullet hole (`{shot1-5`,
+`{bproof1`, `{break1-3`) plus an exit hole behind thin walls, dust and sparks, and the wall puff
+sprite tinted by the material. Shells are `src/render/shells.ts` (the weapon event, or the game's
+`Brass` message for AWP / Scout / pump shotgun). The per-shot work (bullet paths, shell flights)
+lives in `src/render/shotsim.ts` so the picture and the sound use the same results.
 
 From the server's own messages: blood spray and drops (`TE_BLOODSPRITE`), the headshot jet
 (`TE_BLOODSTREAM`), blood and scorch marks (`TE_WORLDDECAL` / `TE_DECAL`), grenade spark
@@ -961,10 +977,11 @@ showers (`TE_SPARKS`), helmet sparks (`TE_STREAK_SPLASH`).
 
 Decals come from `decals.wad` (`src/render/decals.ts`) and are placed like the engine's
 `R_DecalNode`: `MapModel.decalPolys` (`src/render/map/surfaces.ts`) cuts the decal to every
-face within 4 units, along the face's own texture axes, one decal texel per world unit. They are wiped at the game's
-`decal_reset` event and at every round start, and the newest 600 are kept. Marks on doors and
-crates are stored in the entity's space and move with it. A mark takes the light of the wall under
-it (`MapModel.lightOnLine`), as the game draws decals under the lightmap.
+face within 4 units, along the face's own texture axes, one decal texel per world unit. They are
+wiped at the game's `decal_reset` event and at every round start, and the newest 600 are kept; the
+map's own marks (infodecal) stay. Marks on doors and crates are stored in the entity's space and
+move with it. A mark takes the light of the wall under it (`MapModel.lightOnLine`), as the game
+draws decals under the lightmap.
 
 Spray logos (`TE_PLAYERDECAL`): the picture is not in the demo. The server announces each
 player's logo by the MD5 of its file (`svc_customization`, kept as effect `logo`), and the game
@@ -988,10 +1005,10 @@ upward (`R_FlickerParticles`).
 
 Flashbang whiteout: the recorded `ScreenFade` is used when the camera is the recorder's screen.
 For every other view (all of an HLTV demo), `src/render/flashblind.ts` works the fade out the way
-the server does (`RadiusFlash`: 1500 units, line of sight, facing or not, stacking). On
-a real de_inferno client demo it gives the five recorded fades within 1 % (durations 4.10 / 5.64 / 11.24 s
-against 4.05 / 5.58 / 11.16 recorded). The game shows no whiteout where the demo holds none, so
-the worked-out one can be switched off (`RenderOptions.flashWhiteout`, the Whiteout box).
+the server does (`RadiusFlash`: 1500 units, line of sight, facing or not, stacking). On a real
+de_inferno client demo it gives the recorded fades to within about 1 % (durations 4.10 / 5.64 /
+11.24 s against 4.05 / 5.58 / 11.16 recorded). The game shows no whiteout where the demo holds none,
+so the worked-out one can be switched off (`RenderOptions.flashWhiteout`, the Whiteout box).
 
 Blood of a hit (`TE_BLOODSPRITE`): `src/render/blood.ts` follows the engine's `R_BloodSprite`.
 One roll of 1 to 3 is added to the palette colour sent; the spray takes that entry and the drops
@@ -1048,9 +1065,9 @@ server and the tests share them:
 - `kindOf(path)`: map (`maps/*.bsp`), wad (`*.wad`), model (`models/**.mdl`), sprite
   (`sprites/**.spr`), sound (`sound/**.wav`), sky (`gfx/env/*.tga|bmp`), or null. Only these kinds
   are ever fetched. A program, script or config file has no kind.
-- `looksLike(kind, firstBytes)`: a fetched file must start the way its kind does (BSP version 30,
-  `WAD3`, `IDST` / `IDSQ`, `IDSP`, `RIFF....WAVE`, `BM` or a plausible TGA header). A web server's
-  error page sent with status 200 fails this.
+- `looksLike(kind, head, path)`: a fetched file must start the way its kind does (BSP version 29 or
+  30, `WAD2` / `WAD3`, `IDST` / `IDSQ`, `IDSP`, `RIFF....WAVE`, `BM` or a plausible TGA header). A
+  web server's error page sent with status 200 fails this.
 - `stockModelPath(path)` and `teamModelPath(team)`: what stands in for a model that is not there.
 
 Opening a demo (`src/app/loaddemo.ts`, step 3 of 6, `src/app/serverfiles.ts`): the page posts the
@@ -1106,15 +1123,15 @@ odd habits. Only silence counts, never slowness:
 
 - An address without any answer yet gets 5 seconds. One that has answered gets 20 seconds without a byte,
   and so does a file that has begun. "Not found", a redirect and a closed connection are answers. The first
-  lines of a file are none, only the whole file is. What is arriving is never stopped, except by Cancel, by
-  the limits above and by a full disk.
+  lines of a file are none, only the whole file is. What is arriving is never stopped, except by Cancel and
+  "Open without them", by the end of the program, by the limits above and by a full disk.
 - Two requests feel the way, four go out once a file begins to arrive, and the rest when it is known that
   the address answers. Maps come first. A request that the host ignored or closed while it was sending
   another file is made again at the end, one after the other: some hosts take one connection at a time.
   Four silent requests since the last whole file end the job.
 - An address that cost at least a second and sent nothing is remembered for 30 minutes. The next opening
-  asks it for one file, another one than before, and waits 1.5 seconds, so a server that is back is found
-  again.
+  asks it for one file (the map when that is missing, else another one than before) and waits 1.5 seconds,
+  so a server that is back is found again.
 - "Open without them" in the loading window opens the demo with what is there. "Try again" in the list of
   server files waits 20 seconds, and "Open the demo again" shows what has come since
   (`ServerFilesReport.late`).
@@ -1126,19 +1143,20 @@ anything real (also in `spr.ts`, `tga.ts`, the light maps, the sky and the textu
 brackets next to a limit is the most found in 252 maps, 2160 models and 933 sprites). Whoever finds a file
 that was read and cannot be used calls `noteDamaged` (`src/core/damaged.ts`). Opening a demo collects the
 notes after the map and after the models: a fetched file is deleted and listed as missing, so "Try again"
-gets a good one, and a file of a game folder stays and is named. The demo opens without the map, or with
-the stock model.
+gets a good one, and a file of a game folder stays: the view names it when it is the map, any other one is
+only in the log. The demo opens without the map, or with the stock model.
 
 Texts and edits files of strangers. Of what a player tells about himself 255 letters are kept, as in the game,
 and a line of chat is broken without measuring more than may fit on it (`wrapRuns` in `src/hud/hudlogic.ts`).
 An edits file next to a demo is read up to 4 MB (`SIDECAR_BYTES` in `src/core/sidecar.ts`).
 
 Limits besides the ones above: 1200 requests for one demo, redirects included; three other hosts that
-redirects may lead to; 4 KB or one second of a page that is no file; no ports below 1024 but 80 and 443.
-The folder is kept under 4 GB: above it the files used longest ago are deleted until it is at 90 percent
-(`used` in `server-files.json`), but none that the demo being opened uses (the page sends them all as
-`keep`). A full disk ends the job with that reason. Half files are deleted when a job ends and when the
-program quits (`stopAllContentJobs`); those of a crash before the next fetch, or when Settings is opened.
+redirects may lead to; 4 KB or one second of a page that is no file; no ports below 1024 but 80 to 89, 443
+and 800 to 899. The folder is kept under 4 GB: above it the files used longest ago are deleted until it is
+at 90 percent (`used` in `server-files.json`), but none that the demo being opened uses (the page sends them
+all as `keep`). A full disk ends the job with that reason. Half files are deleted when a job ends and when
+the program quits (`stopAllContentJobs`); those of a crash before the next fetch, or when Settings is
+opened.
 
 ## Saved edits
 
@@ -1196,7 +1214,7 @@ the last state is sent when the page goes away.
 
 Taking a clip off the movie. A clip that leaves in one go (its tick, thrown away) comes back with all its
 pieces and effects, at the end of the movie: a piece that was cut out while others stayed is marked with
-`after` and stays out. A clip whose last piece was taken off by itself comes back whole. "Start over" makes
+`after` and stays out. A clip whose last piece was taken off by itself comes back whole. "Reset clip" makes
 it raw again.
 
 Browser storage of older versions (`src/highlights/oldstorage.ts`: "kzds-projects" up to 3.1, with a copy
@@ -1230,9 +1248,9 @@ whenever a demo is opened, also when it has a file (`EditsStore.lookBack`, `weig
   same file name again and again. Opening a demo takes about 45 ms without old records and about 130 next to
   600 of them on the development PC.
 
-An edits file next to a demo (`<name>.studio.json`, "Export formats" below) is offered when there are
-edits already. A clip out of it stands for the found clip of the same moment, which is then not listed a
-second time.
+An edits file next to a demo (`<name>.studio.json`, written with every exported demo file:
+`src/highlights/demoexport.ts`) is offered when there are edits already. A clip out of it stands for the
+found clip of the same moment, which is then not listed a second time.
 
 ## Closing, the log and problem reports
 
@@ -1248,18 +1266,19 @@ the program stays open after all.
 Work under way (`setBusy` in `src/app/desktop.ts`, `electron/busy.ts`): Windows stays awake, the taskbar
 button shows the progress and flashes at the end, and closing asks.
 
-A window always comes. The start screen is taken away 8 seconds after the page of the program was ready
-unless a question or a download is really on it, and after 15 seconds when the page is not ready either; the
-program's window is then shown as it is. One that has still not come up is given up at once when the
-program is started a second time. A page
-that cannot be loaded, or has crashed, is said and can be loaded again.
+A window always comes. When the page of the program is ready, or after 15 seconds without that, the start
+screen ends by itself and the program's window is shown as it is. A start screen that does not end is taken
+away 8 seconds later, unless a question or a download is really on it. One that has not come up at all is
+given up at once when the 15 seconds are over or the program is started a second time. A page that cannot be
+loaded, or has crashed, is said and can be loaded again.
 
 The log (`electron/log.ts`): `<data>/logs/studio.log` and, before it, `studio.old.log`, at most 1 MB each.
-Everything the program writes to the console is in it, and the warnings and errors of its page. Lines that
-repeat are counted. The Windows user name is taken out of every path before a line is written.
-`<data>/updates.log` has the updater library's own messages in full. "Report a problem..." in Settings
-shows facts about the program and the PC, the open demo's map and the last lines of the log, to be read
-and copied; nothing is sent.
+What the program writes to the console is in it, and the warnings and errors of its page. Warnings and
+errors that repeat, and more than 200 entries in 10 seconds, are only counted, and an entry is cut after
+4000 characters. The Windows user name is taken out of every path before a line is written.
+`<data>/updates.log` has the updater library's own messages in full. "Report a problem..." in Settings shows
+facts about the program and the PC, the open demo's map and the last lines of the log, to be read and
+copied; nothing is sent.
 
 Small files that must not get lost go through `server/files.ts`: written under another name and renamed
 (`renameWithRetry` waits for a virus scanner that holds the file), read with one of four answers (found,
@@ -1295,7 +1314,7 @@ Installing: save, hide the window, check the file; when it is good, close the wi
 `<data>/installing.json`, start the installer. When the next start is still the old version, it says once
 that the update was not installed. How a release is made is in [RELEASING.md](RELEASING.md).
 
-The installer is electron-builder's, with a few steps of its own in `build/installer.nsh`, because the
+The installer is electron-builder's, with a few steps of its own in `electron/build/installer.nsh`, because the
 program file got a new name after version 3.1. Without them the old icons and a taskbar pin would be deleted
 and a person's own shortcuts would lead nowhere. A copy that had the old file name once keeps it as a second
 name of the program (a hard link). Its registry says that there are no icons to keep, so that the setup of 3.1
@@ -1303,25 +1322,28 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
 
 ## Module interfaces (see src/contract/modules.ts for the exact types)
 
-- **A demo**: `parseDemo(bytes, opts) -> TimelineData`, `createTimeline(data) -> DemoTimeline`,
+Comments in the code call the modules by these letters ("module B" is the map).
+
+- **A (demo)**: `parseDemo(bytes, opts) -> TimelineData`, `createTimeline(data) -> DemoTimeline`,
   `timelineTransferables(data)`, `parseDemoInWorker(bytes, opts) -> Promise<DemoTimeline>`
   (`src/demo/client.ts` + `src/demo/worker.ts`), `killsByRound(tl, slot)`,
   `coverageOf(tl, slot, start, end)` (`src/demo/analysis.ts`).
-- **B map**: `loadMap(fs, mapName, onProgress?) -> Promise<MapModel>` (`src/render/map/index.ts`);
-  `parseSprite` (`src/formats/spr.ts`), `parseHudTxt` (`src/formats/hudtxt.ts`), `decodeTga`
-  (`src/formats/tga.ts`), plus `bsp.ts`, `wad.ts`.
-- **C viewer**: `class Viewer implements ViewerApi` (`src/render/viewer.ts`), constructor
+- **B (map)**: `loadMap(fs, mapName, onProgress?, opts?) -> Promise<MapModel>` (`src/render/map/index.ts`;
+  `opts.lightStyles`: the light styles of the demo); `parseSprite` (`src/formats/spr.ts`), `parseHudTxt`
+  (`src/formats/hudtxt.ts`), `decodeTga` (`src/formats/tga.ts`), plus `bsp.ts`, `wad.ts`.
+- **C (viewer)**: `class Viewer implements ViewerApi` (`src/render/viewer.ts`), constructor
   `(canvas: HTMLCanvasElement, fs: GameFS)`; `src/formats/mdl.ts`.
-- **D app/UI/server**: `src/main.ts` boots the app; `src/app/` holds the `AppContext`
+- **D (app, UI, server)**: `src/main.ts` boots the app; `src/app/` holds the `AppContext`
   implementation and `src/app/api.ts` (`ServerApiClient`); `src/ui/vgui.css` + widgets; `server/`.
-- **E HUD/audio**: `loadHud(fs) -> Promise<CsHud>` (`src/hud/index.ts`); `class GameAudio
-  implements GameAudioApi` (`src/audio/gameaudio.ts`), constructor `(fs: GameFS, tl: DemoTimeline)`.
-- **F clips, edit, export**: `mountHighlights(hosts, app) -> Project` (`src/highlights/index.ts`)
+- **E (HUD, audio)**: `loadHud(fs) -> Promise<CsHud>` (`src/hud/index.ts`); `class GameAudio
+  implements GameAudioApi` (`src/audio/gameaudio.ts`), constructor
+  `(fs: GameFS, tl: DemoTimeline, map?: MapModel | null)`.
+- **F (clips, edit, export)**: `mountHighlights(hosts, app) -> Project` (`src/highlights/index.ts`)
   fills the panel hosts of the three screens; `detectHighlights(tl, map?) -> Highlight[]`
   (`src/highlights/detect.ts`); render jobs from movie items in `src/highlights/edit.ts`
-  (`jobForItems`, `jobForClip`); `planJob(job)` (`src/clips/plan.ts`),
-  `createJobSource(job, app) -> FrameSource` (`src/clips/compositor.ts`),
-  `exportJob(job, app, onProgress, signal) -> Promise<ExportResult>` (`src/clips/exporter.ts`).
+  (`jobForItems`, `jobForClip`); `planJob(job, world?) -> JobPlan` (`src/clips/plan.ts`),
+  `createJobSource(job, app, options?) -> JobSource` (`src/clips/compositor.ts`),
+  `exportJob(job, app, onProgress, signal?, extras?) -> Promise<ExportResult>` (`src/clips/exporter.ts`).
 
 ## Server API (`server/api.ts`, `server/export.ts`, `server/sources/routes.ts`)
 
@@ -1350,7 +1372,7 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
 | POST | `/api/export/begin` | JSON `ExportBegin` | ffmpeg fallback: `{ id }`, starts ffmpeg reading image frames from a pipe |
 | POST | `/api/export/frame?id=&n=` | JPEG or PNG bytes | 204; frames may arrive out of order, server writes them in order |
 | POST | `/api/export/audio?id=` | WAV bytes | 204 |
-| POST | `/api/export/end?id=` | | `{ file, note? }` MP4 in `StudioConfig.outputDir` (H.264 crf 18 yuv420p, AAC 192k) |
+| POST | `/api/export/end?id=` | | `{ file, note? }` MP4 in `StudioConfig.outputDir` (H.264 yuv420p with the `crf` of `begin`, 18 without one; AAC 192k) |
 | POST | `/api/export/cancel?id=` | | 204, temp files removed |
 | POST | `/api/export/save?name=&ext=.dem` or `.zip` | bytes | `{ file }`; a demo file, or several in a zip, in the video folder |
 | POST | `/api/export/sidecar?for=<.dem in the video folder>` | JSON | `{ file }`; writes the `.studio.json` next to it |
@@ -1367,9 +1389,9 @@ makes new ones when somebody goes back with it; the installers from 3.2 on know 
 | POST | `/api/sites/trust?site=` | JSON `{}` | `SiteList` with the page that `maybe` leads to: the person has said that it is the next one |
 | POST | `/api/sites/look?address=` | JSON `{}` | `{ site }` with demos at that address, not added yet, `{ demo }` when it is the address of a demo, or `{ pages }` to pick from when the demos are on another page |
 | POST | `/api/sites/leave` | JSON `{}` | `{}`; nobody waits for `look` any more, and the site is asked no further |
-| POST | `/api/sites/add?site=` / `/api/sites/remove?site=` | JSON `{}` | `DemoSite[]` afterwards; only a site that `look` has found can be added |
+| POST | `/api/sites/add?site=` / `/api/sites/remove?site=` | JSON `{}` | `DemoSite[]` afterwards; only a site that `look` has found, or a built-in one that was removed, can be added |
 | POST | `/api/sites/download?site=&demo=[&job=&choice=]` | JSON `{}` | `SiteJob`; downloads and unpacks a demo that the site lists. `job` and `choice`: the answer to the question of an earlier job, by the number of the choice, so that nothing but what that page had can be fetched |
-| GET | `/api/sites/job?id=` | | `SiteJob` (`downloading`, `unpacking`, `done` with `file`, `asks` with `choices`: the page about the demo has several downloads and nobody can tell which it is, `error` with a plain sentence) |
+| GET | `/api/sites/job?id=` | | `SiteJob` (`downloading`, `unpacking`, `done` with `file`, `asks` with `choices`: the downloads on the page about the demo, when it is not certain that one of them is it, `error` with a plain sentence) |
 | POST | `/api/sites/cancel?id=` | JSON `{}` | `SiteJob` once the download has stopped and its `.part` files are deleted (`error` "Stopped."); a finished job stays as it is; 404 for an unknown job |
 
 Request rules: only the app's own pages may call the API. Requests with `Origin: null`, an Origin
@@ -1384,14 +1406,16 @@ Downloads from web sites: what a file is, is read from its first bytes, never fr
 streamed to `<download folder>\<name>.<pid>-<n>.part`, its `.dem` entries are inflated as a stream and
 checked against the size and CRC in the zip, then the zip is deleted; a `.dem` is taken as it is and a `.gz`
 unpacked, and what does not begin like a demo in the end is not kept. When a link leads to a page instead, the
-program goes on to the demo with that name on it. The only demo there is taken too, but not when its name or map is
-another one or its time is far off (14 hours, or a day when one of them has no time), and not when the link was one to a file: a dead link often leads to the front page of a site
-or to "deleted", with the newest demo below. A demo keeps the name it came with; when another demo has that name already, it becomes "name (2).dem", and when it is the same demo,
-the one that is there is used. Any failure or a stop deletes the partial files, and so does quitting (the installed program's
-`will-quit` and update restart, `server/main.ts` when the window is gone or on Ctrl+C:
-`stopAllDownloads()`). Each running download names its `.part` files in
-`<data>/kz-parts/<pid>-<job>.json`; the next start (`cleanStaleDownloads()`) deletes the files of
-markers whose program is no longer running. Two downloads of the same demo share one job.
+program goes on to the demo with that name on it. To another one it goes on only when nothing there leaves a
+doubt, else it asks (`onedemo.ts`, below). When the link was one to a file it does neither: a dead link often
+leads to the front page of a site or to "deleted", with the newest demo below. (A page without any download can
+have the address of one demo in a script. That one is taken, unless its name, map or time speaks against it.) A
+demo keeps the name it came with; when another demo has that name already, it becomes "name (2).dem", and when it
+is the same demo, the one that is there is used. Any failure or a stop deletes the partial files, and so does
+quitting (the installed program's `will-quit` and update restart, `server/main.ts` when the window is gone or on
+Ctrl+C: `stopAllDownloads()`). Each running download names its `.part` files in
+`<data>/kz-parts/<pid>-<job>.json`; the next start (`cleanStaleDownloads()`) deletes the files of markers whose
+program is no longer running. Two downloads of the same demo share one job.
 `SitesApi.fetchDemo(site, demo, onProgress, signal)` calls `/api/sites/cancel` when `signal` aborts.
 `<data>/killzone-downloads.json` maps `nyc/<match>` or `<site>/<link>` to the `.dem` path (the name is from
 when there was one site; older versions read the file too). Beside each stands what the list said about the demo
@@ -1440,8 +1464,8 @@ and notes the built-in ones that they removed. A site is only asked when the per
   listed when the page has hardly any others.
 - `words.ts` knows what the words of a link are about, in the languages of such sites: a demo, a download, something
   that only shows, something that is done. One that is not known can be made of others ("demolist").
-- `parts.ts` has what `page.ts`, `onedemo.ts` and `certain.ts` share: the names of files, the teams in a text, and what stands around
-  a link.
+- `parts.ts` has what `page.ts`, `onedemo.ts` and `certain.ts` share: the names of files, the teams in a text, and
+  what stands around a link.
 - `facts.ts` reads map, date and size, first from the name of the file (the game's own
   `HLTV-<yymmddhhmm>-<map>`), then from what stands closest to the link: its line, its card, its row. What a row
   with several demos says counts only when it is one and the same for all. A value that is not certain is left
@@ -1452,11 +1476,12 @@ and notes the built-in ones that they removed. A site is only asked when the per
   it goes on by as many demos as the page has, or by 25 for "2" and 50 for "3", and it asks for nothing else that nobody
   knows. Whatever a link says, `/page/2/` behind the address of the list and `?paged=2` are its second page. `?page=2` is
   not: in a menu whose pages have numbers it can be "Stop HLTV". And what stands in the row of a demo is about that demo.
-  For a "2" that may be the next page, only that its address does not tell (`?nr=2`), and for an arrow or a word that
-  nobody knows with `?page=2` or `/demos/2`, "Read more" asks the person. When that page goes on with the list, the name
-  of the question is kept with the site (`paging` in `demo-sites.json`, "/" for a number behind the address): it counts
-  for the script of the list, and only for a link that asks for nothing else. A page without a new demo was not the next
-  one: no other such link is opened, and nothing is kept.
+  For a "2" that may be the next page, only that its address does not tell (`?nr=2`), and for a word that nobody knows
+  or an arrow other than the usual ones (`>`, `>>` and the like) with `?page=2` or `/demos/2`, "Read more" asks the
+  person. When that page goes on with the list, the name of the question is kept with the site (`paging` in
+  `demo-sites.json`, "/" for a number behind the address): it counts for the script of the list, and only for a link
+  that asks for nothing else. A page without a new demo was not the next one: no other such link is opened, and nothing
+  is kept.
   A list ends when it leads back, or after three pages in a row without a new demo. The window reads ten pages by
   itself and then has "Read more". A list that is read again after a while is looked at from the top: when the first
   page goes over into what is known, the rest is taken as it was, and only the last page is read once more (a thread has
@@ -1481,9 +1506,10 @@ and notes the built-in ones that they removed. A site is only asked when the per
     anybody else: no other pair, whatever sign or box it has, no other number, round or player ("Pug 168", "Semifinal 1",
     "raz0r ace" for "kix ace"), no word in the row of the link that nobody knows, no other map, day, score or time, no line
     such as "Latest demos", "Previous match", "Anticheat" or "Demo: expired". Of map, day, time and score the nearest above
-    the link counts, so the second map of a match is not taken for the first. Or the name of the file has both teams. Or the address has the
-    number of the match, or the file its moment, and the title above the link is not the one of another match: two matches
-    of a league begin at the same time. Two links that pass ("HLTV" and "POV") are a question, and two mirrors are one file.
+    the link counts, so the second map of a match is not taken for the first. Or the name of the file has both teams. Or
+    the address has the number of the match, or the file its moment, and the title above the link is not the one of another
+    match: two matches of a league begin at the same time. Two links that pass ("HLTV" and "POV") are a question, and two
+    mirrors are one file.
   - Every rule there is a veto, because no program knows all the ways in which a site can name another match. One veto
     too many costs a click, one too few opens the wrong demo. So a new rule belongs there only when it takes something
     away.
@@ -1496,9 +1522,9 @@ and notes the built-in ones that they removed. A site is only asked when the per
   - A file that was found and does not have the name of the listed one must have been recorded on the map that the
     list says. One that the person picked is taken as it is. It is noted as that download and not as the demo of the
     row, so the row asks again: a match can have a demo for each map, and a pick can be wrong.
-- A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 20,000
-  demos; `test/site-pages.test.ts` has pages made to hang it. Only links that a list has, or
-  that the page about a demo offered, can be downloaded.
+- A page is somebody else's. The reader takes time in proportion to its length and stops at 4 MB and 20,000 demos;
+  `test/site-pages.test.ts` has pages made to hang it. Only links that a list has, that the page about a demo
+  offered, or that the person typed as the address of a demo can be downloaded.
 - `address.ts` is shared with "A server's own files": only http and https, and no address of this PC or the
   local network, also not after a redirect or by a name that resolves to one. The addresses of this PC and its
   own IPv6 network count as local, although they are on the internet. A site that is itself in the person's network
@@ -1521,15 +1547,16 @@ Colours from the game's own `valve/resource/TrackerScheme.res`:
 | SelectionBG | 149 136 49 | selected row / armed menu item |
 | BaseText / ControlText | 216 222 211 | normal text |
 | BrightBaseText | 255 255 255 | armed / selected text |
-| DimBaseText / LabelDimText | 160 170 149 | secondary text |
+| DimBaseText / LabelDimText | 198 206 190 | secondary text (160 170 149 in the scheme, too faint on the panels) |
 | BrightControlText | 196 181 80 | check marks, selected control text |
 | DisabledText1 / 2 | 117 128 111 / 40 46 34 | disabled (2 = 1px inset shadow) |
 | BorderBright | 136 145 128 | lit edge (top/left of raised) |
 | BorderDark | 40 46 34 | unlit edge (bottom/right of raised) |
 | SliderTrackColor / SliderTickColor | 31 31 31 / 127 140 127 | sliders |
 
-Font: Tahoma (Verdana fallback), 12-13px, no rounded corners, no shadows, no gradients except
-what the game has, 1px bevels (raised = bright top/left + dark bottom/right; sunken = reverse).
+Font: Tahoma (Verdana fallback), 12-13px, small notes 11px, badges 9-10px, no rounded corners, no
+shadows, no gradients except what the game has, 1px bevels (raised = bright top/left + dark
+bottom/right; sunken = reverse).
 Read `valve/resource/TrackerScheme.res`, `cstrike/resource/ClientScheme.res` and the `.res`
 layouts (e.g. `DemoPlayerDialog.res`) through `/api/file?path=resource/...` for fonts and sizes.
 
@@ -1552,12 +1579,12 @@ Main window layout. The top bar is the same on every screen; the rest depends on
 |  All players       |          3D view + CS 1.6 HUD            |  [thumb] [thumb]     |
 |  CT list (blue)    |        (16:9 or 4:3 letterboxed)         |  [thumb] [thumb]     |
 |  T list (red)      |                                          |  picked clip: keep,  |
-| Rounds list        +------------------------------------------+  throw away, export |
+| Rounds list        +------------------------------------------+  throw away, export  |
 |                    | rough cut timeline: clip, trim handles   |  Movie: Edit movie   |
 +--------------------+------------------------------------------+----------------------+
-| |> ||  |<< round  >>| round  <kill  kill>  speed  12:34 / 36:10  X-ray [x] HUD [x] cam |
-| [1][2][3]...[30]  round strip: winner tint, watched player's kill marks, 3K/4K/ACE      |
-| ===========|================================= scrubber with kill ticks                |
+| |<< Round < Kill |> Play Kill > Round >>|  speed  12:34 / 36:10 round  boxes  camera |
+| [1][2][3]...[30]  round strip: winner tint, watched player's kill marks, 3K/4K/ACE   |
+| ===========|================================= scrubber with kill ticks               |
 +--------------------------------------------------------------------------------------+
                                      Clips
 
@@ -1571,6 +1598,7 @@ Main window layout. The top bar is the same on every screen; the rest depends on
                                      Edit
 
 Export: the view playing what is exported, the Export panel on the right, play bar and scrubber below.
+Boxes of the play bar: X-ray, HUD, Radar, Scoreboard, Whiteout, Weapon. Camera: First person, Chase, Free.
 ```
 
 With no demo open the view shows the start screen in large, the tape at a stop: `emptyView` in
@@ -1588,13 +1616,15 @@ Keys. Every screen: Space play/pause, Ctrl+Z / Ctrl+Y undo / redo. Clips: Left/R
 Shift+Left/Right previous/next kill, PgUp/PgDn previous/next round, X x-ray, H HUD, F free camera
 (WASD + mouse drag, Shift faster), C chase camera, 1-0 watch player, Tab scoreboard (held), I / O
 start / end of the picked clip at the playhead (mark in / out without one), comma / period one
-frame back / forward, Escape clears the marks. Edit: J / K / L play backwards / stop / forwards
-(again doubles the speed), Left/Right one frame, Shift+Left/Right previous/next mark, Up/Down
-previous/next clip edge, Home/End, I / O range for new effects, Q / W trim the start / end of the
-clip under the playhead to the playhead, S split, M marker, Delete removes the picked clip, effect,
-key, speed point or marker, Escape clears the picks, F fly camera on / off, C camera key at the
-playhead (fly camera on), V field of view key at the playhead (fly camera off), G focus key and R speed
-point at the playhead. While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split.
+frame back / forward, Escape clears the marks. Edit: J / K / L play backwards / stop / forwards (again
+doubles the speed), Left/Right or comma / period one frame, Shift+Left/Right previous/next mark,
+Up/Down previous/next clip edge, Home/End, I / O range for new effects, Q / W trim the start / end of
+the clip under the playhead to the playhead, S split, M marker, Delete or Backspace takes off what is
+picked (clip, effect, key, speed point, marker, camera, transition), Escape clears the picks and the
+range, F fly camera on / off, C camera key at the playhead (fly camera on), V field of view key at the
+playhead (fly camera off), G focus key and R speed point at the playhead, N new camera at the playhead
+or on the range, 1 to 5 the camera at the playhead (first person, victim's eyes, follow, orbit, path).
+While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split.
 
 ## Testing
 
@@ -1621,10 +1651,14 @@ point at the playhead. While the fly camera is on, W A S D Q E move it, so Q, W 
   has files that would take for ever or all the memory.
 - `npm run dev` starts Vite on http://127.0.0.1:5173 with the local API; the browser test pages
   `test/*.html` are served at http://127.0.0.1:5173/test/<page>.html. `test/ui.html`,
-  `test/ui-sites.html` (Open Demo with made-up sites; nothing reaches the network) and
-  `test/reel.html` work with made-up data; `test/demo.html`, `test/viewer.html` and
-  `test/audio.html` need Counter-Strike 1.6 and at least one demo in the demo list
-  (`?demo=<name prefix>` picks one).
+  `test/ui-sites.html` (Open Demo with made-up sites; nothing reaches the network), `test/ui-firstrun.html`
+  (the start on a PC where the game was not found), `test/ui-updates.html` (what Settings shows about
+  updates, and the problem report) and `test/reel.html` work with made-up data; `test/demo.html`, `test/viewer.html` and
+  `test/audio.html` need Counter-Strike 1.6 and at least one demo in the demo list. The first two
+  have a list to pick from; `?demo=` picks one by its whole file name in `demo.html` and by the
+  start of it in `audio.html`.
+- `test/docs.test.ts` reads the documents of this repository: every link, heading and picture they point to
+  has to be there. `test/product-name.test.ts` looks for the program's old name.
 - Some tests also check the installed game when it is there (for example
   `node test/viewer.bullets.test.ts --maps` with de_dust2), and `node test/demo-writer.test.ts`
   trims the demos it finds; they skip what is missing.
