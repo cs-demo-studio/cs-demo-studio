@@ -8,16 +8,16 @@ CS Demo Studio turns your Counter-Strike 1.6 demos into videos, without starting
 
 <a href="https://github.com/cs-demo-studio/cs-demo-studio/releases/download/v0.0.0/CS-Demo-Studio-Setup-0.0.0.exe"><img src="https://raw.githubusercontent.com/cs-demo-studio/cs-demo-studio/main/docs/images/download-installer.png" width="280" height="50" alt="Download the installer"></a>
 
-About 110 MB, for Windows 10 and 11. There is also a [portable zip](https://github.com/cs-demo-studio/cs-demo-studio/releases/download/v0.0.0/CS-Demo-Studio-0.0.0-portable.zip) that runs without installing. If you have the program already, it offers you this version by itself.
+About 110 MB, for Windows 10 and 11. There is also a [portable zip](https://github.com/cs-demo-studio/cs-demo-studio/releases/download/v0.0.0/CS-Demo-Studio-0.0.0-portable.zip) that runs without installing: unpack all of it into a folder first. If you have the program already, it offers you this version by itself.
 
 ## What you need
 
-- Counter-Strike 1.6 on the same PC. Its maps, models and sounds belong to Valve, so they are not in the download: the program takes them from your game.
-- A demo recorded since October 2008 (protocol 48), your own or HLTV. Older ones do not open yet.
+- Counter-Strike 1.6 on the same PC (Steam calls it just "Counter-Strike"). Its maps, models and sounds belong to Valve, so they are not in the download: the program takes them from your game.
+- A demo recorded since October 2008 (protocol 48), your own or HLTV. Older ones do not open yet. For a first try there is a sample match in the program.
 
 ## Windows shows a warning
 
-"Windows protected your PC" appears for programs that few people have used so far. This one also has no certificate with a name on it: that costs money every year, and the program is free. [Check the file before you start it](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#check-the-file): that page shows how to have it scanned for viruses, and how to see that GitHub built it from the public source code. If both are fine, click **More info** and then **Run anyway**.
+"Windows protected your PC" appears for programs that few people have used so far. This one also has no certificate with a name on it: that costs money every year, and the program is free. [Check the file before you start it](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#check-the-file): that page shows how to have it scanned for viruses, and how to see that GitHub built it from the public source code. If both are fine, click **More info** and then **Run anyway**. If Windows 11 blocks it without that choice, that is [Smart App Control](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#why-does-windows-warn-me).
 
 The program never starts your game, and it does not send your name, your demos or your videos anywhere. More about VAC, viruses and the network: [Is it safe?](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md)
 

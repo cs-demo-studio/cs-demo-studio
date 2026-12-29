@@ -3,7 +3,7 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [3.5.0] - 2026-12-29
 
 ### Added
 
@@ -16,7 +16,7 @@ All notable changes to this project are listed here. The format is based on
   finds it.
 - A round is one clip. All kills of a player in one round are together, also when they are far apart: the clip leaves
   out the waiting and is as long as its parts. Without the tick at "Leave out ... of waiting" it shows everything.
-  In a recording of your own the rounds of other players are only joined when you saw all of their kills.
+  In a recording of your own the rounds of other players are only joined when you saw most of what they did there.
 - The box of the picked clip and the tooltips say what is in a clip, for example "4 kills, 3 of them in 3.1 s,
   4 headshots with the Deagle".
 
@@ -28,7 +28,8 @@ All notable changes to this project are listed here. The format is based on
   server is asked for the game's own files any more.
 - On the Clips screen the yellow button shows the way on: **Export this clip...** while no clip is kept, **Edit movie**
   once there is one.
-- Tab stays in the window that is open, and goes from button to button on the start screen.
+- Tab stays in a window while it is open (but not in the small ones of an export), and goes from button to button on the
+  start screen.
 - A recording of your own opens with your own clips in the list. "All players" shows everybody's.
 - The row of clips on the Edit screen has a picture of its own for every part of a clip, and says how many clips and
   parts there are. The Export screen counts clips, like the Clips screen.
@@ -39,8 +40,12 @@ All notable changes to this project are listed here. The format is based on
 
 - An exported demo file showed the wrong round time until the next round, and so did an HLTV demo that begins in a freeze
   time.
-- In HLTV demos a round that begins with a time-out had its clock about a minute off, also in videos.
+- A round that begins with a time-out had a wrong clock, also in videos. In some recordings of your own the rounds after it
+  were counted one too high.
+- A file that is no demo of Counter-Strike 1.6 says what it is: a packed file, a demo of a newer Counter-Strike, or one
+  from before October 2008. The message named only the first bytes of the file or a number.
 - The folder of Counter-Strike: Source could be chosen as the game folder.
+- The game was not found when a security program did not let `reg.exe` start.
 - The length of a clip under the view was sometimes a second shorter than in the list.
 - A small click in a video where a clip starts while a sound is still ringing.
 - Dragging the edge of a clip over a cut and back left a scrap of a tenth of a second in the movie.
@@ -827,6 +832,7 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
+[3.5.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.5.0
 [3.4.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.4.0
 [3.3.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.3.0
 [3.2.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.2.0

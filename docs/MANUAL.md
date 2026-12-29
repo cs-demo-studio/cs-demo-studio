@@ -89,8 +89,8 @@ too. The box of the picked clip says what is in it, for example "4 kills, 3 of t
 ![A 4K that ended in a 1v1: the timeline shows two parts with "0:13 left out" between them, and the box of the clip has the tick "Leave out 0:13 of waiting"](images/round.webp)
 
 A recording of your own starts with the list of your own clips. Other players only appear in it while they were near you:
-their kills in a round stay separate clips when you did not see all of them, and clips that were mostly out of your sight
-are hidden. Tick **Show ... outside view** above the pictures to see those.
+their kills in a round stay separate clips when you saw too little of what they did there, and clips that were mostly out of
+your sight are hidden. Tick **Show ... outside view** above the pictures to see those.
 
 - Click a player on the left to see only theirs, or **All players** for everybody's.
 - Click a clip to play it. Drag the handles on the timeline under the view, or press **I** and **O**, to set where it
@@ -230,9 +230,17 @@ Counter-Strike 1.6 demos since the update of October 2008 (network protocol 48):
 Older ones do not open yet. Shots that an HLTV demo leaves out are worked out from how the players move, so a few can be
 missing. The program does not mark these shots, and there is no switch for it.
 
+**Do I need the Steam version of the game?**
+No, any folder with Counter-Strike 1.6 will do. But a very old copy of the game records demos with the network protocol 47,
+and these do not open, whatever their date is.
+
 **Where does the game write my own demos?**
 Into its `cstrike` folder, under the name you gave after `record` in the console, or under the name the server gave it.
 **On this PC** lists that folder.
+
+**A demo is not in the list.**
+**On this PC** does not look into folders inside the `cstrike` folder. Drop the file on the window, or add its folder under
+**Demo folders** in Settings.
 
 **The program did not find my game.**
 Choose its folder, in the window that says so or later in Settings: the one with `cstrike` and `valve` in it, for example
@@ -246,6 +254,14 @@ seconds, and **Open without them** skips the wait.
 **Does it look like my game?**
 It uses your crosshair, your brightness and the color of your chat lines, and the models, sounds and sprites in your
 `cstrike` folder. The HUD is in the game's own orange. A `cstrike_addon` folder is not read.
+
+**The video is too large for Discord.**
+Without Nitro, Discord takes files up to 20 MB (December 2026). That is about 7 seconds of video at 1920x1080 and 60 frames
+a second, and about 20 seconds at 1280x720 and 30. The Export screen says about how large the file will be.
+
+**How do I get every clip as a video of its own?**
+On the Clips screen click a clip, then **Export this clip...** and **Add to queue**. Do that for each clip. **Render all** then
+makes all the videos.
 
 **Can I put music or titles on the video?**
 Not here. Export the video and add them in a video editor.
@@ -273,5 +289,5 @@ program can use, so a video made there has no sound, unless ffmpeg is installed 
 
 **Something does not work.**
 **Report a problem...** in Settings shows a text about the program and your PC with the last lines of the log. Read it,
-copy it, and paste it into a [new report](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose). Nothing is
-sent by itself.
+copy it, and paste it into a [new report](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose), for which you
+need a free GitHub account. Nothing is sent by itself.

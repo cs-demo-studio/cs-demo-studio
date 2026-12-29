@@ -81,7 +81,7 @@ The program can also download demos from kill-zone.net, the10man.net and other s
 ## Install
 
 1. Download [the installer](https://github.com/cs-demo-studio/cs-demo-studio/releases/latest) (110 MB), or
-   [the zip](https://github.com/cs-demo-studio/cs-demo-studio/releases/latest) that runs without installing.
+   [the zip](https://github.com/cs-demo-studio/cs-demo-studio/releases/latest) that runs without installing (unpack it into a folder first).
 2. Want to be sure? <a id="check-the-file"></a>[Check the file](docs/SAFETY.md#check-the-file) first: have it scanned for viruses,
    and see that GitHub built it from the public code.
 3. Windows will probably show a warning ("Windows protected your PC"), as for every program that few people have used so far. This
@@ -93,7 +93,8 @@ The program can also download demos from kill-zone.net, the10man.net and other s
 ## Is it safe?
 
 **Who makes it?** jean. You can
-[ask a question or report a problem](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) here on GitHub.
+[ask a question or report a problem](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) here on GitHub, with a
+free account.
 
 **Is it a virus?** No. The code is public, and GitHub builds the installer from it, not somebody's PC.
 [You can check that](docs/SAFETY.md#check-the-file). It installs nothing else and needs no administrator rights. It never asks
