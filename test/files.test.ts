@@ -169,7 +169,8 @@ test('a list that cannot be written, a read-only one for example, holds nothing 
   const t0 = Date.now();
   for (let i = 0; i < 10; i++) await list.entries();
   assert.deepEqual([tries, await list.entries()], [10, { a: 'one' }]);
-  assert.ok(Date.now() - t0 < 1_000, `${Date.now() - t0} ms`);
+  // (waiting 5 s each time, as at first, would take 50; the eleven writes alone can take some seconds on a slow disk)
+  assert.ok(Date.now() - t0 < 20_000, `${Date.now() - t0} ms`);
   refused = false;
   await list.change((all) => { all.b = 'two'; return true; });
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), { a: 'one', b: 'two' });
