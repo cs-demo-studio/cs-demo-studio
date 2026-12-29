@@ -15,7 +15,8 @@ No, and you can check it:
 
 - The source code is public, and the installer is built from it by GitHub, not on somebody's PC. [Check the file](#check-the-file)
   shows how to see that for the file you have, and how to have it scanned.
-- It installs nothing else and shows no adverts. It asks for no administrator rights, no account and no Steam password.
+- It installs nothing else and shows no adverts. It needs no administrator rights, no account and no Steam password, and it does
+  not touch the files with your Steam login.
 - Nothing keeps running after you close its window, and nothing starts with Windows.
 
 ## Can I get VAC banned for using it?
@@ -29,7 +30,8 @@ The program does not touch your game:
 
 It opens the demo file, and from your Counter-Strike folder it reads what it needs to show the match: maps, models, textures,
 sounds, fonts, spray logos, and your settings for the crosshair, the colors and the brightness. Then it draws the match itself,
-in its own window.
+in its own window. To find the game it reads where Steam is installed and Steam's list of game folders (`libraryfolders.vdf`),
+and looks at the usual places on your drives. It never opens the files that keep you signed in to Steam.
 
 VAC is Valve's anti-cheat system. Valve [says](https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74) that it bans for
 cheats, and for changes to the game that give one player an advantage. This program is neither. Only Valve itself can give a
@@ -50,8 +52,8 @@ Your browser may hold the download back for the same reason ("not commonly downl
 file, it does not start it.
 
 The warning does not say that something was found in the file. It also does not say that the file is fine. So check the file
-first. If the virus scan found nothing and GitHub's check says `Verification succeeded!`, click **More info** and then **Run
-anyway**.
+first, as described below. If the scan found nothing and the number is the one in GitHub's record, click **More info** and then
+**Run anyway**.
 
 ## Check the file
 
@@ -62,35 +64,35 @@ Only download the program from this project's
 many of them at once. If one complains, do not start the file, and
 [tell us](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) which scanner it was.
 
-**Was it built from the public source code?** GitHub builds the files and signs a statement about it. From version 3.2.0 on you can
-check that, with a free GitHub account:
+**Was it built from the public source code?** Since version 3.2.0 GitHub keeps a signed record of the files it built for this
+project. You can compare your file with it, without an account:
 
-1. Install GitHub's command line tool, [gh](https://cli.github.com/).
-2. Open your Downloads folder, with only one setup file of this program in it. Type `powershell` in the address bar and press Enter.
-3. Only the first time: run `gh auth login` and follow it.
-4. Run this:
+1. Delete older setup files of this program from your Downloads folder. Open the folder, type `powershell` in its address bar and
+   press Enter.
+2. Run this. It shows the SHA-256 of your file, a kind of fingerprint:
+
+   ```powershell
+   Get-FileHash .\CS-Demo-Studio-Setup-*.exe | Format-List
+   ```
+
+3. Open [GitHub's records](https://github.com/cs-demo-studio/cs-demo-studio/attestations) and click your version. Under
+   **Subjects**, at the end of that page, the setup file has to have the same number. (Capital or small letters make no difference,
+   and "sha256:" in front does not belong to it. If a version is listed twice, one of the two has to match.)
+
+If the number is not there, do not start the file, and tell us. If it is, GitHub built your file from the public code, and nobody
+changed it afterwards. This does not show that the code is good: that you can only see by reading it. Developers can
+[build the program themselves](BUILDING.md).
+
+GitHub's command line tool, [gh](https://cli.github.com/), does the same in one step. It needs a free GitHub account, and
+`gh auth login` the first time:
 
 ```powershell
 gh attestation verify (Get-Item .\CS-Demo-Studio-Setup-*.exe) --repo cs-demo-studio/cs-demo-studio
 ```
 
-When all is well it says `Verification succeeded!` and names `cs-demo-studio/cs-demo-studio` as the build repo. If it does not,
-do not start the file, and tell us. This shows that GitHub built your file from the public code, and that nobody changed it
-afterwards. It does not show that the code is good: that you can only see by reading it. Developers can
-[build the program themselves](BUILDING.md).
+When all is well it says `Verification succeeded!` and names `cs-demo-studio/cs-demo-studio` as the build repo.
 
-**Did it arrive unchanged?** GitHub shows a SHA-256, a kind of fingerprint, next to every file; the small copy symbol gives you
-the whole number. This shows the one of your file:
-
-```powershell
-Get-FileHash .\CS-Demo-Studio-Setup-*.exe | Format-List
-```
-
-Both have to be the same. (Capital or small letters make no difference, and "sha256:" in front does not belong to the number.)
-This only shows that the download was not damaged or swapped on the way, not that the file is harmless.
-
-Both commands are for the installer. For the portable zip put its name there instead, and have only one of these files in the
-folder.
+For the portable zip put its name in the place of the setup file, and have only one of these files in the folder.
 
 **What about updates?** From version 3.2.0 on the program only takes an update that is signed with the project's own key. The
 owner of the project signs every version on their own PC, and the key is not on GitHub. So somebody who gets into the GitHub
@@ -101,31 +103,32 @@ account could put a file there, but installed copies would not take it. (This ke
 The program does not collect anything, and it does not send your name, your demos or your videos anywhere. There is no account. It
 makes these requests, and no others:
 
-- **GitHub**, when you start the program and every four hours while it is open: whether there is a new version. It is only
-  downloaded when you say so.
-- **nyc.kill-zone.net, the10man.net or a site you added**, when you open its list in Open Demo (its tab, **Refresh**, **Read
-  more**, or **Find** in a list that was not read yet): the public list of demos, up to ten pages at a time.
+- **GitHub**, when you start the program, every four hours while it is open, and when you click **Check for updates**: whether
+  there is a new version. This check has no switch, but nothing is downloaded until you say so.
+- **nyc.kill-zone.net, the10man.net or a site you added**, when you open its list in Open Demo: the public list of demos, up to
+  ten pages at a time. That is when you click its tab, **Refresh** or **Read more**, use **Find** in a list that was not read yet,
+  or click **Open Demo...** and this was the last tab you used.
 - **A site that you add:** the page you entered, the pages you pick, and any page these embed or forward to.
 - **The place where a demo is kept**, when you download it: the demo, and the page about it if the link leads to one. That can be
   another place than the site with the list, and it can see which site you came from, as when you click a link in your browser.
-- **The web address that a demo's server gave its players**, when you open a demo and you do not have its map, or other files of
-  that server.
+- **The web address that a demo's server gave its players**, and any address it forwards to, when you open a demo and you do not
+  have its map, or other files of that server.
 
 When the program starts, it only contacts GitHub. As with every web page, whoever runs these places sees your internet address
 (IP).
 
 **Missing maps and sounds.** The game downloads the maps, models and sounds of a server when you join it. The program gets them
-from the same address, which is written in the demo. This is on from the start, and the program does not ask. To stop it, switch off
-**Get missing server files** in Settings. Because a demo can come from a stranger, there are limits:
+from the same address, which is written in the demo. This is on from the start, and the program does not ask. To stop it, switch
+off **Get missing server files** in Settings. Because a demo can come from a stranger, there are limits:
 
-- It only takes maps, textures, sky pictures, models, sounds and sprites, never programs or scripts, and looks whether each file is
-  what it says.
+- It only takes maps, textures, sky pictures, models, sounds and sprites, never programs or scripts, and checks that each file is
+  what it claims to be.
 - It only asks addresses on the internet, never your own network, and puts the files into its own folder.
 - Some servers give these files only to the game. So the program calls itself "Half-Life" when it asks for them. It is a plain file
   download, and it never connects to the game server.
 
-Everything else works without a connection, also exporting. The program's window talks to a small server inside the program, which
-only answers this PC (127.0.0.1).
+Everything else works without a connection, including exporting. The program's window talks to a small server inside the
+program, which only answers this PC (127.0.0.1).
 
 **Report a problem...** in Settings shows a text about the program and this PC (version, Windows, processor, memory, graphics
 card, the open demo's map) with the last lines of the log. The names of demos and videos, their folders and the address of a
@@ -135,7 +138,7 @@ text first, and take out what you do not want to show. It is only sent when you 
 ## Why does it need my game?
 
 The game's maps, models, sounds and HUD graphics belong to Valve and cannot be shipped with this program. It uses the ones on
-your PC instead. Without Counter-Strike 1.6 there it has nothing to draw a match with.
+your PC instead. Without Counter-Strike 1.6 it has nothing to draw a match with.
 
 ## What it writes on my PC, and how to remove it
 
@@ -146,15 +149,15 @@ your PC instead. Without Counter-Strike 1.6 there it has nothing to draw a match
 - `Videos\CS Demo Studio`: your exported videos and demo files.
 - `Downloads\CS Demo Studio`: demos you downloaded with the program. From a zip it takes only the demos.
 
-It installs for your Windows user only and never asks for administrator rights. The portable zip runs without installing, but it
-keeps its settings, videos and downloads in the same folders.
+It installs for your Windows user only and needs no administrator rights. The portable zip runs without installing, but it keeps
+its settings, videos and downloads in the same folders.
 
-To remove it, open **Settings > Apps** in Windows, pick **CS Demo Studio** and click **Uninstall**. (A portable copy you just delete.) That takes away the program
-and its shortcuts. The other folders stay, so that your edits, videos and demos are not lost: delete them by hand if you do
-not want them any more.
+To remove it, open **Settings > Apps** in Windows, pick **CS Demo Studio** and click **Uninstall**. That takes away the program
+and its shortcuts. A portable copy you just delete. The other folders stay in both cases, so that your edits, videos and demos
+are not lost: delete them by hand if you do not want them any more.
 
-If you had version 3.1 or older, these folders have the program's old name, Kill-Zone Demo Studio, and the program is in the
-old folder `killzone-demo-studio` under `%LOCALAPPDATA%\Programs`.
+If you had version 3.1 or older, the folders with your settings, videos and downloads have the program's old name, Kill-Zone
+Demo Studio, and the program is in the old folder `killzone-demo-studio` under `%LOCALAPPDATA%\Programs`.
 
 ## Found a mistake on this page?
 
