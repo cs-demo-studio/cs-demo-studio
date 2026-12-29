@@ -39,8 +39,8 @@ It opens the demo file, and from your Counter-Strike folder it reads what it nee
 sounds, fonts, spray logos, and your settings for the crosshair, the colors and the brightness. Then it draws the match itself,
 in its own window. To find the game it reads where Steam is installed and Steam's list of game folders (`libraryfolders.vdf`),
 and looks at the usual folders on the drives C to F. When the game is in none of them, it goes through the folders in Windows'
-list of installed programs and looks for `cstrike` in each. (It asks Windows for these with Windows' own `reg.exe`.) It never
-opens the files that keep you signed in to Steam.
+list of installed programs and looks for `cstrike` in each. (It asks Windows for these with Windows' own `reg.exe`, and once
+more through `cmd.exe` when letters of a name got lost on the way.) It never opens the files that keep you signed in to Steam.
 
 VAC is Valve's anti-cheat system. Valve [says](https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74) that it bans for
 cheats, and for changes to the game that give one player an advantage. This program is neither. Only Valve itself can give a
@@ -63,6 +63,12 @@ file, it does not start it.
 The warning does not say that something was found in the file. It also does not say that the file is fine. So check the file
 first, as described below. If the scan found nothing and the number is the one in GitHub's record, click **More info** and then
 **Run anyway**.
+
+**Windows 11 blocks it, and there is no "Run anyway"?** That is Smart App Control, which is switched on in some copies of
+Windows 11. It blocks programs without a certificate that it does not know, and as
+[Microsoft says](https://support.microsoft.com/windows/smart-app-control-faq-285ea03d-fa88-4d56-882e-6698afdb7003), a single
+program cannot be let through. As long as it is on, this program does not start there. Switching it off is up to you, and it
+counts for every program on the PC.
 
 ## Check the file
 
