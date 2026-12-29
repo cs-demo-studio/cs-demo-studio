@@ -42,7 +42,9 @@ export const COMMON = new Set([...ARTICLES, ...'pro gaming gamers gamer esports 
 /** Words that stand beside a "vs" or a dash and never name a team: "45235 KB - downloaded 12 times", "our match vs Nexus", "Winter Cup - Final". */
 export const NO_TEAM = /^(?:jan|feb|mar|apr|jun|jul|aug|sep|oct|nov|dec|[kmg]i?b|bytes?|hits?|times|downloaded|downloads?|views?|votes?|posted|cws?|wars?|games?|cup|series|week|round|(?:semi|quarter)?finale?|win|won|beat|gg|clutch|mix|scrim|spiel|sieg|krieg|partidas?|partidos?|jogo|jogos|gra|meczu|zapasu?|матча|игра)$/;
 /** Words and numbers as names have them: "4fun", "x6tence". */
-export const nameWords = (s: string): string[] => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
+export const nameWords = (s: string): string[] => s.normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[\u0142\u0131\u00df\u00f8]/g, (c) => PLAIN[c]).match(/[\p{L}\d]+/gu) ?? [];
+/** Letters that are no letter with a mark, as files write them: "\u0141owcy" is "lowcy". */
+const PLAIN: Record<string, string> = { '\u0142': 'l', '\u0131': 'i', '\u00df': 'ss', '\u00f8': 'o' };
 /** Whether a word can only be a name: "rapid", not "team", "public" or the "a" of "Team A". */
 export const isTeam = (word: string): boolean => word.length > 2 && !!(about(word) & UNKNOWN);
 /** Whether a word tells which team it is: "sk" and "public" do, "team" and the "a" of "Team A" do not. */

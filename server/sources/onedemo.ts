@@ -72,14 +72,16 @@ export interface Match {
   isLater: (moment: string) => boolean;
   /** Whether one of these moments is that of the list, but for some minutes. */
   isNow: (moments: string[]) => boolean;
+  /** Whether a recording began in the evening before the day of the list. (Its match went on past midnight, or was uploaded then.) */
+  isNight: (moment: string) => boolean;
   /** The words that name its two teams. */
   teams: string[];
 }
 
 const isPair = (p: { sides: string[] }): boolean => p.sides.some(tellsTeam) && !p.sides.some((w) => NO_TEAM.test(w) || (w.length > 3 && isMonth(w)) || !!(about(w) & (MATCH | DEMO)));
 
-/** The scores in a text, the larger number first: "16:12", "9 - 16". (Not the moments beside a day.) */
-const scoresIn = (s: string): string[] => [...s.replace(/\d{4},?\s+(?:at\s+)?\d{1,2}:\d\d/g, ' ').matchAll(/(?<![\d.:/-])(\d{1,2})\s?[-:]\s?(\d{1,2})(?![\d.:/-])/g)].map((m) => [+m[1], +m[2]].sort((a, b) => b - a).join(':'));
+/** The scores in a text, the larger number first: "16:12", "9 - 16". (Not the moments beside a day, "12/27/2026 - 21:05", and no match ends 22:10.) */
+const scoresIn = (s: string): string[] => [...s.replace(/\d{4},?\s+(?:(?:at|um|o|[-\u2013|])\s+)?\d{1,2}:\d\d/g, ' ').matchAll(/(?<![\d.:/-])(\d{1,2})\s?[-:]\s?(\d{1,2})(?![\d.:/-])/g)].map((m) => [+m[1], +m[2]].sort((a, b) => b - a)).filter(([a, b]) => a < 17 || a - b < 5).map((n) => n.join(':'));
 
 /** The lines of a text, the one with this place first, then the ones above it from below, then the ones below it. */
 function linesFrom(text: string, at: number): string[] {
@@ -144,6 +146,7 @@ function matchOf(one: One, doc: Doc): Match {
     isOtherTime: (text) => [...text.matchAll(/(?<![\d.:/-])(\d{1,2}):(\d\d)(?![\d.:/-])/g)].some((m) => { const [h, min] = [+m[1], +m[2]], at = one.date.slice(11, 16).split(':').map(Number); return h < 24 && min < 60 && (min > 30 || (Math.max(h, min) > 16 && Math.abs(h - min) > 4)) && !(at.length > 1 && Math.abs(h * 60 + min - at[0] * 60 - at[1]) <= 10); }),
     isLater: (moment) => moment.length > 10 && Date.parse(`${moment.replace(' ', 'T')}Z`) - began > 600_000,
     isLongAgo: (moments) => !!day && moments.length > 0 && moments.every((m) => isOtherDay(one.date, m)),
+    isNight: (moment) => { const next = Date.parse(`${day}T00:00:00Z`) - Date.parse(`${moment.replace(' ', 'T')}Z`); return moment.length > 10 && next > 0 && next <= 3 * 3_600_000; },
     isNow: (moments) => moments.some((m) => m.length > 10 && Math.abs(Date.parse(`${m.replace(' ', 'T')}Z`) - began) <= 600_000),
   };
 }
