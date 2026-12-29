@@ -123,7 +123,7 @@ const BROKEN: [string, (r: Report) => Report | void, (string | RegExp)[]][] = [
   ['the demo does not open', (r) => { r.demo = null; r.missing = 'made-up.dem on screen (broken)'; r.log.push('error: [studio] opening the demo failed Error: broken'); }, ['did not come: made-up.dem on screen (broken)', "the page reported 'error: [studio] opening the demo failed Error: broken'"]],
   ['the demo was not even tried', (r) => { r.demo = null; }, ['the demo was not opened']],
   ['a player is missing', (r) => { r.demo!.players = 9; }, ['9 players on screen, expected 10']],
-  ['no rounds and no clips', (r) => { r.demo!.rounds = 0; r.demo!.clips = 0; }, ['0 rounds on screen, expected 4', '0 clips on screen, expected 3']],
+  ['no rounds and no clips', (r) => { r.demo!.rounds = 0; r.demo!.clips = 0; }, [`0 rounds on screen, expected ${DEFAULT_SHOWS.rounds}`, `0 clips on screen, expected ${DEFAULT_SHOWS.clips}`]],
   ['a script error', (r) => { r.log.push('error: Uncaught TypeError: x is not a function\n    at boot'); }, ["the page reported 'error: Uncaught TypeError: x is not a function'"]],
   ['a script the page may not run', (r) => { r.log = ['warning: Loading the script \'x.js\' violates the following Content Security Policy directive: "script-src \'none\'"']; }, [/^the page reported 'warning: Loading the script/]],
   ['a script of the wrong kind', (r) => { r.log = ['warning: Failed to load module script: Expected a JavaScript module script']; }, [/^the page reported 'warning: Failed to load module script/]],

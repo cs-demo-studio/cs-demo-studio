@@ -389,7 +389,7 @@ export class EditPanel {
       }
       const clip = p.clipOf(it), on = it === item, again = !!clip && isAgain(items, it);
       const face = el('button.ep-clip', { type: 'button', title: `${this.clipName(clip)}. Click to go there, drag it to another place`, 'aria-current': on ? 'true' : null, 'data-k': `clip:${it.id}`, tabIndex: on && !this.join ? 0 : -1 },
-        this.picture(clip), this.badge(it, clip, again), el('span.ep-clipi', null, String(i + 1)), el('span', null, clip?.playerName ?? 'Clip'), el('span.ep-clipl', null, fmtLength(p.itemOutLength(it))));
+        this.picture(clip, it), this.badge(it, clip, again), el('span.ep-clipi', null, String(i + 1)), el('span', null, clip?.playerName ?? 'Clip'), el('span.ep-clipl', null, fmtLength(p.itemOutLength(it))));
       if (!off) face.setAttribute('draggable', 'true');
       face.classList.toggle('is-on', on);
       face.addEventListener('click', () => this.pickItem(i));
@@ -399,8 +399,10 @@ export class EditPanel {
       x.addEventListener('click', () => { p.removeItem(it.id); });
       strip.append(el('span.ep-frame', null, face, on ? x : null));
     });
+    // (a round is one clip in several parts)
+    const clips = new Set(items.map((it) => it.clipId)).size;
     return el('div.ep-top', null,
-      el('div.ep-cap', null, el('b', null, 'Movie'), el('span', null, `${items.length} clip${items.length === 1 ? '' : 's. Drag one to change their order'}`)),
+      el('div.ep-cap', null, el('b', null, 'Movie'), el('span', null, `${clips} clip${clips === 1 ? '' : 's'}${clips < items.length ? ` in ${items.length} parts` : ''}${items.length === 1 ? '' : '. Drag one to change their order'}`)),
       el('div.ep-reel', null,
         this.scrollsReel(this.icon(arrowLeft(), 'The clip before', at > 0 ? () => this.pickItem(at - 1) : null, 'ep-reelgo'), strip, -1), strip,
         this.scrollsReel(this.icon(arrowRight(), 'The next clip', at + 1 < items.length ? () => this.pickItem(at + 1) : null, 'ep-reelgo'), strip, 1)));
@@ -421,9 +423,10 @@ export class EditPanel {
     return el('span.ep-badge.is-again', { title: 'Shown once more' }, loopSymbol(), kill ? `Kill ${killNumber(clip, kill)}` : 'Again');
   }
 
-  private picture(clip: Highlight | null): HTMLElement {
+  /** The picture of a clip of the movie: its first kill. A round is there in several parts, each has its own. */
+  private picture(clip: Highlight | null, it: MovieItem): HTMLElement {
     const img = el('img', { alt: '', draggable: false });
-    if (clip) this.thumbs.show(clip, img);
+    if (clip) this.thumbs.show({ ...clip, start: it.start, end: it.end }, img);
     return el('span.ep-thumb', null, img);
   }
 

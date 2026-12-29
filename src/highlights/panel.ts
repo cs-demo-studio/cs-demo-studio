@@ -1,12 +1,13 @@
 // The right column of the Clips screen: the "Clips" label, the thumbnails of the picked player's
 // clips (everybody's when no player is picked), what there is to say about the saved edits, then the
-// picked clip (keep it for the movie, throw it away, reset its trim, send it straight to Export),
-// the way on to the Edit screen and the way back to earlier versions of the edits.
+// picked clip (what is in it, keep it for the movie, throw it away, reset its trim, send it straight to
+// Export), the way on to the Edit screen and the way back to earlier versions of the edits.
 import type { StudioApp } from '../app/app.ts';
 import { whenDemoOpens } from '../app/loaddemo.ts';
 import { askChoice, clearEl, el, fmtLength, vgButton, vgCheck, vgGroup } from '../clips/dom.ts';
 import { nameOfSlot } from '../ui/players.ts';
-import { clipLength, isTrimmed, roundText } from './edit.ts';
+import { clipLength, isTrimmed, roundText, waitingIn } from './edit.ts';
+import { factsOf } from './facts.ts';
 import type { Project } from './project.ts';
 import type { Thumbs } from './thumbs.ts';
 import type { Highlight } from './types.ts';
@@ -62,7 +63,7 @@ export class ClipsPanel {
     const slot = p.player();
     const key = JSON.stringify([
       !!tl, p.ready || p.waitText, p.message, slot, p.showHidden, p.showDiscarded, hidden, discarded, p.selected()?.id ?? null,
-      list.map((h) => [h.id, h.badges, Math.round(clipLength(h) * 10), p.kept(h.id), p.clipEdited(h.id), p.isDiscarded(h.id)]),
+      list.map((h) => [h.id, h.badges, Math.round(clipLength(h) * 10), p.kept(h.id), p.clipEdited(h.id), p.isDiscarded(h.id), factsOf(h)]),
     ]);
     if (key === this.gridKey) return;
     this.gridKey = key;
@@ -109,10 +110,10 @@ export class ClipsPanel {
       this.anchor = h.id;
     });
     const length = clipLength(h);
-    const state = thrown ? 'Thrown away' : p.clipEdited(h.id) ? 'Edited' : isTrimmed(h) ? 'Trimmed' : '';
+    const state = thrown ? 'Thrown away' : p.clipEdited(h.id) ? 'Edited' : isTrimmed({ ...h, whole: false }) ? 'Trimmed' : h.whole ? 'Whole round' : '';
     const card = el('div.hl-card',
       {
-        title: `${h.playerName}, ${roundText(h)}: ${h.badges.join(', ')}\n${fmtLength(length)} long${h.coverage < 0.95 ? `\nThe player is in the demo ${Math.round(h.coverage * 100)}% of this clip.` : ''}${state ? `\n${state}` : ''}\nClick to play, tick to keep it for the movie`,
+        title: `${h.playerName}, ${roundText(h)}: ${h.badges.join(', ')}\n${factsOf(h)}\n${fmtLength(length)} long${h.coverage < 0.95 ? `\nThe player is in the demo ${Math.round(h.coverage * 100)}% of this clip.` : ''}${state ? `\n${state}` : ''}\nClick to play, tick to keep it for the movie`,
       },
       el('div.hl-pic', null, img, badges, thrown ? null : check, state ? el('span.hl-edited', null, state) : null),
       el('div.hl-meta', null, el('span', null, h.liveRound ? `R${h.liveRound}` : 'W'), el('span', null, fmtLength(length))),
@@ -136,7 +137,7 @@ export class ClipsPanel {
     const kept = new Set(p.items().map((it) => it.clipId)).size;
     const key = JSON.stringify([
       !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes, !!p.sidecarOffer, p.hasOlder(),
-      h ? [h.id, h.start, h.end, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id)] : null,
+      h ? [h.id, h.start, h.end, !!h.whole, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id)] : null,
     ]);
     if (key === this.toolsKey) return;
     this.toolsKey = key;
@@ -168,14 +169,13 @@ export class ClipsPanel {
   private clipGroup(h: Highlight): HTMLElement {
     const p = this.project;
     const thrown = p.isDiscarded(h.id);
-    const kills = h.kills.length;
     const keepBox = vgCheck('Keep for the movie', p.kept(h.id), (v) => p.keep(h.id, v), 'Put this clip on the movie timeline of the Edit screen');
     keepBox.input.disabled = p.exporting || thrown;
     const toss = thrown
       ? vgButton('Bring back', () => p.discard(h.id, false), { disabled: p.exporting, title: 'Put this clip back in the list' })
       : vgButton('Throw away', () => p.discard(h.id), { disabled: p.exporting, title: 'Take this clip out of the list and off the movie. It can be brought back.' });
     const reset = vgButton('Reset trim', () => p.resetClip(h), {
-      disabled: p.exporting || !isTrimmed(h),
+      disabled: p.exporting || !p.trimmed(h),
       title: 'Back to the start and end the clip was found with',
     });
     const remove = h.kind === 'manual'
@@ -185,10 +185,15 @@ export class ClipsPanel {
       disabled: p.exporting || thrown,
       title: 'Go to the Export screen with only this clip',
     });
-    const edited = p.clipEdited(h.id);
+    const edited = p.clipEdited(h.id), wait = waitingIn(h);
+    const waitBox = wait > 0 ? vgCheck(`Leave out ${fmtLength(wait)} of waiting`, !h.whole, (v) => p.setWhole(h, !v), edited
+      ? 'This clip has been edited on the Edit screen: there you add or cut what you like'
+      : 'The clip jumps over the long stretches without a kill of this player. Without the tick it shows everything from its start to its end.') : null;
+    if (waitBox) waitBox.input.disabled = p.exporting || thrown || edited;
     return vgGroup(`${h.playerName}, ${roundText(h)}`,
-      el('div.vg-label-dim.hl-note', null, `${h.badges.join(', ')} · ${fmtLength(clipLength(h))}${kills ? ` · ${kills} kill${kills === 1 ? '' : 's'}` : ''}${edited ? ' · edited' : ''}`),
+      el('div.vg-label-dim.hl-note', null, `${h.badges.join(', ')} · ${fmtLength(clipLength(h))} · ${factsOf(h)}${edited ? ' · edited' : ''}`),
       el('div.hl-row', { style: 'margin-top:4px' }, keepBox.label),
+      waitBox ? el('div.hl-row', { style: 'margin-top:2px' }, waitBox.label) : null,
       el('div.hl-row', { style: 'margin-top:6px' }, toss, reset, remove),
       el('div.hl-row', { style: 'margin-top:6px' }, send),
     );

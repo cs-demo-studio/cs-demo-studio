@@ -16,13 +16,14 @@ import { nameKey, textChecksum, type DemoId } from '../core/demoid.ts';
 import { angleVectors } from '../core/goldsrc.ts';
 import { shotIndexAt, shotsOf } from '../edit/shots.ts';
 import { formatDate } from '../ui/dom.ts';
+import { MIN_SHOWN_COVERAGE } from './config.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
 import {
-  addClip, addMarker, cameraBehind, cameraKey, comingBack, focusKey, focusValuesAt, followRoughCut, fovKey, highlightName, inMovie,
-  isEditedItem, isFocus, isKeyed, isPath, isRawDraft, itemsOfClip, jobForClip, jobForItems, keyAt, keyReaches, keysOf, makeEffect, manualHighlight, MIN_PIECE,
-  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, piecesOf, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeKey,
-  removeMarker, resetClip, round3, splitItem, takeOff, trimClip, trimItem, type CameraPose, 
+  addClip, addMarker, cameraBehind, cameraKey, clipState, comingBack, focusKey, focusValuesAt, followParts, followRoughCut, fovKey, highlightName, inMovie,
+  isEditedItem, isFocus, isKeyed, isPath, isRawDraft, isTrimmed, itemsOfClip, jobForClip, jobForItems, keyAt, keyReaches, keysOf, killsOf, liesRaw, makeEffect, manualHighlight, MIN_PIECE,
+  moveItem, moveKey, moveToPath, newFocus, newFov, newPath, overWaits, piecesOf, putBack, putCameraKey, putFocusKey, putFovKey, removeClip, removeEffect, removeKey,
+  removeMarker, resetClip, round3, splitItem, standIn, stateText, takeOff, trimClip, trimItem, type CameraPose, type ClipState, type Cut, 
 } from './edit.ts';
 import type { OlderVersion } from './editsapi.ts';
 import {
@@ -41,13 +42,11 @@ import {
 
 export { sortHighlights };
 
-/** Clips where the player was in the demo less than this share of the time are hidden until the
- *  user asks for them (client recordings lose players outside the recorder's view). */
-export const MIN_SHOWN_COVERAGE = 0.5;
-
 const OUTPUT_KEY = 'kzds.highlights.output';
 const FORMAT_KEY = 'kzds.highlights.format';
 const UNDO_STEPS = 100;
+/** So many trims are remembered with the state they started from. */
+const TRIM_ROOTS = 300;
 /** The program waits three seconds for the last save before it closes: say in time that it did not work. */
 export const CLOSE_SAVE_MS = 2500;
 
@@ -216,8 +215,12 @@ export class Project {
   private rebuildQueued = false;
   /** The movie's job and plan; dropped on every change. */
   private planCache: { plan: JobPlan | null; job: RenderJob | null } | null = null;
-  /** Where the playhead should be once the preview is rebuilt (an item and its demo time). */
+  /** Where the playhead should be once the preview is rebuilt: an item ('': whichever has it) and its demo time. */
   private pendingSeek: { id: string; demo: number } | null = null;
+  /** The demo whose list started with the clips of the one who recorded it. */
+  private ownFirst: DemoState | null = null;
+  /** For every state of a clip that a trim has made: the one it started from (cutTo). */
+  private trimRoots = new Map<string, ClipState>();
   // undo: the project as JSON before each step
   private undoStack: string[] = [];
   private redoStack: string[] = [];
@@ -279,6 +282,7 @@ export class Project {
     this.said = [];
     this.sidecarOffer = null;
     this.undoStack = [];
+    this.trimRoots.clear();
     this.redoStack = [];
     this.planCache = null;
     // (they hold the demo they are about)
@@ -429,8 +433,17 @@ export class Project {
       else this.saveNow({ keepNext: elsewhere, others: found?.others }, savedAt);
     } else if (!d.locked) this.store.unchanged(d.key, d.fileName, this.record(d));
     if (imported && this.screen === 'clips') this.select(imported.id, false);
+    else this.startWithOwn(d, tl);
     this.syncPreview();
     this.emit();
+  }
+
+  /** In a recording of their own people look for their own clips: the list starts with them. */
+  private startWithOwn(d: DemoState, tl: DemoTimeline): void {
+    const own = tl.info.hltv ? 0 : tl.info.recorderSlot;
+    if (this.ownFirst === d || !own || this.player() !== null || !d.all.some((h) => h.slot === own)) return;
+    this.ownFirst = d;
+    this.app.set({ highlightPlayer: own });
   }
 
   /** The demo's edits hold the clip of the file next to it with the same edit (3.1 and older did not
@@ -746,18 +759,27 @@ export class Project {
   isDiscarded(id: string): boolean { return !!this.demo?.discarded.includes(id); }
 
   /**
-   * Clips shown for the picked player (or everybody), by round then time. The ones with low
+   * Clips shown for the picked player (or everybody), by round then time. A clip that lies in the clip of its
+   * whole round is not listed by itself, unless something is done with it. The ones with low
    * coverage only when showHidden (`hidden` counts the others) or when an edit is on them, the thrown
    * away ones only when showDiscarded (`discarded` counts them all).
    */
   visible(): { list: Highlight[]; hidden: number; discarded: number } {
-    const slot = this.player();
-    const mine = this.all().filter((h) => slot === null || h.slot === slot);
+    const slot = this.player(), mine = this.listed().filter((h) => slot === null || h.slot === slot);
     const thrown = mine.filter((h) => this.isDiscarded(h.id));
     const rest = mine.filter((h) => !this.isDiscarded(h.id));
     const shown = rest.filter((h) => this.showHidden || h.kind === 'manual' || h.coverage >= MIN_SHOWN_COVERAGE || h.id === this.selectedId || this.kept(h.id) || this.clipEdited(h.id));
     const list = this.showDiscarded ? mine.filter((h) => shown.includes(h) || thrown.includes(h)) : shown;
     return { list, hidden: rest.length - shown.length, discarded: thrown.length };
+  }
+
+  /** The clips without the ones that lie in the clip of their whole round. One that something is done with is there by
+   *  itself all the same. */
+  listed(): Highlight[] {
+    const roundOf = (h: Highlight): string => `${h.slot}:${h.round}`, all = this.all();
+    const rounds = new Set(all.filter((h) => h.kind === 'round').map(roundOf));
+    return all.filter((h) => h.kind === 'round' || h.kind === 'manual' || !rounds.has(roundOf(h))
+      || h.id === this.selectedId || isTrimmed(h) || this.isDiscarded(h.id) || this.kept(h.id) || this.clipEdited(h.id));
   }
 
   /** The clip picked on the Clips screen. */
@@ -779,27 +801,72 @@ export class Project {
     return tl ? { min: tl.info.startTime, max: tl.info.endTime } : { min: 0, max: 0 };
   }
 
-  /** Set a clip's rough cut. Its items on the timeline whose edge sat on the old edge follow. */
+  /** Set a clip's rough cut; an edge jumps over waiting that is left out. Its items on the timeline whose edge sat on
+   *  the old edge follow. */
   trimClip(h: Highlight, start: number, end: number): void {
     const d = this.demo;
     if (!d) return;
-    const { min, max } = this.limits();
-    const a = h.start, b = h.end;
-    trimClip(h, start, end, min, max);
-    if (h.start === a && h.end === b) return;
-    followRoughCut(d.movie, h, a, b, d.drafts[h.id]);
+    const { min, max } = this.limits(), to = { ...h }, cut = overWaits(h, start, end);
+    trimClip(to, cut.start, cut.end, min, max);
+    if (h.start === to.start && h.end === to.end) return;
+    this.cutTo(d, h, () => { h.start = to.start; h.end = to.end; });
     this.touch();
   }
+
+  /**
+   * A change of the rough cut. Where the pieces of a clip end up must not depend on the way: not on what a handle has
+   * passed while it was dragged, and not on the number of trims. So each one starts from the state in which the person
+   * left the clip before the first of them. That is remembered for every state that a trim has made: any other change,
+   * and an undo of the trims, leads to a state that is not among them, or to one that is, with its own beginning.
+   */
+  private cutTo(d: DemoState, h: Highlight, change: () => void): void {
+    const now = stateText(d.movie, h, d.drafts[h.id]), root = this.trimRoots.get(now) ?? clipState(d.movie, h, d.drafts[h.id]);
+    // (a step in the middle of a drag: nothing leads back to it)
+    if (this.commitTimer) this.trimRoots.delete(now);
+    const waiting = putBack(d.movie, h, root), was = { ...h };
+    if (waiting.length) d.drafts[h.id] = waiting; else delete d.drafts[h.id];
+    change();
+    if (h.start !== was.start || h.end !== was.end) this.followCut(d, h, was);
+    this.fixPicks();
+    this.trimRoots.set(stateText(d.movie, h, d.drafts[h.id]), root);
+    if (this.trimRoots.size > TRIM_ROOTS) this.trimRoots.delete(this.trimRoots.keys().next().value!);
+    // (a found clip knows its kills; one that the user marked has the ones that lie in it)
+    if (h.kind === 'manual' && !isImported(h) && this.app.timeline) h.kills = killsOf(this.app.timeline, h.slot, h.start, h.end);
+  }
+
+  /** "Reset trim" has something to do. (The waiting in an edited clip is the business of the Edit screen.) */
+  trimmed(h: Highlight): boolean { return isTrimmed(this.clipEdited(h.id) ? { ...h, whole: false } : h); }
 
   /** Back to the detected (or marked) range. */
   resetClip(h: Highlight): void {
     const d = this.demo;
-    if (!d || (h.start === h.autoStart && h.end === h.autoEnd)) return;
-    const a = h.start, b = h.end;
-    resetClip(h);
-    followRoughCut(d.movie, h, a, b, d.drafts[h.id]);
+    if (!d || !this.trimmed(h)) return;
+    const whole = h.whole && this.clipEdited(h.id), was = { ...h };
+    if (h.whole && !whole) { delete h.whole; this.followCut(d, h, was); }
+    this.cutTo(d, h, () => { resetClip(h); if (whole) h.whole = true; });
     this.touch();
     this.commit();
+  }
+
+  /** Show the waiting between the parts of a round as well, or leave it out again. Not in one that is edited: what is
+   *  on the timeline would not go along. */
+  setWhole(h: Highlight, on: boolean): void {
+    const d = this.demo;
+    if (!d || this.exporting || !h.waits || !!h.whole === on || this.clipEdited(h.id)) return;
+    const was = { ...h };
+    if (on) h.whole = true; else delete h.whole;
+    this.followCut(d, h, was);
+    this.touch();
+    this.commit();
+  }
+
+  /** A clip has another rough cut than it `was`: what is on the timeline of it goes along. */
+  private followCut(d: DemoState, h: Highlight, was: Cut): void {
+    if (!h.waits) { followRoughCut(d.movie, h, was.start, was.end, d.drafts[h.id]); return; }
+    const now = followParts(d.movie, h, was, d.drafts[h.id]);
+    // (what waits and says no more than the raw clip is no edit)
+    if (now.length && (inMovie(d.movie, h.id) || !isRawDraft(now, h))) d.drafts[h.id] = now; else delete d.drafts[h.id];
+    this.fixPicks();
   }
 
   /** The marked range as a new clip of the watched player; picks it. */
@@ -842,13 +909,14 @@ export class Project {
   /** The clip is on the movie timeline. */
   kept(id: string): boolean { return !!this.demo && inMovie(this.demo.movie, id); }
 
-  /** The clip has an edit: on the timeline (cut up, effects, a transition) or pieces waiting with it. */
+  /** The clip has an edit: on the timeline (cut up, effects, a transition) or pieces waiting with it. A round lies
+   *  there in its parts, and anything else is an edit of it. */
   clipEdited(id: string): boolean {
     const d = this.demo;
     if (!d) return false;
     if (d.drafts[id]) return true;
-    const items = itemsOfClip(d.movie, id);
-    return items.length > 1 || items.some(isEditedItem);
+    const items = itemsOfClip(d.movie, id), h = this.byId(id);
+    return items.some(isEditedItem) || (h?.waits ? items.length > 0 && !liesRaw(d.movie, id, h) : items.length > 1);
   }
 
   /** Keep a clip (put it at the end of the movie, with the edit that waits with it) or take it off the
@@ -871,8 +939,8 @@ export class Project {
 
   private putOnTimeline(d: DemoState, h: Highlight): void {
     const waiting = d.drafts[h.id] ?? [], back = comingBack(waiting);
-    addClip(d.movie, h, back);
-    if (back.length < waiting.length) d.drafts[h.id] = waiting.filter((p) => !back.includes(p));
+    const made = addClip(d.movie, h, back);
+    if (back.length < waiting.length) d.drafts[h.id] = back.length ? waiting.filter((p) => !back.includes(p)) : standIn(waiting, made);
     else delete d.drafts[h.id];
   }
 
@@ -1101,7 +1169,7 @@ export class Project {
    *  transition, a marker, a piece that waits, or another range than on the Clips screen. */
   canStartOver(clipId: string): boolean {
     const d = this.demo, h = this.byId(clipId);
-    return !!d && !!h && (!!d.drafts[clipId] || (inMovie(d.movie, clipId) && !isRawDraft(piecesOf(d.movie, clipId), h)));
+    return !!d && !!h && (!!d.drafts[clipId] || (inMovie(d.movie, clipId) && !liesRaw(d.movie, clipId, h)));
   }
 
   /** Throw a clip's edit away: it is on the timeline raw again, where its first piece was, with the
@@ -1921,7 +1989,7 @@ export class Project {
     }
     const key = `${this.screen}|${JSON.stringify(job)}`;
     if (old && key === this.sourceKey && this.app.frameSource === old) {
-      const i = wanted ? job.clips.findIndex((c) => c.id === wanted.id) : -1;
+      const i = wanted ? partOf(job, wanted) : -1;
       if (from !== undefined) this.app.seek(from);
       else if (wanted && i >= 0) this.app.seek(old.plan.outAt(i, wanted.demo));
       return;
@@ -1932,7 +2000,8 @@ export class Project {
     if (!at && old && this.app.frameSource === old && from === undefined) {
       const hit = old.plan.demoAt(this.app.frameTime);
       const clip = hit ? old.job.clips[hit.clip] : null;
-      if (hit && clip) at = { id: clip.id, demo: hit.demo };
+      // (a clip on the Clips screen can have more or fewer parts now)
+      if (hit && clip) at = { id: this.screen === 'clips' ? '' : clip.id, demo: hit.demo };
     }
     // only the Edit screen can look at its movie from the fly camera
     // playing, frames are drawn once each; paused, a frame with motion blur or depth of field is
@@ -1941,7 +2010,7 @@ export class Project {
     const src = createJobSource(job, this.app, this.screen === 'edit' ? { lookFrom: () => this.lookFrom(), blend } : { blend });
     let start = from ?? 0;
     if (at) {
-      const i = job.clips.findIndex((c) => c.id === at!.id);
+      const i = partOf(job, at);
       start = i >= 0 ? src.plan.outAt(i, at.demo) : Math.min(this.app.frameTime, Math.max(0, src.duration - 1e-3));
     }
     this.source = src;
@@ -1986,8 +2055,8 @@ export class Project {
     const src = this.previewing();
     if (src && this.screen === 'clips') {
       // a trim is waiting to be drawn: go there once the clip is rebuilt
-      if (this.rebuildQueued) this.pendingSeek = { id: src.job.clips[0]?.id ?? '', demo: t };
-      else this.app.seek(src.plan.outAt(0, t));
+      if (this.rebuildQueued) this.pendingSeek = { id: '', demo: t };
+      else this.app.seek(src.plan.outAt(partOf(src.job, { id: '', demo: t }), t));
       return;
     }
     if (!src) this.app.seek(t);
@@ -1995,6 +2064,14 @@ export class Project {
 }
 
 const EMPTY_MOVIE: Movie = { items: [], markers: [] };
+
+/** The clip of a job that is meant: the one with this id, or without an id the one that has this demo time. In the
+ *  waiting between two parts it is the next one. */
+function partOf(job: RenderJob, at: { id: string; demo: number }): number {
+  if (at.id) return job.clips.findIndex((c) => c.id === at.id);
+  const i = job.clips.findIndex((c) => at.demo < c.demoEnd);
+  return i < 0 ? job.clips.length - 1 : i;
+}
 
 /** The version of the installed program ('' in a plain browser). */
 function programVersion(): string {

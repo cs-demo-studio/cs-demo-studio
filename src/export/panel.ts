@@ -202,7 +202,7 @@ export class ExportPanel {
     const clip = p.target.kind === 'clip' ? p.byId(p.target.id) : null;
     const movie = !clip;
     const dem = p.format === 'dem';
-    const count = p.items().length;
+    const count = new Set(p.items().map((it) => it.clipId)).size;
     const movieLength = fmtLength(p.movieLength());
     // the demo files a demo export makes; for one clip also the items it is exported with
     const parts = dem || clip ? p.targetParts() : [];

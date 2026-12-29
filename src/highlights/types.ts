@@ -10,8 +10,9 @@ import type { Vec3 } from '../contract/types.ts';
 
 // ---------------------------------------------------------------- highlights
 
-/** How a highlight was found. */
-export type HighlightKind = 'multi' | 'clutch' | 'special' | 'manual';
+/** How a highlight was found. A 'round' is everything a player did in a round, joined to one clip. The others of the same
+ *  player and round lie in it: they are what versions before 3.5 found, and saved edits name them. */
+export type HighlightKind = 'multi' | 'clutch' | 'special' | 'round' | 'manual';
 
 /** Why a single kill counts as special (see SPECIAL_KILLS in ./config.ts). */
 export type KillTag = 'headshot' | 'wallbang' | 'noscope' | 'smoke' | 'jump';
@@ -24,6 +25,9 @@ export interface HighlightKill {
   /** Special-kill tags this kill has (empty for a plain kill). */
   tags: KillTag[];
 }
+
+/** A part of the demo. */
+export interface Stretch { start: number; end: number }
 
 export interface Highlight {
   /** Stable id. Automatic: "auto:<slot>:<round>:<kind>:<first kill time, 2 decimals>". Manual: "manual:<random>". */
@@ -48,6 +52,10 @@ export interface Highlight {
   /** The rough cut: the range the clip has now; may go past autoStart / autoEnd. */
   start: number;
   end: number;
+  /** Stretches in which the player waits, in time order. The clip leaves them out (partsOf in ./edit.ts). */
+  waits?: Stretch[];
+  /** The user wants to see them all the same. */
+  whole?: boolean;
   /** 0..1 share of the seconds around its kills in which the player is in the demo (client recordings miss players). */
   coverage: number;
 }
@@ -262,7 +270,7 @@ export interface DraftItem extends Pick<MovieItem, 'start' | 'end' | 'effects' |
   markers?: Omit<MovieMarker, 'itemId'>[];
   /** The piece was cut out of its clip while others stayed on the timeline: the id of the one it came
    *  after, '' when it was the clip's first. It stays out when the clip leaves the movie and is
-   *  ticked again. */
+   *  ticked again. So does one that a trim has passed: its text has a ">" in it (passedOf in ./edit.ts). */
   after?: string;
 }
 

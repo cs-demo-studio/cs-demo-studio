@@ -61,9 +61,16 @@ The **Clips** column on the right has a picture for every clip the program found
 clutches, and special kills (headshot, wallbang, noscope, through smoke, jump shot). It looks for them in the rounds of a
 match. A warm-up or a deathmatch has none: there you mark a part yourself, as described below.
 
-A multi-kill has at most 12 seconds from one kill to the next. A slower ace can be there as a 3K and a 2K, for example. In
-a recording of your own, clips of players who were mostly out of your sight are hidden: tick **Show ... outside view** above
-the pictures to see them.
+The clips are in the order of the rounds, and all kills of a player in one round are one clip. When more than 12 seconds pass
+between two of them, the clip leaves out the waiting in between, and in a clutch also the wait for the bomb or for the end of
+the round. The timeline under the view shows how much is left out. Take the tick off **Leave out ... of waiting** to see it
+too. The box of the picked clip says what is in it, for example "4 kills, 3 of them in 3.1 s, 4 headshots with the Deagle".
+
+![A 4K that ended in a 1v1: the timeline shows two parts with "0:13 left out" between them, and the box of the clip has the tick "Leave out 0:13 of waiting"](images/round.webp)
+
+A recording of your own starts with the list of your own clips. Other players only appear in it while they were near you:
+their kills in a round stay separate clips when you did not see all of them, and clips that were mostly out of your sight
+are hidden. Tick **Show ... outside view** above the pictures to see those.
 
 - Click a player on the left to see only theirs, or **All players** for everybody's.
 - Click a clip to play it. Drag the handles on the timeline under the view, or press **I** and **O**, to set where it

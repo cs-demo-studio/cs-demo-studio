@@ -1,7 +1,8 @@
 // The rough cut timeline under the main view of the Clips screen.
 //
 // With a clip picked it shows that clip in demo time: its range with a trim handle at each end
-// (they can go past the range the clip was found with), the player's kills and the playhead.
+// (they can go past the range the clip was found with), gaps where it leaves the waiting out, the
+// player's kills and the playhead.
 // Without one it shows the round being watched, with mark in / mark out and "Add clip".
 //
 // Mouse: ruler = scrub; track: click = go there, handles = trim; without a clip, drag = mark a
@@ -9,9 +10,9 @@
 // else the range is marked), comma / period one frame back / forward, Escape clears the marks.
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
-import { el, vgButton } from '../clips/dom.ts';
+import { el, fmtLength, vgButton } from '../clips/dom.ts';
 import { paintAgain } from '../core/canvas.ts';
-import { clipLength, isTrimmed, MIN_PIECE, round3 } from './edit.ts';
+import { clipLength, MIN_PIECE, partsOf, round3 } from './edit.ts';
 import type { Project } from './project.ts';
 import type { Highlight } from './types.ts';
 
@@ -26,7 +27,7 @@ const DRAG_PX = 4;
 
 const C = {
   bg: 'rgb(62,70,55)', label: 'rgb(198,206,190)', text: 'rgb(216,222,211)', ruler: 'rgb(76,88,68)', tick: 'rgb(127,140,127)',
-  track: 'rgb(31,31,31)', piece: 'rgb(122,138,96)', handle: 'rgb(216,222,211)', kill: 'rgb(216,222,211)', hs: 'rgb(255,160,0)',
+  track: 'rgb(31,31,31)', piece: 'rgb(122,138,96)', waiting: 'rgb(84,96,68)', gap: 'rgb(168,178,158)', handle: 'rgb(216,222,211)', kill: 'rgb(216,222,211)', hs: 'rgb(255,160,0)',
   playhead: 'rgb(255,96,48)', range: 'rgba(153,204,255,0.18)', rangeEdge: 'rgba(153,204,255,0.9)', auto: 'rgba(255,255,255,0.35)',
   other: 'rgba(149,136,49,0.55)', kept: 'rgba(122,138,96,0.8)',
 };
@@ -97,7 +98,7 @@ export class ClipTimeline {
     const h = this.project.selected();
     const min = tl.info.startTime, max = tl.info.endTime;
     if (h) {
-      const pad = Math.max(1.5, clipLength(h) * 0.12), was = this.fittedEdges;
+      const pad = Math.max(1.5, (h.end - h.start) * 0.12), was = this.fittedEdges;
       let { a, b } = this.view;
       if (this.fittedTo !== h.id) { a = Math.max(min, h.start - pad); b = Math.min(max, h.end + pad); }
       // an edge that has moved out of sight comes back into it (Reset trim, an undo). One that stays where it was
@@ -132,7 +133,7 @@ export class ClipTimeline {
   private renderBar(): void {
     const app = this.app, p = this.project, h = p.selected();
     const marks = p.marks;
-    const key = JSON.stringify([!!app.timeline, app.state.playing, h ? [h.id, h.start, h.end] : null, marks, p.exporting, p.ready]);
+    const key = JSON.stringify([!!app.timeline, app.state.playing, h ? [h.id, h.start, h.end, !!h.whole, p.trimmed(h)] : null, marks, p.exporting, p.ready]);
     if (key === this.barKey) return;
     this.barKey = key;
     const has = !!app.timeline && !p.exporting;
@@ -149,7 +150,7 @@ export class ClipTimeline {
       items.push(
         vgButton('Set start', () => this.trimHere('start'), { small: true, disabled: !has, title: 'The clip starts at the playhead (I)' }),
         vgButton('Set end', () => this.trimHere('end'), { small: true, disabled: !has, title: 'The clip ends at the playhead (O)' }),
-        vgButton('Reset trim', () => p.resetClip(h), { small: true, disabled: !has || !isTrimmed(h), title: 'Back to the start and end the clip was found with' }),
+        vgButton('Reset trim', () => p.resetClip(h), { small: true, disabled: !has || !p.trimmed(h), title: 'Back to the start and end the clip was found with' }),
         el('span.tl-info.vg-label-dim', null, `${h.playerName}: ${clipLength(h).toFixed(1)} s. Drag the handles to set the start and end.`),
       );
     } else {
@@ -432,7 +433,7 @@ export class ClipTimeline {
     g.beginPath(); g.moveTo(x - 4, TRACK_Y); g.lineTo(x + 4, TRACK_Y); g.lineTo(x, TRACK_Y + 6); g.closePath(); g.fill();
   }
 
-  /** The picked clip: the range it was found with, its range now, kills and the trim handles. */
+  /** The picked clip: the range it was found with, its parts now, kills and the trim handles. */
   private drawClip(g: CanvasRenderingContext2D, h: Highlight, w: number): void {
     const right = w - PAD_R;
     const clipX = (x: number) => Math.min(right, Math.max(LABEL_W, x));
@@ -444,10 +445,26 @@ export class ClipTimeline {
       g.beginPath(); g.moveTo(x, TRACK_Y - 2); g.lineTo(x, TRACK_Y + TRACK_H + 2); g.stroke();
     }
     g.setLineDash([]);
-    const x0 = clipX(this.xOf(h.start)), x1 = clipX(this.xOf(h.end));
-    if (x1 - x0 >= 0.5) {
-      g.fillStyle = C.piece;
+    const block = (from: number, to: number, color: string): void => {
+      const x0 = clipX(this.xOf(from)), x1 = clipX(this.xOf(to));
+      if (x1 - x0 < 0.5) return;
+      g.fillStyle = color;
       g.fillRect(x0, TRACK_Y + 1, x1 - x0, TRACK_H - 2);
+    };
+    // the parts that play, and between them the waiting: left out, or shown because the user wants to see it
+    const parts = partsOf({ ...h, whole: false });
+    if (h.whole) block(h.start, h.end, C.waiting);
+    for (const p of parts) block(p.start, p.end, C.piece);
+    const edges = [h.start, ...parts.flatMap((p) => [p.start, p.end]), h.end];
+    for (let i = 0; !h.whole && i < edges.length; i += 2) {
+      const from = edges[i], to = edges[i + 1];
+      if (to - from < MIN_PIECE) continue;
+      const x0 = clipX(this.xOf(from)), x1 = clipX(this.xOf(to)), y = TRACK_Y + TRACK_H / 2;
+      const text = [`${fmtLength(to - from)} left out`, fmtLength(to - from)].find((t) => g.measureText(t).width + 12 < x1 - x0) ?? '';
+      const w2 = text ? g.measureText(text).width / 2 + 4 : 0, mid = (x0 + x1) / 2;
+      g.fillStyle = C.gap;
+      if (text) { g.textAlign = 'center'; g.fillText(text, mid, y); g.textAlign = 'start'; }
+      for (const [a, b] of text ? [[x0 + 2, mid - w2], [mid + w2, x1 - 2]] : [[x0 + 2, x1 - 2]]) if (b > a) g.fillRect(a, y - 0.5, b - a, 1);
     }
     for (const k of h.kills) this.drawKill(g, k.time, k.headshot, right);
     for (const [t, dir] of [[h.start, 1], [h.end, -1]] as const) {
@@ -467,12 +484,15 @@ export class ClipTimeline {
     const p = this.project;
     const right = this.width() - PAD_R;
     const slot = p.player();
-    for (const h of p.all()) {
+    for (const h of p.listed()) {
       if (h.end < this.view.a || h.start > this.view.b || p.isDiscarded(h.id)) continue;
       if (slot !== null && h.slot !== slot) continue;
-      const x0 = Math.max(LABEL_W, this.xOf(h.start)), x1 = Math.min(right, this.xOf(h.end));
       g.fillStyle = p.kept(h.id) ? C.kept : C.other;
-      g.fillRect(x0, TRACK_Y + 8, Math.max(1, x1 - x0), TRACK_H - 10);
+      for (const part of partsOf(h)) {
+        if (part.end < this.view.a || part.start > this.view.b) continue;
+        const x0 = Math.max(LABEL_W, this.xOf(part.start)), x1 = Math.min(right, this.xOf(part.end));
+        g.fillRect(x0, TRACK_Y + 8, Math.max(1, x1 - x0), TRACK_H - 10);
+      }
     }
     const watched = this.app.state.watched;
     for (const k of tl.kills) {

@@ -3,7 +3,7 @@
 // damaged values.  node test/edits-record.test.ts
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { addClip, addMarker, followRoughCut, isTrimmed, makeEffect, splitItem, takeOff, trimClip } from '../src/highlights/edit.ts';
+import { addClip, addMarker, followRoughCut, isTrimmed, makeEffect, partsOf, splitItem, takeOff, trimClip } from '../src/highlights/edit.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { makeSidecar, partFromSidecar, readSidecar, type DemoPart } from '../src/highlights/demoexport.ts';
 import {
@@ -389,9 +389,10 @@ test('a clip without a kill stands for the found one of the same kind, player an
     assert.deepEqual(next, p);
     return all.filter((h) => !p.all.some((x) => x.id === h.id)).map((h) => h.id);
   };
-  assert.deepEqual(gone(file({})), [clutches[0].id]);
-  assert.deepEqual(gone(file({ start: 300, end: 322 })), [clutches[0].id], 'also when only its end was exported');
-  assert.deepEqual(gone(file({ id: 'manual:import:auto:1:6:clutch:1209.00' })), [clutches[0].id], 'also when it was imported and exported once more');
+  const both = [clutches[0].id, 'auto:1:1:round:209.00'];
+  assert.deepEqual(gone(file({})), both, 'the clutch, and its round without the waiting');
+  assert.deepEqual(gone(file({ start: 300, end: 322 })), both, 'also when only its end was exported');
+  assert.deepEqual(gone(file({ id: 'manual:import:auto:1:6:clutch:1209.00' })), both, 'also when it was imported and exported once more');
   assert.deepEqual(gone(file({ start: 330, end: 380 })), [], 'another part of the demo');
   assert.deepEqual(gone(file({ slot: 2 })), [], 'another player');
   assert.deepEqual(gone(file({ id: 'auto:1:6:multi:1209.00' })), [], 'another kind of clip');
@@ -534,4 +535,96 @@ test('more work counts for more', () => {
   less.movie.items.pop();
   assert.ok(workIn(rec) > workIn(less) && workIn(less) > workIn(emptyRecord('x', 1)));
   assert.equal(workIn(emptyRecord('x', 1)), 0);
+});
+
+// ---------------------------------------------------------------- whole rounds (since 3.5)
+
+/** Player 1 has a kill at 220, 250 and 251 in the first round, player 3 one that is far from his others. */
+const ROUND: DemoSpec = { kills: [{ t: 220, by: 1, dies: 6, hs: true }, { t: 250, by: 1, dies: 7 }, { t: 251, by: 1, dies: 8 }, { t: 640, by: 3, dies: 9, hs: true }, { t: 680, by: 3, dies: 10 }] };
+const R = 'auto:1:1:round:220.00', IN = 'auto:1:1:multi:250.00';
+
+test('a round is saved with its parts and with the choice to see the waiting', () => {
+  const demo = timeline(ROUND), all = detectHighlights(demo), p = emptyState(all), h = clip(p, R);
+  assert.deepEqual([h.badges, h.waits], [['3K'], [{ start: 223, end: 247 }]]);
+  addClip(p.movie, h);
+  let rec = write(p, all, demo);
+  assert.deepEqual([rec.movie.items.map((it) => [it.start, it.end]), rec.trims, rec.clips.map((c) => [c.id, c.waits, 'whole' in c])], [[[217, 223], [247, 254]], {}, [[R, h.waits, false]]]);
+  assert.deepEqual(again(rec, all, demo).state, p);
+  h.whole = true;
+  rec = write(p, all, demo);
+  assert.deepEqual([rec.version, rec.trims, rec.clips.map((c) => 'whole' in c)], [7, { [R]: { start: 217, end: 254, whole: true } }, [false]]);
+  assert.deepEqual(again(rec, all, demo).state, p);
+  // a trim of it, with and without the waiting
+  trimClip(h, 210, 253, 0, 900);
+  assert.deepEqual(again(write(p, all, demo), all, demo).state, p);
+  delete h.whole;
+  assert.deepEqual([write(p, all, demo).trims, again(write(p, all, demo), all, demo).state], [{ [R]: { start: 210, end: 253 } }, p]);
+});
+
+test('a round that the search does not find any more is kept with its parts', () => {
+  const demo = timeline(ROUND), all = detectHighlights(demo), p = emptyState(all);
+  addClip(p.movie, clip(p, R));
+  const rec = write(p, all, demo), r = again(rec, [], demo);
+  assert.deepEqual([r.kept, r.state.all.map((h) => [h.id, h.waits])], [1, [[R, [{ start: 223, end: 247 }]]]]);
+  assert.deepEqual(r.state.movie, p.movie);
+});
+
+test('edits on a clip of a round stay on that clip, with the round found or not', () => {
+  const demo = timeline(ROUND), all = detectHighlights(demo), before = all.filter((h) => h.kind !== 'round');
+  const p = emptyState(before);
+  addClip(p.movie, clip(p, IN));
+  p.movie.items[0].effects.push(xray('x', 249, 250));
+  p.discarded.push('auto:3:3:special:640.00');
+  const rec = write(p, before, demo), now = again(rec, all, demo);
+  assert.deepEqual([now.kept, now.hidden, now.state.movie, now.state.discarded], [0, 0, p.movie, p.discarded]);
+  assert.ok(now.state.all.some((h) => h.id === R));
+  // what 3.4 has saved is the same work now: nothing is written anew, and nothing counts as changed there
+  assert.equal(workSum(rec, all), workSum(rec, before));
+  assert.equal(workSum(write(now.state, all, demo), all), workSum(rec, before));
+});
+
+test('an edit on a round keeps the parts it was made on, wherever a later search puts them', () => {
+  const demo = timeline(ROUND), all = detectHighlights(demo), p = emptyState(all);
+  addClip(p.movie, clip(p, R));
+  const rec = write(p, all, demo), later = (waits: Highlight['waits']) => all.map((h) => (h.id === R ? { ...h, waits } : h));
+  for (const waits of [[{ start: 224, end: 246 }], undefined]) {
+    const { state } = again(rec, later(waits), demo);
+    assert.deepEqual([clip(state, R).waits, state.movie.items.map((it) => [it.start, it.end])], [[{ start: 223, end: 247 }], [[217, 223], [247, 254]]]);
+  }
+  // the demo was still being recorded when he was ticked: he got one more kill in that round
+  const more = timeline({ kills: [...ROUND.kills!, { t: 290, by: 1, dies: 9 }] }), found = detectHighlights(more), { state } = again(rec, found, more), h = clip(state, R);
+  assert.deepEqual([h.waits, h.autoEnd, partsOf(h).length, partsOf({ ...h, end: h.autoEnd }).length], [[{ start: 223, end: 247 }, { start: 254, end: 287 }], 293, 2, 3]);
+  // without an edit it is as it is found
+  assert.deepEqual(clip(again(write(emptyState(all), all, demo), later([{ start: 224, end: 246 }]), demo).state, R).waits, [{ start: 224, end: 246 }]);
+});
+
+test('showing the waiting of an imported round is work too', () => {
+  const demo = timeline(ROUND), all = detectHighlights(demo), p = emptyState(all), h = cloneClip(clip(p, R));
+  p.all.push({ ...h, id: `manual:import:${R}`, kind: 'manual' });
+  const raw = workSum(write(p, all, demo), all);
+  p.all.at(-1)!.whole = true;
+  assert.notEqual(workSum(write(p, all, demo), all), raw);
+});
+
+test('showing the waiting is work, and versions before 3.2 lose what is on a round', () => {
+  const demo = timeline(ROUND), all = detectHighlights(demo), p = emptyState(all), raw = write(p, all, demo);
+  clip(p, R).whole = true;
+  const rec = write(p, all, demo);
+  assert.notEqual(workSum(rec, all), workSum(raw, all));
+  assert.ok(workIn(rec) > workIn(raw));
+  addClip(p.movie, clip(p, IN));
+  addClip(p.movie, clip(p, R));
+  const by31 = rewrittenBy31(write(p, all, demo), all, demo);
+  assert.deepEqual([by31.movie.items.map((it) => it.clipId), by31.trims], [[IN], {}]);
+});
+
+test('the file of a clip that lies in a round does not take the round out of the list', () => {
+  const demo = timeline(ROUND), all = detectHighlights(demo);
+  const file = (id: string): DemoPart => {
+    const h = cloneClip(all.find((x) => x.id === id)!), items = [{ start: h.start, end: h.end, effects: [] }];
+    return partFromSidecar(readSidecar(json(makeSidecar({ clip: h, items }, 'source.dem', { start: h.start, end: h.end, hasCuts: false }, 0)))!, 0, 900);
+  };
+  const left = (id: string): string[] => { const p = emptyState(all); importClip(p, file(id), 'sum'); return p.all.filter((h) => h.slot === 1).map((h) => h.id); };
+  assert.deepEqual(left(IN), [R, 'auto:1:1:special:220.00', `manual:import:${IN}`]);
+  assert.deepEqual(left(R), [`manual:import:${R}`], 'the one of the whole round stands for all of it');
 });

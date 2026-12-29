@@ -217,7 +217,8 @@ async function look(page: Page): Promise<Record<string, any>> {
 }
 
 /** What may differ between the versions: folders the new one names itself, lines it adds to the settings, and since
- *  3.3 how much time a found clip has around its kills, as long as nobody has done anything with it. */
+ *  3.3 how much time a found clip has around its kills, as long as nobody has done anything with it. Since 3.5 there
+ *  is a clip for every whole round as well. */
 function sameWork(now: Record<string, any>, before: Record<string, any>, who: string): void {
   const { settings: a, ...restNow } = withoutFoundRanges(now), { settings: b, ...restBefore } = withoutFoundRanges(before);
   for (const k of ['gameDir', 'demoDirs', 'outputDir', 'downloadDir', 'fetchServerFiles']) assert.deepEqual(a[k], b[k], `${who}: the setting ${k}`);
@@ -227,7 +228,7 @@ function sameWork(now: Record<string, any>, before: Record<string, any>, who: st
 function withoutFoundRanges(all: Record<string, any>): Record<string, any> {
   const used = new Set([...all.movie.map((it: any) => it.clipId), ...Object.keys(all.waiting)]);
   return {
-    ...all, clips: all.clips.map((h: any) => {
+    ...all, clips: all.clips.filter((h: any) => h.kind !== 'round').map((h: any) => {
       const { autoStart, autoEnd, start, end, ...c } = h;
       return h.kind === 'manual' ? h : used.has(h.id) || start !== autoStart || end !== autoEnd ? { ...c, start, end } : c;
     }),

@@ -2,8 +2,16 @@
 import type { KillTag } from './types.ts';
 
 /** Kills of one player in the same round with at most this many seconds between one kill and the
- *  next become one multi-kill clip (2K, 3K, 4K, ACE). */
+ *  next become one multi-kill clip (2K, 3K, 4K, ACE). When more time passes, the clip of the round
+ *  leaves the waiting between them out. */
 export const MULTIKILL_GAP = 12;
+
+/** Less waiting than this between two parts of a round is not worth a cut (seconds). */
+export const WAIT_LEAST = 2;
+
+/** A clip in which the player was in the demo less than this share of the time is hidden until the user asks for it,
+ *  and a round with a part like that is not joined (client recordings lose players outside the recorder's view). */
+export const MIN_SHOWN_COVERAGE = 0.5;
 
 /** Seconds of demo an automatic clip has before its first kill and after its last one, at least: enough to
  *  see what is going on and how it ended, also when a transition takes half a second of it. */

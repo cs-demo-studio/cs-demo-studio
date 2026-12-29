@@ -1,12 +1,12 @@
 // Automatic highlights for every player: multi-kills, clutches and special single kills
 // (headshot, wallbang, noscope, through smoke, jump shot). Pure functions of the timeline and,
 // when given, the map (for line traces). Tuning lives in ./config.ts.
-import type { DemoTimeline, KillEvent, PlayerState, RoundInfo, ShotEvent, Team, Vec3 } from '../contract/types.ts';
+import type { BombEvent, DemoTimeline, KillEvent, PlayerState, RoundInfo, ShotEvent, Team, Vec3 } from '../contract/types.ts';
 import type { MapModel } from '../contract/modules.ts';
-import type { Highlight, HighlightKill, HighlightKind, KillTag } from './types.ts';
+import type { Highlight, HighlightKill, HighlightKind, KillTag, Stretch } from './types.ts';
 import {
   CALM_END, CALM_OUTSIDE, CALM_REACH, CALM_START, CLIP_PAD_AFTER, CLIP_PAD_BEFORE, CLIP_PAD_LEAST, CLUTCH_MAX_LEAD, CLUTCH_MIN_ENEMIES,
-  FOUND_PAD_AFTER, FOUND_PAD_BEFORE, KILL_TAG_LABEL, MULTIKILL_GAP, SPECIAL_KILLS,
+  FOUND_PAD_AFTER, FOUND_PAD_BEFORE, KILL_TAG_LABEL, MIN_SHOWN_COVERAGE, MULTIKILL_GAP, SPECIAL_KILLS, WAIT_LEAST,
 } from './config.ts';
 import { coverageOf, multiKillLabel } from '../demo/analysis.ts';
 import { round3 } from './edit.ts';
@@ -335,6 +335,9 @@ function enemyOf(team: Team): Team | null {
 
 interface Clutch { slot: number; moment: number; enemies: number }
 
+/** What a player does with the bomb while everybody waits for it. */
+const BOMB_WORK: ReadonlySet<BombEvent['type']> = new Set(['begin_plant', 'planted', 'begin_defuse', 'defused'] as const);
+
 /** Clutches of a won round: the moment a teammate's death left one player alone on the winning team
  *  against CLUTCH_MIN_ENEMIES or more, and he did not die before the round was decided. */
 function clutchesOf(tl: DemoTimeline, round: RoundInfo, deaths: KillEvent[]): Clutch[] {
@@ -416,6 +419,9 @@ function toHighlightKill(tl: DemoTimeline, k: KillEvent, map: Tracer | null | un
  * Automatic highlights of every player in the live rounds: multi-kills (kills with at most
  * MULTIKILL_GAP between them), clutches in won rounds, and single kills with a SPECIAL_KILLS tag.
  * Each has some time before its first kill and after its last (./config.ts), in its own round.
+ * When none of them holds everything the player did in the round, or a clutch has long waits in it,
+ * the round is one clip as well: its parts joined, without the waiting between them. Not when the
+ * demo hardly shows him in one of them.
  * Sorted by start, then slot.
  */
 export function detectHighlights(tl: DemoTimeline, map?: Tracer | null): Highlight[] {
@@ -443,13 +449,13 @@ export function detectHighlights(tl: DemoTimeline, map?: Tracer | null): Highlig
     for (const slot of slots) {
       const mine = inRound.filter((k) => k.killer === slot && countsAsKill(k));
       const fights = fightsOf(tl, slot);
-      /** `from` and `to`: what the clip shows at least, besides its kills. `was`: the range it had before version 3.3. */
-      const make = (kind: HighlightKind, badges: string[], ks: KillEvent[], from: number, to: number, idTime: number, was: [number, number]): Highlight => {
-        const first = ks.length ? ks[0].time : idTime, last = Math.max(to, ks.length ? ks[ks.length - 1].time : to);
+      /** Where a stretch of demo that shows [from, last] starts and ends: with time before and after it, and not in the
+       *  middle of a fight. `first`: its first kill. */
+      const edgesOf = (from: number, last: number, first: number): Stretch => {
         // (a kill before the players could move: the freeze time is in the clip)
         const floor = Math.max(t0, first < round.freezeEndTime ? round.startTime : minStart);
         const ceiling = Math.min(t1, next - NEXT_ROUND >= last + LATE_KILL ? next - NEXT_ROUND : Infinity);
-        const near = Math.max(floor, Math.min(from, first) - CLIP_PAD_BEFORE), nearEnd = Math.min(ceiling, last + CLIP_PAD_AFTER);
+        const near = Math.max(floor, from - CLIP_PAD_BEFORE), nearEnd = Math.min(ceiling, last + CLIP_PAD_AFTER);
         const start = calmEdge(fights, near, Math.max(floor, near - CALM_REACH), CALM_START);
         // killed a moment later: the clip is over before that, when there is time enough and nothing goes on yet
         const death = kills.find((k) => k.victim === slot && k.time > last)?.time ?? Infinity;
@@ -457,21 +463,32 @@ export function detectHighlights(tl: DemoTimeline, map?: Tracer | null): Highlig
         const spared = early >= last + CLIP_PAD_LEAST && early < nearEnd && !fights.some((t) => t > early - CALM_END && t <= early);
         const end = spared ? early : calmEdge(fights, nearEnd, Math.min(ceiling, nearEnd + CALM_REACH), CALM_END);
         // to a thousandth, like every range the user sets and every range that is saved: a clip and
-        // the item made from it hold the same numbers, also after the demo was opened again. The id
-        // stays made from the time itself: it is in saved edits.
-        const s = round3(clamp(start)), e = Math.max(round3(clamp(end)), s);
+        // the item made from it hold the same numbers, also after the demo was opened again
+        const s = round3(clamp(start));
+        return { start: s, end: Math.max(round3(clamp(end)), s) };
+      };
+      /** A clip of these kills over [range]. (The id is made from the time itself, not from a rounded one: it is in saved edits.) */
+      const clipOf = (kind: HighlightKind, badges: string[], ks: KillEvent[], range: Stretch, idTime: number): Omit<Highlight, 'coverage'> => ({
+        id: `auto:${slot}:${round.number}:${kind}:${idTime.toFixed(2)}`,
+        kind, badges, slot,
+        playerName: tl.nameAt(slot, round.freezeEndTime) || tl.nameAt(slot, ks.length ? ks[0].time : idTime),
+        round: round.number, liveRound: round.liveNumber,
+        kills: ks.map(hk),
+        autoStart: range.start, autoEnd: range.end, start: range.start, end: range.end,
+      });
+      /** `from` and `to`: what the clip shows at least, besides its kills. `was`: the range it had before version 3.3. */
+      const make = (kind: HighlightKind, badges: string[], ks: KillEvent[], from: number, to: number, idTime: number, was: [number, number]): Highlight => {
+        const first = ks.length ? ks[0].time : idTime, last = Math.max(to, ks.length ? ks[ks.length - 1].time : to);
+        const range = edgesOf(Math.min(from, first), last, first);
         const [ws, we] = was.map((t) => round3(Math.min(tl.info.recordedEnd ?? t1, clamp(t))));
         return {
-          id: `auto:${slot}:${round.number}:${kind}:${idTime.toFixed(2)}`,
-          kind, badges, slot,
-          playerName: tl.nameAt(slot, round.freezeEndTime) || tl.nameAt(slot, first),
-          round: round.number, liveRound: round.liveNumber,
-          kills: ks.map(hk),
-          autoStart: s, autoEnd: e, start: s, end: e, foundAs: { start: ws, end: Math.max(ws, we) },
+          ...clipOf(kind, badges, ks, range, idTime), foundAs: { start: ws, end: Math.max(ws, we) },
           // (over the seconds next to the kills, so that more of them at the edges hides no clip)
-          coverage: we > ws ? coverageOf(tl, slot, ws, we) : coverageOf(tl, slot, s, e),
+          coverage: we > ws ? coverageOf(tl, slot, ws, we) : coverageOf(tl, slot, range.start, range.end),
         };
       };
+      /** The player's clips of this round. */
+      const parts: Highlight[] = [];
 
       // multi-kill groups
       const groups: KillEvent[][] = [];
@@ -487,9 +504,13 @@ export function detectHighlights(tl: DemoTimeline, map?: Tracer | null): Highlig
 
       // clutch, with the multi-kills and kills it overlaps
       const clutch = clutches.find((c) => c.slot === slot);
+      /** What the clip of the round has to show besides the kills. */
+      const moments: number[] = [];
       if (clutch) {
         const after = mine.filter((k) => k.time >= clutch.moment);
         const lead = after.length ? Math.max(clutch.moment, after[0].time - CLUTCH_MAX_LEAD) : clutch.moment;
+        moments.push(lead, round.endTime);
+        for (const b of tl.bombEvents) if (b.slot === slot && b.time >= clutch.moment && b.time < round.endTime && BOMB_WORK.has(b.type)) moments.push(b.time);
         let start = Math.max(minStart, lead - FOUND_PAD_BEFORE);
         let end = round.endTime + FOUND_PAD_AFTER;
         for (let grew = true; grew;) {
@@ -505,13 +526,13 @@ export function detectHighlights(tl: DemoTimeline, map?: Tracer | null): Highlig
         const ks = mine.filter((k) => used.has(k));
         const badges = [`1v${clutch.enemies} clutch`];
         if (ks.length >= 2) badges.push(multiKillLabel(ks.length));
-        out.push(make('clutch', badges, ks, lead, round.endTime, ks.length ? ks[0].time : clutch.moment, [start, end]));
+        parts.push(make('clutch', badges, ks, lead, round.endTime, ks.length ? ks[0].time : clutch.moment, [start, end]));
       }
 
       for (const g of groups) {
         if (g.length < 2 || g.some((k) => used.has(k))) continue;
         for (const k of g) used.add(k);
-        out.push(make('multi', [multiKillLabel(g.length)], g, g[0].time, g[g.length - 1].time, g[0].time, range(g)));
+        parts.push(make('multi', [multiKillLabel(g.length)], g, g[0].time, g[g.length - 1].time, g[0].time, range(g)));
       }
 
       for (const k of mine) {
@@ -519,7 +540,35 @@ export function detectHighlights(tl: DemoTimeline, map?: Tracer | null): Highlig
         const tags = hk(k).tags.filter((t) => SPECIAL_KILLS.includes(t));
         if (!tags.length) continue;
         const badges = SPECIAL_KILLS.filter((t) => tags.includes(t)).map((t) => KILL_TAG_LABEL[t]);
-        out.push(make('special', badges, [k], k.time, k.time, k.time, range([k])));
+        parts.push(make('special', badges, [k], k.time, k.time, k.time, range([k])));
+      }
+      out.push(...parts);
+
+      // the round as one clip: what is close together stays together, the waiting between goes
+      const shown: Stretch[] = [];
+      for (const s of [...groups.map((g) => ({ start: g[0].time, end: g[g.length - 1].time })), ...moments.map((t) => ({ start: t, end: t }))].sort((a, b) => a.start - b.start)) {
+        const before = shown[shown.length - 1];
+        if (before && s.start - before.end <= MULTIKILL_GAP) before.end = Math.max(before.end, s.end);
+        else shown.push({ ...s });
+      }
+      const pieces: Stretch[] = [];
+      for (const s of shown) {
+        const piece = edgesOf(s.start, s.end, s.start), before = pieces[pieces.length - 1];
+        if (before && piece.start - before.end < WAIT_LEAST) before.end = Math.max(before.end, piece.end);
+        else pieces.push(piece);
+      }
+      const seen = pieces.map((p) => coverageOf(tl, slot, p.start, p.end)), shows = seen.every((c) => c >= MIN_SHOWN_COVERAGE);
+      if (shows && ((mine.length >= 2 && !parts.some((h) => h.kills.length === mine.length)) || (clutch && pieces.length > 1))) {
+        const badges = [clutch ? `1v${clutch.enemies} clutch` : '', multiKillLabel(mine.length)].filter(Boolean);
+        // (the bigger part of it first, it is in the name of the file as well: a 4K that ended in a 1v1 is a 4K)
+        if (clutch && mine.length >= clutch.enemies + 2) badges.reverse();
+        const range = { start: pieces[0].start, end: pieces[pieces.length - 1].end };
+        const length = pieces.reduce((n, p) => n + p.end - p.start, 0);
+        out.push({
+          ...clipOf('round', badges, mine, range, mine[0]?.time ?? clutch!.moment),
+          ...(pieces.length > 1 ? { waits: pieces.slice(1).map((p, i) => ({ start: pieces[i].end, end: p.start })) } : {}),
+          coverage: length > 0 ? pieces.reduce((n, p, i) => n + seen[i] * (p.end - p.start), 0) / length : 0,
+        });
       }
     }
   }

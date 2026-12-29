@@ -42,7 +42,8 @@ const slack = (tl: DemoTimeline, slot: number): number => (slot === tl.info.reco
 const near = (a: number, b: number, eps: number, what: string): void => assert.ok(Math.abs(a - b) <= eps, `${what}: ${a}, expected ${b}`);
 /** The kills as the kill feed tells them, `shift` seconds later. */
 const feed = (tl: DemoTimeline, shift = 0): string[] => tl.kills.map((k) => `${(k.time + shift).toFixed(2)} ${k.killerName || 'nobody'} ${k.weapon}${k.headshot ? ' headshot' : ''} ${k.victimName}`);
-const clips = (tl: DemoTimeline, shift = 0) => detectHighlights(tl, null).map((h) => [h.playerName, h.badges.join(' + '), +(h.start + shift).toFixed(2), +(h.end + shift).toFixed(2)]);
+/** The clips without the whole rounds: what versions before 3.5 found. */
+const clips = (tl: DemoTimeline, shift = 0, rounds = false) => detectHighlights(tl, null).filter((h) => (h.kind === 'round') === rounds).map((h) => [h.playerName, h.badges.join(' + '), +(h.start + shift).toFixed(2), +(h.end + shift).toFixed(2)]);
 
 const FEED = [
   `8.00 Alpha ak47 headshot Foxtrot`, `10.50 Hotel m4a1 Charlie`, `12.00 Alpha ak47 ${GOLF}`, `15.00 Alpha ak47 headshot Hotel`, `18.00 Bravo ak47 India`, `21.00 Delta ak47 Juliett`,
@@ -52,6 +53,8 @@ const FEED = [
   `96.00 Charlie grenade ${GOLF}`, `99.00 Juliett knife Echo`, `102.00 India usp Alpha`, `105.00 Foxtrot m4a1 Bravo`, `107.00 Hotel m4a1 Delta`, `111.50 Juliett m4a1 Charlie`,
 ];
 const CLIPS = [['Alpha', '3K', 5, 18], [GOLF, '1v2 clutch + 2K', 46, 58], ['Delta', 'Headshot', 65, 71]];
+/** Two plain kills far apart in one round: together they are a clip. */
+const ROUNDS = [['Bravo', '2K', 33, 52], ['Juliett', '2K', 96, 114.5]];
 
 test('the made-up demo is small and always the same', () => {
   assert.ok(own.bytes.length > 1e6 && own.bytes.length < 4e6, `${own.bytes.length} bytes`);
@@ -190,9 +193,9 @@ for (const [kind, demo, tl] of BOTH) {
   });
 
   test(`${kind}: the clips the search finds`, () => {
-    assert.deepEqual(clips(tl), CLIPS);
-    const found = detectHighlights(tl, null);
-    assert.equal(found.length, DEFAULT_SHOWS.clips);
+    assert.deepEqual([clips(tl), clips(tl, 0, true)], [CLIPS, ROUNDS]);
+    const all = detectHighlights(tl, null), found = all.filter((h) => h.kind !== 'round');
+    assert.equal(all.length, DEFAULT_SHOWS.clips);
     // saved edits are kept under these ids
     assert.deepEqual(found.map((h) => h.id), ['auto:1:1:multi:8.00', 'auto:7:2:clutch:52.00', 'auto:4:3:special:68.00']);
     assert.deepEqual(found.map((h) => [h.kind, h.liveRound, h.coverage]), [['multi', 1, 1], ['clutch', 2, 1], ['special', 3, 1]]);

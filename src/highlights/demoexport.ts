@@ -2,7 +2,7 @@
 // exported demo, and turning a sidecar back into a clip when that demo is opened.
 // Plain functions (no DOM): used by the export dialog, the editor and the tests.
 import { draftOf, speedToLine, upgradeItem, type OldEdit } from './convert.ts';
-import { cloneEffect, readEffect, round3, shiftEffect } from './edit.ts';
+import { cloneEffect, partsOf, readEffect, readWaits, round3, shiftEffect } from './edit.ts';
 import { checkSpeedLine, cloneSpeedLine, hasSpeed, shiftSpeedLine } from './speedline.ts';
 import type { DraftItem, Highlight, HighlightEffect, MovieItem } from './types.ts';
 
@@ -28,9 +28,9 @@ export function demoRangeOf(items: Pick<DraftItem, 'start' | 'end'>[]): DemoRang
   return { start, end, hasCuts };
 }
 
-/** The raw items of a clip that has no edit. */
+/** The raw items of a clip that has no edit: one, or the parts of a round. */
 export function rawPart(h: Highlight): DemoPart {
-  return { clip: h, items: [{ start: h.start, end: h.end, effects: [] }] };
+  return { clip: h, items: partsOf(h).map((p) => ({ ...p, effects: [] })) };
 }
 
 /**
@@ -54,7 +54,7 @@ export function demoParts(items: MovieItem[], clipOf: (clipId: string) => Highli
 export const SIDECAR_EXT = '.studio.json';
 const SIDECAR_FORMAT = 'kill-zone-demo-studio/demo-sidecar';
 
-type SidecarClip = Pick<Highlight, 'id' | 'kind' | 'badges' | 'slot' | 'playerName' | 'round' | 'liveRound' | 'kills' | 'start' | 'end'>;
+type SidecarClip = Pick<Highlight, 'id' | 'kind' | 'badges' | 'slot' | 'playerName' | 'round' | 'liveRound' | 'kills' | 'start' | 'end' | 'waits'>;
 
 /** What is written next to an exported demo. Every time in `clip` and `items` is a time of the NEW
  *  demo. Version 3 since 1.3: effects may be camera paths and field of view keys. Version 4 since
@@ -95,6 +95,8 @@ export function makeSidecar(part: DemoPart, sourceDemo: string, range: DemoRange
       id: h.id, kind: h.kind, badges: [...h.badges], slot: h.slot, playerName: h.playerName, round: h.round, liveRound: h.liveRound,
       kills: h.kills.map((k) => ({ ...k, time: shift(k.time, offset), tags: [...k.tags] })),
       start: shift(h.start, offset), end: shift(h.end, offset),
+      // (since 3.5; older versions read the parts of a round from `items`)
+      ...(h.waits?.length && !h.whole ? { waits: h.waits.map((w) => ({ start: shift(w.start, offset), end: shift(w.end, offset) })) } : {}),
     },
     items: part.items.map((p) => ({
       start: shift(p.start, offset),
@@ -145,7 +147,7 @@ export function readSidecar(json: unknown): DemoSidecar | null {
 export function partFromSidecar(s: DemoSidecar, min: number, max: number): DemoPart {
   const h = s.clip;
   const clamp = (t: number): number => round3(Math.max(min, Math.min(max, t)));
-  const start = clamp(h.start), end = Math.max(clamp(h.end), round3(start + 0.05));
+  const start = clamp(h.start), end = Math.max(clamp(h.end), round3(start + 0.05)), waits = readWaits(h.waits, start, end);
   const clip: Highlight = {
     id: `manual:import:${String(h.id).replace(/^manual:/, '')}`,
     kind: 'manual',
@@ -159,6 +161,7 @@ export function partFromSidecar(s: DemoSidecar, min: number, max: number): DemoP
     autoEnd: end,
     start,
     end,
+    ...(waits ? { waits } : {}),
     coverage: 1,
   };
   const items: DraftItem[] = [];

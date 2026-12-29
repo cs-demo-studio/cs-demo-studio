@@ -116,6 +116,19 @@ test('a kill that is shown once more: one demo from the first moment to the last
   assert.deepEqual(again.speed?.points.map((x) => [x.time, x.speed]), [[8.5, 0.5]]);
 });
 
+test('sidecar: a round keeps the waiting it leaves out, and older versions get its parts', () => {
+  const round = hl({ start: 97, end: 140, autoStart: 97, autoEnd: 140, waits: [{ start: 106, end: 130.5 }] });
+  const part = rawPart(round), range = demoRangeOf(part.items);
+  assert.deepEqual([part.items.map((x) => [x.start, x.end]), range], [[[97, 106], [130.5, 140]], { start: 97, end: 140, hasCuts: true }]);
+  const s = JSON.parse(JSON.stringify(makeSidecar(part, 'a.dem', range, 90))) as object;
+  const back = partFromSidecar(readSidecar(s)!, 0, 60);
+  assert.deepEqual([back.clip.waits, back.items.map((x) => [x.start, x.end])], [[{ start: 16, end: 40.5 }], [[7, 16], [40.5, 50]]]);
+  assert.deepEqual(rawPart(back.clip).items, back.items, 'as raw as it was');
+  // the whole round with the waiting: one part, and nothing is left out
+  const all = rawPart({ ...round, whole: true });
+  assert.deepEqual([all.items.map((x) => [x.start, x.end]), partFromSidecar(readSidecar(JSON.parse(JSON.stringify(makeSidecar(all, 'a.dem', range, 90))))!, 0, 60).clip.waits], [[[97, 140]], undefined]);
+});
+
 test('sidecar: one written by 1.2 gets its zoom as field of view keys and its free camera as a path', () => {
   const part = rawPart(hl());
   const s = makeSidecar(part, 'a.dem', demoRangeOf(part.items), 90);
