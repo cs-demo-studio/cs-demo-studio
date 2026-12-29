@@ -277,17 +277,23 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
   /** Group that ends the freeze time started by group gi (RoundTime with the round's length), or -1. */
   const freezeEndOf = (gi: number): { j: number; v: number } => {
     const g = groups[gi];
+    let hit = { j: -1, v: 0 };
     for (const v of g.values) {
-      if (v <= 0 || v > 60) continue;
+      if (v <= 0 || v > 60 || hit.j >= 0) continue;
       const target = g.t + v;
       for (let j = gi + 1; j < groups.length; j++) {
         const h = groups[j];
         if (h.t > target + 1.5 || h.reset) break;
         if (winBetween(g.t, h.t) || restartBetween(g.t + 0.6, h.t)) break;
-        if (Math.abs(h.t - target) <= 1.5) return { j, v };
+        if (Math.abs(h.t - target) <= 1.5) { hit = { j, v }; break; }
       }
     }
-    return { j: -1, v: 0 };
+    if (raw.hltv || !g.values.some((v) => v <= 60) || (hit.j >= 0 && groups[hit.j].values.some((v) => v > 60))) return hit;
+    // In a time-out a match plugin counts down second by second, and one of these messages can come at that
+    // moment, too. The freeze time ends with the next RoundTime that has a round length, unless another round
+    // has begun before it (ResetHUD).
+    const j = resetFreezeEnd(gi);
+    return j >= 0 && !msgs.some((m) => m.k === 'resethud' && m.t > g.t + 0.6 && m.t < groups[j].t) ? { j, v: groups[j].t - g.t } : hit;
   };
   /** Group that ends the freeze time after round reset gi: the next RoundTime with a round length
    *  (mp_freezetime is at most 60 s), before another reset, a win or a restart; -1 if none. In a time-out
