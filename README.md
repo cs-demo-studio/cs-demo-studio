@@ -6,7 +6,7 @@ Open a demo, watch it in 3D through the players' eyes, and save the kills you li
 <p align="center"><a href="https://github.com/cs-demo-studio/cs-demo-studio/releases/latest"><img src="docs/images/download.png" width="280" height="50" alt="Download for Windows"></a></p>
 
 <p align="center">Free and open source. No account, no watermark. It changes nothing in your game.<br>
-For Windows 10 and 11, with Counter-Strike 1.6 installed.<br>
+For Windows 10 and 11, with Counter-Strike 1.6 installed. Opens demos recorded since October 2008.<br>
 <a href="#is-it-safe">Is it safe?</a></p>
 
 <p align="center">
@@ -23,9 +23,10 @@ For Windows 10 and 11, with Counter-Strike 1.6 installed.<br>
 ## Finds the kills
 
 Open the demo of a match, and its good moments are there as clips: aces, multi-kills, won clutches, wallbangs, noscopes,
-headshots. Three clicks make a video of one: the clip, **Export this clip...**, **Export clip**.
+headshots. To save one as a video, click it, then **Export this clip...** and **Export clip**.
 
-An HLTV demo has all ten players in it. A demo of your own has your own view and the players who were near you.
+An HLTV demo has all ten players in it. A demo of your own has your own view and the players who were near you. Some HLTV demos
+leave out shots: the program works most of them out from how the players move, and adds them.
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/clips-small.webp">
@@ -34,9 +35,9 @@ An HLTV demo has all ten players in it. A demo of your own has your own view and
 
 ## Shows a kill from any angle
 
-See it through the victim's eyes, let the camera go round a player, or fly it yourself, also in a demo of your own. Add slow
-motion, zoom, motion blur, or an x-ray that shows the enemy behind the wall (it only works in demos). None of it is needed:
-without effects you get the kill as it is in the demo.
+See it through the victim's eyes, let the camera go round a player, or fly it yourself. That works in a demo of your own, too.
+Add slow motion, zoom, motion blur, or an x-ray that shows the enemy behind the wall (it only works in demos). None of it is
+needed: without effects you get the kill as it was played.
 
 This is how the movie at the top was made: one play, four cameras.
 
@@ -49,7 +50,7 @@ This is how the movie at the top was made: one play, four cameras.
 
 ## Looks like the game
 
-Left of the line is the real game, right of it is this program. Same demo, same moment. Your own crosshair, HUD color and models
+Left of the line is the real game, right of it is this program. Same demo, same moment. Your own crosshair, brightness and models
 are in the video, too.
 
 <picture>
@@ -84,28 +85,29 @@ The program can also download demos from kill-zone.net, the10man.net and other s
 2. Want to be sure? <a id="check-the-file"></a>[Check the file](docs/SAFETY.md#check-the-file) first: have it scanned for viruses,
    and see that GitHub built it from the public code.
 3. Windows will probably show a warning ("Windows protected your PC"), as for every program that few people have used so far. This
-   one also has no certificate with a name on it: that costs money every year, and the program is free. **More info** and then
-   **Run anyway** starts it.
+   one also has no certificate with a name on it: that costs money every year, and the program is free. If the check found nothing
+   wrong, **More info** and then **Run anyway** starts it.
 4. It finds your game by itself. If not, open Settings and choose your game folder, the one with `cstrike` in it.
 
 ## Is it safe?
 
 **Is it a virus?** No. The code is public, and GitHub builds the installer from it, not somebody's PC.
-[You can check that](docs/SAFETY.md#check-the-file). It installs nothing else, needs no administrator rights, never asks for your
-Steam account, and nothing keeps running after you close it.
+[You can check that](docs/SAFETY.md#check-the-file). It installs nothing else and needs no administrator rights. It never asks
+for your Steam account, and it does not touch the files with your Steam login. Nothing keeps running after you close it.
 
 **Can I get VAC banned for it?** It does nothing that Valve bans for. It never starts Counter-Strike, loads nothing into it and
-changes nothing in its folder. [VAC bans](https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74) for cheats, and for
-changes to the game that give one player an advantage. Only Valve itself can give a guarantee: if you still worry, close the
-program before you join a server. [More](docs/SAFETY.md#can-i-get-vac-banned-for-using-it)
+changes nothing in its folder. VAC bans for cheats, and for changes to the game that give one player an advantage,
+[says Valve](https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74). Only Valve itself can give a guarantee: if you
+still worry, close the program before you join a server. [More](docs/SAFETY.md#can-i-get-vac-banned-for-using-it)
 
 **Is the x-ray a wallhack?** No. It is an effect for your video and works in recorded matches only. It can do nothing while you
 play.
 
-<a id="privacy"></a>**Does it go online?** Yes, to fetch things: new versions from GitHub, the demo lists and demos of the sites you
-open, and maps and sounds that you do not have, from the web address that the server of the match gave its players. It keeps them
-in its own folder, not in your game, and you can switch this last one off. It does not send your name, your demos or your videos
-anywhere. [Everything it asks for](docs/SAFETY.md#what-goes-over-the-network)
+<a id="privacy"></a>**Does it go online?** Yes, to fetch things: new versions from GitHub (it asks you first), the demo lists and
+demos of the sites you open, and maps and sounds that you do not have. These come from the web address that the server of the
+match gave its players, and go into the program's own folder, not into your game. The program does that without asking, and you
+can switch it off in Settings. It does not send your name, your demos or your videos anywhere.
+[Everything it asks for](docs/SAFETY.md#what-goes-over-the-network)
 
 **How do I get rid of it?** Uninstall it in Windows. Your videos, edits and downloaded files stay
 [in these folders](docs/SAFETY.md#what-it-writes-on-my-pc-and-how-to-remove-it).
@@ -116,7 +118,7 @@ anywhere. [Everything it asks for](docs/SAFETY.md#what-goes-over-the-network)
 [Ask a question or report a problem](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) ·
 [Build it yourself](docs/BUILDING.md) · [Help with the code](.github/CONTRIBUTING.md) · [How it works inside](docs/DESIGN.md)
 
-This project is not affiliated with or endorsed by Valve. Counter-Strike and Half-Life are trademarks of Valve Corporation, and the
-bald man in the logo belongs to Valve. Everything else is under the [MIT license](LICENSE), with
-[third-party software](docs/THIRD_PARTY_NOTICES.md) in it. The matches in the pictures are real, only the names of the players were
-changed. The old address of the project on GitHub leads here.
+This project is not affiliated with or endorsed by Valve. Counter-Strike and Half-Life are trademarks of Valve Corporation, and
+the bald man in the logo belongs to Valve. Everything else here is under the [MIT license](LICENSE). The program also contains
+[software by others](docs/THIRD_PARTY_NOTICES.md), which has its own licenses. The matches in the pictures are real, only the
+names of the players were changed.

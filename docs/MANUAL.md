@@ -27,9 +27,9 @@ That is a complete video. Everything about editing below is optional.
 
 ![The Open Demo window with its tabs: on this PC, kill-zone.net and the10man.net with its list of demos](images/open-demo.png)
 
-- **On this PC** shows the demos in your `cstrike` folder, in the program's own download folder (not all of
-  Downloads), in your video folder, and in demo folders you add in Settings. **Browse...** opens a `.dem` from
-  anywhere, and you can also drag a `.dem` file onto the window.
+- **On this PC** shows the demos in your `cstrike` folder, in the program's own folders for downloads and videos (not
+  all of Downloads or Videos), and in demo folders you add in Settings. **Browse...** opens a `.dem` from anywhere, and
+  you can also drag a `.dem` file onto the window.
 - **kill-zone.net** lists the latest matches of the kill-zone.net pug stats site, and **the10man.net** the demos of its
   matches. Double-click one, or pick it and click **Download and open**. Demos you already downloaded open straight
   away. **Match page** opens the page about the match in your browser, **Web page** the page of the site that has the
@@ -42,7 +42,7 @@ That is a complete video. Everything about editing below is optional.
   address of a single demo works too: it is downloaded and opened. **Remove site** takes a tab away.
 
 A site that wants you to sign in, lets only web browsers in, or draws its list with a script cannot be read. Download
-the demo there yourself and drop the `.dem` on the window.
+the demo there yourself, unpack it if it is in a zip, and drop the `.dem` on the window.
 
 ### While a demo plays
 
@@ -61,6 +61,10 @@ The **Clips** column on the right has a picture for every clip the program found
 clutches, and special kills (headshot, wallbang, noscope, through smoke, jump shot). It looks for them in the rounds of a
 match. A warm-up or a deathmatch has none: there you mark a part yourself, as described below.
 
+A multi-kill has at most 12 seconds from one kill to the next. A slower ace can be there as a 3K and a 2K, for example. In
+a recording of your own, clips of players who were mostly out of your sight are hidden: tick **Show ... outside view** above
+the pictures to see them.
+
 - Click a player on the left to see only theirs, or **All players** for everybody's.
 - Click a clip to play it. Drag the handles on the timeline under the view, or press **I** and **O**, to set where it
   starts and ends.
@@ -78,7 +82,8 @@ left it.
 
 The kept clips sit on one timeline. Click a clip to pick it, drag its edges to trim it, drag it sideways to move it,
 split it at the playhead (**S**) or delete it (**Delete**): everything after it closes up. Kills, deaths and bomb
-moments are marked on the timeline. Click the sign between two clips to change the transition.
+moments are marked on the timeline. To change a transition, click the sign between two clips in the row of pictures at
+the top of the panel on the right.
 
 The panel on the right is about the clip under the playhead:
 
@@ -116,9 +121,11 @@ Pick the format, the size and the frame rate, and click the export button. The s
 and about how large.
 
 - **MP4** (H.264 with the game's sound, AAC), from 1280x720 up to 3840x2160, in 16:9, 4:3 or vertical 9:16, at 30, 60,
-  120 or 240 frames a second. A vertical video is not cut out of the middle of a wide one: the scene is drawn tall.
-  Sizes and frame rates your PC cannot encode are greyed out. Voice chat, and music that a server plays, are left out.
-- **Demo files**: a shorter `.dem` of each clip, which plays in the game.
+  120 or 240 frames a second. A vertical video is drawn at its full size, not cut out of a wide one. It shows the middle
+  of what the player saw, and more with **View** set to **Wide** or **Widest**. Sizes and frame rates your PC cannot encode
+  are greyed out. Voice chat, and music that a server plays as MP3, are left out. A tune that it plays as a WAV sound is
+  in the video.
+- **Demo files**: a shorter `.dem` of each clip, which plays in the game. Several clips come in one `.zip`.
 - **For your own editing program** there are three quality steps up to a high bit rate, and the HUD as edited, as kill
   feed and crosshair only, or off.
 - **Add to queue** lines the export up, also from different demos, and **Render all** renders everything in the queue.
@@ -126,7 +133,7 @@ and about how large.
 
 ## Keyboard shortcuts
 
-On the Clips screen, and while you watch a demo:
+On the Clips screen, and while you watch a demo (F, C, X, H and Tab work on the demo, not on a clip that plays):
 
 | Key | Action |
 |---|---|
@@ -181,8 +188,8 @@ moves a clip, or the start of a camera (with Shift too in bigger steps).
   versions next to them. Files fetched from servers are in its `server-files` folder, 4 GB at most; **Delete fetched
   files** in Settings empties it.
 - Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings). Next to an exported demo file lies
-  a small `.studio.json` with its edits: keep the two together, and the edits are there when the demo is opened in the
-  program again.
+  a small `.studio.json` with its edits. Keep the two together, and the edits are there when you open the demo from the
+  list in **Open Demo...** again. When you drop it on the window or use **Browse...**, take both files at once.
 - Demos downloaded from web sites: `Downloads\CS Demo Studio` (changeable in Settings).
 
 If you had version 3.1 or older, when the program was called Kill-Zone Demo Studio, these folders keep that name, with
@@ -194,7 +201,7 @@ for a while.
 **Which demos work?**
 Counter-Strike 1.6 demos since the update of October 2008 (network protocol 48): your own recordings and HLTV demos.
 Older ones do not open yet. Shots that an HLTV demo leaves out are worked out from how the players move, so a few can be
-missing.
+missing. The program does not mark these shots, and there is no switch for it.
 
 **Where does the game write my own demos?**
 Into its `cstrike` folder, under the name you gave after `record` in the console, or under the name the server gave it.
@@ -210,8 +217,8 @@ fetches them from the download address in the demo and lists what it could not g
 seconds, and **Open without them** skips the wait.
 
 **Does it look like my game?**
-It uses your crosshair, your HUD colors and your brightness, and the models, sounds and sprites in your `cstrike` folder. A
-`cstrike_addon` folder is not read.
+It uses your crosshair, your brightness and the color of your chat lines, and the models, sounds and sprites in your
+`cstrike` folder. The HUD is in the game's own orange. A `cstrike_addon` folder is not read.
 
 **Can I put music or titles on the video?**
 Not here. Export the video and add them in a video editor.
@@ -225,9 +232,9 @@ HLAE films the real game, with everything the game can do. This program draws th
 one as a video after a few clicks.
 
 **How do I play an exported demo in the game?**
-Copy the `.dem` into the game's `cstrike` folder, open the console and type `viewdemo` and its name. The game shows the
-recording as it is. Cameras and effects are only there in this program, which finds them in the `.studio.json` next to the
-demo.
+Copy the `.dem` into the game's `cstrike` folder, open the console and type `playdemo "name of the demo"`, with the
+quotation marks, because the names have spaces in them. The game shows the recording as it is. Cameras and effects are
+only there in this program, which finds them in the `.studio.json` next to the demo.
 
 **Do I get new versions by themselves?**
 The installed program looks for one at the start and every four hours, and asks before it takes it. The portable one only
