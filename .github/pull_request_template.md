@@ -11,4 +11,4 @@
 - [ ] `npm run typecheck` passes
 - [ ] `npm test` passes
 - [ ] No game content (maps, models, sounds, sprites, fonts) added to the repository
-- [ ] Docs updated if the behaviour changed (README, docs/DESIGN.md, CHANGELOG.md)
+- [ ] Docs updated if the behaviour changed (README, docs/MANUAL.md, docs/DESIGN.md, docs/CHANGELOG.md)

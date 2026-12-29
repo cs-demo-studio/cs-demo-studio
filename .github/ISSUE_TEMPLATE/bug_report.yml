@@ -5,13 +5,13 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report. Please do not post security problems here: see SECURITY.md.
+        Thanks for the report. Please do not post security problems here: see the [security policy](https://github.com/cs-demo-studio/cs-demo-studio/security/policy).
   - type: input
     id: version
     attributes:
       label: Program version
       description: Shown in Settings, under Program.
-      placeholder: "1.0.0"
+      placeholder: "3.4.0"
     validations:
       required: true
   - type: dropdown
@@ -45,7 +45,7 @@ body:
     id: report
     attributes:
       label: Report from the program
-      description: 'In the program: Settings, "Report a problem...", Copy. Then paste it here. It has the version, your Windows, the graphics card and the last lines of the log. Please read it before you send it: names of demos and videos can be in it.'
+      description: 'In the program: Settings, "Report a problem...", Copy. Then paste it here. It has the version, your Windows, the graphics card and the last lines of the log. Please read it before you send it: names of demos and videos, their folders and the address of a demo''s server can be in it.'
       render: text
   - type: textarea
     id: logs

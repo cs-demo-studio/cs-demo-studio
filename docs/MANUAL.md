@@ -1,0 +1,243 @@
+# Manual
+
+- [Your first video](#your-first-video)
+- [Open a demo](#open-a-demo)
+- [Clips](#clips)
+- [Edit](#edit)
+- [Export](#export)
+- [Keyboard shortcuts](#keyboard-shortcuts)
+- [Where files go](#where-files-go)
+- [Questions](#questions)
+
+What about VAC, what does it send, how do I check the download: see [Is it safe?](SAFETY.md)
+
+## Your first video
+
+1. Start the program and click **Open Demo...** at the top left. **On this PC** lists the demos in your game's
+   `cstrike` folder. Double-click one.
+2. On the right are the clips the program found. Click one to watch it.
+3. Drag the two handles under the picture to set where it starts and ends.
+4. Click **Export this clip...**, then **Export clip**. The video lands in `Videos\CS Demo Studio`.
+
+That is a complete video. Everything about editing below is optional.
+
+## Open a demo
+
+**Open Demo...** has a tab for this PC and one for each web site with demos.
+
+![The Open Demo window with its tabs: on this PC, kill-zone.net and the10man.net with its list of demos](images/open-demo.png)
+
+- **On this PC** shows the demos in your `cstrike` folder, in the program's own download folder (not all of
+  Downloads), in your video folder, and in demo folders you add in Settings. **Browse...** opens a `.dem` from
+  anywhere, and you can also drag a `.dem` file onto the window.
+- **kill-zone.net** lists the latest matches of the kill-zone.net pug stats site, and **the10man.net** the demos of its
+  matches. Double-click one, or pick it and click **Download and open**. Demos you already downloaded open straight
+  away. **Match page** opens the page about the match in your browser, **Web page** the page of the site that has the
+  demo in its list.
+- **Add a site...** gives another web site a tab. Enter the address of the page that has the links to the demos. If
+  you enter another page of the site, the front page for example, the program shows you the pages it links to, and
+  you pick the one with the demos. The program finds links to `.dem` files and to `.zip` and `.gz` files with demos in
+  them. A long list is read ten pages at a time, and **Read more** goes on. The program asks you when it cannot tell
+  whether a link leads to the next page, or which download is the demo when the page about a match has several. The
+  address of a single demo works too: it is downloaded and opened. **Remove site** takes a tab away.
+
+A site that wants you to sign in, lets only web browsers in, or draws its list with a script cannot be read. Download
+the demo there yourself and drop the `.dem` on the window.
+
+### While a demo plays
+
+Click a player to see through their eyes, or press **1** to **9** and **0**. **Chase** follows the player from behind,
+and **Free** lets you fly (W A S D and the mouse). **X-ray** shows the players through walls. The strip at the bottom
+has a square for every round, with a mark for each kill of the player you watch.
+
+In your own recordings other players only appear while the server sent them to you. The program then says that a
+player is "not in this demo right now" instead of guessing where they were. HLTV demos have everybody all the time.
+
+## Clips
+
+![The Clips screen: the players and rounds on the left, the picked ace in the middle with its start and end below it, and the clips with their pictures on the right](images/clips.webp)
+
+The **Clips** column on the right has a picture for every clip the program found: multi-kills (2K, 3K, 4K, ACE), won
+clutches, and special kills (headshot, wallbang, noscope, through smoke, jump shot). It looks for them in the rounds of a
+match. A warm-up or a deathmatch has none: there you mark a part yourself, as described below.
+
+- Click a player on the left to see only theirs, or **All players** for everybody's.
+- Click a clip to play it. Drag the handles on the timeline under the view, or press **I** and **O**, to set where it
+  starts and ends.
+- Tick a clip to keep it for the movie, or throw it away.
+- To add your own clip, go back to the demo, move to the moment, press **I** (mark in) and **O** (mark out), then
+  click **Add clip**.
+- **Export this clip...** sends one clip straight to Export.
+
+**Back to the demo**, next to the three screen buttons, returns to watching the demo from any screen, at the time you
+left it.
+
+## Edit
+
+![The Edit screen: the view, the timeline of a movie of four clips below it, and the panel with the cameras and the effects of the picked clip](images/edit.jpg)
+
+The kept clips sit on one timeline. Click a clip to pick it, drag its edges to trim it, drag it sideways to move it,
+split it at the playhead (**S**) or delete it (**Delete**): everything after it closes up. Kills, deaths and bomb
+moments are marked on the timeline. Click the sign between two clips to change the transition.
+
+The panel on the right is about the clip under the playhead:
+
+- **The strip of pictures shows its cameras.** **Add camera** has ready-made ones for the picked kill: fly into the
+  player's eyes before it, look at the enemy, see it through the enemy's eyes, or show it once more after the clip in
+  slow motion. Drag the border between two cameras to move it. With **A camera that you fly yourself** you fly
+  somewhere (W A S D and the mouse) and press **C**; go on in time, fly on, and press **C** again.
+- **The board has a line for each effect and a square for each kill.** Click a square to put the effect on that kill,
+  or use **Whole clip**. For any other part, drag over it on an empty line of the timeline, or set **Mark in** and
+  **Mark out**. How long an effect lasts you change on the timeline too: drag the ends of its bar, for a zoom its
+  keyframes, and for slow motion its points.
+- **Below are the settings of what you clicked.** **Copy ... to** puts the same on the other kills or on every clip,
+  **Reset clip** makes the clip raw again, and **Hold to see raw clip** shows it without its effects.
+
+The effects:
+
+| Effect | What it does |
+|---|---|
+| Zoom | Closer on a kill, eased in and out |
+| Focus | Depth of field: one player or one distance is sharp, the rest blurs as through a lens |
+| Speed | Slow motion or faster, with a speed line you can bend |
+| X-ray | The players through walls, steady or as a flash |
+| Hide HUD | Without health, money and ammo, the kill feed or the crosshair, as you like |
+| Motion blur | Every picture of the video is averaged from many moments of the demo, as a camera does it |
+
+Edits are saved for each demo, can be undone, and are only rendered when you export. They belong to the demo itself,
+so you can move or rename it. While you work, an earlier version is kept every ten minutes, one from before you began,
+and one before much of your work goes by mistake. When something cannot be saved, the program says so and keeps trying.
+
+## Export
+
+![The Export screen: a preview of the movie, the list of its clips, and the format, size, frame rate and quality](images/export.webp)
+
+Pick the format, the size and the frame rate, and click the export button. The screen shows how long the video will be
+and about how large.
+
+- **MP4** (H.264 with the game's sound, AAC), from 1280x720 up to 3840x2160, in 16:9, 4:3 or vertical 9:16, at 30, 60,
+  120 or 240 frames a second. A vertical video is not cut out of the middle of a wide one: the scene is drawn tall.
+  Sizes and frame rates your PC cannot encode are greyed out. Voice chat, and music that a server plays, are left out.
+- **Demo files**: a shorter `.dem` of each clip, which plays in the game.
+- **For your own editing program** there are three quality steps up to a high bit rate, and the HUD as edited, as kill
+  feed and crosshair only, or off.
+- **Add to queue** lines the export up, also from different demos, and **Render all** renders everything in the queue.
+  An export from a demo that you dropped on the window or opened with **Browse...** waits until that demo is open again.
+
+## Keyboard shortcuts
+
+On the Clips screen, and while you watch a demo:
+
+| Key | Action |
+|---|---|
+| Space | Play / pause (on every screen) |
+| Left / Right | Back / forward 5 seconds |
+| Shift + Left / Right | Previous / next kill |
+| Page Up / Page Down | Previous / next round |
+| 1 ... 9, 0 | Watch player 1 to 10 |
+| F | Free camera (WASD and mouse drag, Q / E down / up, Shift for faster) |
+| C | Chase camera |
+| X | X-ray on / off |
+| H | HUD on / off |
+| Tab (hold) | Scoreboard |
+| I / O | Start / end of the picked clip at the playhead (no clip picked: mark in / mark out) |
+| , / . | One frame back / forward |
+| Esc | Clear mark in and mark out |
+| Ctrl + Z / Ctrl + Y | Undo / redo (Ctrl + Shift + Z too, on every screen) |
+
+On the Edit screen:
+
+| Key | Action |
+|---|---|
+| Space | Play / pause |
+| J / K / L | Play backwards / stop / play forwards (again for 2x, 4x, 8x) |
+| Left / Right, or , / . | One frame back / forward |
+| Shift + Left / Right | Previous / next kill, death, bomb moment or marker |
+| Up / Down | Previous / next clip edge |
+| Home / End | Start / end of the movie |
+| I / O | Start / end of the range for new effects and cameras |
+| Q / W | Trim the start / end of the clip to the playhead |
+| S | Split the clip at the playhead |
+| M | Add a marker |
+| R | Add a speed point at the playhead |
+| F | Fly camera on / off (WASD and mouse drag, Q / E down / up, Shift for faster) |
+| C | Camera keyframe at the playhead, where the fly camera is (on a keyframe: move it there) |
+| V | Zoom keyframe at the playhead (fly camera off) |
+| G | Focus keyframe at the playhead |
+| N | New camera at the playhead, or on the marked range |
+| 1 ... 5 | The camera at the playhead: first person, victim's eyes, follow, orbit, path |
+| Delete or Backspace | Take off what is picked: an effect, a keyframe, a speed point, a marker, a camera, a transition, or a clip that you clicked |
+| Esc | Clear the picks and the range |
+
+While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split until it is off.
+
+The panel on the right works without a mouse too. Tab goes from one part to the next, the arrows go from clip to clip,
+camera to camera and square to square, Enter presses, and Delete takes off what is picked there. Ctrl with an arrow
+moves a clip, or the start of a camera (with Shift too in bigger steps).
+
+## Where files go
+
+- Settings and edits: `%APPDATA%\CS Demo Studio`. Edits are one file per demo in its `edits` folder, with the earlier
+  versions next to them. Files fetched from servers are in its `server-files` folder, 4 GB at most; **Delete fetched
+  files** in Settings empties it.
+- Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings). Next to an exported demo file lies
+  a small `.studio.json` with its edits: keep the two together, and the edits are there when the demo is opened in the
+  program again.
+- Demos downloaded from web sites: `Downloads\CS Demo Studio` (changeable in Settings).
+
+If you had version 3.1 or older, when the program was called Kill-Zone Demo Studio, these folders keep that name, with
+everything in them. Edits made with an older version are taken over when you open the demo, also when you went back to it
+for a while.
+
+## Questions
+
+**Which demos work?**
+Counter-Strike 1.6 demos since the update of October 2008 (network protocol 48): your own recordings and HLTV demos.
+Older ones do not open yet. Shots that an HLTV demo leaves out are worked out from how the players move, so a few can be
+missing.
+
+**Where does the game write my own demos?**
+Into its `cstrike` folder, under the name you gave after `record` in the console, or under the name the server gave it.
+**On this PC** lists that folder.
+
+**The program did not find my game.**
+Settings has the folder. Choose the Half-Life folder that contains `cstrike` and `valve`, for example
+`C:\Program Files (x86)\Steam\steamapps\common\Half-Life`.
+
+**A server's own map or models are missing.**
+They are read from the game's downloads folder when you have played on that server. When you have not, the program
+fetches them from the download address in the demo and lists what it could not get. A server that is gone costs a few
+seconds, and **Open without them** skips the wait.
+
+**Does it look like my game?**
+It uses your crosshair, your HUD colors and your brightness, and the models, sounds and sprites in your `cstrike` folder. A
+`cstrike_addon` folder is not read.
+
+**Can I put music or titles on the video?**
+Not here. Export the video and add them in a video editor.
+
+**Can one movie have clips from several demos?**
+Not yet: a movie has the clips of one demo. The queue on the Export screen renders several demos one after another, and a video
+editor joins the videos.
+
+**How is it different from HLAE?**
+HLAE films the real game, with everything the game can do. This program draws the demo itself: it lists the kills, and you have
+one as a video after a few clicks.
+
+**How do I play an exported demo in the game?**
+Copy the `.dem` into the game's `cstrike` folder, open the console and type `viewdemo` and its name. The game shows the
+recording as it is. Cameras and effects are only there in this program, which finds them in the `.studio.json` next to the
+demo.
+
+**Do I get new versions by themselves?**
+The installed program looks for one at the start and every four hours, and asks before it takes it. The portable one only
+says so: its **Settings...** button then reads **Settings (update)**, and Settings has a button to the download page.
+
+**Do I need ffmpeg?**
+Most people do not: videos are encoded inside the program. The N editions of Windows have no sound encoder that the
+program can use, so a video made there has no sound, unless ffmpeg is installed and in PATH.
+
+**Something does not work.**
+**Report a problem...** in Settings shows a text about the program and your PC with the last lines of the log. Read it,
+copy it, and paste it into a [new report](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose). Nothing is
+sent by itself.
