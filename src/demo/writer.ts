@@ -99,8 +99,8 @@ class TrimParser extends DemoParser {
   private firstTime = 0;
   private lastTime = 0;
   private gotNet = false;
-  /** latest state message per key: [start, end) in the source */
-  private state = new Map<string, [number, number]>();
+  /** latest state message per key: [start, end) in the source, and when it was sent */
+  private state = new Map<string, [number, number, number]>();
   private cdThisFrame = false;
   /** animation times too old for their time window (written as the oldest they can be) */
   private approx = 0;
@@ -185,7 +185,7 @@ class TrimParser extends DemoParser {
     const key = this.stateKey(id, start, end);
     if (!key) return;
     this.state.delete(key);   // keep the order of the latest copies
-    this.state.set(key, [start, end]);
+    this.state.set(key, [start, end, this.frameTimeNow]);
   }
 
   /** The key a state message is kept under (a later message with the same key replaces it), or null
@@ -274,9 +274,15 @@ class TrimParser extends DemoParser {
     lead.forEach((st, i) => {
       const w = new MsgWriter();
       if (i === 0 && this.range.copyState !== false) {
-        for (const [key, [s, e]] of this.state) {
+        for (const [key, [s, e, at]] of this.state) {
           if (this.range.stateFilter && !this.range.stateFilter(key)) continue;
-          w.bytes(b.subarray(s, e));
+          const copy = b.slice(s, e);
+          // the round clock counts down from what this message says: say what is left of it
+          if (key === 'RoundTime') {
+            const v = new DataView(copy.buffer), n = copy.length - 2;
+            v.setInt16(n, Math.max(0, Math.round(v.getInt16(n, true) - (this.firstTime - at))), true);
+          }
+          w.bytes(copy);
           stateCount++;
         }
       }

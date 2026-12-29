@@ -510,7 +510,7 @@ function writeNews(w: MsgWriter, match: Match, frame: number, time: number): voi
     if (match.isRestarted(time)) { teamScores({ T: 0, CT: 0 }); if (hltv) roundTime(FREEZE_SECONDS); }
     teamScores(round.before);
     // a proxy is told that the round is new, a player how long he has to wait
-    if (hltv) for (const v of [0, 0x80 | 100]) message(w, 'HLTV', (b) => { b.u8(0); b.u8(v); });
+    if (hltv) for (const v of [0x80 | 100, 0]) message(w, 'HLTV', (b) => { b.u8(0); b.u8(v); });
     else { message(w, 'ResetHUD'); roundTime(FREEZE_SECONDS); }
   }
   if (time === round.freezeEnd) { radio('%!MRAD_LOCKNLOAD'); roundTime(ROUND_SECONDS); }

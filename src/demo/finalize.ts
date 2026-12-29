@@ -290,12 +290,15 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     return { j: -1, v: 0 };
   };
   /** Group that ends the freeze time after round reset gi: the next RoundTime with a round length
-   *  (mp_freezetime is at most 60 s), before another reset, a win or a restart; -1 if none. */
+   *  (mp_freezetime is at most 60 s), before another reset, a win or a restart; -1 if none. In a time-out
+   *  before it a match plugin counts down with one RoundTime every second. */
   const resetFreezeEnd = (gi: number): number => {
     const g = groups[gi];
+    let last = g.t;
     for (let j = gi + 1; j < groups.length; j++) {
       const h = groups[j];
-      if (h.reset || h.t > g.t + 65) break;
+      if (h.reset || h.t > last + 65) break;
+      last = h.t;
       if (winBetween(g.t, h.t) || restartBetween(g.t + 0.6, h.t)) break;
       if (h.values.some((v) => v > 60)) return j;
     }
@@ -336,10 +339,15 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     const fe = freezeEndOf(gi);
     if (!isStart && fe.j >= 0 && Math.min(...g.values) <= 30 && cur && cur.freezeEnd !== null && g.t > cur.freezeEnd + 5) isStart = true;
     if (!isStart) continue;
-    const r = newRound(g.t, gi, sinceRestart);
+    const r = newRound(g.t, gi, sinceRestart), freezeEnd = gi === 0 && raw.hltv ? resetFreezeEnd(gi) : -1;
     if (fe.j >= 0) {
       r.freezeSeconds = fe.v;
       pendingFreezeEnd = fe.j;
+    } else if (freezeEnd >= 0) {
+      // an HLTV demo that starts in the freeze time: the next RoundTime, the length of the round, ends it
+      r.start = Math.min(g.t, t0);
+      r.freezeSeconds = groups[freezeEnd].t - r.start;
+      pendingFreezeEnd = freezeEnd;
     } else if (gi === 0) {
       // the demo starts in the middle of a round: the first RoundTime is the time left
       r.start = Math.min(g.t, t0);
@@ -458,9 +466,10 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
   // The game's clock in the freeze time runs to the last RoundTime of the round start (CHudRoundTimer
   // keeps only the last value), which can be a second short of the freeze end: a player's ResetHUD
   // syncs the timer with the whole seconds left (15, then 14).
+  // (An HLTV demo that starts in a freeze time has what was left of the round before.)
   const freezeClock = (r: RoundWork): { freezeClockEnd?: number } => {
     const g = r.startGroup >= 0 ? groups[r.startGroup] : null, cut = r.freezeCut === undefined ? {} : { freezeClockEnd: r.freezeCut };
-    if (!g || g.reset || !g.values.length || r.freezeEnd === null || r.freezeEnd <= r.start) return cut;
+    if (!g || g.reset || raw.hltv || !g.values.length || r.freezeEnd === null || r.freezeEnd <= r.start) return cut;
     const last = g.values[g.values.length - 1];
     return last > 0 && last <= 60 ? { freezeClockEnd: g.lastT + last } : cut;
   };
