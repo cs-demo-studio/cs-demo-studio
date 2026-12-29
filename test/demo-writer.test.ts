@@ -128,17 +128,22 @@ test('the round clock of a cut goes on from where it was, also when it starts in
   }
 });
 
-test('a round that begins with a time-out: the clock of the round starts when the freeze time is over', () => {
-  const made = makeDemo({ hltv: true, seconds: 360, rounds: 3, kills: [{ time: 50, killer: 1, victim: 6 }, { time: 230, killer: 2, victim: 7 }], plants: [] }).bytes;
-  const raw = new DemoParser(made, {}).run(), at = (t: number, seconds: number) => ({ t, k: 'roundtime' as const, seconds });
-  // the second round starts at 120: a minute that is counted down, 15 seconds of freeze time, then the round
-  const freezeEnd = raw.msgs.findIndex((m) => m.k === 'roundtime' && m.t > 120 && m.t < 125);
-  assert.equal((raw.msgs[freezeEnd] as { seconds: number }).seconds, 105);
-  raw.msgs.splice(freezeEnd, 1, ...Array.from({ length: 60 }, (_, i) => at(121 + i, 60 - i)), at(181, 15), at(196, 105));
-  const tl = new Timeline(finalize(raw, 0));
-  assert.deepEqual(tl.rounds.map((r) => [r.startTime, r.freezeEndTime]), [[0, 3], [120, 196], [240, 243]]);
-  assert.deepEqual([150, 200].map((t) => { const c = tl.roundClockAt(t); return [c.phase, Math.round(c.secondsLeft)]; }), [['freeze', 46], ['live', 101]]);
-});
+for (const hltv of [true, false]) {
+  test(`${hltv ? 'an HLTV demo' : "a player's recording"}, a round that begins with a time-out: the clock of the round starts when the freeze time is over`, () => {
+    const made = makeDemo({ hltv, seconds: 360, rounds: 3, kills: [{ time: 50, killer: 1, victim: 6 }, { time: 230, killer: 2, victim: 7 }], plants: [] }).bytes;
+    const raw = new DemoParser(made, {}).run(), at = (t: number, seconds: number) => ({ t, k: 'roundtime' as const, seconds });
+    // the second round starts at 120: the game's freeze time of ten seconds, but then a minute that is counted down,
+    // 15 seconds of freeze time, and the round
+    const [start, freezeEnd] = [[119.9, 120.1], [120.1, 125]].map(([a, b]) => raw.msgs.findIndex((m) => m.k === 'roundtime' && m.t > a && m.t < b));
+    assert.deepEqual([start < 0, (raw.msgs[freezeEnd] as { seconds: number }).seconds], [hltv, 105]);
+    raw.msgs.splice(freezeEnd, 1, ...Array.from({ length: 60 }, (_, i) => at(121 + i, 60 - i)), at(181, 15), at(196, 105));
+    if (!hltv) raw.msgs.splice(start, 1, at(120, 10), at(120, 60));
+    const tl = new Timeline(finalize(raw, 0));
+    assert.deepEqual(tl.rounds.map((r) => [r.startTime, r.freezeEndTime]), [[0, 3], [120, 196], [240, 243]]);
+    // (a player's own clock shows the minute that is counted down)
+    assert.deepEqual([150, 200].map((t) => { const c = tl.roundClockAt(t); return [c.phase, Math.round(c.secondsLeft)]; }), [['freeze', hltv ? 46 : 30], ['live', 101]]);
+  });
+}
 
 // ------------------------------------------------------------------ real demos
 
