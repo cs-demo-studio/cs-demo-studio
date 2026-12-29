@@ -290,6 +290,21 @@ test('a demo that was moved, deleted or changed is said in plain words', async (
   assert.deepEqual([titles(), said('.vg-label')], [['Open Demo'], gone]);
 });
 
+test('a file that is no demo of Counter-Strike 1.6 says what it is', async () => {
+  const p = program();
+  const packed = 'is a packed file. Unpack it first, then open the .dem that is in it.';
+  const newer = 'is a demo of a newer Counter-Strike (Source, CS:GO or CS2). The program opens demos of Counter-Strike 1.6.';
+  for (const [name, bytes, text] of [
+    ['match.zip', [0x50, 0x4b, 3, 4, 20, 0], packed], ['match.rar', [...Buffer.from('Rar!'), 0x1a, 7, 1, 0], packed], ['match.dem.gz', [0x1f, 0x8b, 8, 0], packed],
+    ['match.7z', [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], packed], ['cs2.dem', [...Buffer.from('PBDEMS2\0')], newer], ['csgo.dem', [...Buffer.from('HL2DEMO\0')], newer],
+    ['letter.txt', [...Buffer.from('hello')], 'is not a demo of Counter-Strike 1.6.'], ['nothing.dem', [], 'is empty.'],
+  ] as [string, number[], string][]) {
+    assert.equal(await openDemo(p.app, { kind: 'file', file: new File([new Uint8Array(bytes)], name) }), 'failed');
+    assert.equal(said('.loading-info'), `${name} ${text}`);
+  }
+  press('Close');
+});
+
 test('the sample match can be loaded once more, although the list of demos does not have it', async () => {
   const p = program();
   Object.assign(p.app, { timeline: {}, state: { ...p.app.state, demoPath: SAMPLE.path } });
