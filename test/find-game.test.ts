@@ -40,6 +40,7 @@ fs.promises.stat = ((p: string, ...a: []) => {
   return path.normalize(String(p)).toLowerCase().startsWith(root.toLowerCase()) ? realStat.call(fs.promises, p, ...a) : Promise.reject(Object.assign(new Error('not there'), { code: 'ENOENT' }));
 }) as typeof realStat;
 
+const realQuery = registry.query;
 /** The registry: values by "key|name". What a console makes of a value stands in `lost`. */
 let values: Record<string, string | string[]> = {}, lost: Record<string, string> = {}, asked: string[] = [];
 registry.query = async (words, utf8 = false) => {
@@ -55,6 +56,18 @@ test('what "reg query" prints: the texts of one name, without the quotes some in
   const printed = 'HKEY_LOCAL_MACHINE\\x\r\n    InstallLocation    REG_SZ    C:\\Program Files\\A b\\\r\n    InstallLocationOld    REG_SZ    C:\\no\r\n    InstallLocation    REG_EXPAND_SZ    "D:\\C"\r\n    InstallLocation    REG_SZ    \r\n';
   assert.deepEqual(valuesIn(printed, 'InstallLocation'), ['C:\\Program Files\\A b\\', 'D:\\C']);
   assert.deepEqual(valuesIn('', 'InstallLocation'), []);
+});
+
+test('where Windows does not start reg.exe or cmd.exe there is no answer, and no error either', async () => {
+  const windows = folder('windows'), before = process.env.SystemRoot;
+  folder('windows', 'System32');
+  // (a file that is no program cannot be started, like one that a security program holds back)
+  for (const f of ['reg.exe', 'cmd.exe']) writeFileSync(at('windows', 'System32', f), 'no program');
+  process.env.SystemRoot = windows;
+  try {
+    assert.equal(await realQuery(['HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath']), '');
+    assert.equal(await realQuery(['HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], true), '');
+  } finally { process.env.SystemRoot = before; }
 });
 
 test('the game in a Steam library on another drive, also when letters of the Steam folder get lost in a console', async () => {
