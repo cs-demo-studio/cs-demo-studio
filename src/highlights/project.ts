@@ -49,7 +49,7 @@ const OUTPUT_KEY = 'kzds.highlights.output';
 const FORMAT_KEY = 'kzds.highlights.format';
 const UNDO_STEPS = 100;
 /** The program waits three seconds for the last save before it closes: say in time that it did not work. */
-const CLOSE_SAVE_MS = 2500;
+export const CLOSE_SAVE_MS = 2500;
 
 /** What an export makes: a video, or demo files cut from the open demo. */
 export type ExportFormat = 'mp4' | 'dem';

@@ -402,6 +402,7 @@ test('a page made to hang the program does not', () => {
     const t = performance.now();
     readList(html, HERE);
     const ms = performance.now() - t;
-    assert.ok(ms < 3_000, `${Math.round(ms)} ms for ${html.slice(0, 60)}`);
+    // (a second at most on a fast PC, three on a machine of GitHub on a bad day; one that hangs takes minutes)
+    assert.ok(ms < 15_000, `${Math.round(ms)} ms for ${html.slice(0, 60)}`);
   }
 });

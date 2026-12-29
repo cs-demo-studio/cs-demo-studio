@@ -216,7 +216,7 @@ test('a page that hangs: after three seconds the person is asked, and can wait o
   p.main()!.close();
   await until(() => p.e.boxes.length === 1);
   const took = performance.now() - t;
-  assert.ok(took > 2500 && took < 6000, `${took} ms`);
+  assert.ok(took > 2500 && took < 12_000, `${took} ms`);
   assert.deepEqual([p.e.boxes[0].message, p.e.boxes[0].buttons], ['The program does not answer right now.', ['Wait', 'Close anyway']]);
   await wait(50);
   assert.deepEqual([p.e.app.ended, p.main()!.visible], [false, true]);

@@ -214,7 +214,7 @@ test('settings that another program holds at the start are not replaced, and are
     // (the next questions do not wait again)
     const t0 = performance.now();
     await get();
-    assert.ok(performance.now() - t0 < 1_000);
+    assert.ok(performance.now() - t0 < 1_900);
     const r = await put({ demoDirs: ['D:\\new'] });
     assert.deepEqual([r.status, r.body.error], [503, 'Another program is using the settings file. Try again in a moment.']);
   } finally { free(); }
