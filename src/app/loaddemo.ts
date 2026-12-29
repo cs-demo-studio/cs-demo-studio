@@ -15,6 +15,7 @@ import { messageBox } from '../ui/widgets.ts';
 import type { StudioApp } from './app.ts';
 import { DEMO_GONE, downloadDemo, fetchDemoSidecar } from './api.ts';
 import { loadModule } from './modules.ts';
+import { demoAt } from './sample.ts';
 import { readInterp } from './netcvars.ts';
 import { dropDamaged, prepareServerFiles, reportNote, settleReport, type ServerFilesReport } from './serverfiles.ts';
 
@@ -111,8 +112,8 @@ export async function sourceOfOpen(app: StudioApp): Promise<DemoSource | null> {
   if (app.demoFile) return { kind: 'file', file: app.demoFile };
   const path = app.timeline ? app.state.demoPath : null;
   if (!path) return null;
-  const entry = (await app.api.demos()).find((d) => d.path === path);
-  return entry ? { kind: 'server', entry } : null;
+  const entry = await demoAt(app.api, path);
+  return entry && { kind: 'server', entry };
 }
 
 /** Loads the open demo once more. Its edits are saved and come back with it. */
@@ -198,8 +199,9 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
     tl.setInterp?.(await readInterp(app.fs));
 
     // 3. the server's own files: found in the game folders, or fetched from the address in the demo
-    const skip = new AbortController();
-    let serverFiles: ServerFilesReport = await prepareServerFiles(tl, (text, f) => { if (!cancelled) dlg.set(text, f, 3, STEPS); }, abort.signal, {
+    // (without the game every file is missing, and most of them are the game's own)
+    const skip = new AbortController(), noGame = !!app.problems.game;
+    let serverFiles: ServerFilesReport = noGame ? { address: '', missing: [], fetched: [] } : await prepareServerFiles(tl, (text, f) => { if (!cancelled) dlg.set(text, f, 3, STEPS); }, abort.signal, {
       skip: skip.signal,
       fetching: (on) => dlg.offerSkip(on ? "Open the demo now. The game's own files stand in for the ones that are missing." : null, () => skip.abort()),
     });
@@ -242,7 +244,7 @@ export async function openDemo(app: StudioApp, src: DemoSource, signal?: AbortSi
     await checkDamaged();
     const mapStats = (map as (MapModel & { stats?: { missingTextures?: string[] } }) | null)?.stats;
     serverFiles = settleReport(serverFiles, { loaded: !!map, missingTextures: mapStats?.missingTextures?.length ?? 0 });
-    if (mapProblem) dlg.warn(mapText()!);
+    if (mapProblem) dlg.warn(app.problems.game ?? mapText()!);
     // what was moving when the recording stopped goes on through this map
     tl.playOn?.(map);
     const sidecar = await readSidecar(src);

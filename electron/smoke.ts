@@ -1,19 +1,25 @@
 // The launch check of a built program (KZDS_SMOKE=1; tools/smoke-windows.ps1 starts it). In the hidden
-// window it does what a person does first: it waits for the main window and the Open Demo window, opens
-// the demo that KZDS_SMOKE_DEMO names from the list, counts the players, rounds and clips on screen and
-// ticks a clip for the movie. Then it loads the page again, opens the demo once more and looks whether
+// window it does what a person does first: it waits for the main window and the window of the first start,
+// opens the sample match that comes with the program, then the demo that KZDS_SMOKE_DEMO names from the list
+// of Open Demo, counts the players, rounds and clips on screen and ticks a clip for the movie. Then it loads the page again, opens the demo once more and looks whether
 // the tick is still there. Meanwhile it notes what the program itself says does not work. It prints one
 // line, KZDS_SMOKE {...}, and the program quits. It only tells what it saw; whether that is good enough
 // is for the script to say.
 import type { BrowserWindow, WebContents } from 'electron';
 
+/** A demo on screen. */
+interface Shown { name: string; title: string; players: number; rounds: number; clips: number }
+
 /** What was on screen. */
 interface Seen {
   /** The page when its first window was there, or { error } when there is no page to ask. */
   page: Record<string, unknown>;
-  /** The windows that came up, in order: Settings when no game was found, then Open Demo. */
+  /** The windows that came up, in order: at the first start "CS Demo Studio", or "Counter-Strike 1.6" when no
+   *  game was found, then Open Demo. */
   windows?: string[];
-  demo?: { name: string; title: string; players: number; rounds: number; clips: number } | null;
+  /** The sample match, opened from the start screen at the first start. */
+  sample?: Shown | null;
+  demo?: Shown | null;
   /** Whether the first clip has a tick (not there without a clip). */
   ticked?: boolean;
   /** Whether that is still so after the page was loaded again. */
@@ -90,12 +96,12 @@ async function lookAround(demo: string, edit: boolean): Promise<Seen> {
     studioProject?: { ready: boolean; flush(): Promise<void> };
   };
   const windows: string[] = [], said = new Set<string>();
-  const seen: Seen = { page: {}, windows, demo: null, missing: '' };
+  const seen: Seen = { page: {}, windows, sample: null, demo: null, missing: '' };
   const all = (what: string, within: ParentNode = document): HTMLElement[] => [...within.querySelectorAll<HTMLElement>(what)];
   const shown = (el?: Element): boolean => !!el && el.getClientRects().length > 0;
   // only windows on screen: the hint for dropped files has a title of its own and is always in the page
   const openWindow = (title: string): HTMLElement | undefined => all('.vg-modal-layer').find((l) => shown(l) && l.querySelector('.vg-frame-title')?.textContent === title);
-  const press = (within: HTMLElement, text: string): void => all('button', within).find((b) => b.textContent === text)?.click();
+  const press = (within: HTMLElement | undefined, text: string): void => all('button', within).find((b) => b.textContent === text)?.click();
   const tick = (): HTMLInputElement | undefined => all('.hl-card .hl-check')[0] as HTMLInputElement | undefined;
   const pause = (ms: number): Promise<void> => new Promise((r) => { setTimeout(r, ms); });
   const until = async <X>(what: string, seconds: number, find: () => X | undefined | null | false): Promise<X> => {
@@ -105,6 +111,23 @@ async function lookAround(demo: string, edit: boolean): Promise<Seen> {
       if (found) { seen.missing = ''; return found; }
       if (Date.now() > end) throw new Error(what);
     }
+  };
+  /** Waits until this demo is there with its clips and its picture, and counts what is shown of it. */
+  const opened = async (name: string): Promise<Shown> => {
+    await until(`${name} on screen`, 60, () => {
+      const problem = all('.loading-info.is-error')[0]?.textContent;
+      if (problem) { seen.missing = `${name} on screen (${problem})`; throw new Error(problem); }
+      return document.title.startsWith(name) && !all('.vg-modal-layer').length && program.studioProject?.ready;
+    });
+    await until('the first picture of the demo', 20, () => program.studio?.lastCamera);
+    // whatever goes wrong while the next ones are drawn belongs in the report too
+    if (edit) await pause(1500);
+    // (the list of a person's own recording starts with their own clips)
+    all('.players-all')[0]?.click();
+    return {
+      name, title: all('.studio-title')[0]?.textContent ?? '',
+      players: all('.players-row:not(.players-all)').length, rounds: all('.rounds-list .vg-list-row').length, clips: all('.hl-card').length,
+    };
   };
   const json = (url: string): Promise<unknown> => fetch(url).then((r) => r.json()).catch((err: unknown) => String(err));
   const look = async (): Promise<void> => {
@@ -128,9 +151,17 @@ async function lookAround(demo: string, edit: boolean): Promise<Seen> {
       hear(now);
       Object.defineProperty(problems, part, { get: () => now, set: hear });
     }
-    const settings = await until('the first window', 20, () => openWindow('Open Demo') ? 'no' : openWindow('Settings'));
+    const first = await until('the first window', 20, () => ['Open Demo', 'CS Demo Studio', 'Counter-Strike 1.6'].find(openWindow));
     await look();
-    if (settings !== 'no') { windows.push('Settings'); press(settings, 'Cancel'); }
+    if (first !== 'Open Demo') {
+      windows.push(first);
+      press(openWindow(first), first === 'CS Demo Studio' ? 'Close' : 'Go on without the game');
+      if (edit) {
+        press(undefined, 'SAMPLE MATCH');
+        seen.sample = await opened('Sample match.dem');
+      }
+      press(undefined, 'Open Demo...');
+    }
     const list = await until('the Open Demo window', 20, () => openWindow('Open Demo'));
     windows.push('Open Demo');
     if (demo) {
@@ -139,20 +170,7 @@ async function lookAround(demo: string, edit: boolean): Promise<Seen> {
       const row = await until(`${demo} in the list`, 20, () => all('.vg-list-row', list).find((r) => r.firstElementChild?.textContent === name));
       row.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
       press(list, 'Open');
-      await until(`${demo} on screen`, 60, () => {
-        const problem = all('.loading-info.is-error')[0]?.textContent;
-        if (problem) { seen.missing = `${demo} on screen (${problem})`; throw new Error(problem); }
-        return document.title.startsWith(demo) && !all('.vg-modal-layer').length && program.studioProject?.ready;
-      });
-      await until('the first picture of the demo', 20, () => program.studio?.lastCamera);
-      // whatever goes wrong while the next ones are drawn belongs in the report too
-      if (edit) await pause(1500);
-      // (the list of a person's own recording starts with their own clips)
-      all('.players-all')[0]?.click();
-      seen.demo = {
-        name: demo, title: all('.studio-title')[0]?.textContent ?? '',
-        players: all('.players-row:not(.players-all)').length, rounds: all('.rounds-list .vg-list-row').length, clips: all('.hl-card').length,
-      };
+      seen.demo = await opened(demo);
       const before = tick()?.checked;
       if (edit && before !== undefined) {
         tick()?.click();

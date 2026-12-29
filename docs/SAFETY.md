@@ -38,7 +38,9 @@ The program does not touch your game:
 It opens the demo file, and from your Counter-Strike folder it reads what it needs to show the match: maps, models, textures,
 sounds, fonts, spray logos, and your settings for the crosshair, the colors and the brightness. Then it draws the match itself,
 in its own window. To find the game it reads where Steam is installed and Steam's list of game folders (`libraryfolders.vdf`),
-and looks at the usual places on your drives. It never opens the files that keep you signed in to Steam.
+and looks at the usual folders on the drives C to F. When the game is in none of them, it goes through the folders in Windows'
+list of installed programs and looks for `cstrike` in each. (It asks Windows for these with Windows' own `reg.exe`.) It never
+opens the files that keep you signed in to Steam.
 
 VAC is Valve's anti-cheat system. Valve [says](https://help.steampowered.com/en/faqs/view/571A-97DA-70E9-FF74) that it bans for
 cheats, and for changes to the game that give one player an advantage. This program is neither. Only Valve itself can give a

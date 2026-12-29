@@ -74,6 +74,11 @@ lines.push('The bald man in the program icon, on the start screen and in the vie
 lines.push('from Valve\'s photo of him with a valve on the back of his head, known from the start of Half-Life 2.');
 lines.push('That photo belongs to Valve Corporation and is not covered by the license of this project. The film');
 lines.push('reel in place of the valve was made for this program.', '');
+lines.push('## The sample match and the pictures of the game', '');
+lines.push('The sample match in the program (`assets/sample`) is a stretch of a recording of a real match. There are');
+lines.push('no files of the game in it. Its two pictures, like the ones in the documents, show the maps, models and');
+lines.push('HUD of Counter-Strike, which belong to Valve Corporation. The recording and these pictures are not');
+lines.push('covered by the license of this project.', '');
 lines.push('## Electron (the program runtime)', '');
 lines.push(`Electron ${electron.version}, MIT license, ${electron.repo}. Electron includes Chromium and other`);
 lines.push('open-source components (among them FFmpeg, as the dynamically linked `ffmpeg.dll` under the');

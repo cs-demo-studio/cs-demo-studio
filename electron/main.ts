@@ -11,7 +11,7 @@ import type { IpcMainEvent, IpcMainInvokeEvent, MessageBoxOptions } from 'electr
 import electronUpdater from 'electron-updater';
 import http from 'node:http';
 import path from 'node:path';
-import { promises as fsp, createReadStream, appendFile, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { promises as fsp, createReadStream, appendFile, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import type { AddressInfo } from 'node:net';
@@ -44,7 +44,7 @@ app.disableDomainBlockingFor3DAPIs();
 // --remote-debugging-port. Both are for checking a build: each run gets its own throwaway settings
 // folder (KZDS_SMOKE_DIR, or %TEMP%\kzds-smoke-<pid>), no single-instance lock, no updates, no
 // request to a site with demos (KZDS_KZ_OFFLINE: empty lists; KZDS_KZ_OFFLINE=0 allows them), and
-// never a window or a message box.
+// never a window or a message box (KZDS_SMOKE_FOLDER is the folder that a person "picks").
 const SMOKE = !!process.env.KZDS_SMOKE;
 const SMOKE_HOLD = process.env.KZDS_SMOKE === 'hold';
 const SMOKE_AUTO_DIR = SMOKE && !process.env.KZDS_SMOKE_DIR;
@@ -223,7 +223,8 @@ async function startServer(): Promise<number> {
         if (!res.headersSent) res.statusCode = 500;
         res.end();
       });
-    if (req.method === 'PUT') { writes.add(done); void done.finally(() => writes.delete(done)); }
+    // (what saves settings or edits is waited for at the end)
+    if (req.method === 'PUT' || (req.method === 'POST' && req.url === '/api/game')) { writes.add(done); void done.finally(() => writes.delete(done)); }
   });
   server.requestTimeout = 0; // exports and big demos can take a while
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
@@ -896,8 +897,9 @@ ipcMain.on('kzds:openLogFolder', () => {
     if (problem) void ask({ type: 'warning', message: 'The log folder could not be opened.', detail: `It is ${log.folder}`, buttons: ['OK'] });
   });
 });
-ipcMain.handle('kzds:pickFolder', async (_ev, start?: string) => {
-  const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory', 'createDirectory'], defaultPath: start || undefined });
+ipcMain.handle('kzds:pickFolder', async (_ev, start?: string, title?: string) => {
+  if (SMOKE) return process.env.KZDS_SMOKE_FOLDER || null;
+  const r = await dialog.showOpenDialog(win!, { title: title || undefined, properties: ['openDirectory', 'createDirectory'], defaultPath: start || undefined });
   return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
 });
 ipcMain.on('kzds:openExternal', (_ev, url: unknown) => openOutside(url));
@@ -919,7 +921,10 @@ async function aboutGraphics(): Promise<string[]> {
 
 /** The first lines of the log. The graphics card is only known a moment after the start. */
 function startLog(): void {
-  log.open(path.join(app.getPath('userData'), 'logs'));
+  const folder = path.join(app.getPath('userData'), 'logs');
+  // every start leaves its log there: the window of the first start is for who has none (server/api.ts)
+  if (existsSync(folder)) process.env.KZDS_STARTED_BEFORE = '1'; else delete process.env.KZDS_STARTED_BEFORE;
+  log.open(folder);
   log.start(...aboutProgram());
   if (otherData) console.warn(`[start] there are settings and edits in a second folder, which is not used: ${otherData}`);
   let done = false;

@@ -1,7 +1,7 @@
 # Starts a built program once without a window (KZDS_SMOKE=1, electron/smoke.ts) and fails when a person
 # could not use it: the main window or the Open Demo window does not come up, the desktop bridge or the
-# local server does not answer, a made-up demo opened from the list does not show its players, rounds and
-# clips, an edit is not saved, or the program itself says that a part of it does not work. Needs Node to
+# local server does not answer, the sample match or a made-up demo opened from the list does not show its
+# players, rounds and clips, an edit is not saved, or the program itself says that a part of it does not work. Needs Node to
 # write that demo, but no game and no graphics card. Used by the GitHub Actions workflows. What counts as
 # a problem in the program's report is in smoke-report.ps1.
 #   pwsh tools/smoke-windows.ps1 -Exe "<path to CS Demo Studio.exe>" -Version 1.0.0
@@ -58,7 +58,7 @@ try {
   Write-Host "title:    $($r.page.title)"
   Write-Host "bridge:   $($r.page.bridge)"
   Write-Host "windows:  $($r.windows -join ', ')"
-  if ($r.demo) { Write-Host "demo:     $($r.demo.title): $($r.demo.players) players, $($r.demo.rounds) rounds, $($r.demo.clips) clips" }
+  foreach ($d in @($r.sample, $r.demo) | Where-Object { $_ }) { Write-Host "demo:     $($d.title): $($d.players) players, $($d.rounds) rounds, $($d.clips) clips" }
   Write-Host "config:   $($r.page.config | ConvertTo-Json -Compress)"
   if ($r.problems) { Write-Host 'the program says:'; $r.problems | ForEach-Object { Write-Host "  $_" } }
   Write-Host 'console:'; $r.log | ForEach-Object { Write-Host "  $_" }

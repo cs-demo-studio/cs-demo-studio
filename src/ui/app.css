@@ -176,6 +176,11 @@
 }
 .view-notes > div { background: rgba(0, 0, 0, 0.6); display: table; padding: 1px 4px; margin-bottom: 2px; }
 .view-area:not(.has-demo) .view-notes { top: 12%; }
+.view-notes .vg-button { margin: 2px 2px 2px 8px; pointer-events: auto; }
+/* (without a demo the start screen has it in its menu) */
+.view-area:not(.has-demo) .view-notes .vg-button, .view-area:not(.no-game) .osd.is-game, .no-game .osd.is-sample { display: none; }
+/* (the window of the first start says it all in full) */
+body:has(.welcome) .view-notes { visibility: hidden; }
 /* no demo open: the start screen (electron/splash/splash.css) in the size of the view, the tape at a stop */
 .view-empty {
   position: absolute;
@@ -201,9 +206,8 @@
 .osd.is-stop::before { content: ""; display: inline-block; width: 0.62em; height: 0.62em; margin-right: 0.5em; background: #f2f2f2; }
 .osd.is-counter { right: 3.2cqmin; top: 2.8cqmin; }
 .osd.is-date { right: 3.2cqmin; bottom: 2.8cqmin; }
+.view-empty-menu { left: 3.2cqmin; bottom: 2.8cqmin; display: flex; flex-direction: column; align-items: flex-start; gap: 0.7em; font-size: max(11px, 2.5cqmin); }
 button.osd {
-  left: 3.2cqmin;
-  bottom: 2.8cqmin;
   padding: 0;
   border: 0;
   background: none;
@@ -387,6 +391,21 @@ button.osd:focus-visible { outline: 1px dotted #f2f2f2; outline-offset: 0.35em; 
 .addsite-pages { height: 210px; }
 .whichdemo { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 2px; }
 .whichdemo-text { white-space: normal; line-height: 16px; overflow-wrap: anywhere; }
+
+/* the window of the first start: a picture beside the way on, then lines with a button at the end */
+.welcome { display: flex; flex-direction: column; gap: 10px; padding: 6px 0 2px; line-height: 17px; }
+.welcome-top { display: grid; grid-template-columns: 322px 1fr; gap: 14px; padding-bottom: 4px; }
+.welcome-picture { display: block; height: 182px; padding: 0; background: #08090a; border: 1px solid; border-color: var(--sunken); outline: none; cursor: default; }
+.welcome-picture img { display: block; }
+.welcome-main { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.welcome-head { color: var(--BrightBaseText); font-weight: bold; }
+.welcome-problem { color: var(--BrightControlText); overflow-wrap: anywhere; }
+.welcome-main > .vg-button { margin-top: auto; }
+.welcome-row { display: grid; grid-template-columns: 90px 1fr 128px; gap: 12px; align-items: start; padding-top: 10px; border-top: 1px solid var(--BorderDark); box-shadow: inset 0 1px var(--BorderBright); }
+.welcome-row.is-wide { grid-template-columns: 90px 1fr; }
+.welcome-row > * { margin-top: 3px; }
+.welcome-row > .vg-button { margin-top: 0; }
+.welcome-path { overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 
 .loading-info { min-height: 34px; padding: 10px 0 6px; line-height: 16px; }
 .loading-info.is-error { color: var(--BaseText); white-space: pre-wrap; user-select: text; -webkit-user-select: text; }

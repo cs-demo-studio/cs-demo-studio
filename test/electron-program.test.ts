@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { UpdateStatus } from '../src/app/desktop.ts';
@@ -309,20 +309,22 @@ test('Windows shutting down: the page saves at once and nothing is held', () => 
   assert.equal(p.main()!.close(), true);
 }));
 
-for (const how of ['its window is closed', 'its page crashed']) {
+for (const how of ['its window is closed', 'its page crashed', 'its window is closed, and it is a game folder']) {
   test(`settings or edits that are being written are written to their end when the program ends because ${how}`, () => program({ answers: ['Quit'] }, async (p) => {
     await open(p);
     // the second half of the request is still on its way at the end
-    const outputDir = path.join(p.data, 'videos');
-    const [a, b] = [`{"outputDir":${JSON.stringify(outputDir)},`, '"fetchServerFiles":false}'].map((t) => new TextEncoder().encode(t));
+    const outputDir = path.join(p.data, 'videos'), gameDir = path.join(p.data, 'moved', 'Half-Life'), game = how.endsWith('game folder');
+    mkdirSync(path.join(gameDir, 'cstrike', 'maps'), { recursive: true });
+    const [a, b] = (game ? ['{"dir":', `${JSON.stringify(gameDir)}}`] : [`{"outputDir":${JSON.stringify(outputDir)},`, '"fetchServerFiles":false}']).map((t) => new TextEncoder().encode(t));
     const body = new ReadableStream({ async start(c) { c.enqueue(a); await wait(400); c.enqueue(b); c.close(); } });
-    const answer = p.e.protocol.handler!(new Request('http://kzds.localhost/api/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit));
+    const answer = p.e.protocol.handler!(new Request(`http://kzds.localhost/api/${game ? 'game' : 'config'}`, { method: game ? 'POST' : 'PUT', headers: { 'Content-Type': 'application/json' }, body, duplex: 'half' } as RequestInit));
     await wait(100);
     if (how === 'its page crashed') p.main()!.webContents.crash(); else p.main()!.close();
     await wait(100);
     assert.equal(p.e.app.ended, false);
     await until(() => p.e.app.ended);
-    assert.deepEqual([(await answer).status, JSON.parse(readFileSync(path.join(p.userData, 'settings.json'), 'utf8')).fetchServerFiles], [200, false]);
+    const { fetchServerFiles, gameDir: saved } = JSON.parse(readFileSync(path.join(p.userData, 'settings.json'), 'utf8'));
+    assert.deepEqual([(await answer).status, game ? saved : fetchServerFiles], [200, game ? gameDir : false]);
   }));
 }
 
@@ -1041,6 +1043,19 @@ test('a test run takes its folder also when it is not a full path', async () => 
       assert.equal(p.e.app.getPath('userData'), folder);
     });
   } finally { await tidy(folder); }
+});
+
+test('only the first start in a data folder is a first start', async () => {
+  const folder = path.join(os.tmpdir(), `kzds-again-${process.pid}`), first: boolean[] = [];
+  try {
+    for (let i = 0; i < 2; i++) {
+      await program({ env: { KZDS_SMOKE: 'hold', KZDS_SMOKE_DIR: folder } }, async (p) => {
+        first.push((await (await p.e.protocol.handler!(new Request('http://kzds.localhost/api/config'))).json()).firstStart);
+        await until(() => p.log());
+      });
+    }
+  } finally { await tidy(folder); }
+  assert.deepEqual(first, [true, false]);
 });
 
 test('a test run shows no window and no box, opens nothing outside, and writes its own log', () => program({

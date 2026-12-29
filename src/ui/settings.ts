@@ -10,8 +10,6 @@ import { pictureRateRow } from './picturerate.ts';
 import { updateSection } from './updates.ts';
 
 export interface SettingsOptions {
-  /** One line at the top of the dialog, e.g. that the game was not found. */
-  note?: string;
   onSaved?: (cfg: StudioConfig, gameDirChanged: boolean) => void;
 }
 
@@ -21,8 +19,8 @@ export function samePath(a: string, b: string): boolean {
   return norm(a) === norm(b);
 }
 
-/** What the dialog says at its top while the game is not found: at the first start, and as long as that is so. */
-export const NO_GAME = 'Counter-Strike 1.6 was not found. Choose the Half-Life folder.';
+/** What the dialog says at its top while the game is not found. */
+const NO_GAME = 'Counter-Strike 1.6 was not found. Choose the game folder, the one with "cstrike" in it.';
 
 /** What the dialog says at its top while the settings file cannot be read. */
 const UNREAD = 'Another program is using the settings file. These are not your settings. Close this window and open it again in a moment.';
@@ -95,17 +93,17 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     const d = desktop();
     if (!d) return null;
     return button('Browse...', async () => {
-      const picked = await d.pickFolder(input.value.split(/\r?\n/)[0] || undefined);
+      const picked = await d.pickFolder(input.value.split(/\r?\n/)[0] || undefined, input === game ? 'The folder with "cstrike" in it' : undefined);
       if (!picked) return;
       input.value = append && input.value.trim() ? input.value.trimEnd() + '\n' + picked : picked;
     }, { cls: 'settings-browse' });
   };
   const notThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingDemoDirs?.length }, missingText(cfg.missingDemoDirs ?? []));
-  const gameNotThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingGameDir }, `${missingText([cfg.missingGameDir ?? ''])}. Until it is back, the program uses the folder above.`);
+  const gameNotThere = h('div.vg-label-dim.settings-dirs-note', { hidden: !cfg.missingGameDir }, `${missingText([cfg.missingGameDir ?? ''])}${cfg.gameFound === false ? '' : '. Until it is back, the program uses the folder above.'}`);
   // The game was not found: the folder in the field is only a guess. (One that was chosen and is not there right
   // now is named under the field. While the settings cannot be read, nobody knows the right one.)
   const guessed = cfg.gameFound === false && !cfg.missingGameDir && !cfg.unread;
-  const note = opts.note ?? (cfg.unread ? UNREAD : cfg.note ?? (guessed ? NO_GAME : undefined));
+  const note = cfg.unread ? UNREAD : cfg.note ?? (cfg.gameFound === false ? NO_GAME : undefined);
   const field = (label: string, ctl: HTMLInputElement | HTMLTextAreaElement, append = false) => h('div.settings-field', null,
     h('div.vg-field', null, h('label.vg-label', null, label), ctl, browse(ctl, append)));
   dlg.body.insertBefore(h('div.settings-body', null,
@@ -139,7 +137,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     try {
       // OK must not sound like a yes to it
       if (guessed && samePath(game.value, cfg.gameDir)) {
-        const goOn = await messageBox('Settings', `Counter-Strike 1.6 is not in ${cfg.gameDir}.\n\nThe program takes maps, models and sounds from the game. Without it there is little to see or hear.`, ['Choose the folder', 'Go on without it']) === 1;
+        const goOn = await messageBox('Settings', `Counter-Strike 1.6 is not in ${cfg.gameDir}.\n\nThe program takes maps, models and sounds from the game. Without it there is no picture and no sound.`, ['Choose the folder', 'Go on without it']) === 1;
         if (!goOn) { game.focus(); return; }
       }
       setText(status, 'Saving...');

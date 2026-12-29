@@ -23,6 +23,8 @@ import { markNewVersion } from './updates.ts';
 
 export interface MainWindowActions {
   openBrowser: () => void;
+  openSample: () => void;
+  findGame: () => void;
   openSettings: () => void;
   openFile: (f: File, sidecar?: File) => void;
 }
@@ -53,7 +55,7 @@ export class MainWindow {
   constructor(app: StudioApp, actions: MainWindowActions) {
     this.app = app;
     const aspect = (localStorage.getItem('studio.aspect') as Aspect | null) ?? '16:9';
-    this.view = new ViewArea(app, aspect === '4:3' ? '4:3' : '16:9', () => actions.openBrowser());
+    this.view = new ViewArea(app, aspect === '4:3' ? '4:3' : '16:9', { openDemos: () => actions.openBrowser(), openSample: () => actions.openSample(), findGame: () => actions.findGame() });
     app.attachSurface(this.view);
     this.cams = new CameraControl(app, this.view.el);
     this.players = new PlayersPanel(app);

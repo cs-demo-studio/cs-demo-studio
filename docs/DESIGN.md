@@ -6,7 +6,9 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
 
 ## What it does
 
-- Open Demo dialog, on the tab used last (at the very first start "On this PC"): "On this PC" lists the
+- A window at the first start: a sample match, the person's demos, the folder of the game. While the game is not
+  found it says what to do ("The first start and the sample match").
+- Open Demo dialog, on the tab used last (at first "On this PC"): "On this PC" lists the
   demos in `cstrike`, the download folder, any extra folders, the video folder and earlier downloads
   (newest first); "Browse..." or drag and drop opens a `.dem` from anywhere. Each web site with demos has a
   tab of its own: kill-zone.net, the10man.net and the ones the person added ("Web sites with demos"). A
@@ -140,6 +142,8 @@ src/render/map/ map geometry, lightmaps, sky, traces
 src/render/     viewer, studio models, players, effects, x-ray
 src/app/, src/ui/, index.html, src/main.ts   app shell and the CS 1.6 style UI
   src/app/sitesapi.ts     client of the routes for web sites with demos
+  src/app/sample.ts       the sample match (assets/sample/)
+  src/ui/welcome.ts       the window of the first start
   src/ui/sitetab.ts, src/ui/addsite.ts, src/ui/whichdemo.ts   the tab of a site, the window for adding one,
                           and "Which download is it?"
 server/         the local API
@@ -151,8 +155,8 @@ server/         the local API
   server/export.ts        /api/export/* and /api/reveal
   server/files.ts         writing small files safely, plain words for file errors
   server/finished.ts      a finished video gets its name, whoever has it open
-  server/gamedir.ts       finds the Half-Life folder (Steam registry and libraries, common folders;
-                          real folder case, drive letter kept, \\server\share skipped)
+  server/gamedir.ts       finds the Half-Life folder (Steam registry and libraries, common folders, installed
+                          programs; real folder case, drive letter kept, \\server\share skipped)
   server/names.ts, server/paths.ts   data, video and download folders
   server/address.ts       which addresses may be asked when a demo or a web page names them
   server/unzip.ts         the demos in a zip file
@@ -191,7 +195,8 @@ src/clips/      render and export engine
   src/clips/card.ts, wait.ts   whether the graphics card is there; waiting that has an end
   src/clips/mp4/          MP4 writer, WebCodecs encoders, upload to /api/export/file/*
 tools/          CS Demo Studio.cmd (starts server/main.ts), node scripts (parse-demo.ts, detect-highlights.ts,
-                map checks, make-icon.py), the launch check and the upgrade test, the owner's release tools
+                map checks, make-icon.py, make-sample-demo.ts), the launch check and the upgrade test, the owner's
+                release tools
 test/           unit tests (*.test.ts, run with npm test) and browser test pages (served by Vite at /test/...)
 ```
 
@@ -212,6 +217,55 @@ test/           unit tests (*.test.ts, run with npm test) and browser test pages
 - Team colours: T `rgb(255,64,64)`, CT `rgb(153,204,255)` (the game's own). HUD colour
   `rgb(255,160,0)`.
 - No placeholder art pretending to be final: if something can't be drawn yet, draw nothing and log it.
+
+## The first start and the sample match
+
+`src/ui/welcome.ts` is one window with two faces. With the game it offers the sample match, the list of demos and
+another game folder. Without it, it says what the game is needed for, and its main button is for choosing the folder.
+`src/main.ts` opens it in place of Open Demo:
+
+- at the first start: there are no settings, no saved edits and no log of an earlier start (`firstStart` in `/api/config`;
+  every start since 3.2 leaves a log), and the storage of the page is empty, where versions up to 3.1 kept everything.
+  `kzds.welcome` in that storage is `open` until the person leaves the window with the game, and `done` after that. So it
+  comes back when the page was loaded again with another game folder, or the program was closed in between.
+- at every start while no game is found.
+
+When the game folder changes the page loads again, because the HUD and the fonts are read once. So it does when the game has
+come while the window was closed: "FIND THE GAME" on the start screen looks for it first.
+
+Finding the game (`server/gamedir.ts`): the folder in the settings; Steam's folder in the registry with the libraries in
+`libraryfolders.vdf`; folders where copies without Steam usually are; at last every `InstallLocation` in Windows' list of
+installed programs. `reg.exe` writes in the old code page of a console, which loses letters of other languages: a folder
+that is not there, or a list with lost letters in it, is asked for once more with the console on UTF-8. A folder counts when
+it has `cstrike` with maps or models in it. Counter-Strike: Source has a `cstrike` folder as well, but `gameinfo.txt` in it
+and no `liblist.gam`. The answer is kept; `POST /api/game` looks again. A person asks for that with "Look again", and the
+window that says that there is no game does it whenever the program gets the focus back, then without the list of installed
+programs (`quick`). `gameNear` makes the game's folder out of the one that was picked: up to three above it, or one right
+below it.
+
+Without the game `StudioApp.problems.game` is set. The view then says only that, with a button for the window, and opening
+a demo asks no server for files: all of them are missing, and most are the game's own.
+
+The sample match (`assets/sample/`, `src/app/sample.ts`) is opened like a demo of the list. Its path is just its name, which
+no real file has, and `demoAt` finds it by that, also for the render queue. The page unpacks it (`DecompressionStream`). It
+is made with
+
+```powershell
+node tools/make-sample-demo.ts <HLTV demo> <from> <to> assets/sample/sample-match.dem.gz
+```
+
+which cuts the stretch out with the writer of the demo export and then writes it anew from a list of the messages that the
+picture, the sound and the scoreboard need. Whatever is not on that list stays out: chat, console lines, addresses, Steam
+IDs, the hashes of the players' keys, spray logos, voices, spectators. Players get made-up names. A model of the server's
+own gives way to the one of the game that it stands for, and its sounds are silent, so nobody lacks a file. At the end the
+names, IDs, addresses and longer words that were left out are looked for in the result, bit by bit, and nothing is written
+when one is found. The tool then prints every text that is left, to be read by whoever makes a new sample.
+
+What stays is the match itself: movement, shots, sounds, pings, the clock and the numbers of the players are the
+recording's own. The match was public, and somebody who has the same recording can find it by them.
+
+`test/sample.test.ts` checks the file itself, what the window says about it, and the tool on a made-up match full of such
+texts. `sample-match.avif` and `sample-match.jpg` were made with the program from two kills in it.
 
 ## The player's own HUD
 
@@ -1397,14 +1451,14 @@ Comments in the code call the modules by these letters ("module B" is the map).
 | GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier downloads) |
 | GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
 | GET | `/api/demo/sidecar?path=<full path or name>` | | the `.studio.json` next to such a demo; 204 when there is none, 422 when it is no JSON or larger than 4 MB |
-| GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now), `missingGameDir` (the chosen game folder while it is not there), `unread` (another program has the file open, these are not the person's settings) and, when the settings file was damaged, a `note` until the settings are saved |
+| GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now), `missingGameDir` (the chosen game folder while the game is not in it), `firstStart` (there are no settings and no edits yet), `unread` (another program has the file open, these are not the person's settings) and, when the settings file was damaged, a `note` until the settings are saved |
 | PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog, 503 while another program has the file open |
 | GET | `/api/edits?key=` | | the saved edits of a demo: found (`record`, `older`: how many earlier versions, `instead`: an earlier one stands in) or none |
 | PUT | `/api/edits?key=[&keep=1][&keepnext=1][&base=]` | JSON record | `{ older }`; `keep` keeps the replaced version, `keepnext` the next one, `base` is the version the page saw last; 409 when the file is of a newer version |
 | GET | `/api/edits/older?key=[&name=]` | | the list of earlier versions (`name`, `date`, how much is in each, and for one without a date when it was `found`), or one of them |
 | POST | `/api/edits/older?key=` | JSON record | adds an earlier version |
 | GET | `/api/edits/keys` | | the keys of short recordings that have not ended (below 1 MiB) |
-| GET | `/api/gamedirs` | | Half-Life folders found on this PC, best first |
+| POST | `/api/game` | JSON `{ dir?, quick? }` | Looks for the game once more, in or near `dir` (which is saved) or everywhere, with `quick` only where it usually is; answers like `/api/config`, 400 with a sentence for the person |
 | POST | `/api/hello?id=` / `/api/bye?id=` | | 204; the page is open / closed (`server/main.ts` quits 10 s after the last one) |
 | POST | `/api/export/room` | JSON `{}` | `{ folder, disk, free }`; makes the video folder when it is not there and says how many bytes its disk has free, null when Windows gives no answer |
 | POST | `/api/export/file/begin` | JSON `ExportFileBegin` | `{ id, file }`; creates `<file>.part` in the video folder |
@@ -1696,7 +1750,7 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 - `npm run dev` starts Vite on http://127.0.0.1:5173 with the local API; the browser test pages
   `test/*.html` are served at http://127.0.0.1:5173/test/<page>.html. `test/ui.html`,
   `test/ui-sites.html` (Open Demo with made-up sites; nothing reaches the network), `test/ui-firstrun.html`
-  (the start on a PC where the game was not found), `test/ui-updates.html` (what Settings shows about
+  (the start on a PC where the game was not found, with `?game=1` the first start with the game), `test/ui-updates.html` (what Settings shows about
   updates, and the problem report) and `test/reel.html` work with made-up data; `test/demo.html`, `test/viewer.html` and
   `test/audio.html` need Counter-Strike 1.6 and at least one demo in the demo list. The first two
   have a list to pick from; `?demo=` picks one by its whole file name in `demo.html` and by the
@@ -1709,8 +1763,8 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 - The launch check of a build: `.\tools\smoke-windows.ps1 -Exe <program> -Version <version>` (CI runs it on
   the program folder and on the installed program). It writes a made-up demo into a folder of its own and
   starts the program with `KZDS_SMOKE=1`: hidden, with throwaway settings, no updates, no web site with demos and
-  no message box. The program (`electron/smoke.ts`) waits for its windows, opens the demo from the list,
-  waits for the first picture, ticks a clip, loads the page again and looks whether the tick is still there,
+  no message box. The program (`electron/smoke.ts`) waits for its windows, opens the sample match and then the
+  demo from the list, waits for the first picture of each, ticks a clip, loads the page again and looks whether the tick is still there,
   prints one `KZDS_SMOKE {json}` line and quits. It does not play, edit or export anything.
   `tools/smoke-report.ps1` decides: every `console.error` and
   every warning that starts with the name of a part refuses the build, apart from game files that are not
@@ -1719,7 +1773,9 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 - `KZDS_SMOKE=hold` starts the program hidden in the same way and keeps it running for a test that drives
   the page over `--remote-debugging-port`; it prints `KZDS_SMOKE_READY <server url>?mute=1
   page=http://kzds.localhost/?mute=1`. The settings are in `KZDS_SMOKE_DIR`, or `%TEMP%\kzds-smoke-<pid>`;
-  several runs may go at once. Requests from the test process go straight to the server url.
+  several runs may go at once. Requests from the test process go straight to the server url. No window for picking
+  a folder comes up: `KZDS_SMOKE_FOLDER` is the folder that was "picked". `KZDS_GAME_DIRS` names the only folders in which
+  the game is looked for (separated by `;`), to start the program as on a PC without the game.
 - The upgrade test: `node tools/upgrade-test.ts --old <3.1.0 portable program> --new <program>` lets the
   published 3.1.0 make one edit of every kind, opens the same data with this version and compares
   everything, then works on in 3.1.0 and comes again, all hidden on a folder of their own. CI also installs

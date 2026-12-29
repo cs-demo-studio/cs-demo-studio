@@ -7,6 +7,13 @@ All notable changes to this project are listed here. The format is based on
 
 ### Added
 
+- A sample match comes with the program: two rounds on de_inferno with eight clips, to try everything on. The players have
+  other names in it. The start screen opens it, and it is in the list of Open Demo as long as you have no demos.
+- A window at the first start with the sample match, your demos, and the folder that the maps, models and sounds of the
+  game are taken from.
+- When Counter-Strike 1.6 is not found, that window says what the game is needed for and how to go on. You can choose its
+  folder there, or one near it such as the Steam folder. When you install the game meanwhile and come back, the program
+  finds it.
 - A round is one clip. All kills of a player in one round are together, also when they are far apart: the clip leaves
   out the waiting and is as long as its parts. Without the tick at "Leave out ... of waiting" it shows everything.
   In a recording of your own the rounds of other players are only joined when you saw all of their kills.
@@ -15,6 +22,13 @@ All notable changes to this project are listed here. The format is based on
 
 ### Changed
 
+- The game is also found where another installer than Steam put it, and when the name of the Steam folder has letters of
+  another language in it.
+- Without the game the view says that in one sentence with a button, instead of naming the files that are missing, and no
+  server is asked for the game's own files any more.
+- On the Clips screen the yellow button shows the way on: **Export this clip...** while no clip is kept, **Edit movie**
+  once there is one.
+- Tab stays in the window that is open, and goes from button to button on the start screen.
 - A recording of your own opens with your own clips in the list. "All players" shows everybody's.
 - The row of clips on the Edit screen has a picture of its own for every part of a clip, and says how many clips and
   parts there are. The Export screen counts clips, like the Clips screen.
@@ -26,6 +40,7 @@ All notable changes to this project are listed here. The format is based on
 - An exported demo file showed the wrong round time until the next round, and so did an HLTV demo that begins in a freeze
   time.
 - In HLTV demos a round that begins with a time-out had its clock about a minute off, also in videos.
+- The folder of Counter-Strike: Source could be chosen as the game folder.
 - The length of a clip under the view was sometimes a second shorter than in the list.
 - A small click in a video where a clip starts while a sound is still ringing.
 - Dragging the edge of a clip over a cut and back left a scrap of a tenth of a second in the movie.

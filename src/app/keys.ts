@@ -35,6 +35,8 @@ export function installKeys(app: StudioApp, cams: CameraControl, playerOrder: ()
         nextRound(app);
         break;
       case 'Tab':
+        // (without a demo it goes from button to button)
+        if (!app.timeline) return;
         app.scoreboardHeld = true;
         break;
       default: {

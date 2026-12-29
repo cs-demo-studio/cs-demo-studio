@@ -123,7 +123,7 @@ test('without the game the other settings can be saved, a wrong game folder stil
   assert.equal(saved().outputDir, out);
   const wrong = await put({ gameDir: path.join(root, 'usb') });
   assert.equal(wrong.status, 400);
-  assert.match(wrong.body.error!, /no cstrike folder/);
+  assert.match(wrong.body.error!, /^There is no "cstrike" in this folder: /);
 });
 
 test('picking the cstrike folder itself takes the folder above it', async () => {

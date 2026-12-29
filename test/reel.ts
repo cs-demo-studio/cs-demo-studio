@@ -228,6 +228,7 @@ class MemoryExportApi implements ServerApiClient {
   private types = new Set<string>();
   async config() { return { gameDir: '', demoDirs: [], outputDir: 'memory', downloadDir: 'memory' }; }
   async saveConfig() { return this.config(); }
+  async findGame() { return this.config(); }
   async demos() { return []; }
   async exportBegin(req: unknown) {
     const id = Math.random().toString(36).slice(2, 8);

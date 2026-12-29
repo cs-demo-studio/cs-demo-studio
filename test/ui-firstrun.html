@@ -6,15 +6,19 @@
   </head>
   <body>
     <div id="app"></div>
-    <!-- The real app as it starts on a PC where the game folder was not found: /api/config answers
-         gameFound: false and every game file answers 404 (?old=1: the config has no gameFound field,
-         as from an older server, so the game-file probe decides). Nothing is saved (PUT /api/config
-         is refused here) and there are no sites with demos, so the page never reaches the
-         network. Open with ?mute=1.
-         Expected: the Settings dialog opens first with the "not found" line; Cancel shows Open Demo. -->
+    <!-- The real app as it starts for the first time (?game=1), or on a PC where the game was not found:
+         /api/config and /api/game answer gameFound: false and every game file answers 404. Nothing is
+         saved (PUT /api/config is refused here) and there are no sites with demos, so the page never
+         reaches the network. Open with ?mute=1.
+         Expected: the window "Welcome", or the one that says that the game was not found. -->
     <script type="module">
       const real = window.fetch.bind(window);
-      const old = new URLSearchParams(location.search).get('old') === '1';
+      const game = new URLSearchParams(location.search).get('game') === '1';
+      // (an empty storage, and the one of this browser is left alone)
+      for (const name of ['localStorage', 'sessionStorage']) {
+        const has = new Map();
+        Object.defineProperty(window, name, { value: { get length() { return has.size; }, getItem: (k) => has.get(k) ?? null, setItem: (k, v) => { has.set(k, String(v)); }, removeItem: (k) => { has.delete(k); } } });
+      }
       window.__calls = [];
       window.fetch = async (input, init) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -22,13 +26,12 @@
         const method = (init && init.method) || (typeof input === 'object' && 'method' in input ? input.method : 'GET');
         window.__calls.push(`${method} ${path}`);
         const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
-        if (path.startsWith('/api/file?')) return json(404, { error: 'not found' });
+        if (path.startsWith('/api/file?') && !game) return json(404, { error: 'not found' });
         if (path.includes('/api/sites')) return json(200, path.includes('/api/sites/') ? { demos: [], more: false } : []);
         if (path.startsWith('/api/config') && method !== 'GET') return json(400, { error: 'Test page: settings are not saved.' });
-        if (path.startsWith('/api/config')) {
-          const cfg = await (await real(input, init)).json();
-          if (old) delete cfg.gameFound; else cfg.gameFound = false;
-          return json(200, cfg);
+        if (/^\/api\/(config|game)/.test(path)) {
+          const cfg = await (await real('/api/config')).json();
+          return json(200, { ...cfg, gameFound: game, firstStart: true });
         }
         return real(input, init);
       };

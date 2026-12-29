@@ -149,7 +149,7 @@ export class ClipsPanel {
     for (const note of p.notes) this.tools.append(el('div.vg-label-dim.hl-hint', null, note));
     if (p.sidecarOffer) this.tools.append(this.sidecarOffer());
     if (h) this.tools.append(this.clipGroup(h));
-    else this.tools.append(el('div.vg-label-dim.hl-hint', null, 'Click a clip to play it. Set its start and end on the timeline, then keep it for the movie or throw it away.'));
+    else this.tools.append(el('div.vg-label-dim.hl-hint', null, 'Click a clip to play it. "Export this clip..." then makes a video of it. Tick several clips to make one movie of them.'));
     this.foot.append(...this.next(kept));
     this.tools.scrollTop = keep;
   }
@@ -185,6 +185,8 @@ export class ClipsPanel {
       disabled: p.exporting || thrown,
       title: 'Go to the Export screen with only this clip',
     });
+    // (once a clip is kept, the way on is the movie: next())
+    if (!thrown && !p.items().length) send.classList.add('is-next-step');
     const edited = p.clipEdited(h.id), wait = waitingIn(h);
     const waitBox = wait > 0 ? vgCheck(`Leave out ${fmtLength(wait)} of waiting`, !h.whole, (v) => p.setWhole(h, !v), edited
       ? 'This clip has been edited on the Edit screen: there you add or cut what you like'

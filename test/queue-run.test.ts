@@ -30,6 +30,7 @@ const { forgetEncoders } = await import('../src/clips/mp4/webcodecs.ts');
 page.createElement = (tag) => (tag === 'canvas' && exportRunning() ? new Canvas() : new SmallElement(tag));
 const { ExportQueue } = await import('../src/export/queuerun.ts');
 const { openDemo } = await import('../src/app/loaddemo.ts');
+const { SAMPLE } = await import('../src/app/sample.ts');
 const { runDemoExport, runExport, saveDemoParts } = await import('../src/highlights/exportdialog.ts');
 const { demoIdOf, ID_BYTES } = await import('../src/core/demoid.ts');
 const { StubViewer } = await import('../src/app/stubviewer.ts');
@@ -85,6 +86,7 @@ globalThis.fetch = (async (input: unknown) => {
   }
   if (url.pathname === '/api/export/save') { savedDemos.push(url.searchParams.get('name')!); return new Response(JSON.stringify({ file: `D:\\Videos\\${url.searchParams.get('name')}.dem` })); }
   if (url.pathname === '/api/demo/sidecar') return new Response(null, { status: 204 });
+  if (url.pathname.endsWith('/sample-match.dem.gz')) return new Response(bytesOf(9) as BufferSource as never);
   return new Response('{}');
 }) as typeof fetch;
 
@@ -257,6 +259,15 @@ for (const [where, cancel] of [
     assert.deepEqual(states(p.queue), ['done', 'done', 'done']);
   });
 }
+
+test('a video of the sample match is made too, although no folder has that demo', async () => {
+  const p = await program();
+  folder.set(SAMPLE.path, bytesOf(9));
+  await lineUp(p, SAMPLE.path, B);
+  folder.delete(SAMPLE.path);
+  await clock.run(p.queue.renderAll());
+  assert.deepEqual([states(p.queue), opening.log], [['done', 'done'], [SAMPLE.name, 'b.dem', 'a.dem']]);
+});
 
 test('another demo is opened by hand while the queue loads one: the queue makes room for it', async () => {
   const p = await program(), D = 'C:\\demos\\d.dem';

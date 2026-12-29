@@ -182,12 +182,32 @@ test('the first start shows the demos of this PC, and says where they are looked
   const w = program();
   await w.browser.show(true);
   assert.equal(tab(w), PC);
-  assert.match(status(w), /^The program looks in your Counter-Strike folder/);
+  assert.match(status(w), /^You have no demos here yet\. The program looks in your Counter-Strike folder/);
   assert.deepEqual(buttons(w.el).map((b) => b.textContent).filter((x) => ['Browse...', 'Settings...', 'Open', 'Cancel'].includes(x)), ['Settings...', 'Browse...', 'Open', 'Cancel']);
   assert.deepEqual([tabs(w), contacts()], [[PC, KZ, TEN], []]);
   clickTab(w, KZ);
   await until('the matches', () => !!row(w, 11));
   assert.ok(buttons(w.el).some((b) => b.textContent === 'Browse...'));
+});
+
+test('somebody without a demo finds the sample match in the list; with one of their own it is not there', async () => {
+  const w = program();
+  await w.browser.show(true);
+  assert.deepEqual(rows(w), ['Sample match']);
+  assert.deepEqual(shown(w).querySelectorAll('.vg-list-row')[0].children.map((c) => c.textContent), ['Sample match', 'de_inferno', '', '6.6 MB']);
+  const find = shown(w).querySelector('.demobrowser-filter')!;
+  for (const [typed, there] of [['inferno', 1], ['nuke', 0], ['', 1]] as const) {
+    find.value = typed;
+    find.dispatchEvent(new SmallEvent('input'));
+    assert.equal(rows(w).length, there, typed);
+    assert.match(status(w), /^You have no demos here yet/);
+  }
+  twice(shown(w).querySelectorAll('.vg-list-row')[0]);
+  await until('the demo', () => w.opened.length === 1);
+  assert.deepEqual([w.opened, w.closed], [['Sample match.dem'], [true]]);
+  const mine = program([{ name: 'mine.dem', path: 'C:\\mine.dem', size: 5, mtime: 1, map: 'de_nuke' }]);
+  await mine.browser.show(true);
+  assert.deepEqual([rows(mine), status(mine)], [['mine'], '1 demo, 5 B.']);
 });
 
 test('the tab used last is there again at the next start, and its site is contacted only after a click', async () => {
