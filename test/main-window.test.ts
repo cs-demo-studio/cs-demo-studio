@@ -101,6 +101,31 @@ test('one button shows the way on: a video of the picked clip, and the movie onc
   assert.deepEqual(way(), ['Export this clip...']);
 });
 
+test('the picked clip can be shared when there is a clip site, and the yellow button stays the export', async () => {
+  const { app } = await openStand();
+  Object.assign(app, { fs: { read: async () => null, readText: async () => null } });
+  const project = new Project(app);
+  for (let i = 0; i < 100 && !project.ready; i++) await new Promise((r) => { setTimeout(r, 10); });
+  let hear = (): void => {};
+  const started: unknown[] = [], sharing = { open: false, on: (f: () => void) => { hear = f; }, start: (t: unknown) => { started.push(t); }, hint: () => '' };
+  const thumbs = { show() {}, busy: () => false } as never;
+  const panel = el(new ClipsPanel(app, project, thumbs, sharing as never).el), clip = project.addManual(500, 508)!;
+  project.select(clip.id);
+  const buttons = () => panel.querySelector('.hl-tools')!.querySelectorAll('button').map((b) => `${b.textContent}${b.disabled ? ' (off)' : ''}${b.classList.contains('is-next-step') ? ' <' : ''}`);
+  assert.deepEqual(buttons().slice(-1), ['Export this clip... <']);
+  assert.ok(!el(new ClipsPanel(app, project, thumbs).el).textContent.includes('Share'));
+  sharing.open = true;
+  hear();
+  assert.deepEqual(buttons().slice(-2), ['Export this clip... <', 'Share this clip...']);
+  panel.querySelectorAll('button').find((b) => b.textContent === 'Share this clip...')!.click();
+  assert.deepEqual(started, [{ kind: 'clip', id: clip.id }]);
+  project.exporting = true;
+  project.emit();
+  assert.deepEqual(buttons().slice(-1), ['Share this clip... (off)']);
+  // what is shared of a clip and of the movie, whatever the Export screen shows
+  assert.deepEqual([project.jobOf({ kind: 'clip', id: clip.id })?.clips.map((c) => [c.demoStart, c.demoEnd]), project.jobOf({ kind: 'movie' })], [[[500, 508]], null]);
+});
+
 test('without a demo Tab goes from button to button; with one it is the scoreboard', async () => {
   const { app, tl, audio } = await openStand({ demo: false });
   Object.assign(app.viewer, { canvas: new SmallElement('canvas') });

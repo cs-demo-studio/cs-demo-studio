@@ -194,6 +194,15 @@ export const Menu = { setApplicationMenu() {} };
 export const net = { fetch: (url: string) => { events.push(`GET ${url}`); return setup.fetch(url); } };
 export const protocol = { handler: null as null | ((r: Request) => Promise<Response>), handle(_scheme: string, fn: (r: Request) => Promise<Response>) { this.handler = fn; } };
 export const session = { defaultSession: { setSpellCheckerEnabled() {} } };
+/** `held`: another program has it, and what is written gets lost without a word. */
+export const clipboard = { text: '', held: false, async writeText(t: string) { if (!this.held) this.text = t; }, async readText() { return this.text; } };
+/** Windows encrypts for one user, or cannot. */
+export const safeStorage = {
+  works: true,
+  async isAsyncEncryptionAvailable() { return this.works; },
+  async encryptStringAsync(t: string) { return Buffer.from(Buffer.from(t).map((x) => x ^ 0x5a)); },
+  async decryptStringAsync(b: Buffer) { return { result: Buffer.from(b.map((x) => x ^ 0x5a)).toString('utf8'), shouldReEncrypt: false }; },
+};
 export const shell = {
   openExternal: async (url: string) => { events.push(`browser: ${url}`); },
   openPath: async (p: string) => { events.push(`folder: ${p}`); return ''; },

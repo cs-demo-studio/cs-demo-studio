@@ -6,7 +6,7 @@
 // that server, so the page's saved choices (localStorage, kept per address) survive a restart.
 // What can be tested without Electron is in the files next to this one: closing.ts, busy.ts,
 // updates.ts and updatecheck.ts, log.ts and report.ts.
-import { app, BrowserWindow, dialog, ipcMain, Menu, net, powerSaveBlocker, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, net, powerSaveBlocker, protocol, safeStorage, session, shell } from 'electron';
 import type { IpcMainEvent, IpcMainInvokeEvent, MessageBoxOptions } from 'electron';
 import electronUpdater from 'electron-updater';
 import http from 'node:http';
@@ -133,6 +133,8 @@ let exportsApi: { activeExportCount(): number; cancelAllExports(): Promise<numbe
 let downloadsApi: { activeDownloadCount(): number; stopAllDownloads(): Promise<number>; cleanStaleDownloads(): Promise<void> } | null = null;
 /** Fetches of server files by the local server (loaded with it). */
 let contentApi: { activeContentJobs(): number; stopAllContentJobs(): Promise<unknown> } | null = null;
+/** Clips that are being shared by the local server (loaded with it). */
+let shareApi: { activeShareCount(): number; stopAllShares(): Promise<number>; cleanStaleShares(): Promise<void> } | null = null;
 /** Settings and edits the local server is writing right now. */
 const writes = new Set<Promise<unknown>>();
 /** The way out is free: the window closes without being held. */
@@ -144,15 +146,16 @@ function runningExports(): number { return exportsApi?.activeExportCount() ?? 0;
 
 /** What has to be stopped or finished before the program may end. */
 function unfinishedWork(): number {
-  return runningExports() + (downloadsApi?.activeDownloadCount() ?? 0) + (contentApi?.activeContentJobs() ?? 0) + writes.size;
+  return runningExports() + (shareApi?.activeShareCount() ?? 0) + (downloadsApi?.activeDownloadCount() ?? 0) + (contentApi?.activeContentJobs() ?? 0) + writes.size;
 }
 
 /** Stops running exports, demo downloads and fetches of server files, deletes their partial
- *  files and lets a write that has begun come to its end (the program is closing or restarting for
- *  an update). */
+ *  files, gives up a clip that is being shared, and lets a write that has begun come to its end (the
+ *  program is closing or restarting for an update). */
 function stopAllWork(): Promise<void> {
   return atMost(10_000, Promise.all([
     exportsApi?.cancelAllExports().catch(() => 0),
+    shareApi?.stopAllShares().catch(() => 0),
     downloadsApi?.stopAllDownloads().catch(() => 0),
     contentApi?.stopAllContentJobs().catch(() => 0),
     ...writes,
@@ -214,6 +217,12 @@ async function startServer(): Promise<number> {
   exportsApi = await import('../server/export.ts');
   downloadsApi = await import('../server/sources/downloads.ts');
   contentApi = await import('../server/content.ts');
+  const share = shareApi = await import('../server/share.ts');
+  // Windows encrypts the sign-in of the clip site for this user
+  share.keepTokenIn({
+    seal: async (text) => (await safeStorage.isAsyncEncryptionAvailable() ? safeStorage.encryptStringAsync(text) : null),
+    open: async (sealed) => (await safeStorage.decryptStringAsync(sealed)).result,
+  });
   api.allowPageOrigin(PAGE_ORIGIN);
   const server = http.createServer((req, res) => {
     const done = api.handleApi(req, res)
@@ -228,8 +237,9 @@ async function startServer(): Promise<number> {
   });
   server.requestTimeout = 0; // exports and big demos can take a while
   await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
-  // partial videos and downloads that never finished (program closed by force or crashed)
+  // partial videos, shares and downloads that never finished (program closed by force or crashed)
   void exportsApi.cleanStaleExports();
+  void share.cleanStaleShares();
   void downloadsApi.cleanStaleDownloads();
   return (server.address() as AddressInfo).port;
 }
@@ -293,6 +303,12 @@ const STOP_TEXT: Record<Busy['what'], { message: string; quit: string; update: s
     quit: 'Quit now? The unfinished file is deleted. All exports that are not done stay in the queue.',
     update: 'Restart and update now? The unfinished file is deleted. All exports that are not done stay in the queue.',
     stay: 'Keep rendering',
+  },
+  share: {
+    message: 'A clip is still being shared.',
+    quit: 'Quit now? The clip is not shared then.',
+    update: 'Restart and update now? The clip is not shared then.',
+    stay: 'Keep sharing',
   },
 };
 
@@ -825,6 +841,7 @@ function createWindow() {
     pageIsGone();
     if (d.reason === 'clean-exit' || w.isDestroyed()) return;
     void exportsApi?.cancelAllExports().catch(() => 0);
+    void shareApi?.stopAllShares().catch(() => 0);
     if (SMOKE) {
       process.stdout.write(`KZDS_SMOKE_PAGE_GONE ${d.reason}\n`);
       whenOpen(() => { if (!w.isDestroyed()) w.webContents.reload(); });
@@ -903,6 +920,13 @@ ipcMain.handle('kzds:pickFolder', async (_ev, start?: string, title?: string) =>
   return r.canceled || !r.filePaths.length ? null : r.filePaths[0];
 });
 ipcMain.on('kzds:openExternal', (_ev, url: unknown) => openOutside(url));
+ipcMain.handle('kzds:copy', async (ev, text: unknown) => {
+  if (!fromPage(ev) || typeof text !== 'string') return false;
+  // (test runs leave the person's clipboard alone)
+  if (SMOKE) { process.stdout.write(`KZDS_SMOKE_COPY ${text}\n`); return true; }
+  // another program can hold the clipboard: then nothing was written, and nobody says so
+  try { await clipboard.writeText(text); return await clipboard.readText() === text; } catch { return false; }
+});
 
 // ------------------------------------------------------------------ start
 

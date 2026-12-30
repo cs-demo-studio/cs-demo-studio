@@ -14,7 +14,7 @@ async function check(r: Response, what: string): Promise<Response> {
 
 /** What went wrong with such a request is a sentence for the person: the server's own, or that it does not
  *  answer. */
-async function ask(url: string, init: RequestInit, what: string): Promise<Response> {
+export async function ask(url: string, init: RequestInit, what: string): Promise<Response> {
   let r: Response;
   try { r = await fetch(url, init); } catch (err) {
     if ((err as Error)?.name === 'AbortError') throw err;
@@ -26,8 +26,8 @@ async function ask(url: string, init: RequestInit, what: string): Promise<Respon
   throw new Error(said && /[.!?]$/.test(said) ? said : `${what} failed${said ? `: ${said}` : ` (HTTP ${r.status})`}.`);
 }
 
-const post = (body?: BodyInit, type = 'application/octet-stream'): RequestInit => ({ method: 'POST', ...(body === undefined ? {} : { headers: { 'Content-Type': type }, body }) });
-const postJson = (value: unknown): RequestInit => post(JSON.stringify(value), 'application/json');
+export const post = (body?: BodyInit, type = 'application/octet-stream'): RequestInit => ({ method: 'POST', ...(body === undefined ? {} : { headers: { 'Content-Type': type }, body }) });
+export const postJson = (value: unknown): RequestInit => post(JSON.stringify(value), 'application/json');
 
 export class HttpServerApi implements ServerApiClient {
   private base: string;
@@ -136,6 +136,28 @@ export class HttpServerApi implements ServerApiClient {
     this.exports.delete(id);
     this.fileExports.delete(id);
     await ask(this.exportUrl('file/cancel', id), post(), 'Cancelling the export');
+  }
+
+  /** The same for a video that is to be shared: its file goes to server/share.ts, as the file `name` of the share `share`,
+   *  and never into the video folder. (There is no ffmpeg on this way.) */
+  forShare(share: string, name: 'video' | 'small'): HttpServerApi {
+    const url = (what: string, id: string, more = ''): string => `${this.base}/api/share/file/${what}?id=${encodeURIComponent(id)}${more}`;
+    const WRITING = 'Writing the video file';
+    const files: Partial<HttpServerApi> = {
+      ffmpegAvailable: async () => false,
+      exportRoom: async () => (await ask(`${this.base}/api/share/room`, postJson({}), 'Looking for room on the disk')).json(),
+      exportFileBegin: async () => {
+        const res = await (await ask(`${this.base}/api/share/file/begin?share=${encodeURIComponent(share)}&name=${name}`, postJson({}), 'Starting the video file')).json() as { id: string; file: string };
+        this.exports.add(res.id);
+        return res;
+      },
+      exportFileAppend: async (id, at, data) => { await ask(url('append', id, `&at=${at}`), post(data), WRITING); },
+      exportFileWrite: async (id, at, data) => { await ask(url('write', id, `&at=${at}`), post(data), WRITING); },
+      exportFileAlive: async () => { await ask(`${this.base}/api/share/alive?id=${encodeURIComponent(share)}`, post(), 'Going on with the video'); },
+      exportFileFinish: async (id) => { try { return await (await ask(url('finish', id), post(), 'Finishing the video file')).json(); } finally { this.exports.delete(id); } },
+      exportFileCancel: async (id) => { this.exports.delete(id); await ask(url('cancel', id), post(), 'Cancelling the video'); },
+    };
+    return Object.assign(Object.create(this) as HttpServerApi, files);
   }
 
   async ffmpegAvailable(): Promise<boolean> {

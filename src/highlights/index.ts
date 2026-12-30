@@ -10,6 +10,8 @@ import { EditPanel } from '../edit/panel.ts';
 import '../edit/panel.css';
 import { ExportPanel } from '../export/panel.ts';
 import { ExportQueue } from '../export/queuerun.ts';
+import { Sharing } from '../share/sharing.ts';
+import { openShare } from '../share/window.ts';
 import { mountEditsNotice } from './notice.ts';
 import { ClipsPanel } from './panel.ts';
 import { Project } from './project.ts';
@@ -38,7 +40,8 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
   const project = new Project(app);
   const thumbs = new Thumbs(app);
   thumbs.busy = () => project.exporting;
-  hosts.clipsPanel.replaceChildren(new ClipsPanel(app, project, thumbs).el);
+  const sharing = new Sharing((target, api) => { void openShare({ app, project, thumbs, api }, target); });
+  hosts.clipsPanel.replaceChildren(new ClipsPanel(app, project, thumbs, sharing).el);
   hosts.clipTimeline.replaceChildren(new ClipTimeline(app, project).el);
   hosts.editTools.replaceChildren(new EditPanel(app, project, thumbs).el);
   hosts.editTimeline.replaceChildren(new MovieTimeline(app, project).el);
@@ -48,7 +51,7 @@ export function mountHighlights(hosts: ProjectHosts, app: StudioApp): Project {
     const some = queue.entries.length > 0;
     if (some !== app.exportsWait) { app.exportsWait = some; app.emit('state'); }
   });
-  hosts.exportPanel.replaceChildren(new ExportPanel(app, project, queue).el);
+  hosts.exportPanel.replaceChildren(new ExportPanel(app, project, queue, sharing).el);
   mountEditsNotice(hosts.editsNotice, project);
   // the window waits for the last edits and the queue before it closes, and asks when they cannot be saved
   desktop()?.onBeforeClose?.(() => project.saveForClose());

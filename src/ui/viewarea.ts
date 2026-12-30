@@ -67,7 +67,7 @@ export class ViewArea implements ViewSurface {
 
   constructor(app: StudioApp, aspect: Aspect, actions: ViewActions) {
     this.app = app;
-    this.aspect = aspect;
+    this.aspect = app.aspect = aspect;
     this.overlay = h('canvas.view-overlay');
     this.notes = h('div.view-notes');
     this.findGame = button('Find the game...', () => actions.findGame(), { cls: 'is-small', title: 'What to do about it' });
@@ -101,7 +101,7 @@ export class ViewArea implements ViewSurface {
   }
 
   setAspect(a: Aspect): void {
-    this.aspect = a;
+    this.aspect = this.app.aspect = a;
     this.layout();
   }
 

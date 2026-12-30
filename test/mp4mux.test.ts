@@ -486,6 +486,30 @@ test('moov that does not fit the reserved space goes to the end', () => {
   samplePositions(v).forEach((p, i) => assert.deepEqual(file.subarray(p, p + v.sizes[i]), video[i].data, `video sample ${i}`));
 });
 
+test('three minutes of frames in another order than they are shown: with 8 bytes more for each the moov is in front', () => {
+  const frames = 10_830, fps = 60, seconds = frames / fps, est = estimateMoovBytes({ videoFrames: frames, audioFrames: 0, seconds });
+  const made = (reserveMoov: number) => {
+    const mux = new Mp4Muxer({ sink: new MemorySink(), reserveMoov, video: { width: 1920, height: 1080, timescale: 90000, frameDuration: 1500, description: AVCC } });
+    // I0 P2 B1 P4 B3 ...: every frame has another offset than the one before it
+    for (let i = 0; i < frames; i++) mux.addVideo({ data: new Uint8Array(4), pts: 1500 * (i === 0 ? 0 : i % 2 ? i + 1 : i - 1), duration: 1500, key: i === 0 });
+    return mux.finish();
+  };
+  assert.equal(made(est).moovAtStart, false);
+  assert.equal(made(est + 8 * frames).moovAtStart, true);
+});
+
+test('a file that does not say when it was made', () => {
+  const file = (creationTime: number | null) => {
+    const sink = new MemorySink(), mux = new Mp4Muxer({ sink, creationTime, video: { width: 640, height: 360, timescale: 30000, frameDuration: 1000, description: AVCC } });
+    mux.addVideo({ data: payload(1, 0, 50), pts: 0, duration: 1000, key: true });
+    mux.finish();
+    return sink.file();
+  };
+  /** Seconds since 1904 in the header, 0 for "not said". */
+  const time = (f: Uint8Array): number => { const at = Buffer.from(f).indexOf('mvhd', 0, 'latin1'); return new DataView(f.buffer, f.byteOffset).getUint32(at + 8); };
+  assert.deepEqual([time(file(0)), time(file(null))], [2_082_844_800, 0]);
+});
+
 test('moov estimate covers real streams (every frame a key frame, 10 s to 20 min)', () => {
   for (const [seconds, fps] of [[1, 30], [10, 30], [54.4, 60], [600, 60], [1200, 30]]) {
     const frames = Math.round(seconds * fps), aFrames = Math.ceil(seconds * 48000 / 1024);

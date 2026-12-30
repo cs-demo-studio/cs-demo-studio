@@ -31,11 +31,12 @@ export class Clock {
     const add = (fn: () => void, ms: number, every: number) => {
       const id = ++this.count;
       this.timers.set(id, { at: this.now + Math.max(0, ms || 0), order: id, fn, every });
-      return id;
+      // (what the local server gets has to be one of Node)
+      return { id, ref() {}, unref() {} };
     };
     g.setTimeout = (fn: (...a: unknown[]) => void, ms = 0, ...a: unknown[]) => add(() => fn(...a), ms, -1);
     g.setInterval = (fn: () => void, ms = 0) => add(fn, ms, Math.max(1, ms));
-    g.clearTimeout = g.clearInterval = (id: number) => { this.timers.delete(id); };
+    g.clearTimeout = g.clearInterval = (t?: { id: number }) => { if (t) this.timers.delete(t.id); };
     g.MessageChannel = class {
       port1 = { onmessage: null as ((ev: unknown) => void) | null };
       port2 = { postMessage: (data: unknown) => { add(() => this.port1.onmessage?.({ data }), 0, -1); } };
@@ -211,7 +212,7 @@ export type Trouble = { dies?: number; hangs?: number; crashes?: number };
 export const encoding = {
   hardware: {} as Trouble, software: {} as Trouble,
   /** Pictures an encoder works on at the same time, how long one takes, and how large it gets. */
-  capacity: 5, encodeMs: 4, bytes: 2000,
+  capacity: 5, encodeMs: 4, bytes: 2000 as number | ((c: VideoEncoderConfig) => number),
   /** It takes every picture it is given, however far behind it is. */
   swallows: false,
   /** What the processor's encoder does when the graphics process has ended: it gives back black pictures from
@@ -296,7 +297,8 @@ class VideoEncoderStand extends Emitter {
     }
     this.active--;
     const text = new TextEncoder().encode(`${MAGIC}${index}|${frame.shows}|${key ? 'key' : 'delta'};`);
-    const data = new Uint8Array(key ? 3 * encoding.bytes : encoding.bytes);
+    const { bytes } = encoding, size = typeof bytes === 'number' ? bytes : Math.round(bytes(this.config));
+    const data = new Uint8Array(key ? 3 * size : size);
     data.set(text);
     const description = Uint8Array.from([1, 0x64, 0, 0x28, 0xff, 0xe1, 0, 4, 0x67, 0x64, this.stream, 0x28, 1, 0, 2, 0x68, 0xee]);
     this.init.output({ byteLength: data.length, type: key ? 'key' : 'delta', timestamp: frame.timestamp, duration: frame.duration, copyTo: (to: Uint8Array) => to.set(data) } as unknown as EncodedVideoChunk,

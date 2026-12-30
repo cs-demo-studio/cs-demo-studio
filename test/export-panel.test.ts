@@ -24,7 +24,7 @@ beforeEach(() => { reset(); forgetEncoders(); console.info = console.warn = () =
 type RenderOutput = RenderJob['output'];
 interface Screen { panel: InstanceType<typeof ExportPanel>; output: () => RenderOutput; pick(o: Partial<RenderOutput>): void; show(screen: string): void; change(what: object): void; text(): string; options(field: string): string[]; problem: { text: string }; queue: Record<string, unknown> }
 
-function open(output: Partial<RenderOutput> = {}, over: Record<string, unknown> = {}): Screen {
+function open(output: Partial<RenderOutput> = {}, over: Record<string, unknown> = {}, sharing?: unknown): Screen {
   const said = new Set<() => void>(), problem = { text: '' };
   const emit = () => { for (const f of said) f(); };
   const app = { ...standApp(server()), state: { screen: 'export', demoPath: 'x.dem' }, on: (_: string, f: () => void) => { said.add(f); }, ...over } as Record<string, unknown> & { state: object };
@@ -36,7 +36,7 @@ function open(output: Partial<RenderOutput> = {}, over: Record<string, unknown> 
     on: (f: () => void) => { said.add(f); }, setOutput(o: Partial<RenderOutput>) { project.output = { ...project.output, ...o }; emit(); },
   };
   const queue: Record<string, unknown> = { entries: [], running: false, on: (f: () => void) => { said.add(f); }, nowOpen: () => ({ path: 'x.dem', fromFile: false, size: 0 }), problem: () => problem.text, renderable: () => 0, blocked: () => '' };
-  const panel = new ExportPanel(app as unknown as Args[0], project as unknown as Args[1], queue as unknown as Args[2]);
+  const panel = new ExportPanel(app as unknown as Args[0], project as unknown as Args[1], queue as unknown as Args[2], sharing as Args[3]);
   const el = panel.el as unknown as SmallElement;
   return {
     panel, problem, queue,
@@ -210,6 +210,31 @@ test('"Show in folder" of a finished export says why when its file is gone', asy
   assert.match(windows()[0].textContent, /The file is not there any more: D:\\Videos\\clip one\.mp4/);
   windows()[0].querySelectorAll('.dlg-btn')[0].click();
   assert.equal(windows().length, 0);
+});
+
+test('the button for sharing is there when there is a clip site, and the yellow one is still the export', async () => {
+  let hear = (): void => {};
+  const started: unknown[] = [], sharing = { open: false, on: (f: () => void) => { hear = f; }, start: (t: unknown) => { started.push(t); }, hint: (what: string) => `a ${what}` };
+  const s = open({}, {}, sharing), buttons = () => (s.panel.el as unknown as SmallElement).querySelector('.hl-foot')!.querySelectorAll('button').map((b) => `${b.textContent}${b.disabled ? ' (off)' : ''}${b.classList.contains('is-next-step') ? ' <' : ''}`);
+  await checked();
+  assert.deepEqual(buttons(), ['Add to queue', 'Export movie <']);
+  assert.deepEqual((open().panel.el as unknown as SmallElement).textContent.includes('Share'), false);
+  sharing.open = true;
+  hear();
+  assert.deepEqual(buttons(), ['Add to queue', 'Share movie...', 'Export movie <']);
+  const press = () => (s.panel.el as unknown as SmallElement).querySelectorAll('button').find((b) => b.textContent.startsWith('Share'))!.click();
+  press();
+  s.change({ target: { kind: 'clip', id: 'a' } });
+  assert.deepEqual(buttons(), ['Add to queue', 'Share clip...', 'Export clip <']);
+  press();
+  assert.deepEqual(started, [{ kind: 'movie' }, { kind: 'clip', id: 'a' }]);
+  // a demo file is only one way of exporting: what is shared is always a video
+  s.change({ format: 'dem', targetParts: () => [] });
+  assert.ok(buttons().includes('Share clip...'), buttons().join(', '));
+  s.change({ format: 'mp4', target: { kind: 'movie' }, movieLength: () => 0 });
+  assert.ok(buttons().includes('Share movie... (off)'));
+  s.change({ movieLength: () => 45, exporting: true });
+  assert.ok(buttons().includes('Share movie... (off)'));
 });
 
 test('a queue that cannot be saved says so, also without a demo', async () => {

@@ -374,6 +374,9 @@ export interface ServerApiClient {
   exportFileFinish?(id: string): Promise<{ file: string; bytes: number; note?: string }>;
   /** Deletes the partial file. While it is being finished: no more waiting for its name. */
   exportFileCancel?(id: string): Promise<void>;
+  /** This client for the file `name` of a clip that is being shared (server/share.ts): what is exported with it lands there
+   *  and not in the video folder. */
+  forShare?(share: string, name: 'video' | 'small'): ServerApiClient;
   /** True when the server can start ffmpeg (the fallback export needs it; the installed program
    *  ships none). Optional: without it the exporter only uses ffmpeg when the page has no H.264. */
   ffmpegAvailable?(): Promise<boolean>;

@@ -106,7 +106,7 @@ interface FileSession {
 
 const fileSessions = new Map<string, FileSession>();
 /** Largest body for one append (the page sends a few MB at a time). */
-const MAX_APPEND_BYTES = 64 * 1024 * 1024;
+export const MAX_APPEND_BYTES = 64 * 1024 * 1024;
 
 /** Exports that are running, and files that are still being finished, saved or deleted. */
 export function activeExportCount(): number { return sessions.size + fileSessions.size + ending.size; }
@@ -137,7 +137,7 @@ export async function cancelAllExports(): Promise<number> {
  *  deleted, complete videos get their name (call once at start; it also runs at the first export). */
 export function cleanStaleExports(): Promise<void> { return (cleaning ??= cleanStale()); }
 
-class HttpError extends Error {
+export class HttpError extends Error {
   status: number;
   constructor(status: number, message: string, cause?: unknown) { super(message, { cause }); this.status = status; }
 }
@@ -192,7 +192,7 @@ async function reservePath(dir: string, base: string, ext = '.mp4'): Promise<{ f
   throw new HttpError(500, `No free file name for ${base}${ext} in ${dir}.`);
 }
 
-function processAlive(pid: number): boolean {
+export function processAlive(pid: number): boolean {
   try { process.kill(pid, 0); return true; } catch (err) { return (err as NodeJS.ErrnoException).code === 'EPERM'; }
 }
 
@@ -201,7 +201,8 @@ function processAlive(pid: number): boolean {
 async function cleanStale(): Promise<void> {
   let names: string[] = [];
   try { names = await fsp.readdir(TMP_DIR); } catch { return; }
-  await Promise.all(names.map(async (n) => {
+  // (what is being shared has a folder of its own there, which server/share.ts looks after)
+  await Promise.all(names.filter((n) => n !== 'share').map(async (n) => {
     const pid = Number(n.split('-')[0]);
     if (pid && pid !== process.pid && processAlive(pid)) return;
     // (of this run: a marker, or one that is just being written)
@@ -233,7 +234,7 @@ function runFfmpeg(args: string[], started: (p: ChildProcess) => void): Promise<
   });
 }
 
-async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+export async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const c of req) {
@@ -244,14 +245,14 @@ async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
   return Buffer.concat(chunks);
 }
 
-function sendJson(res: ServerResponse, code: number, body: unknown): void {
+export function sendJson(res: ServerResponse, code: number, body: unknown): void {
   res.statusCode = code;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(body));
 }
 
-function noContent(res: ServerResponse): void {
+export function noContent(res: ServerResponse): void {
   res.statusCode = 204;
   res.end();
 }
@@ -304,7 +305,7 @@ function enqueue<T>(s: Session, fn: () => Promise<T>): Promise<T> {
 
 /** The begin routes take JSON only: a page on another site cannot send that without asking first
  *  (CORS preflight), which this server never allows. */
-function requireJson(req: IncomingMessage): void {
+export function requireJson(req: IncomingMessage): void {
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'The body must be JSON (Content-Type: application/json)');
 }
 
@@ -509,7 +510,7 @@ function enqueueFile<T>(s: FileSession, fn: () => Promise<T>): Promise<T> {
   return p;
 }
 
-async function writeAt(fh: FileHandle, buf: Buffer, position: number): Promise<void> {
+export async function writeAt(fh: FileHandle, buf: Buffer, position: number): Promise<void> {
   let done = 0;
   while (done < buf.length) {
     const { bytesWritten } = await fh.write(buf, done, buf.length - done, position + done);
@@ -518,7 +519,7 @@ async function writeAt(fh: FileHandle, buf: Buffer, position: number): Promise<v
   }
 }
 
-function offsetParam(url: URL): number {
+export function offsetParam(url: URL): number {
   const raw = url.searchParams.get('at');
   const at = Number(raw);
   if (raw === null || !Number.isSafeInteger(at) || at < 0) throw new HttpError(400, `Bad file offset ${raw}`);
@@ -533,7 +534,7 @@ async function room(req: IncomingMessage, res: ServerResponse, outputDir: () => 
   sendJson(res, 200, { folder, disk: path.parse(folder).root.replace(/[\\/]+$/, '') || folder, free: await freeBytes(folder) });
 }
 
-function freeBytes(dir: string): Promise<number | null> {
+export function freeBytes(dir: string): Promise<number | null> {
   // (a network drive that is gone can take Windows long to answer for)
   const late = new Promise<null>((r) => { setTimeout(() => r(null), 3_000).unref(); });
   return Promise.race([late, fsp.statfs(dir).then((d) => (d.blocks > 0 ? d.bavail * d.bsize : null), () => null)]);

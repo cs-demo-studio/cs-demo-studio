@@ -6,6 +6,7 @@
 - [Clips](#clips)
 - [Edit](#edit)
 - [Export](#export)
+- [Share a clip](#share-a-clip)
 - [Keyboard shortcuts](#keyboard-shortcuts)
 - [Where files go](#where-files-go)
 - [Questions](#questions)
@@ -99,6 +100,7 @@ your sight are hidden. Tick **Show ... outside view** above the pictures to see 
 - To add your own clip, go back to the demo, move to the moment, press **I** (mark in) and **O** (mark out), then
   click **Add clip**.
 - **Export this clip...** sends one clip straight to Export.
+- **Share this clip...** uploads it and gives you a link: see [Share a clip](#share-a-clip).
 
 **Back to the demo**, next to the three screen buttons, returns to watching the demo from any screen, at the time you
 left it.
@@ -157,6 +159,29 @@ and about how large.
   feed and crosshair only, or off.
 - **Add to queue** lines the export up, also from different demos, and **Render all** renders everything in the queue.
   An export from a demo that you dropped on the window or opened with **Browse...** waits until that demo is open again.
+
+## Share a clip
+
+**Share this clip...** on the Clips screen, and **Share clip...** or **Share movie...** on the Export screen, put a clip on the
+clip site clips.pugstars.xyz. You get a link that you can post, for example in Discord. Everybody can watch it, without an
+account. To upload you need one: you make it on the site, with Discord or with an email address.
+
+1. The window has a title for the clip, which you can change. Without the tick at **Show it on the home page** it is in no
+   list there, and people need the link to watch it.
+2. Click **Upload**. When you are not signed in yet, your browser opens. Sign in there, allow the program to upload to your
+   account, and come back: the program goes on by itself.
+3. The program makes the video and uploads it. At the end the link is copied, and **Open page** shows the clip in your browser.
+
+A shared clip can be up to 3 minutes long. It is always a video, 1920x1080 with 60 frames a second, or 1440x1080 when **View** at
+the top is set to 4:3. Your edits are in it, and **HUD** and **Blur quality** are as you have set them on the Export screen. The
+other settings there are for exports only. Nothing lands in your video folder. Clips of the sample match cannot be shared.
+
+**Cancel** works at any moment, and nothing is left of the clip then, here or on the site. When the connection breaks, the program
+tries again by itself for a while and then asks you. **Try again** does not make the video once more. To rename or delete a clip
+that is on the site, open its page.
+
+You stay signed in until you press **Sign out**, in that window or in Settings. What exactly goes to the site is in
+[Is it safe?](SAFETY.md#sharing-a-clip)
 
 ## Keyboard shortcuts
 
@@ -257,7 +282,8 @@ It uses your crosshair, your brightness and the color of your chat lines, and th
 
 **The video is too large for Discord.**
 Without Nitro, Discord takes files up to 20 MB (December 2026). That is about 7 seconds of video at 1920x1080 and 60 frames
-a second, and about 20 seconds at 1280x720 and 30. The Export screen says about how large the file will be.
+a second, and about 20 seconds at 1280x720 and 30. The Export screen says about how large the file will be. Or
+[share the clip](#share-a-clip) and post the link.
 
 **How do I get every clip as a video of its own?**
 On the Clips screen click a clip, then **Export this clip...** and **Add to queue**. Do that for each clip. **Render all** then
@@ -285,7 +311,8 @@ says so: its **Settings...** button then reads **Settings (update)**, and Settin
 
 **Do I need ffmpeg?**
 Most people do not: videos are encoded inside the program. The N editions of Windows have no sound encoder that the
-program can use, so a video made there has no sound, unless ffmpeg is installed and in PATH.
+program can use, so a video made there has no sound, unless ffmpeg is installed and in PATH. A clip that is shared from
+there has none in any case.
 
 **Something does not work.**
 **Report a problem...** in Settings shows a text about the program and your PC with the last lines of the log. Read it,

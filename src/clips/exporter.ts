@@ -29,7 +29,7 @@ import { encodeWav } from '../audio/wav.ts';
 import { buildAudioPlan } from './audioplan.ts';
 import { Card, CARD_AWAY_MESSAGE, CARD_GONE_MESSAGE, CardLost, NEWS_MS } from './card.ts';
 import { createJobSource, type JobSource } from './compositor.ts';
-import { AAC_BITRATE, videoTimescale } from './mp4/codec.ts';
+import { AAC_BITRATE, SILENT_AAC, videoTimescale } from './mp4/codec.ts';
 import { Mp4Muxer, estimateMoovBytes, type Mp4Summary } from './mp4/mux.ts';
 import { UploadSink } from './mp4/upload.ts';
 import { EncoderError, H264Encoder, aacSupported, encodeAacLimited, forgetEncoders, leaveHardware, pickH264, type EncodedAudio, type H264Choice } from './mp4/webcodecs.ts';
@@ -49,6 +49,8 @@ export interface ExportResult {
   sound: boolean;
   /** how the video was encoded, e.g. "H.264 High 4.2 (avc1.64002A), hardware, 20.0 Mbit/s" or "ffmpeg" */
   encoder: string;
+  /** how large the file is; missing when ffmpeg made it */
+  bytes?: number;
   /** one line for the player when something is missing from the video (e.g. why it has no sound) */
   note?: string;
 }
@@ -60,6 +62,11 @@ export interface ExportExtras {
    *  (the render queue, where nobody is there to answer) a video that should just fit is made, and one that
    *  should not fails with that text. */
   askRoom?: (text: string) => Promise<boolean>;
+  /** Other words for how far the pictures are: how many are done, of how many, and how many seconds the rest takes. */
+  frameText?: (done: number, frames: number, secondsLeft: number) => string;
+  /** The video goes to a web site. Its index is in front of the pictures whatever the encoder does, it does not say when it
+   *  was made, and without sound it has a silent track, because the site wants one. */
+  forSite?: boolean;
   /** Shorter waits, for the tests: for the graphics card to come back, for an encoder to answer. */
   waits?: { backMs?: number; stallMs?: number };
 }
@@ -68,7 +75,8 @@ export interface ExportExtras {
 const AUDIO_RATE = 48000;
 
 /** Lines that go with a finished video when something is missing from it. */
-export const NO_AAC_NOTE = 'No sound: this PC has no sound encoder the program can use. That is so on Windows editions with an N in their name, also with the Media Feature Pack. With ffmpeg installed the video gets its sound.';
+const NO_AAC = 'No sound: this PC has no sound encoder the program can use. That is so on Windows editions with an N in their name, also with the Media Feature Pack.';
+export const NO_AAC_NOTE = `${NO_AAC} With ffmpeg installed the video gets its sound.`;
 export const NO_SOUND_NOTE = 'No sound: the sounds of this demo could not be loaded.';
 export const NO_MAP_NOTE = 'The map is missing in the picture: it could not be loaded.';
 /** ... and when it was made in another way than planned. */
@@ -126,7 +134,7 @@ function checkDemo(app: AppContext, tl: AppContext['timeline']): void {
   if (app.timeline !== tl) throw new Error('Another demo was opened during the export.');
 }
 
-function formatEta(seconds: number): string {
+export function formatEta(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '';
   const s = Math.round(seconds);
   return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`;
@@ -476,8 +484,10 @@ async function exportInPage(
     const timescale = videoTimescale(fps);
     const muxer = new Mp4Muxer({
       sink,
-      // room for the moov before the samples, so players can start without the end of the file
-      reserveMoov: estimateMoovBytes({ videoFrames: frames, audioFrames: audio?.samples.length ?? 0, seconds: frames / fps }),
+      // room for the moov before the samples, so players can start without the end of the file (it needs 8 bytes more
+      // for each picture from an encoder that changes their order)
+      reserveMoov: estimateMoovBytes({ videoFrames: frames, audioFrames: audio?.samples.length ?? 0, seconds: frames / fps }) + (extras.forSite ? 8 * frames : 0),
+      ...(extras.forSite ? { creationTime: null } : {}),
       video: { width, height, timescale, frameDuration: Math.round(timescale / fps) },
       audio: audio ? {
         sampleRate: audio.sampleRate,
@@ -518,8 +528,8 @@ async function exportInPage(
         doneBefore = n;
         if (now - lastReport <= 200 && n < frames) return;
         lastReport = now;
-        const rate = n / Math.max(1e-3, (now - loopStart) / 1000);
-        say(p0 + (p1 - p0) * (n / frames), `Frame ${n} of ${frames} · ${rate.toFixed(1)} frames/s · ${formatEta((frames - n) / rate)} left`);
+        const rate = n / Math.max(1e-3, (now - loopStart) / 1000), left = (frames - n) / rate;
+        say(p0 + (p1 - p0) * (n / frames), extras.frameText?.(n, frames, left) ?? `Frame ${n} of ${frames} · ${rate.toFixed(1)} frames/s · ${formatEta(left)} left`);
       },
       waiting: () => say(p0 + (p1 - p0) * (doneBefore / frames), WAITING),
     });
@@ -556,6 +566,7 @@ async function exportInPage(
     try {
       if (app.audio && withSound) attempt.audio ??= await makeSound();
       else if (!app.audio) console.warn('[clips] no audio module: exporting the video without sound');
+      if (extras.forSite) attempt.audio ??= silence(frames / fps);
       const { say } = attempt;
       written = await write(attempt, file.sink);
       const slow = setTimeout(() => say(0.99, 'The video is complete. Waiting for another program to let go of it...'), NAME_MS);
@@ -575,15 +586,27 @@ async function exportInPage(
     console.info(`[clips] ${done.file}: ${frames} frames ${width}x${height} @ ${fps}, ${choice.label}, ${audio ? `sound ${audio.channels} ch (encoder delay ${audio.priming})` : 'no sound'}, ${(summary.bytes / 1e6).toFixed(1)} MB in ${file.sink.requests} requests, moov ${summary.moovBytes} bytes at the ${summary.moovAtStart ? 'start' : 'end'}, ${rate.toFixed(1)} frames/s`);
     rememberCosts({ mixPerSecond: mixSeconds !== undefined ? mixSeconds / source.duration : undefined, framePerMpx: videoSeconds / (frames * ((width * height) / 1e6)) });
     if (done.note) notes.unshift(done.note);
-    notes.push(...missing(app, withSound));
+    notes.push(...missing(app, withSound || (extras.forSite ? NO_AAC : NO_AAC_NOTE)));
     onProgress(1, `Done: ${frames} frames at ${rate.toFixed(1)} frames/s`);
-    return { file: done.file, frames, seconds: (performance.now() - t0) / 1000, fps: rate, sound: !!audio, encoder: choice.label, note: notes.join('\n') || undefined };
+    return {
+      file: done.file, frames, seconds: (performance.now() - t0) / 1000, fps: rate, sound: !!app.audio && withSound, encoder: choice.label, bytes: summary.bytes,
+      note: notes.join('\n') || undefined,
+    };
   }
 }
 
-/** Lines about what a video does not have. */
-function missing(app: AppContext, withSound = true): string[] {
-  return [!app.audio ? NO_SOUND_NOTE : withSound ? '' : NO_AAC_NOTE, app.map ? '' : NO_MAP_NOTE].filter(Boolean);
+/** Lines about what a video does not have. `sound`: true, or why there is none. */
+function missing(app: AppContext, sound: true | string = true): string[] {
+  return [!app.audio ? NO_SOUND_NOTE : sound === true ? '' : sound, app.map ? '' : NO_MAP_NOTE].filter(Boolean);
+}
+
+/** A sound track without a sound. */
+function silence(seconds: number): EncodedAudio {
+  const { frame, description, samples: size } = SILENT_AAC, count = Math.ceil((seconds * AUDIO_RATE) / size);
+  return {
+    samples: Array.from({ length: count }, (_, i) => ({ data: frame, pts: i * size, duration: size, key: true })),
+    description, sampleRate: AUDIO_RATE, channels: 2, length: count * size, priming: 0,
+  };
 }
 
 function sameBytes(a: Uint8Array, b: Uint8Array): boolean {

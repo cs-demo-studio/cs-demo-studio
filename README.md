@@ -5,7 +5,7 @@ Open a demo, watch it in 3D through the players' eyes, and save the kills you li
 
 <p align="center"><a href="https://github.com/cs-demo-studio/cs-demo-studio/releases/latest"><img src="docs/images/download.png" width="280" height="50" alt="Download for Windows"></a></p>
 
-<p align="center">Free and open source. No account, no watermark. It changes nothing in your game.<br>
+<p align="center">Free and open source. No account needed, no watermark. It changes nothing in your game.<br>
 For Windows 10 and 11, with Counter-Strike 1.6 installed. Opens demos recorded since October 2008.<br>
 Made by jean · <a href="#is-it-safe">Is it safe?</a></p>
 
@@ -111,7 +111,8 @@ play.
 <a id="privacy"></a>**Does it go online?** Yes, to fetch things: new versions from GitHub (it asks you first), the demo lists and
 demos of the sites you open, and maps and sounds that you do not have. These come from the web address that the server of the
 match gave its players, and go into the program's own folder, not into your game. The program does that without asking, and you
-can switch it off in Settings. It does not send your name, your demos or your videos anywhere.
+can switch it off in Settings. It does not send your name, your demos or your videos anywhere by itself: only when you
+[share a clip](docs/SAFETY.md#sharing-a-clip) and press **Upload**, that one clip goes to the clip site.
 [Everything it asks for](docs/SAFETY.md#what-goes-over-the-network)
 
 **How do I get rid of it?** Uninstall it in Windows. Your videos, edits and downloaded files stay

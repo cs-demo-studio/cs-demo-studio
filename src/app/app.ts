@@ -151,6 +151,8 @@ export class StudioApp implements AppContext {
   /** The preview is looked at from the fly camera (state.camera, in free mode): the camera keys
    *  and the mouse move it while the preview owns the view. Set by the Edit screen. */
   flyPreview = false;
+  /** The View setting, which the view itself looks after (src/ui/viewarea.ts). A shared video has this shape. */
+  aspect: '16:9' | '4:3' = '16:9';
   /** Width over height the view is letterboxed to in place of its own View setting, or null. The
    *  Export screen sets it to the shape of the video that will be made (setViewShape). */
   viewShape: number | null = null;

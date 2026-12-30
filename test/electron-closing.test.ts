@@ -188,6 +188,7 @@ test('what the page sends is checked', () => {
   assert.equal(readBusy(undefined), null);
   assert.equal(readBusy('export'), null);
   assert.deepEqual(readBusy({ what: 'queue', progress: 0.5 }), { what: 'queue', progress: 0.5 });
+  assert.deepEqual(readBusy({ what: 'share', progress: 0.5 }), { what: 'share', progress: 0.5 });
   assert.deepEqual(readBusy({ what: 'export', progress: null }), { what: 'export', progress: null });
   assert.deepEqual(readBusy({ what: 'x', progress: 7 }), { what: 'export', progress: 1 });
   assert.deepEqual(readBusy({ what: 'export', progress: NaN }), { what: 'export', progress: null });

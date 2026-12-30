@@ -54,15 +54,28 @@ export const MAX_VIDEO_BITRATE = 240e6;
  *  picture area (to the power 0.75) and frame rate. `crf` follows the old ffmpeg setting: 18 is
  *  the default, every 6 lower doubles the rate, every 6 higher halves it. */
 export function videoBitrate(width: number, height: number, fps: number, crf = 18): number {
+  const bps = normalBitrate(width, height, fps) * Math.pow(2, (18 - crf) / 6);
+  return Math.round(Math.min(MAX_VIDEO_BITRATE, Math.max(500e3, bps)) / 1e4) * 1e4;
+}
+
+/** The bit rate at crf 18. */
+function normalBitrate(width: number, height: number, fps: number): number {
   const area = (width * height) / (1920 * 1080);
   const rate = Math.pow(fps / 30, Math.log2(20 / 12));
-  const quality = Math.pow(2, (18 - crf) / 6);
-  const bps = 12e6 * Math.pow(area, 0.75) * rate * quality;
-  return Math.round(Math.min(MAX_VIDEO_BITRATE, Math.max(500e3, bps)) / 1e4) * 1e4;
+  return 12e6 * Math.pow(area, 0.75) * rate;
+}
+
+/** The `crf` that gives a video this bit rate: videoBitrate the other way round. */
+export function crfFor(width: number, height: number, fps: number, bitrate: number): number {
+  return 18 - 6 * Math.log2(bitrate / normalBitrate(width, height, fps));
 }
 
 /** Bit rate of the sound track (AAC-LC, 48 kHz stereo). */
 export const AAC_BITRATE = 192_000;
+
+/** A frame of silence (AAC-LC, 48 kHz stereo, 1024 samples) with its AudioSpecificConfig: the sound track of a video that
+ *  has no sound and needs a track all the same. No encoder is asked, because there may be none. */
+export const SILENT_AAC = { frame: Uint8Array.of(0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80), description: Uint8Array.of(0x11, 0x90), samples: 1024 };
 
 /** Track timescale that holds whole frame durations: 90000 when the frame rate divides it. */
 export function videoTimescale(fps: number): number {

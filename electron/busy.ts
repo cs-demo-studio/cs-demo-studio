@@ -1,9 +1,9 @@
-// A video or the render queue is being made: Windows stays awake (the screen may turn off), the
-// taskbar button shows how far it is, and closing asks first. The page says so with
+// A video or the render queue is being made, or a clip is being shared: Windows stays awake (the screen
+// may turn off), the taskbar button shows how far it is, and closing asks first. The page says so with
 // window.kzds.setBusy; electron/main.ts gives the parts.
 
 export interface Busy {
-  what: 'export' | 'queue';
+  what: 'export' | 'queue' | 'share';
   /** 0 to 1, null when it is not known. */
   progress: number | null;
 }
@@ -22,7 +22,7 @@ export function readBusy(v: unknown): Busy | null {
   if (!v || typeof v !== 'object') return null;
   const { what, progress } = v as { what?: unknown; progress?: unknown };
   return {
-    what: what === 'queue' ? 'queue' : 'export',
+    what: what === 'queue' || what === 'share' ? what : 'export',
     progress: typeof progress === 'number' && Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : null,
   };
 }

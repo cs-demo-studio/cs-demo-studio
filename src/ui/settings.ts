@@ -1,10 +1,11 @@
 // Settings dialog: game folder, extra demo folders, download and video folders, whether missing
-// server files are fetched (saved via /api/config), plus the program version and update check when
-// running as the installed program.
+// server files are fetched (saved via /api/config), who is signed in on the clip site, plus the program
+// version and update check when running as the installed program.
 import type { ServerApiClient, StudioConfig } from '../contract/modules.ts';
 import { errorText, formatBytes, h, setText } from './dom.ts';
 import { button, checkBox, Dialog, messageBox } from './widgets.ts';
 import { clearContent, contentUsage } from '../app/serverfiles.ts';
+import { clipSiteRow } from '../share/settingsrow.ts';
 import { desktop } from '../app/desktop.ts';
 import { pictureRateRow } from './picturerate.ts';
 import { updateSection } from './updates.ts';
@@ -116,6 +117,7 @@ async function showSettings(api: ServerApiClient, opts: SettingsOptions): Promis
     field('Video folder', out),
     h('div.settings-files', null, fetchFiles.el, fetched, removeFetched),
     pictures.el,
+    clipSiteRow(),
     updateSection(splash?.el),
     status,
   ), dlg.buttons);

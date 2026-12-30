@@ -1,0 +1,140 @@
+// Sharing a clip in the installed program (electron/main.ts with stand-ins, ./fake/program.ts): Windows encrypts the
+// sign-in, nothing of it is in the log or in a problem report, closing asks while a clip is shared, and the link gets onto
+// the clipboard.
+//   node test/electron-share.test.ts
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import type { ShareState, SignIn, SignInAnswer } from '../src/contract/share.ts';
+import { CLIP_SITE_OPEN } from '../src/core/links.ts';
+import { madeUpVideo } from './export-calls.ts';
+import { clipSite, type ClipSite } from './fake/clipsite.ts';
+import { start, until, wait, type Program, type StartOptions } from './fake/program.ts';
+
+/** A program and a clip site for one test. */
+async function program(o: StartOptions, fn: (p: Program, site: ClipSite) => Promise<void>): Promise<void> {
+  const site = await clipSite();
+  process.env.KZDS_SITE = site.url;
+  const p = await start(o);
+  try {
+    await p.play();
+    await fn(p, site);
+  } finally {
+    delete process.env.KZDS_SITE;
+    await p.end();
+    await site.close();
+  }
+}
+/** What the page asks of the local server. */
+async function ask<T>(p: Program, route: string, body: BodyInit | null = '{}', method = 'POST'): Promise<T> {
+  const type = typeof body === 'string' ? 'application/json' : 'application/octet-stream';
+  const r = await p.e.protocol.handler!(new Request(`http://kzds.localhost/api/share${route}`, method === 'GET' ? {} : { method, headers: { 'Content-Type': type }, body }));
+  assert.ok(r.ok, `${route}: ${r.status}`);
+  return (r.status === 204 ? undefined : await r.json()) as T;
+}
+const who = async (p: Program): Promise<string | null> => (await ask<ShareState>(p, '', null, 'GET')).name;
+async function signIn(p: Program, site: ClipSite): Promise<void> {
+  const { id, url } = await ask<SignIn>(p, '/signin');
+  await site.browse(url);
+  await until(async () => (await ask<SignInAnswer>(p, `/signin?id=${id}`, null, 'GET')).state === 'done');
+}
+/** A share whose upload stands still in the middle of the video. */
+async function sharing(p: Program, site: ClipSite): Promise<string> {
+  const { id } = await ask<{ id: string }>(p, '/begin'), video = madeUpVideo(), file = `/file`, q = `id=${id}.video`;
+  await ask(p, `${file}/begin?share=${id}&name=video`);
+  await ask(p, `${file}/append?${q}&at=0`, new Blob([video.file as Uint8Array<ArrayBuffer>]));
+  await ask(p, `${file}/finish?${q}`, '');
+  for (const n of ['picture', 'thumb']) await ask(p, `/picture?id=${id}&name=${n}`, new Blob([Uint8Array.of(0xff, 0xd8, 0xff)]));
+  site.trouble = (what) => (what.startsWith('PUT') ? 'silent' : undefined);
+  await ask(p, `/send?id=${id}`, JSON.stringify({ title: 'Nightjar 4K on de_inferno', listed: false, map: 'de_inferno', player: 'Nightjar', badges: [], kills: [], seconds: 1.5, width: 1920, height: 1080, fps: 60 }));
+  await until(() => site.asked.some((x) => x.startsWith('PUT')));
+  return id;
+}
+const files = (p: Program): string[] => { const dir = path.join(p.userData, 'tmp', 'share'); return existsSync(dir) ? readdirSync(dir) : []; };
+
+test('Windows encrypts the sign-in, and it is nowhere else: not in the log, a report, the settings, or in what the page gets', () => program({}, async (p, site) => {
+  const file = path.join(p.userData, 'clip-site.json');
+  writeFileSync(path.join(p.userData, 'settings.json'), '{"demoDirs":["D:\\\\demos"]}');
+  await signIn(p, site);
+  assert.equal(await who(p), 'jean');
+  const [token] = site.tokens.keys(), kept = readFileSync(file, 'utf8');
+  assert.deepEqual(Object.keys(JSON.parse(kept)), ['site', 'sealed']);
+  await sharing(p, site);
+  await until(() => p.log().includes('[share]'));
+  const report = await p.page.kzds.getReport(['Open demo: de_inferno, 34:12']);
+  for (const [where, text] of Object.entries({ file: kept, log: p.log(), report, settings: readFileSync(path.join(p.userData, 'settings.json'), 'utf8'), page: JSON.stringify(await ask(p, '', null, 'GET')) })) {
+    for (const s of [...site.secrets, 'Nightjar', ...(where === 'page' ? [] : ['jean'])]) assert.ok(!text.includes(s), `${s} in the ${where}`);
+  }
+  assert.ok(site.secrets.size >= 4 && site.secrets.has(token));
+  // the same person on this PC finds it at the next start
+  assert.equal(Buffer.from(JSON.parse(kept).sealed, 'base64').map((x) => x ^ 0x5a).toString(), JSON.stringify({ token, name: 'jean' }));
+}));
+
+test('where Windows cannot encrypt, the sign-in is kept until the program ends, and never written down', () => program({}, async (p, site) => {
+  p.e.safeStorage.works = false;
+  await signIn(p, site);
+  assert.equal(await who(p), 'jean');
+  assert.equal(existsSync(path.join(p.userData, 'clip-site.json')), false);
+  await until(() => p.log().includes('Windows cannot encrypt the sign-in'));
+}));
+
+test('closing while a clip is shared asks first; closing all the same gives it up, here and on the site', () => program({}, async (p, site) => {
+  await signIn(p, site);
+  await sharing(p, site);
+  p.page.kzds.setBusy({ what: 'share', progress: 0.7 });
+  assert.equal(p.e.awake.size, 1, 'Windows stays awake');
+  p.e.answers.push('Keep sharing');
+  p.main()!.close();
+  await until(() => p.e.boxes.length === 1);
+  assert.deepEqual(p.e.boxes[0], { message: 'A clip is still being shared.', detail: 'Quit now? The clip is not shared then.', buttons: ['Keep sharing', 'Quit'], on: 'main' });
+  await wait(50);
+  assert.deepEqual([p.e.app.ended, site.clips.size, files(p).length], [false, 1, 1]);
+  p.e.answers.push('Quit');
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.deepEqual([site.clips.size, files(p)], [0, []]);
+  assert.equal(site.asked.at(-1), 'DELETE /api/clips/<clip>');
+}));
+
+test('a site that does not answer any more does not keep the program from closing', () => program({}, async (p, site) => {
+  await signIn(p, site);
+  await sharing(p, site);
+  site.trouble = () => 'silent';
+  const from = performance.now();
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.ok(performance.now() - from < 8_000, `${performance.now() - from} ms`);
+  assert.deepEqual(files(p), []);
+}));
+
+test('the page has crashed: what it was sharing is given up', () => program({ answers: ['Reload'] }, async (p, site) => {
+  await signIn(p, site);
+  await sharing(p, site);
+  p.main()!.webContents.crash();
+  await until(() => site.clips.size === 0 && !files(p).length);
+  assert.equal(p.e.app.ended, false);
+}));
+
+test('the link gets onto the clipboard, and it is said when it does not', () => program({}, async (p) => {
+  assert.equal(await p.page.kzds.copy!('https://clips.test/c/abc'), true);
+  assert.equal(p.e.clipboard.text, 'https://clips.test/c/abc');
+  p.e.clipboard.held = true;
+  assert.equal(await p.page.kzds.copy!('https://clips.test/c/other'), false);
+  assert.equal(await p.page.kzds.copy!(5 as unknown as string), false);
+}));
+
+test('without the switch the program has nothing of it, and asks no site', async () => {
+  // (once it is turned, this in the environment does the same)
+  if (CLIP_SITE_OPEN) process.env.KZDS_SITE = 'off';
+  const p = await start({});
+  try {
+    await p.play();
+    assert.deepEqual(await ask(p, '', null, 'GET'), { open: false, host: '', name: null });
+    assert.deepEqual(p.e.events.filter((x) => /browser/.test(x)), []);
+    assert.doesNotMatch(p.log(), /share/);
+  } finally {
+    delete process.env.KZDS_SITE;
+    await p.end();
+  }
+});

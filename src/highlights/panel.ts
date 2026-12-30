@@ -1,10 +1,11 @@
 // The right column of the Clips screen: the "Clips" label, the thumbnails of the picked player's
 // clips (everybody's when no player is picked), what there is to say about the saved edits, then the
 // picked clip (what is in it, keep it for the movie, throw it away, reset its trim, send it straight to
-// Export), the way on to the Edit screen and the way back to earlier versions of the edits.
+// Export, share it), the way on to the Edit screen and the way back to earlier versions of the edits.
 import type { StudioApp } from '../app/app.ts';
 import { whenDemoOpens } from '../app/loaddemo.ts';
 import { askChoice, clearEl, el, fmtLength, vgButton, vgCheck, vgGroup } from '../clips/dom.ts';
+import type { Sharing } from '../share/sharing.ts';
 import { nameOfSlot } from '../ui/players.ts';
 import { clipLength, isTrimmed, roundText, waitingIn } from './edit.ts';
 import { factsOf } from './facts.ts';
@@ -18,6 +19,7 @@ export class ClipsPanel {
   private app: StudioApp;
   private project: Project;
   private thumbs: Thumbs;
+  private sharing: Sharing | undefined;
   private head: HTMLElement;
   private grid: HTMLElement;
   private tools: HTMLElement;
@@ -30,10 +32,11 @@ export class ClipsPanel {
   /** The picked clip the list last scrolled to. */
   private shownPick: string | null = null;
 
-  constructor(app: StudioApp, project: Project, thumbs: Thumbs) {
+  constructor(app: StudioApp, project: Project, thumbs: Thumbs, sharing?: Sharing) {
     this.app = app;
     this.project = project;
     this.thumbs = thumbs;
+    this.sharing = sharing;
     this.head = el('div.hl-head.vg-label-dim');
     this.grid = el('div.hl-grid.vg-scroll');
     this.tools = el('div.hl-tools.vg-scroll');
@@ -41,6 +44,7 @@ export class ClipsPanel {
     this.el = el('div.hl-panel.is-clips', null, el('div.hl-label', null, 'Clips'), this.head, this.grid, this.tools, this.foot);
     project.on(() => this.render());
     app.on('state', () => this.render());
+    sharing?.on(() => this.render());
     this.render();
   }
 
@@ -136,7 +140,7 @@ export class ClipsPanel {
     const p = this.project, h = p.selected();
     const kept = new Set(p.items().map((it) => it.clipId)).size;
     const key = JSON.stringify([
-      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes, !!p.sidecarOffer, p.hasOlder(),
+      !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes, !!p.sidecarOffer, p.hasOlder(), !!this.sharing?.open,
       h ? [h.id, h.start, h.end, !!h.whole, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id)] : null,
     ]);
     if (key === this.toolsKey) return;
@@ -185,6 +189,9 @@ export class ClipsPanel {
       disabled: p.exporting || thrown,
       title: 'Go to the Export screen with only this clip',
     });
+    const share = this.sharing?.open ? vgButton('Share this clip...', () => this.sharing!.start({ kind: 'clip', id: h.id }), {
+      disabled: p.exporting || thrown, title: this.sharing.hint('clip'),
+    }) : null;
     // (once a clip is kept, the way on is the movie: next())
     if (!thrown && !p.items().length) send.classList.add('is-next-step');
     const edited = p.clipEdited(h.id), wait = waitingIn(h);
@@ -197,7 +204,7 @@ export class ClipsPanel {
       el('div.hl-row', { style: 'margin-top:4px' }, keepBox.label),
       waitBox ? el('div.hl-row', { style: 'margin-top:2px' }, waitBox.label) : null,
       el('div.hl-row', { style: 'margin-top:6px' }, toss, reset, remove),
-      el('div.hl-row', { style: 'margin-top:6px' }, send),
+      el('div.hl-row', { style: 'margin-top:6px' }, send, share),
     );
   }
 

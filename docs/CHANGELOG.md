@@ -3,6 +3,16 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- Sharing a clip. "Share this clip..." on the Clips screen, and "Share clip..." or "Share movie..." on the Export screen, make
+  the video, upload it to clips.pugstars.xyz and copy the link to it. Everybody can watch a clip there. To upload you sign in in
+  your browser, with Discord or with an email address. A clip can be up to 3 minutes long, and without the tick "Show it on the
+  home page" it is in no list of the site. The buttons are not there before the site is open.
+- Settings says who is signed in on the clip site, and signs out.
+
 ## [3.5.0] - 2026-12-29
 
 ### Added
