@@ -9,6 +9,7 @@ import type { StudioApp } from '../app/app.ts';
 import { desktop } from '../app/desktop.ts';
 import { whenDemoOpens } from '../app/loaddemo.ts';
 import { SAMPLE } from '../app/sample.ts';
+import { appMoveWorld } from '../clips/compositor.ts';
 import { fmtLength } from '../clips/dom.ts';
 import { outputText, sizeText } from '../clips/output.ts';
 import { planJob } from '../clips/plan.ts';
@@ -76,6 +77,8 @@ class ShareWindow {
   private host = 'the clip site';
   /** What runs now. */
   private work: AbortController | null = null;
+  /** How often Upload or Try again was pressed. */
+  private goes = 0;
   private alive: ReturnType<typeof setInterval> | undefined;
   private ended = false;
 
@@ -98,7 +101,7 @@ class ShareWindow {
     this.places = places;
     this.closed = new Promise((r) => { this.resolve = r; });
     this.job = { ...job, output: shareOutput(app.aspect, job.output) };
-    const plan = planJob(this.job), clips = [...new Set(this.job.clips.map((c) => project.byId(c.highlightId)))].filter((c): c is Highlight => !!c);
+    const plan = planJob(this.job, appMoveWorld(app)), clips = [...new Set(this.job.clips.map((c) => project.byId(c.highlightId)))].filter((c): c is Highlight => !!c);
     const { output } = this.job, kills = killsIn(plan, (id) => project.byId(id), (slot, t) => tl.nameAt(slot, t));
     this.seconds = plan.duration;
     // (only through a player's eyes there is a flashbang to be blinded by)
@@ -170,20 +173,23 @@ class ShareWindow {
       return;
     }
     this.say('');
-    this.places.api.state().then(({ host, name }) => { this.host = host; if (!this.work && !this.ended) this.whoIsThere(name); }, (err: unknown) => { if (!this.work) this.problem(err); });
+    this.unlessGone(this.places.api.state().then((s) => { this.host = s.host; return s; }), ({ name }) => { this.whoIsThere(name); });
+  }
+
+  /** What comes of an answer that is only good for the window as it is now: after Upload it says something else. */
+  private unlessGone<T>(answer: Promise<T>, then: (v: T) => void): void {
+    const { goes } = this, still = (): boolean => goes === this.goes && !this.ended;
+    answer.then((v) => { if (still()) then(v); }, (err: unknown) => { if (still()) this.problem(err); });
   }
 
   private whoIsThere(name: string | null): void {
     this.name = name;
     if (name === null) { this.say('You are not signed in. Your browser opens when you press Upload.'); return; }
-    this.say(`You are signed in as ${name}.`, button('Sign out', () => {
-      this.places.api.signOut().then(() => {
-        if (this.work || this.ended) return;
-        this.whoIsThere(null);
-        // (the button that had the keyboard is gone)
-        this.dlg.buttons.querySelector<HTMLElement>('.is-default')?.focus();
-      }, (err: unknown) => { if (!this.work) this.problem(err); });
-    }, { cls: 'is-small' }));
+    this.say(`You are signed in as ${name}.`, button('Sign out', () => this.unlessGone(this.places.api.signOut(), () => {
+      this.whoIsThere(null);
+      // (the button that had the keyboard is gone)
+      this.dlg.buttons.querySelector<HTMLElement>('.is-default')?.focus();
+    }), { cls: 'is-small' }));
   }
 
   /** Something runs: the bar with what it is, or only a line. */
@@ -231,6 +237,7 @@ class ShareWindow {
   /** Upload and Try again: everything that is still missing, one after the other. */
   private async go(): Promise<void> {
     if (this.work || this.ended) return;
+    this.goes++;
     const { api } = this.places, work = this.work = new AbortController(), { signal } = work, steps = new Steps();
     try {
       localStorage.setItem(LISTED_KEY, this.listed.checked ? '1' : '0');

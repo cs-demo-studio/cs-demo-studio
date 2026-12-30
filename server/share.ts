@@ -16,7 +16,7 @@ import type { FileHandle } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import path from 'node:path';
 import {
-  PICTURE_MOST, SMALL_FROM, THUMB_MOST, TITLE_MOST, VIDEO_MOST, type ShareFacts, type ShareFile, type ShareState, type ShareStatus,
+  PICTURE_MOST, PREVIEW_MOST, SMALL_FROM, THUMB_MOST, TITLE_MOST, VIDEO_MOST, type ShareFacts, type ShareFile, type ShareState, type ShareStatus,
 } from '../src/contract/share.ts';
 import { askSite, clipPage, patience, patiently, siteAddress, SiteError, siteHost, strange } from './clipsite.ts';
 import {
@@ -227,8 +227,8 @@ async function digestOf(file: string): Promise<string> {
 /** Begins to take the clip to the site, or goes on with that. */
 function send(s: Share, facts: ShareFacts): ShareStatus {
   if (s.status.state === 'sending' || s.status.state === 'done') return s.status;
-  // (the small one is only for a large video, and a preview that could not be made is no reason to stop)
-  const wanted = (n: ShareFile): boolean => (n === 'small' ? s.parts.get('video')!.size > SMALL_FROM : n !== 'preview' || s.parts.get(n)!.whole);
+  // (the small one is only for a large video, and a preview that could not be made, or got too large, is no reason to stop)
+  const wanted = (n: ShareFile): boolean => { const p = s.parts.get(n)!; return n === 'small' ? s.parts.get('video')!.size > SMALL_FROM : n !== 'preview' || (p.whole && p.size <= PREVIEW_MOST); };
   const parts = FILES.filter((n) => s.parts.has(n) && wanted(n));
   if (!['video', 'picture', 'thumb'].every((n) => s.parts.get(n as ShareFile)?.whole) || !parts.every((n) => s.parts.get(n)!.whole)) throw new HttpError(409, 'The clip is not complete.');
   if (s.parts.get('video')!.size > VIDEO_MOST) throw new HttpError(413, 'The video is too large to share. Make the clip shorter.');
@@ -400,8 +400,9 @@ async function check(): Promise<{ name: string | null }> {
     let body = await me();
     // (what was given up without a connection takes room there, and counts as one of today)
     if (await payAll() && body.uploadsLeft === 0) body = await me();
-    // (and so does the clip that is on its way already and only goes on)
-    if (body.uploadsLeft === 0 && ![...shares.values()].some((s) => s.clip && s.status.state !== 'done')) throw new HttpError(429, 'You cannot share any more clips today. Try again tomorrow.');
+    // (and so does the clip that is on its way already and only goes on. The site may know of it when its answer to that
+    // got lost: then it is the site that says no, or does not)
+    if (body.uploadsLeft === 0 && ![...shares.values()].some((s) => s.owner && s.status.state !== 'done')) throw new HttpError(429, 'You cannot share any more clips today. Try again tomorrow.');
     const name = nameFrom(body.name) || who.name;
     await renamed(who, name);
     return { name };

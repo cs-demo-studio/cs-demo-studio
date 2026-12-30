@@ -18,7 +18,8 @@ async function program(o: StartOptions, fn: (p: Program, site: ClipSite) => Prom
   process.env.KZDS_SITE = site.url;
   const p = await start(o);
   try {
-    await p.play();
+    // (`files`: the splash is switched off in them)
+    if (o.files) await until(() => p.main()!.visible); else await p.play();
     await fn(p, site);
   } finally {
     delete process.env.KZDS_SITE;
@@ -124,6 +125,57 @@ test('"Quit" in the moment when the clip got onto the site: it is not shared, as
   p.main()!.close();
   await until(() => p.e.app.ended);
   assert.deepEqual([p.e.boxes.length, site.clips.size, files(p)], [1, 0, []]);
+}));
+
+/** The person says yes to ending without the clip, and then the program stays open all the same. */
+const STAYS: [string, StartOptions, (p: Program) => Promise<void>][] = [
+  ['the edits cannot be saved', {}, async (p) => {
+    p.page.kzds.onBeforeClose(() => Promise.reject(new Error('The disk is full.')));
+    p.e.answers.push('Quit', 'Keep the program open');
+    p.main()!.close();
+  }],
+  ['the page does not answer', {}, async (p) => {
+    p.page.kzds.onBeforeClose(() => new Promise(() => {}));
+    p.e.answers.push('Quit', 'Wait');
+    p.main()!.close();
+  }],
+  ['the file of the update is gone', { finds: ['update-available', { version: '9.9.9' }], files: { 'splash.json': '{"enabled":false}' } }, async (p) => {
+    const is = async (state: string): Promise<boolean> => (await p.page.kzds.getUpdateStatus()).state === state;
+    await p.page.kzds.checkForUpdates();
+    await until(() => is('available'));
+    p.page.kzds.downloadUpdate();
+    p.updater.emit('update-downloaded', { version: '9.9.9', downloadedFile: path.join(p.data, 'gone.exe') });
+    await until(() => is('ready'));
+    p.e.answers.push('Restart and update');
+    p.page.kzds.installUpdate();
+    await until(() => is('available'));
+  }],
+];
+for (const [why, o, way] of STAYS) {
+  test(`they end the program without the clip, but ${why}: the program stays open, and the clip goes on`, () => program(o, async (p, site) => {
+    await signIn(p, site);
+    const id = await sharing(p, site);
+    p.page.kzds.setBusy({ what: 'share', progress: 0.7 });
+    await way(p);
+    await until(() => !p.e.answers.length);
+    await wait(100);
+    assert.deepEqual([p.e.app.ended, p.main()!.visible, site.clips.size, files(p).length], [false, true, 1, 1]);
+    assert.equal((await ask<{ state: string }>(p, `/status?id=${id}`, null, 'GET')).state, 'sending');
+  }));
+}
+
+test('... and when it is on the site by the next time, it stays there', () => program({}, async (p, site) => {
+  await signIn(p, site);
+  await sharing(p, site, true);
+  p.page.kzds.setBusy({ what: 'share', progress: 0.9 });
+  await STAYS[0][2](p);
+  await until(() => !p.e.answers.length && [...site.clips.values()].some((c) => c.online));
+  await wait(50);
+  p.page.kzds.setBusy(null);
+  p.e.answers.push('Close anyway');
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.deepEqual([p.e.boxes.length, site.clips.size], [3, 1]);
 }));
 
 test('a site that does not answer any more does not keep the program from closing', () => program({}, async (p, site) => {

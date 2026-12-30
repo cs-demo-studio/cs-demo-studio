@@ -281,9 +281,13 @@ function whenOpen(show: () => void): void {
   if (leaving || allowQuit) heldBack.push(show); else show();
 }
 
+/** They were told that the clip that is being shared is not shared then, and want to end the program all the same. It is
+ *  given up only when nothing can keep the program open any more. */
+let withoutTheClip = false;
+
 /** The program does not close after all. */
 function stayOpen(): void {
-  leaving = false;
+  leaving = withoutTheClip = false;
   if (splashUpdating) { splashUpdating = false; endSplash(); }
   showMain();
   for (const show of heldBack.splice(0)) show();
@@ -340,7 +344,7 @@ async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at 
           buttons: [t.stay, action === 'update' ? 'Restart and update' : 'Quit'], defaultId: 0, cancelId: 0, signal: over.signal,
         }) === 1;
         workIsOver = () => {};
-        if (stop && what === 'share') shareApi?.giveUpShares();
+        withoutTheClip = stop && what === 'share';
         return stop;
       },
       save: async () => {
@@ -378,6 +382,7 @@ async function closeProgram(): Promise<void> {
  *  (will-quit). A page that is stuck would never let its window close. */
 function quitNow(stuck = false): void {
   allowQuit = ending = true;
+  if (withoutTheClip) shareApi?.giveUpShares();
   if (stuck && win && !win.isDestroyed()) win.destroy();
   app.quit();
 }
@@ -519,6 +524,7 @@ async function installUpdate(): Promise<void> {
   if (!(await updates.fileIsGood())) { stayOpen(); return; }
   // the installer stops a program that is still running after a moment, so all work ends before it
   installing = allowQuit = true;
+  if (withoutTheClip) shareApi?.giveUpShares();
   await closeWindow(r === 'go at once');
   await stopAllWork();
   if (!SPLASH_TEST) writeInstallNote(INSTALL_NOTE, { version, from: app.getVersion(), at: Date.now() });

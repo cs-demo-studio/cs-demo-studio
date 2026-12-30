@@ -348,6 +348,21 @@ run('Upload right after Sign out: what is said to the sign-out late does not sta
   s.press('Close');
 });
 
+run('... nor over the reason why it did not work', async () => {
+  await signedIn();
+  const s = await open();
+  let answer = (): void => {};
+  s.places.api.signOut = () => new Promise<void>((r) => { answer = r; });
+  wrong('GET /api/program/me', { status: 422, error: 'Not this one.' });
+  s.press('Sign out');
+  s.press('Upload');
+  await s.until('Not this one.');
+  answer();
+  await pause(50);
+  assert.deepEqual([s.line(), s.buttons()], ['Not this one.', ['Try again <', 'Cancel']]);
+  s.press('Cancel');
+});
+
 run('the title and the tick go along, Enter is Upload, and the tick is remembered', async () => {
   await signedIn();
   let s = await open();
@@ -496,6 +511,19 @@ run('a flashbang goes off at the first kill: the picture is the second one, and 
   assert.deepEqual([shows(online()[0], 'picture'), shows(online()[0], 'thumb')], ['@112.1500 1280x720', '@112.1500 640x360']);
   assert.equal(picturesIn(online()[0].files.get('preview')!)[0].shows, '@110.0000');
   assert.deepEqual(asked.map(([slot, , whiteout]) => [slot, whiteout]), [[3, true], [3, true]]);
+  s.press('Close');
+});
+
+run('... but a camera beside the player is not blinded by it', async () => {
+  await signedIn();
+  view.covered = (_slot, t) => (t < 108 ? 0.8 : 0);
+  const player = { slot: 3, team: 'CT', alive: true, present: false, ducking: false, origin: [0, 0, 0], viewAngles: [0, 0, 0] };
+  const tl = { ...timeline, info: { ...timeline.info, mapName: 'de_inferno' }, nameAt: () => '', playerAt: () => player };
+  const orbit = { id: 'e', type: 'camera', mode: 'orbit', slot: 3, start: 100, end: 120, move: {} };
+  const s = await open({ kills: [105, 112], app: { timeline: tl, map: null }, job: standJob(20, {}, { highlightId: 'auto:3', slot: 3, killTimes: [105, 112], effects: [orbit] }) });
+  s.press('Upload');
+  await s.until('Clip shared');
+  assert.match(shows(online()[0], 'picture'), /^@105\.1500 /);
   s.press('Close');
 });
 

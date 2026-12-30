@@ -164,7 +164,7 @@ export async function askSite(method: string, route: string, o: AskSite = {}): P
   const { status } = raw, found = objectIn(raw.text), body = found ?? {}, fine = status >= 200 && status < 300;
   // (somebody on the way can answer in the place of the site, with a page of their own: then it has not heard of this)
   if (fine && !found && raw.text) throw strange('no JSON', 'broken');
-  if (fine || (status === 409 && body.url)) return { status, body };
+  if (fine || (status === 409 && body.url && method !== 'DELETE')) return { status, body };
   const said = typeof body.error === 'string' ? body.error.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 400) : '';
   const trouble = status === 401 ? 'signed out' : status >= 500 || status === 408 ? 'broken' : 'refused';
   throw new SiteError(trouble, said || meaning(status, host), `HTTP ${status}`, status);

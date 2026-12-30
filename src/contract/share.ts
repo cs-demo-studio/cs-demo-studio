@@ -73,5 +73,6 @@ export const TITLE_MOST = 80;
 export const SMALL_FROM = 48_000_000;
 /** The largest video (bytes), picture and small picture. */
 export const VIDEO_MOST = 260_000_000;
+export const PREVIEW_MOST = 3_000_000;
 export const PICTURE_MOST = 600_000;
 export const THUMB_MOST = 150_000;
