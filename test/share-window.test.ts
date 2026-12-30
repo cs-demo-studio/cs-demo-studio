@@ -486,14 +486,15 @@ run('the graphics card restarts in the moment of the picture: the picture is not
   s.press('Close');
 });
 
-run('a flashbang goes off at the first kill: the picture is the second one', async () => {
+run('a flashbang goes off at the first kill: the picture is the second one, and the preview begins there', async () => {
   await signedIn();
   const asked: unknown[][] = [];
-  view.covered = (...a) => { asked.push(a); return a[1] < 102 ? 0.8 : 0; };
-  const s = await open({ state: { showWhiteout: true } });
+  view.covered = (...a) => { asked.push(a); return a[1] < 108 ? 0.8 : 0; };
+  const s = await open({ seconds: 20, kills: [105, 112], state: { showWhiteout: true } });
   s.press('Upload');
   await s.until('Clip shared');
-  assert.deepEqual([shows(online()[0], 'picture'), shows(online()[0], 'thumb')], ['@102.6500 1280x720', '@102.6500 640x360']);
+  assert.deepEqual([shows(online()[0], 'picture'), shows(online()[0], 'thumb')], ['@112.1500 1280x720', '@112.1500 640x360']);
+  assert.equal(picturesIn(online()[0].files.get('preview')!)[0].shows, '@110.0000');
   assert.deepEqual(asked.map(([slot, , whiteout]) => [slot, whiteout]), [[3, true], [3, true]]);
   s.press('Close');
 });

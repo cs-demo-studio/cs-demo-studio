@@ -183,7 +183,8 @@ export interface ViewerApi {
    *  Missing: it is always there. */
   answers?(): boolean;
   /** How much of the picture through a player's eyes the white of a flashbang covers at a demo time (or another fade of the
-   *  screen that the demo holds), 0 to 1. `whiteout`: RenderOptions.flashWhiteout. Missing: nothing ever does. */
+   *  screen that the demo holds), 0 to 1. While they are dead or not in the demo there is nothing to see through them: 1.
+   *  `whiteout`: RenderOptions.flashWhiteout. Missing: nothing ever does. */
   covered?(slot: number, time: number, whiteout?: boolean): number;
   /** There is no 3D view on this PC, and this only takes its place: every picture is black (see
    *  src/app/stubviewer.ts). Missing: there is one. */

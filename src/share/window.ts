@@ -312,7 +312,7 @@ class ShareWindow {
     project.emit();
     try {
       return await makeShare(app, api, {
-        share: this.share, job: this.job, seconds: this.seconds, picture: this.frame, part: previewPart(this.seconds, this.facts.kills), steps, signal,
+        share: this.share, job: this.job, seconds: this.seconds, picture: this.frame, part: previewPart(this.seconds, this.frame / output.fps), steps, signal,
         say: (text) => { if (!signal.aborted) this.say(text); },
         moved: () => { this.bar.set(steps.at); this.busy(steps.at); },
         // (the picture of the clip gives way once there is a frame to see)

@@ -3,7 +3,7 @@
 //
 // The video is made for the web and not for an editing program: 1920 x 1080 (1440 x 1080 when the View is 4:3) with 60
 // frames a second and about 10 Mbit/s. When that comes out larger than SMALL_FROM, which Discord and phones do not play, a
-// second one of 720 lines goes along, as good as fits below that. And always a preview: the seconds around the first kill,
+// second one of 720 lines goes along, as good as fits below that. And always a preview: the seconds around the picture,
 // small and without sound. The lists of the site play it, so nobody has to fetch the whole video for a look.
 import { AAC_BITRATE, crfFor, videoBitrate } from '../clips/mp4/codec.ts';
 import { estimateMoovBytes } from '../clips/mp4/mux.ts';
@@ -22,8 +22,10 @@ const CRF = 24;
 const SMALL_BYTES = 46_000_000;
 /** The same for a video that came out larger than the site takes. */
 const LARGE_BYTES = 245_000_000;
-/** The preview: how long it is, how long before the first kill it begins, and how large it gets. */
-const PREVIEW = { seconds: 6, before: 2, bytes: 900_000 };
+/** The picture is taken so long after a kill. */
+const AFTER = 0.15;
+/** The preview: how long it is, how long before the moment of the picture it begins, and how large it gets. */
+const PREVIEW = { seconds: 6, before: 2 + AFTER, bytes: 900_000 };
 /** Below this the smaller video has half the frames, so that each of them can be better. */
 const LEAST_AT_60 = 3e6;
 
@@ -58,10 +60,11 @@ export function smallOutput(o: Output, seconds: number, over = 1): Output {
 /** `o` once more, when it came out larger than the site takes. */
 export function smallerOutput(o: Output, seconds: number, over: number): Output { return inBytes(o, seconds, LARGE_BYTES / over); }
 
-/** Which part of the video the preview is: the first kill is in it, or its middle when there is none. */
-export function previewPart(seconds: number, kills: readonly ShareKill[]): { from: number; seconds: number } {
-  const length = Math.min(PREVIEW.seconds, seconds), from = kills.length ? kills[0].at - PREVIEW.before : (seconds - length) / 2;
-  return { from: Math.max(0, Math.min(seconds - length, from)), seconds: length };
+/** Which part of the video the preview is: two seconds before the kill that the picture shows, and what follows. `picture`:
+ *  the moment of that. */
+export function previewPart(seconds: number, picture: number): { from: number; seconds: number } {
+  const length = Math.min(PREVIEW.seconds, seconds);
+  return { from: Math.max(0, Math.min(seconds - length, picture - PREVIEW.before)), seconds: length };
 }
 export function previewOutput(o: Output, seconds: number): Output {
   return inBytes({ ...o, width: (o.width * 360) / o.height, height: 360, fps: FPS / 2 }, seconds, PREVIEW.bytes);
@@ -124,7 +127,7 @@ export function framesOf(plan: Pick<JobPlan, 'duration'>, fps: number): number {
  *  flashbang covers that, a moment after the next kill that can be seen, or the nearest one. `covered`: how much of the
  *  video's picture is hidden at a time, 0 to 1. */
 export function pictureFrame(plan: Pick<JobPlan, 'duration'>, kills: readonly ShareKill[], fps: number, covered: (t: number) => number = () => 0): number {
-  const last = framesOf(plan, fps) - 1, wanted = kills.length ? kills.map((k) => k.at + 0.15) : [plan.duration / 2];
+  const last = framesOf(plan, fps) - 1, wanted = kills.length ? kills.map((k) => k.at + AFTER) : [plan.duration / 2];
   return clearest([...wanted, ...near(wanted[0], 0, plan.duration)].map((t) => Math.min(last, Math.round(t * fps))), (n) => covered(n / fps));
 }
 

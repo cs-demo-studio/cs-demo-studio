@@ -530,7 +530,9 @@ export class Viewer implements ViewerApi {
   }
 
   covered(slot: number, time: number, whiteout = true): number {
-    return this.tl ? this.fadeOver(this.tl.sample(time), slot, time, whiteout)?.strength ?? 0 : 0;
+    if (!this.tl) return 0;
+    const p = this.tl.playerAt(slot, time);
+    return p?.present && p.alive ? this.fadeOver(this.tl.sample(time), slot, time, whiteout)?.strength ?? 0 : 1;
   }
 
   /**
