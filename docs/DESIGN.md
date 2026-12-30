@@ -1030,10 +1030,10 @@ SHA-256 of each file and gets its number; `PUT /api/clips/<number>/video` (`smal
 `POST /api/clips/<number>/done` puts it online. A connection that breaks, a page of somebody on the way in the place of an answer,
 and a problem of the site itself (5xx) are tried again after 2, 5 and 10 seconds; then the person is asked, and only what the site
 does not have yet is sent. Any other no is shown in the words of the site. 401 forgets the token and asks to sign in again, then it
-goes on. With another title, or for another person, the clip is announced anew, and what the site has of the old one is deleted
-before that: it can be online already when the answer got lost, and the site would take the new one for the same. 409 with an
-address means that this person has shared the same video before. Redirects are not followed, and the page of a clip is only taken
-from the site itself.
+goes on. With another title the clip is announced anew, and what the site has of the old one is deleted before that, or it does not
+go on: the old one can be online already when the answer got lost, and the site would take the new one for the same. For another
+person it is announced anew too. 409 with an address means that this person has shared the same video before. Redirects are not
+followed, and the page of a clip is only taken from the site itself.
 
 The files lie in `<data>/tmp/share/<pid>-<id>` until the clip is on the site. Cancel, a page that goes away, ten minutes without
 a request from it, and the end of the program all give a share up: its files go, and the site gets `DELETE /api/clips/<number>`.
@@ -1041,9 +1041,11 @@ What makes or finishes the clip on the site is not broken off by Cancel but wait
 nobody would know what to delete there. What a crash leaves goes at the next start.
 
 A clip that is given up while the site cannot be reached may be online, when the connection broke in just that moment. So its number
-is noted in `<data>/clip-site-delete.json` before the site is asked to delete it, and struck out when that is done
-(`server/owed.ts`). What is left is asked for again every minute, before the next clip is shared, and at the next start. The file
-has no name in it, only a digest that shows whether the person who is signed in is the one whose clip it is.
+is noted in `<data>/clip-site-delete.json` before the site is asked to delete it, and struck out only when the site says that this
+is done (`server/owed.ts`). What is left is asked for again after 1, 2, 4 ... minutes, at most an hour, before the next clip is
+shared, when the person signs out (it is the last use of the key), and at the next start; after 30 days nobody asks any more. The
+file does not say whose the clips are: the site deletes a clip only for the person who shared it, and answers 404 to anybody else.
+What was given up is never handed out again: when the site takes a new clip for the same (409), the old one is deleted first.
 
 Signing in (`server/signin.ts`): the program listens on 127.0.0.1 at a free port and opens
 `<site>/connect?challenge=&state=&port=` in the browser. The site sends the browser to `/back?state=&code=` there. Everything but
@@ -1560,7 +1562,7 @@ Comments in the code call the modules by these letters ("module B" is the map).
 | POST | `/api/share/check` | JSON `{}` | `{ name }`: the site was asked who is signed in, null for nobody; 429 when it takes no more clips today (one that is on its way can still be finished), 502 when it cannot be reached |
 | POST | `/api/share/signin` | JSON `{}` | `{ id, url }`; waits for the answer of the browser that opens `url` |
 | GET | `/api/share/signin?id=` | | `{ state, error? }`: `waiting`, `done`, `cancelled`, `late` or `failed`; `POST /api/share/signin/stop?id=` ends the waiting |
-| POST | `/api/share/signout` | JSON `{}` | 204; the token is gone here, and the site is told of it after that |
+| POST | `/api/share/signout` | JSON `{}` | 204; the token is gone here, and after that the site is told of it |
 | POST | `/api/share/begin` | JSON `{}` | `{ id }` of a new share |
 | POST | `/api/share/file/begin?share=&name=video`, `small` or `preview` | JSON `{}` | `{ id, file }`; then `append`, `write`, `finish` and `cancel` as for an export, and `/api/share/room` |
 | POST | `/api/share/picture?id=&name=picture` or `thumb` | JPEG bytes | 204 |

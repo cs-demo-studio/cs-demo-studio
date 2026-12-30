@@ -131,7 +131,7 @@ requests, and no others:
   have its map, or other files of that server.
 - **clips.pugstars.xyz**, the clip site, when you [share a clip](#sharing-a-clip) and press **Upload**, and when you press **Sign
   out** there. If you cancelled a clip while that site could not be reached, the program asks it again until the clip is deleted:
-  every minute while it is open, and at its next start.
+  after a minute and then less and less often while it is open, and at its next start.
 
 When the program starts, it only contacts GitHub, and the clip site if there is still a clip like that to delete. As with every web
 page, whoever runs these places sees your internet address (IP).

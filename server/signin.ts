@@ -90,13 +90,19 @@ export async function forget(a: Account): Promise<void> {
   await removeFile();
 }
 
-/** Signs the program out: here at once. `later` gets what is still to be done after that, which is to tell the site. */
-export async function signOut(later: (work: Promise<void>) => void): Promise<void> {
+/** Signs the program out here, at once. Answers with who it was; the site does not know of it yet (giveBackKey). */
+export async function signOut(): Promise<Account | null> {
   const a = await signedIn();
-  if (!a) return;
-  await forget(a);
-  later(askSite('DELETE', '/api/program/token', { token: a.token, signal: AbortSignal.timeout(10_000) })
-    .then(() => {}, (err: unknown) => { console.warn(`[share] the site could not be told of the sign-out (${err instanceof SiteError ? err.short : (err as Error).name})`); }));
+  if (a) await forget(a);
+  return a;
+}
+
+/** The site forgets the key of somebody who has signed out. */
+export async function giveBackKey(a: Account): Promise<void> {
+  if (a.site !== siteAddress()) return;
+  try { await askSite('DELETE', '/api/program/token', { token: a.token, signal: AbortSignal.timeout(10_000) }); } catch (err) {
+    console.warn(`[share] the site could not be told of the sign-out (${err instanceof SiteError ? err.short : (err as Error).name})`);
+  }
 }
 
 // ------------------------------------------------------------------ signing in
