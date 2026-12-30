@@ -917,6 +917,22 @@ test('another title while the site cannot delete the old try: it does not go on 
   assert.deepEqual([[...site.clips.values()].map((c) => c.said.title), notedDown()], [['Another title'], []]);
 });
 
+test('... and with the first title again after that: the old try is not taken up any more, because it is to be deleted', async () => {
+  await signIn();
+  const id = await made();
+  wrong('PUT /api/clips/<clip>/thumb', { status: 422, error: 'no' });
+  await sent(id);
+  const [old] = site.clips.keys();
+  site.trouble = (w) => (w.startsWith('DELETE') ? 'break' : undefined);
+  assert.equal((await sent(id, { title: 'Another title' })).state, 'failed');
+  assert.equal((await sent(id)).state, 'failed', 'or the clip would be online and deleted a minute later');
+  assert.deepEqual([online().length, notedDown()], [0, [old]]);
+  site.trouble = () => {};
+  assert.equal((await sent(id)).state, 'done');
+  await call('POST', 'check', {});
+  assert.deepEqual([online().map((c) => c.said.title), site.clips.has(old), notedDown()], [[FACTS.title], false, []]);
+});
+
 test('the person has said that they want to end the program without it: it goes, also when it is on the site by now', async () => {
   await signIn();
   const id = await made();

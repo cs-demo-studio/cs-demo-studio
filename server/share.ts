@@ -248,6 +248,8 @@ async function upload(s: Share, facts: ShareFacts, names: ShareFile[]): Promise<
   // with another title, or for another person, it is another clip there. (The old one goes first: it can be online, when the
   // answer to that got lost, and the site would take the new one for the same. Of somebody else it is not in the way)
   if (s.clip && s.told !== told) {
+    // (from here on it is given up, also when that fails and the title is changed back)
+    s.told = '';
     if (s.owner?.name === who.name) await deleted(s.clip, who); else if (s.owner) void deleted(s.clip, s.owner).catch(() => { /* noted down */ });
     s.clip = '';
     signal.throwIfAborted();
