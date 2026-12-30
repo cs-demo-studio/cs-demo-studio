@@ -39,14 +39,14 @@ async function signIn(p: Program, site: ClipSite): Promise<void> {
   await site.browse(url);
   await until(async () => (await ask<SignInAnswer>(p, `/signin?id=${id}`, null, 'GET')).state === 'done');
 }
-/** A share whose upload stands still in the middle of the video. */
-async function sharing(p: Program, site: ClipSite): Promise<string> {
+/** A share whose upload stands still in the middle of the video, or with `whole` goes on to its end. */
+async function sharing(p: Program, site: ClipSite, whole = false): Promise<string> {
   const { id } = await ask<{ id: string }>(p, '/begin'), video = madeUpVideo(), file = `/file`, q = `id=${id}.video`;
   await ask(p, `${file}/begin?share=${id}&name=video`);
   await ask(p, `${file}/append?${q}&at=0`, new Blob([video.file as Uint8Array<ArrayBuffer>]));
   await ask(p, `${file}/finish?${q}`, '');
   for (const n of ['picture', 'thumb']) await ask(p, `/picture?id=${id}&name=${n}`, new Blob([Uint8Array.of(0xff, 0xd8, 0xff)]));
-  site.trouble = (what) => (what.startsWith('PUT') ? 'silent' : undefined);
+  site.trouble = (what) => (!whole && what.startsWith('PUT') ? 'silent' : undefined);
   await ask(p, `/send?id=${id}`, JSON.stringify({ title: 'Nightjar 4K on de_inferno', listed: false, map: 'de_inferno', player: 'Nightjar', badges: [], kills: [], seconds: 1.5, width: 1920, height: 1080, fps: 60 }));
   await until(() => site.asked.some((x) => x.startsWith('PUT')));
   return id;
@@ -95,6 +95,35 @@ test('closing while a clip is shared asks first; closing all the same gives it u
   await until(() => p.e.app.ended);
   assert.deepEqual([site.clips.size, files(p)], [0, []]);
   assert.equal(site.asked.at(-1), 'DELETE /api/clips/<clip>');
+}));
+
+test('the clip gets onto the site while the question stands there: it goes by itself, and the program stays open', () => program({}, async (p, site) => {
+  await signIn(p, site);
+  await sharing(p, site, true);
+  p.page.kzds.setBusy({ what: 'share', progress: 0.9 });
+  p.main()!.close();
+  await until(() => p.e.boxes.length === 1);
+  assert.ok(!p.e.events.some((x) => x.startsWith('box gone')));
+  p.page.kzds.setBusy(null);
+  await until(() => p.e.events.includes('box gone: A clip is still being shared.'));
+  await wait(50);
+  assert.deepEqual([p.e.app.ended, [...site.clips.values()].map((c) => c.online)], [false, [true]]);
+  // the next time there is nothing to ask, and the clip stays where it is
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.deepEqual([p.e.boxes.length, site.clips.size], [1, 1]);
+}));
+
+test('"Quit" in the moment when the clip got onto the site: it is not shared, as the question said', () => program({}, async (p, site) => {
+  await signIn(p, site);
+  await sharing(p, site, true);
+  // (the page looks four times a second, and has not seen it yet)
+  p.page.kzds.setBusy({ what: 'share', progress: 0.9 });
+  await until(() => [...site.clips.values()].some((c) => c.online));
+  p.e.answers.push('Quit');
+  p.main()!.close();
+  await until(() => p.e.app.ended);
+  assert.deepEqual([p.e.boxes.length, site.clips.size, files(p)], [1, 0, []]);
 }));
 
 test('a site that does not answer any more does not keep the program from closing', () => program({}, async (p, site) => {

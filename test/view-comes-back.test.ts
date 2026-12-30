@@ -83,7 +83,7 @@ async function pictures() {
   };
   const wait = (ms: number) => new Promise((r) => { setTimeout(r, ms); });
   const until = async (ok: () => boolean) => { for (let i = 0; i < 1000 && !ok(); i++) await wait(10); assert.ok(ok()); };
-  return { s, card, wait, until };
+  return { s, thumbs, card, wait, until };
 }
 
 test('a clip picture waits while the card is gone', async () => {
@@ -118,6 +118,28 @@ test('clip pictures made after the card has gone and before the page hears of it
   assert.equal(before.src, 'good');
   // and what is kept for the next time the list is shown is good as well
   assert.deepEqual([100, 110, 120, 130].map((start) => card(start).src), ['good', 'good', 'good', 'good']);
+});
+
+test('a flashbang covers the first kill of a clip: its picture is the next kill that can be seen, or the nearest moment', async () => {
+  const { s, thumbs, until } = await pictures(), { viewer } = s, { render } = viewer, times: number[] = [];
+  viewer.render = (...args) => { times.push(args[0].time); return render.apply(viewer, args); };
+  const kill = (time: number) => ({ time, victim: 2, weapon: 'ak47', headshot: false, tags: [] });
+  let n = 0;
+  const drawn = async (white: (t: number) => number, kills: number[]): Promise<number> => {
+    const img = { isConnected: true, src: '' }, asked: unknown[] = [];
+    Object.assign(viewer, { covered: (slot: number, t: number, whiteout: boolean) => { asked.push([slot, whiteout]); return white(t); } });
+    s.app.state.showWhiteout = ++n % 2 === 0;
+    times.length = 0;
+    thumbs.show({ id: `auto:${n}`, kind: 'multi', badges: [], slot: 1, playerName: 'rook', round: 1, liveRound: 1, kills: kills.map(kill), autoStart: 200, autoEnd: 206, start: 200, end: 206, coverage: 1 }, img as unknown as HTMLImageElement);
+    await until(() => img.src !== '');
+    assert.deepEqual(asked[0], [1, n % 2 === 0], 'for its player, and as the Whiteout box says');
+    return Math.round(100 * times.at(-1)!) / 100;
+  };
+  assert.equal(await drawn(() => 0, [202, 204]), 201.85);
+  assert.equal(await drawn((t) => (t < 203 ? 0.9 : 0), [202, 204]), 203.85);
+  assert.equal(await drawn((t) => (t > 201.6 ? 0.9 : 0), [202, 204]), 201.5);
+  assert.equal(await drawn((t) => (t < 204 ? 0.9 : 0), []), 204);
+  assert.equal(await drawn(() => 1, [202, 204]), 201.85, 'white all the time');
 });
 
 test('a clip picture that fails is left out, unless the card went away under it', async () => {

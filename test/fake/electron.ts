@@ -165,11 +165,12 @@ export interface Box { message: string; detail: string; buttons: string[]; on: '
 export const boxes: Box[] = [];
 export const answers: (string | Promise<string>)[] = [];
 async function box(a: unknown, b?: unknown) {
-  const o = (b ?? a) as { message: string; detail?: string; buttons: string[] };
+  const o = (b ?? a) as { message: string; detail?: string; buttons: string[]; cancelId?: number; signal?: AbortSignal };
   boxes.push({ message: o.message, detail: o.detail ?? '', buttons: o.buttons, on: b ? (a as BrowserWindow).kind as 'main' : null });
   events.push(`box: ${o.message}`);
-  if (!answers.length) return new Promise<never>(() => {});
-  const said = await answers.shift()!;
+  const gone = new Promise<null>((r) => { o.signal?.addEventListener('abort', () => { events.push(`box gone: ${o.message}`); r(null); }); });
+  const said = await (answers.length ? Promise.race([answers.shift()!, gone]) : gone);
+  if (said === null) return { response: o.cancelId ?? 0 };
   if (!o.buttons.includes(said)) throw new Error(`the box "${o.message}" has no button "${said}"`);
   return { response: o.buttons.indexOf(said) };
 }

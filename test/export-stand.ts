@@ -175,12 +175,17 @@ const gl = {
 
 const viewCanvas = new Canvas(960, 540);
 /** Called before every picture of the 3D view, with how many there were and how it is to be drawn. */
-export const view = { onRender: null as ((n: number, opts: Partial<RenderOptions>) => void) | null, renders: 0, drawMs: 0, waits: [] as number[] };
+export const view = {
+  onRender: null as ((n: number, opts: Partial<RenderOptions>) => void) | null, renders: 0, drawMs: 0, waits: [] as number[],
+  /** ViewerApi.covered: how much of the picture a flashbang covers. */
+  covered: (_slot: number, _time: number, _whiteout?: boolean): number => 0,
+};
 
 const viewer = {
   canvas: viewCanvas,
   get lost() { return card.heard; },
   answers: () => card.view && !card.heard && !card.denies,
+  covered: (slot: number, time: number, whiteout?: boolean) => view.covered(slot, time, whiteout),
   async restored(ms: number) {
     view.waits.push(ms);
     for (const until = clock.now + ms; card.heard;) { if (clock.now >= until) return false; await pause(Math.min(100, until - clock.now)); }
@@ -523,7 +528,7 @@ export function reset(): void {
   card.reset();
   encoding.reset();
   sounding.reset();
-  Object.assign(view, { onRender: null, renders: 0, drawMs: 0, waits: [] });
+  Object.assign(view, { onRender: null, renders: 0, drawMs: 0, waits: [], covered: () => 0 });
   frames.open = phase.files = 0;
 }
 

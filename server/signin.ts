@@ -15,7 +15,7 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import type { SignIn, SignInAnswer } from '../src/contract/share.ts';
 import { APP_NAME } from '../src/core/product.ts';
-import { askSite, patience, patiently, siteAddress, SiteError } from './clipsite.ts';
+import { askSite, patience, patiently, siteAddress, SiteError, strange } from './clipsite.ts';
 import { codeOf, isHeld, pause, writeJsonFile } from './files.ts';
 import { DATA_DIR } from './paths.ts';
 
@@ -90,13 +90,13 @@ export async function forget(a: Account): Promise<void> {
   await removeFile();
 }
 
-/** Signs the program out, here at once and on the site when it can be reached. */
-export async function signOut(): Promise<void> {
+/** Signs the program out: here at once. `later` gets what is still to be done after that, which is to tell the site. */
+export async function signOut(later: (work: Promise<void>) => void): Promise<void> {
   const a = await signedIn();
   if (!a) return;
   await forget(a);
-  await askSite('DELETE', '/api/program/token', { token: a.token, signal: AbortSignal.timeout(10_000) })
-    .catch((err: unknown) => { console.warn(`[share] the site could not be told of the sign-out (${err instanceof SiteError ? err.short : (err as Error).name})`); });
+  later(askSite('DELETE', '/api/program/token', { token: a.token, signal: AbortSignal.timeout(10_000) })
+    .then(() => {}, (err: unknown) => { console.warn(`[share] the site could not be told of the sign-out (${err instanceof SiteError ? err.short : (err as Error).name})`); }));
 }
 
 // ------------------------------------------------------------------ signing in
@@ -116,7 +116,7 @@ const PAGE = `<!DOCTYPE html>
 async function takeToken(site: string, code: string, verifier: string): Promise<SignInAnswer> {
   try {
     const { body } = await patiently(() => askSite('POST', '/api/program/token', { json: { code, verifier } }), { pauses: [1_000, 3_000] });
-    if (typeof body.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(body.token)) throw new SiteError('refused', 'The clip site gave an answer that the program does not understand. Try again later.', 'no token');
+    if (typeof body.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(body.token)) throw strange('no token');
     await keep({ site, token: body.token, name: nameFrom(body.name) });
     console.log('[share] signed in');
     return { state: 'done' };

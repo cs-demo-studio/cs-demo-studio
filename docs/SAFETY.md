@@ -130,10 +130,11 @@ requests, and no others:
 - **The web address that a demo's server gave its players**, and any address it forwards to, when you open a demo and you do not
   have its map, or other files of that server.
 - **clips.pugstars.xyz**, the clip site, when you [share a clip](#sharing-a-clip) and press **Upload**, and when you press **Sign
-  out** there.
+  out** there. If you cancelled a clip while that site could not be reached, the program asks it again until the clip is deleted:
+  every minute while it is open, and at its next start.
 
-When the program starts, it only contacts GitHub. As with every web page, whoever runs these places sees your internet address
-(IP).
+When the program starts, it only contacts GitHub, and the clip site if there is still a clip like that to delete. As with every web
+page, whoever runs these places sees your internet address (IP).
 
 **Missing maps and sounds.** The game downloads the maps, models and sounds of a server when you join it. The program gets them
 from the same address, which is written in the demo. This is on from the start, and the program does not ask. To stop it, switch
@@ -163,12 +164,13 @@ This is the only thing with which the program puts something of yours on the int
 - one picture out of it, in two sizes;
 - the title that you see in the window, and whether the clip is shown on the home page;
 - the map, the name of the player in the clip, and what the program calls it ("4K", "1v1 clutch");
-- the kills in it: when they are in the video, with which weapon, whether it was a headshot, and the name of the victim;
+- the kills in it: when they are in the video, with which weapon, whether it was a headshot, and the names of both players;
 - how long the video is, its width, height and frame rate, and size and checksum of each file.
 
 These are the names that the players had in the match. Your demo stays on your PC, and so do your edits, your settings and the
 name of your Windows user. When you cancel, or close the program in the middle, it has the site delete what is there of the clip.
-An upload that is never finished goes there by itself after six hours.
+When the site cannot be reached in that moment, it keeps the number of the clip in a file and has it deleted as soon as it can. An
+upload that is never finished goes there by itself after six hours.
 
 Everybody who has the link can watch a shared clip. With the tick **Show it on the home page** it is also in the lists and in the
 search of the site. You can delete it there.
@@ -188,7 +190,8 @@ your PC instead. Without Counter-Strike 1.6 it has nothing to draw a match with.
 
 - `%LOCALAPPDATA%\Programs\cs-demo-studio`: the installed program. The portable one stays where you unzip it.
 - `%LOCALAPPDATA%\cs-demo-studio-updater`: the installer, kept for updates (one or two copies).
-- `%APPDATA%\CS Demo Studio`: settings, edits, the log, and your sign-in for the clip site, if you have one. The files fetched
+- `%APPDATA%\CS Demo Studio`: settings, edits, the log, your sign-in for the clip site, if you have one, and the numbers of clips
+  that are still to be deleted there. The files fetched
   from servers are in its folder `server-files`, 4 GB at most. **Delete fetched files** in Settings empties it, and your edits stay.
   A clip that is being shared lies in its folder `tmp` until it is uploaded.
 - `Videos\CS Demo Studio`: your exported videos and demo files.

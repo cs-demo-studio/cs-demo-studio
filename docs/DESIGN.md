@@ -168,6 +168,7 @@ server/         the local API
   server/address.ts       which addresses may be asked when a demo or a web page names them
   server/unzip.ts         the demos in a zip file
   server/share.ts         /api/share/*: the files of a shared clip, and their way to the clip site
+  server/owed.ts          clips that were given up and are still to be deleted there
   server/signin.ts        signing in there through the browser, and the token
   server/clipsite.ts      the address of the clip site, and requests to it
   server/sources/         web sites with demos: sites.ts (which there are, their lists), page.ts (finds the
@@ -998,7 +999,8 @@ it is not found.
 
 The window (`src/share/window.ts`) is one from the click to the link. What the person has typed stays in it, and "Try again"
 goes on where it was: a video that is made is not made again. It closes when another demo begins to open, unless the video is
-made by then. Nothing goes to the site before Upload is pressed. Then the site is asked who is signed in and whether they may
+made by then. Nothing goes to the site before Upload is pressed. (Enter is Upload, but not in the first half second and not while
+it is held down: that is the Enter with which the window was opened.) Then the site is asked who is signed in and whether they may
 share one more clip today (`GET /api/program/me`), so that no video is made for nothing. The program is "busy" (Windows stays
 awake, closing asks) while the video is made and sent, not while a person signs in.
 
@@ -1016,24 +1018,32 @@ What is made (`src/share/plan.ts`, `src/share/make.ts`):
   when it was made, and without a sound it has a silent track, because the site takes H.264 with AAC only. (Two videos of one
   clip are not the same file all the same. The pictures are drawn the same every time, but the encoder of the graphics card
   does not make the same bytes of them twice, and some packets of the sound differ too.)
-- The picture is the frame 0.15 s after the first kill, or the middle one. It is copied while the video is drawn (`Still`), into
-  memory and not onto the card, and the last time counts when the card restarts. The quality of the JPEG goes down until it fits.
+- The picture is the frame 0.15 s after the first kill, or the middle one. While a flashbang covers that (`ViewerApi.covered`) it is
+  the next kill that can be seen, else the nearest moment (`src/highlights/clearest.ts`, also for the pictures in the list of the
+  Clips screen). It is copied while the video is drawn (`Still`), into memory and not onto the card, and the last time counts when
+  the card restarts. The quality of the JPEG goes down until it fits.
 - The kills come from the plan of the video (`killsIn`), so slow motion, cuts and transitions are in their moments. A kill that
-  is shown again counts once, where it is seen first.
+  is shown again counts once, where it is seen first. Each says whose it is, because a movie can have clips of several players.
 
 The way to the site (`server/share.ts`, `server/clipsite.ts`). `POST /api/clips` says everything about the clip with the size and
 SHA-256 of each file and gets its number; `PUT /api/clips/<number>/video` (`small`, `preview`, `picture`, `thumb`) are the files;
-`POST /api/clips/<number>/done` puts it online. A connection that breaks and a problem of the site itself (5xx) are tried again
-after 2, 5 and 10 seconds; then the person is asked, and only what the site does not have yet is sent. Any other no is shown in
-the words of the site. 401 forgets the token and asks to sign in again, then it goes on; for another person it is announced
-anew. 409 with an address means that this person has shared the same video before. (As two videos of a clip are not the same
-file, that is mostly an upload whose answer got lost.) Redirects are not followed, and the page of a clip is only taken from the
-site itself.
+`POST /api/clips/<number>/done` puts it online. A connection that breaks, a page of somebody on the way in the place of an answer,
+and a problem of the site itself (5xx) are tried again after 2, 5 and 10 seconds; then the person is asked, and only what the site
+does not have yet is sent. Any other no is shown in the words of the site. 401 forgets the token and asks to sign in again, then it
+goes on. With another title, or for another person, the clip is announced anew, and what the site has of the old one is deleted
+before that: it can be online already when the answer got lost, and the site would take the new one for the same. 409 with an
+address means that this person has shared the same video before. Redirects are not followed, and the page of a clip is only taken
+from the site itself.
 
 The files lie in `<data>/tmp/share/<pid>-<id>` until the clip is on the site. Cancel, a page that goes away, ten minutes without
 a request from it, and the end of the program all give a share up: its files go, and the site gets `DELETE /api/clips/<number>`.
 What makes or finishes the clip on the site is not broken off by Cancel but waited for a moment, because without that answer
 nobody would know what to delete there. What a crash leaves goes at the next start.
+
+A clip that is given up while the site cannot be reached may be online, when the connection broke in just that moment. So its number
+is noted in `<data>/clip-site-delete.json` before the site is asked to delete it, and struck out when that is done
+(`server/owed.ts`). What is left is asked for again every minute, before the next clip is shared, and at the next start. The file
+has no name in it, only a digest that shows whether the person who is signed in is the one whose clip it is.
 
 Signing in (`server/signin.ts`): the program listens on 127.0.0.1 at a free port and opens
 `<site>/connect?challenge=&state=&port=` in the browser. The site sends the browser to `/back?state=&code=` there. Everything but
@@ -1427,7 +1437,9 @@ window goes, and only then the work is stopped (exports, shares, downloads,
 fetches of server files, writes that have begun; 10 seconds at most). The window goes first because a page
 that is still there would take the end of its export for a failure. When Windows shuts down the page is
 told to save and nothing is held up. Messages that come up on the way out are held back and shown only when
-the program stays open after all.
+the program stays open after all. When the work ends while the person is being asked about it, the question goes away by itself
+and the program stays open. A clip that got onto the site in the moment of "Quit" is taken back, because the question says that it
+is not shared then.
 
 Work under way (`setBusy` in `src/app/desktop.ts`, `electron/busy.ts`): Windows stays awake, the taskbar
 button shows the progress and flashes at the end, and closing asks.
@@ -1545,10 +1557,10 @@ Comments in the code call the modules by these letters ("module B" is the map).
 | GET | `/api/export/ffmpeg` | | `{ available }`: whether the server can start ffmpeg (asked once per server run) |
 | POST | `/api/reveal?path=` | | opens Explorer with the file selected (`&dry=1` returns the command) |
 | GET | `/api/share` | | `ShareState`: whether there is a clip site (`open`), its `host`, and the `name` of who is signed in there. Without a site every route below is 404 |
-| POST | `/api/share/check` | JSON `{}` | `{ name }`: the site was asked who is signed in, null for nobody; 429 when it takes no more clips today, 502 when it cannot be reached |
+| POST | `/api/share/check` | JSON `{}` | `{ name }`: the site was asked who is signed in, null for nobody; 429 when it takes no more clips today (one that is on its way can still be finished), 502 when it cannot be reached |
 | POST | `/api/share/signin` | JSON `{}` | `{ id, url }`; waits for the answer of the browser that opens `url` |
 | GET | `/api/share/signin?id=` | | `{ state, error? }`: `waiting`, `done`, `cancelled`, `late` or `failed`; `POST /api/share/signin/stop?id=` ends the waiting |
-| POST | `/api/share/signout` | JSON `{}` | 204; the token is gone, here and on the site |
+| POST | `/api/share/signout` | JSON `{}` | 204; the token is gone here, and the site is told of it after that |
 | POST | `/api/share/begin` | JSON `{}` | `{ id }` of a new share |
 | POST | `/api/share/file/begin?share=&name=video`, `small` or `preview` | JSON `{}` | `{ id, file }`; then `append`, `write`, `finish` and `cancel` as for an export, and `/api/share/room` |
 | POST | `/api/share/picture?id=&name=picture` or `thumb` | JPEG bytes | 204 |

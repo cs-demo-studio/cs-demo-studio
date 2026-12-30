@@ -176,8 +176,9 @@ A shared clip can be up to 3 minutes long. It is always a video, 1920x1080 with 
 the top is set to 4:3. Your edits are in it, and **HUD** and **Blur quality** are as you have set them on the Export screen. The
 other settings there are for exports only. Nothing lands in your video folder. Clips of the sample match cannot be shared.
 
-**Cancel** works at any moment, and nothing is left of the clip then, here or on the site. When the connection breaks, the program
-tries again by itself for a while and then asks you. **Try again** does not make the video once more. To rename or delete a clip
+**Cancel** works at any moment, and nothing is left of the clip then, here or on the site. (When the site cannot be reached in that
+moment, the program deletes it there as soon as it can, also at its next start.) When the connection breaks, the program tries again
+by itself for a while and then asks you. **Try again** does not make the video once more. To rename or delete a clip
 that is on the site, open its page.
 
 You stay signed in until you press **Sign out**, in that window or in Settings. What exactly goes to the site is in

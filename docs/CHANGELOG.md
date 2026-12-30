@@ -13,6 +13,16 @@ All notable changes to this project are listed here. The format is based on
   home page" it is in no list of the site. The buttons are not there before the site is open.
 - Settings says who is signed in on the clip site, and signs out.
 
+### Changed
+
+- You close the program while a video is being made, and it asks whether to stop that. When the video is finished before you have
+  answered, the question goes away by itself and the program stays open.
+
+### Fixed
+
+- About one clip in 15 had a white picture in the list, because a flashbang had just gone off at its first kill. Its picture is the
+  next kill that can be seen now.
+
 ## [3.5.0] - 2026-12-29
 
 ### Added

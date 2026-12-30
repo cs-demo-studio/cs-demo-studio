@@ -6,7 +6,8 @@
 //
 // The site is told of a clip first (its facts, and the size and SHA-256 of each file), then gets the files, and "done" puts
 // the clip online. A connection that breaks is tried again. After that the person is asked, and what the site has got by
-// then is not sent once more. A share that is given up here is given up there too.
+// then is not sent once more. A share that is given up here is given up there too, and later when the site cannot be
+// reached (./owed.ts).
 //
 // A clip can be one that only people with the link may see. So the log says nothing about it: no title, no name, no address.
 import { createHash, randomBytes } from 'node:crypto';
@@ -17,11 +18,12 @@ import path from 'node:path';
 import {
   PICTURE_MOST, SMALL_FROM, THUMB_MOST, TITLE_MOST, VIDEO_MOST, type ShareFacts, type ShareFile, type ShareState, type ShareStatus,
 } from '../src/contract/share.ts';
-import { askSite, clipPage, patience, patiently, siteAddress, SiteError, siteHost } from './clipsite.ts';
+import { askSite, clipPage, patience, patiently, siteAddress, SiteError, siteHost, strange } from './clipsite.ts';
 import {
   freeBytes, HttpError, MAX_APPEND_BYTES, noContent, offsetParam, processAlive, readBody, requireJson, sendJson, TMP_DIR, writeAt,
 } from './export.ts';
 import { codeOf, makeFolder, pause, plainFileError } from './files.ts';
+import { owe, payLater, payUp, settle } from './owed.ts';
 import { beginSignIn, forget, nameFrom, renamed, signedIn, signInAnswer, signOut, stopSignIn, type Account } from './signin.ts';
 
 export { keepTokenIn } from './signin.ts';
@@ -70,6 +72,8 @@ interface Share {
 const shares = new Map<string, Share>();
 /** Shares that are being given up. */
 const ending = new Set<Promise<void>>();
+/** Fires when nobody can wait long for the site any more: the program ends, or the page is gone. */
+let hurry = new AbortController();
 let idleTimer: ReturnType<typeof setInterval> | null = null;
 let cleaning: Promise<void> | null = null;
 
@@ -80,16 +84,23 @@ export function activeShareCount(): number { return shares.size + ending.size; }
  *  many there were. */
 export async function stopAllShares(): Promise<number> {
   stopSignIn();
-  const all = [...shares.values()];
+  const all = [...shares.values()], before = hurry;
+  hurry = new AbortController();
+  before.abort();
   for (const s of all) void leave(s, s.status.state !== 'done', true);
   await Promise.race([Promise.all(ending), pause(patience.endMs)]);
   return all.length;
 }
 
-/** Deletes what programs that are no longer running have left behind (call once at the start; it also runs at the first
- *  share). */
+/** The person ends the program and was told that the clip is not shared then. That holds too when it got onto the site
+ *  while they read it. */
+export function giveUpShares(): void { for (const s of [...shares.values()]) void leave(s, true); }
+
+/** Deletes what programs that are no longer running have left behind, here and on the site (call once at the start; it also
+ *  runs at the first share). */
 export function cleanStaleShares(): Promise<void> {
   return cleaning ??= (async () => {
+    void payUp().then(() => payLater(() => shares.size > 0));
     const names = await fsp.readdir(SHARE_DIR).catch((): string[] => []);
     await Promise.all(names.map(async (n) => {
       const pid = Number(n.split('-')[0]);
@@ -192,6 +203,8 @@ async function fileFinish(part: Part): Promise<{ file: string; bytes: number }> 
 async function takePicture(req: IncomingMessage, s: Share, name: 'picture' | 'thumb'): Promise<void> {
   const buf = await readBody(req, name === 'picture' ? PICTURE_MOST : THUMB_MOST);
   if (buf[0] !== 0xff || buf[1] !== 0xd8) throw new HttpError(400, 'That is not a JPEG picture');
+  // (given up while the picture came: its folder is not to be made again)
+  if (shares.get(s.id) !== s) throw new HttpError(404, GONE);
   const part = newPart(s, name);
   await inTurn(part, async () => {
     try {
@@ -232,20 +245,23 @@ async function upload(s: Share, facts: ShareFacts, names: ShareFile[]): Promise<
   if (!who) throw new SiteError('signed out', '', 'nobody is signed in');
   const { token } = who, clip = { ...facts, files: Object.fromEntries(names.map((n, i) => [n, { bytes: parts[i].size, sha256: parts[i].sha256 }])) };
   const told = JSON.stringify([who.name, clip]);
-  // with another title, or for another person, it is another clip there
+  // with another title, or for another person, it is another clip there. (The old one goes first: it can be online, when the
+  // answer to that got lost, and the site would take the new one for the same)
   if (s.clip && s.told !== told) {
-    if (s.owner) void whileEnding(takeBack(s.clip, s.owner));
+    const old = s.clip;
     s.clip = '';
+    if (s.owner) await whileEnding(takeBack(old, s.owner, hurry.signal, patience.askMs, [1_000]));
+    signal.throwIfAborted();
   }
+  s.owner = who;
   console.log(`[share] ${s.id}: ${parts.length} files, ${(s.status.total / 1e6).toFixed(1)} MB`);
   try {
     for (let again = false; ; again = true) {
       if (!s.clip) {
         for (const p of parts) p.there = false;
-        const r = await patiently(() => askSite('POST', '/api/clips', { token, json: clip, signal: s.late.signal }), { signal, waits });
+        const r = await patiently(() => askSite('POST', '/api/clips', { token, json: clip, signal: s.late.signal, silentMs: patience.askMs }), { signal, waits });
         if (r.status === 409) { online(s, clipPage(r.body.url, ''), true); return; }
         s.clip = numberOf(r.body.id);
-        s.owner = who;
         s.told = told;
         signal.throwIfAborted();
       }
@@ -259,9 +275,12 @@ async function upload(s: Share, facts: ShareFacts, names: ShareFile[]): Promise<
         }
         s.status.sent = s.status.total;
         const r = await patiently(() => askSite('POST', `/api/clips/${s.clip}/done`, { token, json: {}, signal: s.late.signal, silentMs: patience.lookMs }), { signal, waits });
-        online(s, clipPage(r.body.url, s.clip), r.status === 409);
+        // (409: it is online by now, because the answer to the question before this one got lost)
+        online(s, clipPage(r.body.url, s.clip), false);
         return;
       } catch (err) {
+        // something in it is not right, or not there any more: the next try sends all of it
+        if (err instanceof SiteError && err.status === 422) for (const p of parts) p.there = false;
         // the site does not wait for ever for the files of a clip: then it is told of it once more
         if (again || !(err instanceof SiteError) || err.status !== 404) throw err;
         s.clip = '';
@@ -275,12 +294,14 @@ async function upload(s: Share, facts: ShareFacts, names: ShareFile[]): Promise<
 
 /** The number of a clip, which goes into addresses. */
 function numberOf(v: unknown): string {
-  if (typeof v !== 'string' || !/^[\w-]{1,64}$/.test(v)) throw new SiteError('refused', `${siteHost()} gave an answer that the program does not understand. Try again later.`, 'no number');
+  if (typeof v !== 'string' || !/^[\w-]{1,64}$/.test(v)) throw strange('no number');
   return v;
 }
 
 function online(s: Share, url: string, before: boolean): void {
-  if (!url) throw new SiteError('refused', `${siteHost()} gave an answer that the program does not understand. Try again later.`, 'no address');
+  if (!url) throw strange('no address');
+  // (one from before that was given up then: now it is wanted)
+  void settle(/\/c\/([\w-]+)$/.exec(url)?.[1] ?? '');
   s.status = { state: 'done', sent: s.status.total, total: s.status.total, url, before };
   console.log(`[share] ${s.id} is on the site${before ? ', from an earlier time' : ''}`);
   void removeFolder(s);
@@ -307,25 +328,40 @@ function whileEnding(work: Promise<void>): Promise<void> {
 /** A share is over: its files go, and with `back` also what the site has of it. `quick`: the program is ending. */
 function leave(s: Share, back: boolean, quick = false): Promise<void> {
   if (!shares.delete(s.id)) return Promise.resolve();
+  const soon = hurry.signal;
   s.ctrl.abort();
-  const late = setTimeout(() => s.late.abort(), quick ? patience.quickMs : patience.lateMs);
+  // (how long the answer is waited for that says what there is to take back)
+  let late: ReturnType<typeof setTimeout> | undefined;
+  const waitFor = (ms: number): void => { clearTimeout(late); late = setTimeout(() => s.late.abort(), ms); }, sooner = (): void => waitFor(patience.quickMs);
+  waitFor(quick ? patience.quickMs : patience.lateMs);
+  soon.addEventListener('abort', sooner);
   if (back) console.log(`[share] ${s.id} is given up`);
   return whileEnding((async () => {
+    // (noted down before anything is waited for: the program may be gone by then)
+    if (back && s.clip && s.owner) await owe(s.clip, s.owner);
     await removeFolder(s);
     await s.work;
+    soon.removeEventListener('abort', sooner);
     clearTimeout(late);
-    if (back && s.clip && s.owner) await takeBack(s.clip, s.owner, quick);
+    if (back && s.clip && s.owner) await takeBack(s.clip, s.owner, soon, quick ? patience.quickMs : 30_000, quick ? [] : undefined);
   })());
 }
 
-/** Deletes a clip on the site, or the upload that it still is. */
-async function takeBack(clip: string, who: Account, quick = false): Promise<void> {
+/** Deletes a clip on the site, or the upload that it still is; later, when the site cannot be reached now. `soon` fires when
+ *  there is no time left for more than one last try. */
+async function takeBack(clip: string, who: Account, soon: AbortSignal, ms: number, pauses?: readonly number[]): Promise<void> {
+  const ask = (within: number): Promise<unknown> => askSite('DELETE', `/api/clips/${clip}`, { token: who.token, signal: AbortSignal.timeout(within) });
+  await owe(clip, who);
   try {
-    await patiently(() => askSite('DELETE', `/api/clips/${clip}`, { token: who.token, signal: AbortSignal.timeout(quick ? patience.quickMs : 30_000) }), quick ? { pauses: [] } : {});
+    await patiently(() => ask(ms), { pauses, signal: soon }).catch((err: unknown) => { if (!soon.aborted) throw err; return ask(patience.quickMs); });
   } catch (err) {
-    if (err instanceof SiteError && err.status === 404) return;
-    console.warn(`[share] what was given up could not be deleted on the site (${err instanceof SiteError ? err.short : (err as Error).name}); it deletes what is not finished by itself`);
+    if (!(err instanceof SiteError) || err.status !== 404) {
+      console.warn(`[share] what was given up could not be deleted on the site (${err instanceof SiteError ? err.short : (err as Error).name}): it is tried again later`);
+      void payLater(() => shares.size > 0);
+      return;
+    }
   }
+  await settle(clip);
 }
 
 async function removeFolder(s: Share): Promise<void> {
@@ -349,9 +385,13 @@ async function state(): Promise<ShareState> {
 async function check(): Promise<{ name: string | null }> {
   const who = await signedIn();
   if (!who) return { name: null };
+  const me = async (): Promise<Record<string, unknown>> => (await patiently(() => askSite('GET', '/api/program/me', { token: who.token, silentMs: patience.askMs }), { pauses: [1_000] })).body;
   try {
-    const { body } = await patiently(() => askSite('GET', '/api/program/me', { token: who.token }), { pauses: [1_000] });
-    if (body.uploadsLeft === 0) throw new HttpError(429, 'You cannot share any more clips today. Try again tomorrow.');
+    let body = await me();
+    // (what was given up without a connection takes room there, and counts as one of today)
+    if (await payUp() && body.uploadsLeft === 0) body = await me();
+    // (and so does the clip that is on its way already and only goes on)
+    if (body.uploadsLeft === 0 && ![...shares.values()].some((s) => s.clip && s.status.state !== 'done')) throw new HttpError(429, 'You cannot share any more clips today. Try again tomorrow.');
     const name = nameFrom(body.name) || who.name;
     await renamed(who, name);
     return { name };
@@ -412,7 +452,7 @@ async function answer(req: IncomingMessage, url: URL, what: string): Promise<unk
     case 'check': await jsonOf(req); return check();
     case 'signin': await jsonOf(req); return beginSignIn();
     case 'signin/stop': stopSignIn(q('id')); return;
-    case 'signout': await jsonOf(req); return signOut();
+    case 'signout': await jsonOf(req); return signOut((work) => { void whileEnding(work); });
     case 'begin': await jsonOf(req); return begin();
     case 'room': {
       await jsonOf(req);

@@ -20,6 +20,8 @@ const MAX_ANSWER = 64 * 1024;
 export const patience = {
   /** The site says nothing. */
   silentMs: 90_000,
+  /** The same for what it can answer at once. */
+  askMs: 15_000,
   /** It looks into the files of a clip before it puts it online. */
   lookMs: 180_000,
   /** The pause before each new try when the connection broke. */
@@ -32,6 +34,8 @@ export const patience = {
   quickMs: 2_000,
   /** All of it, when the program is ending. */
   endMs: 6_000,
+  /** Between two tries to delete what could not be deleted on the site (./owed.ts). */
+  owedMs: 60_000,
 };
 
 /** The address without a slash at its end, '' while sharing is switched off. */
@@ -96,9 +100,13 @@ function once(method: string, url: URL, o: AskSite): Promise<Raw> {
       },
     });
     const fail = (err: Error): void => { file?.destroy(); reject(err); };
+    let answered = false;
+    // (a connection can also end without an answer and without an error)
+    req.on('close', () => { if (!answered) fail(Object.assign(new Error('no answer'), { code: 'ECONNRESET' })); });
     req.on('timeout', () => req.destroy(Object.assign(new Error('silent'), { name: 'TimeoutError' })));
     req.on('error', fail);
     req.on('response', async (res) => {
+      answered = true;
       // (a site that says no in the middle of a file does not get the rest)
       file?.unpipe(req);
       file?.destroy();
@@ -131,11 +139,16 @@ function meaning(status: number, host: string): string {
   return `${host} did not take the clip (HTTP ${status}). Try again later.`;
 }
 
-function objectIn(text: string): Record<string, unknown> {
+function objectIn(text: string): Record<string, unknown> | null {
   try {
     const v: unknown = JSON.parse(text);
-    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {};
-  } catch { return {}; }
+    return v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+  } catch { return null; }
+}
+
+/** An answer that is not one of the contract. */
+export function strange(short: string, trouble: Trouble = 'refused'): SiteError {
+  return new SiteError(trouble, `${siteHost()} gave an answer that the program does not understand. Try again later.`, short);
 }
 
 /** One request. Answers when the site has done what it was asked for, and when it has the clip already (409 with its
@@ -148,8 +161,10 @@ export async function askSite(method: string, route: string, o: AskSite = {}): P
     if (o.file && (err as NodeJS.ErrnoException).path === o.file.path) throw err;
     throw new SiteError('broken', connectionError(err, host) ?? `The connection to ${host} was interrupted. Try again.`, codeOf(err) || (err as Error).name);
   }
-  const { status } = raw, body = objectIn(raw.text);
-  if ((status >= 200 && status < 300) || (status === 409 && body.url)) return { status, body };
+  const { status } = raw, found = objectIn(raw.text), body = found ?? {}, fine = status >= 200 && status < 300;
+  // (somebody on the way can answer in the place of the site, with a page of their own: then it has not heard of this)
+  if (fine && !found && raw.text) throw strange('no JSON', 'broken');
+  if (fine || (status === 409 && body.url)) return { status, body };
   const said = typeof body.error === 'string' ? body.error.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 400) : '';
   const trouble = status === 401 ? 'signed out' : status >= 500 || status === 408 ? 'broken' : 'refused';
   throw new SiteError(trouble, said || meaning(status, host), `HTTP ${status}`, status);
