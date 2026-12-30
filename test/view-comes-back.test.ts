@@ -125,12 +125,12 @@ test('a flashbang covers the first kill of a clip: its picture is the next kill 
   viewer.render = (...args) => { times.push(args[0].time); return render.apply(viewer, args); };
   const kill = (time: number) => ({ time, victim: 2, weapon: 'ak47', headshot: false, tags: [] });
   let n = 0;
-  const drawn = async (white: (t: number) => number, kills: number[]): Promise<number> => {
+  const drawn = async (white: (t: number) => number, kills: number[], waits?: { start: number; end: number }[]): Promise<number> => {
     const img = { isConnected: true, src: '' }, asked: unknown[] = [];
     Object.assign(viewer, { covered: (slot: number, t: number, whiteout: boolean) => { asked.push([slot, whiteout]); return white(t); } });
     s.app.state.showWhiteout = ++n % 2 === 0;
     times.length = 0;
-    thumbs.show({ id: `auto:${n}`, kind: 'multi', badges: [], slot: 1, playerName: 'rook', round: 1, liveRound: 1, kills: kills.map(kill), autoStart: 200, autoEnd: 206, start: 200, end: 206, coverage: 1 }, img as unknown as HTMLImageElement);
+    thumbs.show({ id: `auto:${n}`, kind: 'multi', badges: [], slot: 1, playerName: 'rook', round: 1, liveRound: 1, kills: kills.map(kill), autoStart: 200, autoEnd: 206, start: 200, end: 206, coverage: 1, ...(waits ? { waits } : {}) }, img as unknown as HTMLImageElement);
     await until(() => img.src !== '');
     assert.deepEqual(asked[0], [1, n % 2 === 0], 'for its player, and as the Whiteout box says');
     return Math.round(100 * times.at(-1)!) / 100;
@@ -140,6 +140,7 @@ test('a flashbang covers the first kill of a clip: its picture is the next kill 
   assert.equal(await drawn((t) => (t > 201.6 ? 0.9 : 0), [202, 204]), 201.5);
   assert.equal(await drawn((t) => (t < 204 ? 0.9 : 0), []), 204);
   assert.equal(await drawn(() => 1, [202, 204]), 201.85, 'white all the time');
+  assert.equal(await drawn((t) => (t < 202.2 ? 0.9 : 0), [202], [{ start: 202.4, end: 204.2 }]), 204.5, 'not out of the waiting that the clip leaves out');
 });
 
 test('a clip picture that fails is left out, unless the card went away under it', async () => {

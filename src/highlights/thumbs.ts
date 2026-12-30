@@ -4,7 +4,7 @@
 import type { StudioApp } from '../app/app.ts';
 import { createJobSource } from '../clips/compositor.ts';
 import { clearest, near } from './clearest.ts';
-import { jobForClip } from './edit.ts';
+import { jobForClip, partsOf } from './edit.ts';
 import type { Highlight } from './types.ts';
 
 export const THUMB_W = 320;
@@ -24,12 +24,12 @@ export class Thumbs {
   }
 
   /** The moment the thumbnail shows: a beat before the first kill, else the middle. While a flashbang covers that, a beat
-   *  before the next kill that can be seen, or the nearest moment. */
+   *  before the next kill that can be seen, or the nearest moment that is in the clip. */
   private momentOf(h: Highlight): number {
-    const { viewer, state } = this.app, last = Math.max(h.start, h.end - 0.05);
+    const { viewer, state } = this.app, last = Math.max(h.start, h.end - 0.05), parts = partsOf(h);
     const kills = h.kills.filter((k) => k.time >= h.start && k.time <= h.end).map((k) => Math.min(last, Math.max(h.start, k.time - 0.15)));
     if (!kills.length) kills.push(Math.min(last, (h.start + h.end) / 2));
-    return clearest([...kills, ...near(kills[0], h.start, last)], (t) => viewer.covered?.(h.slot, t, state.showWhiteout) ?? 0);
+    return clearest([...kills, ...near(kills[0], h.start, last).filter((t) => parts.some((p) => t >= p.start && t < p.end))], (t) => viewer.covered?.(h.slot, t, state.showWhiteout) ?? 0);
   }
 
   private keyOf(h: Highlight): string {
