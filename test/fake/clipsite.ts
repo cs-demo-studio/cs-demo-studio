@@ -167,6 +167,8 @@ export async function clipSite(o: { port?: number; keep?: string } = {}): Promis
       return;
     }
     const clip = at && site.clips.get(at[1]);
+    // (one that is not there any more is deleted; that of somebody else is not)
+    if (!clip && at && req.method === 'DELETE' && !at[2]) { say(204); return; }
     if (!clip || clip.owner !== who) { no(404, 'There is no such clip.'); return; }
     if (req.method === 'DELETE' && !at![2]) { site.clips.delete(clip.id); say(204); return; }
     const page = `${site.url}/c/${clip.id}`, announced = clip.said.files[at![2]];

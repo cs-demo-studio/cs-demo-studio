@@ -92,7 +92,7 @@ afterEach(async () => {
   site.trouble = () => {};
   site.speed = Infinity;
   for (const w of windows()) w.remove();
-  await clock.run((async () => { await server.stopAllShares(); await ask('/api/share/signout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); })(), Infinity);
+  await clock.run((async () => { await server.stopAllShares(); await ask('/api/share/signout', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }); while (server.activeShareCount()) await pause(10); })(), Infinity);
   await site.close();
   Object.assign(console, { log, info, warn, error });
 });

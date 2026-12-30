@@ -1,82 +1,76 @@
-// Clips that the person has given up, until they are deleted on the clip site.
+// Clips that the person has given up, until the clip site has deleted them.
 //
 // The connection can be gone in just that moment, and then the clip may even be online: it broke while the site put it
-// there. So a clip is noted down before the site is asked to delete it, and struck out when that is done. What is left is
-// asked for again every minute, before the next clip is shared, and at the next start of the program.
+// there. So a clip is noted down before the site is asked to delete it, and struck out only when the site says that this is
+// done. What is left is asked for again after a minute and then less and less often, before the next clip is shared, and at
+// the next start of the program.
 //
-// The file (clip-site-delete.json in the data folder) has the numbers of the clips in it, and no name: only a digest that
-// shows whether the person who is signed in is the one whose clips they are.
-import { createHash } from 'node:crypto';
-import { promises as fsp } from 'node:fs';
+// What was given up once is never handed out again. When the site still has it and takes a new clip for the same, the old
+// one goes first (./share.ts). So whatever is noted down here can be deleted at any time.
+//
+// The file (clip-site-delete.json in the data folder) has the numbers of the clips and the site in it, and nothing else about
+// them. Whose they are is not in it either: the site itself deletes a clip only for the person who shared it.
 import path from 'node:path';
-import { askSite, patience, SiteError } from './clipsite.ts';
-import { codeOf, writeJsonFile } from './files.ts';
+import { askSite, patience, siteAddress, SiteError } from './clipsite.ts';
+import { EntryFile } from './files.ts';
 import { DATA_DIR } from './paths.ts';
-import { signedIn, type Account } from './signin.ts';
+import { forget, signedIn, type Account } from './signin.ts';
 
-interface Owed { clip: string; site: string; whose: string; since: number }
+interface Owed { site: string; since: number }
 
-const FILE = path.join(DATA_DIR, 'clip-site-delete.json');
-/** Longer than that nobody asks for it, and for no more than so many. */
-const KEPT_MS = 30 * 24 * 3_600_000, MOST = 50;
+const file = new EntryFile<Owed>(path.join(DATA_DIR, 'clip-site-delete.json'));
+/** After that nobody asks for it any more. */
+const KEPT_MS = 30 * 24 * 3_600_000;
+/** The pause doubles each time, up to so many times the first one. */
+const LONGEST = 60;
 
-const digest = (who: Account): string => createHash('sha256').update(`${who.site} ${who.name}`).digest('hex').slice(0, 24);
+let timer: ReturnType<typeof setTimeout> | null = null, tries = 0;
 
-/** null: the file was not read yet. */
-let list: Owed[] | null = null;
-let turn: Promise<void> = Promise.resolve();
-let timer: ReturnType<typeof setInterval> | null = null;
+const noted = async (): Promise<[string, Owed][]> => Object.entries(await file.entries()).filter(([clip, o]) => /^[\w-]{1,64}$/.test(clip) && typeof o?.site === 'string');
 
-async function read(): Promise<Owed[]> {
-  if (list) return list;
-  const v = await fsp.readFile(FILE, 'utf8').then((t): unknown => JSON.parse(t)).catch(() => null);
-  return list ??= (Array.isArray(v) ? v as Partial<Owed>[] : []).filter((o): o is Owed => !!o && typeof o.site === 'string' && typeof o.whose === 'string' && /^[\w-]{1,64}$/.test(o.clip ?? '') && Number(o.since) > Date.now() - KEPT_MS);
+/** This clip is to be deleted there. */
+export async function owe(clip: string, site: string): Promise<void> {
+  tries = 0;
+  await file.change((all) => { if (Object.hasOwn(all, clip)) return false; all[clip] = { site, since: Date.now() }; return true; });
 }
 
-/** Changes the list, here and in the file, one change after the other. */
-function change(to: (l: Owed[]) => Owed[]): Promise<void> {
-  return turn = turn.then(async () => {
-    const before = await read(), now = to(before);
-    if (now === before) return;
-    list = now;
-    if (!now.length && timer) { clearInterval(timer); timer = null; }
-    try { if (now.length) await writeJsonFile(FILE, now, 1_000); else await fsp.rm(FILE, { force: true }); } catch (err) {
-      console.warn(`[share] what is still to be deleted on the site could not be noted down (${codeOf(err) || (err as Error).name})`);
-    }
-  });
-}
+/** Whether it is. */
+export async function owes(clip: string): Promise<boolean> { return (await noted()).some(([c]) => c === clip); }
 
-/** This clip of theirs is to be deleted there. */
-export function owe(clip: string, who: Account): Promise<void> {
-  return change((l) => (l.some((o) => o.clip === clip) ? l : [...l, { clip, site: who.site, whose: digest(who), since: Date.now() }].slice(-MOST)));
-}
-
-/** It is deleted there, or it is wanted after all. */
+/** The site has deleted it. */
 export function settle(clip: string): Promise<void> {
-  return change((l) => (l.some((o) => o.clip === clip) ? l.filter((o) => o.clip !== clip) : l));
+  return file.change((all) => { if (!Object.hasOwn(all, clip)) return false; delete all[clip]; return true; });
 }
 
-/** Asks the site for each of them that belongs to the person who is signed in, until it does not answer. True when one was
- *  deleted. */
-export async function payUp(): Promise<boolean> {
-  const all = await read(), who = all.length ? await signedIn() : null, whose = who && digest(who);
+/** Asks the site to delete what is left, with the key of this person. True when something was. */
+export async function payUp(who: Account): Promise<boolean> {
   let some = false;
-  for (const { clip } of all.filter((o) => o.whose === whose)) {
-    try {
-      await askSite('DELETE', `/api/clips/${clip}`, { token: who!.token, silentMs: patience.askMs });
-      some = true;
-    } catch (err) {
-      // (a site that says no says so the next time as well)
-      if (!(err instanceof SiteError) || err.trouble !== 'refused') break;
+  for (const [clip, { site, since }] of await noted()) {
+    if (site !== who.site || site !== siteAddress()) continue;
+    if (!(since > Date.now() - KEPT_MS)) { await settle(clip); continue; }
+    try { await askSite('DELETE', `/api/clips/${clip}`, { token: who.token, silentMs: patience.askMs }); } catch (err) {
+      // (404: it is the clip of somebody else who was signed in here)
+      if (err instanceof SiteError && err.status === 404) continue;
+      if (err instanceof SiteError && err.trouble === 'signed out') await forget(who);
+      break;
     }
     await settle(clip);
+    some = true;
   }
   return some;
 }
 
-/** Keeps asking as long as something is left. `busy`: a clip is on its way right now, which could be the same one. */
-export async function payLater(busy: () => boolean): Promise<void> {
-  if (!(await read()).length) return;
-  timer ??= setInterval(() => { if (!busy()) void payUp(); }, patience.owedMs);
+/** The same as the person who is signed in, and again later for what is still left then. */
+export async function payAll(): Promise<boolean> {
+  if (!(await noted()).length) return false;
+  const who = await signedIn(), some = !!who && await payUp(who);
+  if ((await noted()).length) payLater();
+  return some;
+}
+
+/** Asks again after a while. */
+export function payLater(): void {
+  if (timer) clearTimeout(timer);
+  timer = setTimeout(() => { timer = null; void payAll(); }, patience.owedMs * Math.min(LONGEST, 2 ** tries++));
   timer.unref?.();
 }

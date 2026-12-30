@@ -34,7 +34,7 @@ export const patience = {
   quickMs: 2_000,
   /** All of it, when the program is ending. */
   endMs: 6_000,
-  /** Between two tries to delete what could not be deleted on the site (./owed.ts). */
+  /** Before the next try to delete what could not be deleted on the site (./owed.ts). The pauses get longer. */
   owedMs: 60_000,
 };
 
