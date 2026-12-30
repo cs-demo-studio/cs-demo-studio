@@ -179,11 +179,13 @@ test('a wall, a dead player or more than 1500 units: no whiteout; another player
 
 test('how much of a player\'s picture is covered: the recorded fade for the recorder\'s screen, the worked out one for all others, unless that is switched off', () => {
   const fade = (time: number, alpha: number) => ({ time, duration: 2, hold: 1, flags: 0, color: [255, 255, 255, alpha] });
-  const tl = { screenFades: [fade(10, 255)], sample: () => ({ pov: { viewEntity: 5 } }) }, effects = { flashFades: (slot: number) => (slot === 3 ? [fade(20, 200)] : []) };
+  const playerAt = (slot: number, time: number) => (slot === 9 ? null : { present: slot !== 8, alive: time < 30 });
+  const tl = { screenFades: [fade(10, 255)], sample: () => ({ pov: { viewEntity: 5 } }), playerAt }, effects = { flashFades: (slot: number) => (slot === 3 ? [fade(20, 200)] : []) };
   const v = Object.assign(Object.create(Viewer.prototype) as object, { tl, effects }) as unknown as Viewer;
   const at = (...a: Parameters<Viewer['covered']>): number => Math.round(100 * v.covered(...a)) / 100;
   assert.deepEqual([at(5, 10.5), at(5, 12), at(5, 14), at(5, 10.5, false)], [1, 0.5, 0, 1]);
   assert.deepEqual([at(3, 10.5), at(3, 20.5), at(3, 20.5, false), at(4, 20.5)], [0, 0.78, 0, 0]);
+  assert.deepEqual([at(3, 30), at(8, 10), at(9, 10)], [1, 1, 1], 'dead, out of sight, not there: nothing to see');
   Object.assign(v, { tl: null });
   assert.equal(at(5, 10.5), 0, 'without a demo');
 });

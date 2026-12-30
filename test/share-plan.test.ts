@@ -89,13 +89,10 @@ test('short and long clips: the video stays below the limit of the site, and the
   assert.deepEqual([smallOutput(shareOutput('16:9', DEFAULT_OUTPUT), 60).fps, smallOutput(shareOutput('16:9', DEFAULT_OUTPUT), 180).fps], [60, 30]);
 });
 
-test('the preview: six seconds with the first kill in them, small, and never more than the video has', () => {
-  const kills = (...at: number[]) => at.map((t) => ({ at: t, weapon: 'ak47', headshot: false, victim: 'rook', killer: 'Nightjar' }));
-  assert.deepEqual(previewPart(30, kills(10, 20)), { from: 8, seconds: 6 });
-  assert.deepEqual(previewPart(30, kills(0.5)), { from: 0, seconds: 6 });
-  assert.deepEqual(previewPart(30, kills(29.5)), { from: 24, seconds: 6 });
-  assert.deepEqual(previewPart(30, []), { from: 12, seconds: 6 });
-  assert.deepEqual(previewPart(4, kills(3)), { from: 0, seconds: 4 });
+test('the preview: six seconds with the kill of the picture in them, small, and never more than the video has', () => {
+  const part = (seconds: number, picture: number): number[] => { const p = previewPart(seconds, picture); return [Math.round(1000 * p.from) / 1000, p.seconds]; };
+  // (the picture is taken 0.15 s after a kill)
+  assert.deepEqual([part(30, 10.15), part(30, 0.65), part(30, 29.65), part(4, 3.15)], [[8, 6], [0, 6], [24, 6], [0, 4]]);
   for (const view of ['16:9', '4:3'] as const) {
     const o = previewOutput(shareOutput(view, { ...DEFAULT_OUTPUT, samples: 8, hud: 'feed' }), 6);
     assert.deepEqual([o.width, o.height, o.fps, o.samples, o.hud], [view === '4:3' ? 480 : 640, 360, 30, 8, 'feed']);

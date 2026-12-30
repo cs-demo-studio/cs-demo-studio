@@ -1011,15 +1011,15 @@ What is made (`src/share/plan.ts`, `src/share/make.ts`):
   second one of 720 lines goes along, which Discord and phones can play: as good as fits into 46,000,000 bytes, with 30 frames a
   second when 60 would leave it less than 3 Mbit/s (from 115 seconds on). An encoder that gives more than it is asked for is
   asked for less, and a video that is too large all the same is made once more. The person sees one bar and one number of frames.
-- A preview (`previewPart`, `ExportExtras.part`): six seconds from two seconds before the first kill, 640 x 360 (480 x 360) with 30
+- A preview (`previewPart`, `ExportExtras.part`): six seconds from two seconds before the kill of the picture, 640 x 360 (480 x 360) with 30
   frames a second, about 1 Mbit/s and without sound. The lists of the site play it, so that nobody fetches a whole video for a
   look. It goes the same way as every video. When it cannot be made the clip goes without one, and only the log says so.
 - `ExportExtras.forSite`: there is room for the index in front of the pictures whatever the encoder does, the file does not say
   when it was made, and without a sound it has a silent track, because the site takes H.264 with AAC only. (Two videos of one
   clip are not the same file all the same. The pictures are drawn the same every time, but the encoder of the graphics card
   does not make the same bytes of them twice, and some packets of the sound differ too.)
-- The picture is the frame 0.15 s after the first kill, or the middle one. While a flashbang covers that (`ViewerApi.covered`) it is
-  the next kill that can be seen, else the nearest moment (`src/highlights/clearest.ts`, also for the pictures in the list of the
+- The picture is the frame 0.15 s after the first kill, or the middle one. While a flashbang covers that, or the player is dead by
+  then (`ViewerApi.covered`), it is the next kill that can be seen, else the nearest moment (`src/highlights/clearest.ts`, also for the pictures in the list of the
   Clips screen). It is copied while the video is drawn (`Still`), into memory and not onto the card, and the last time counts when
   the card restarts. The quality of the JPEG goes down until it fits.
 - The kills come from the plan of the video (`killsIn`), so slow motion, cuts and transitions are in their moments. A kill that
