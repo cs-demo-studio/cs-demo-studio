@@ -4,6 +4,7 @@
 import type { DesktopBridge } from '../app/desktop.ts';
 import type { StudioApp } from '../app/app.ts';
 import { REPORT_PAGE } from '../core/links.ts';
+import { copyText } from './clipboard.ts';
 import { errorText, formatDuration, h } from './dom.ts';
 import { button, Dialog } from './widgets.ts';
 
@@ -51,16 +52,4 @@ export async function openReport(d: DesktopBridge): Promise<void> {
   }
   // what went wrong last is at the end
   text.scrollTop = text.scrollHeight;
-}
-
-/** False: the text is selected, but the clipboard could not be reached. */
-async function copyText(box: HTMLTextAreaElement): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(box.value);
-    return true;
-  } catch {
-    box.focus();
-    box.select();
-    return document.execCommand('copy');
-  }
 }

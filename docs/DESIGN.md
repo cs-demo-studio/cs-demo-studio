@@ -15,8 +15,8 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   demo is downloaded and unpacked into the download folder before it opens.
 - Network traffic: those tabs, and only when the person does something there, such as a click or typing in
   "Find" (at a start they wait for that, also when it is the tab used last); the missing server files of a
-  demo ("A server's own files"); the update check of the built program ("Updates and releases"). Nothing
-  else.
+  demo ("A server's own files"); the update check of the built program ("Updates and releases"); the clip
+  site, when the person presses Upload or signs out there ("Sharing a clip"). Nothing else.
 - Parses the whole demo once (Web Worker, progress bar), then plays it with random access.
 - 3D view: the map (BSP + WAD textures + lightmaps + sky), players (studio models with CS
   animations, held weapons), first-person weapon, grenades/bomb/doors, smoke clouds, explosions,
@@ -64,6 +64,7 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   - Export (`src/export/`): what is exported (the movie, or one clip by itself), format, size, the
     view of a vertical picture, frame rate, quality, HUD and blur quality, the export itself and the
     render queue.
+  - Clips and Export both have a button that puts a clip on the clip site (`src/share/`, "Sharing a clip").
   - Data (`types.ts`): a `Highlight` is a clip with its rough cut; a `MovieItem` is a continuous
     demo range of one clip on the timeline with its effects, its speed line and the transition
     into it; splitting an item makes two. Edits are data, changed by the pure functions of `edit.ts`,
@@ -72,7 +73,8 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
 - Export to MP4 (H.264 + AAC) in the page: `src/clips/plan.ts` turns a render job (the movie's items)
   into output frames, `src/clips/compositor.ts` draws them (also the
   preview in the main view), WebCodecs encodes, `src/clips/mp4/` writes the MP4 and streams it to
-  the server, which only writes the bytes into the video folder (`/api/export/file/*`). ffmpeg on
+  the server, which only writes the bytes into the video folder (`/api/export/file/*`), or into its own
+  folder for a clip that is shared (`/api/share/file/*`). ffmpeg on
   the server is a fallback for pages without an H.264 or an AAC encoder (Windows editions with an N have
   no AAC). Players' PCs normally have no ffmpeg: without it a video from such an edition has no sound.
 
@@ -112,7 +114,7 @@ Two kinds of demos:
   http://kzds.localhost/, whose requests it passes to that server (`protocol.handle`), so the
   page's localStorage (kept per address) survives restarts. `electron/preload.cjs` gives the page
   `window.kzds` (`src/app/desktop.ts`: folder pickers, version, updates, closing, work under way,
-  the text of a problem report). See "Closing, the log and problem reports" and "Updates and
+  the clipboard, the text of a problem report). See "Closing, the log and problem reports" and "Updates and
   releases".
 - Without the installer: `server/main.ts` serves the built app on http://127.0.0.1:27080 and opens
   it in an Edge app window (`msedge --app=...`); `tools/CS Demo Studio.cmd` starts it. During development
@@ -146,6 +148,11 @@ src/app/, src/ui/, index.html, src/main.ts   app shell and the CS 1.6 style UI
   src/ui/welcome.ts       the window of the first start
   src/ui/sitetab.ts, src/ui/addsite.ts, src/ui/whichdemo.ts   the tab of a site, the window for adding one,
                           and "Which download is it?"
+src/share/      sharing a clip
+  sharing.ts, settingsrow.ts   whether there is a clip site; its line in Settings
+  window.ts               "Share clip", from the title to the link
+  plan.ts, make.ts        sizes, title and the moments of the kills; the videos and the picture
+  api.ts                  client of the routes of server/share.ts
 server/         the local API
   server/api.ts           routes, settings, demo list, request checks
   server/content.ts       fetches a server's own files
@@ -160,6 +167,9 @@ server/         the local API
   server/names.ts, server/paths.ts   data, video and download folders
   server/address.ts       which addresses may be asked when a demo or a web page names them
   server/unzip.ts         the demos in a zip file
+  server/share.ts         /api/share/*: the files of a shared clip, and their way to the clip site
+  server/signin.ts        signing in there through the browser, and the token
+  server/clipsite.ts      the address of the clip site, and requests to it
   server/sources/         web sites with demos: sites.ts (which there are, their lists), page.ts (finds the
                           demos on any page), onedemo.ts (the file on the page about one demo) and certain.ts
                           (whether that is certain), with html.ts (text and links of a page), parts.ts (what
@@ -977,6 +987,61 @@ edits, and asks when an export that is not done would be lost (`saveForClose`).
   entries are rendered while that demo is the open one and passed over otherwise, and their line
   in the list says so.
 
+## Sharing a clip
+
+The page makes the video and streams it to the local server (`server/share.ts`), which does everything that goes over the
+network. So the page's Content-Security-Policy knows no other address than its own. The address of the site and the switch are
+in `src/core/links.ts` (`CLIP_SITE`, `CLIP_SITE_OPEN`), and only the server reads them. `KZDS_SITE=<address>` in the environment
+switches another site on, also while the switch is off, and anything else in it (`off`) switches sharing off. The page asks
+`GET /api/share`: without a site there is no button (`src/share/sharing.ts`) and no line in Settings, and every other route of
+it is not found.
+
+The window (`src/share/window.ts`) is one from the click to the link. What the person has typed stays in it, and "Try again"
+goes on where it was: a video that is made is not made again. It closes when another demo begins to open, unless the video is
+made by then. Nothing goes to the site before Upload is pressed. Then the site is asked who is signed in and whether they may
+share one more clip today (`GET /api/program/me`), so that no video is made for nothing. The program is "busy" (Windows stays
+awake, closing asks) while the video is made and sent, not while a person signs in.
+
+What is made (`src/share/plan.ts`, `src/share/make.ts`):
+
+- 1920 x 1080, or 1440 x 1080 when the View is 4:3, 60 frames a second, `crf` 24, which is 10 and 8 Mbit/s. Of the settings of
+  the Export screen only HUD and blur quality count. When it comes out larger than 48,000,000 bytes (from about 38 seconds on) a
+  second one of 720 lines goes along, which Discord and phones can play: as good as fits into 46,000,000 bytes, with 30 frames a
+  second when 60 would leave it less than 3 Mbit/s (from 115 seconds on). An encoder that gives more than it is asked for is
+  asked for less, and a video that is too large all the same is made once more. The person sees one bar and one number of frames.
+- `ExportExtras.forSite`: there is room for the index in front of the pictures whatever the encoder does, the file does not say
+  when it was made, and without a sound it has a silent track, because the site takes H.264 with AAC only. (Two videos of one
+  clip are not the same file all the same. The pictures are drawn the same every time, but the encoder of the graphics card
+  does not make the same bytes of them twice, and some packets of the sound differ too.)
+- The picture is the frame 0.15 s after the first kill, or the middle one. It is copied while the video is drawn (`Still`), into
+  memory and not onto the card, and the last time counts when the card restarts. The quality of the JPEG goes down until it fits.
+- The kills come from the plan of the video (`killsIn`), so slow motion, cuts and transitions are in their moments. A kill that
+  is shown again counts once, where it is seen first.
+
+The way to the site (`server/share.ts`, `server/clipsite.ts`). `POST /api/clips` says everything about the clip with the size and
+SHA-256 of each file and gets its number; `PUT /api/clips/<number>/video` (`small`, `picture`, `thumb`) are the files;
+`POST /api/clips/<number>/done` puts it online. A connection that breaks and a problem of the site itself (5xx) are tried again
+after 2, 5 and 10 seconds; then the person is asked, and only what the site does not have yet is sent. Any other no is shown in
+the words of the site. 401 forgets the token and asks to sign in again, then it goes on; for another person it is announced
+anew. 409 with an address means that this person has shared the same video before. (As two videos of a clip are not the same
+file, that is mostly an upload whose answer got lost.) Redirects are not followed, and the page of a clip is only taken from the
+site itself.
+
+The files lie in `<data>/tmp/share/<pid>-<id>` until the clip is on the site. Cancel, a page that goes away, ten minutes without
+a request from it, and the end of the program all give a share up: its files go, and the site gets `DELETE /api/clips/<number>`.
+What makes or finishes the clip on the site is not broken off by Cancel but waited for a moment, because without that answer
+nobody would know what to delete there. What a crash leaves goes at the next start.
+
+Signing in (`server/signin.ts`): the program listens on 127.0.0.1 at a free port and opens
+`<site>/connect?challenge=&state=&port=` in the browser. The site sends the browser to `/back?state=&code=` there. Everything but
+one GET with the right `state` is not found, and after it, or after ten minutes, nobody listens any more. The code becomes a
+token with `POST /api/program/token` and the verifier that belongs to the challenge (PKCE, S256). The token is in
+`<data>/clip-site.json`, encrypted by Windows in the installed program (Electron's `safeStorage`), else plain. Where Windows
+cannot encrypt it is kept until the program ends. The page never gets it.
+
+The log says nothing about a shared clip: no token, code or state, no title, no name, and no address, because a clip can be one
+that only people with the link may see. What the site answers is not logged either, only its number (`SiteError.short`).
+
 ## Other players between updates
 
 What the game's client adds when it draws another player, and where the Studio does the same.
@@ -1355,7 +1420,7 @@ found clip of the same moment, which is then not listed a second time.
 Closing (`electron/closing.ts`): while something is being made the person is asked first; then the page
 saves (`window.kzds.onBeforeClose`); a save that fails is said, with "Keep the program open" and "Close
 anyway", and so is a page that has not answered after 3 seconds, with "Wait" and "Close anyway"; then the
-window goes, and only then the work is stopped (exports, downloads,
+window goes, and only then the work is stopped (exports, shares, downloads,
 fetches of server files, writes that have begun; 10 seconds at most). The window goes first because a page
 that is still there would take the end of its export for a failure. When Windows shuts down the page is
 told to save and nothing is held up. Messages that come up on the way out are held back and shown only when
@@ -1476,6 +1541,18 @@ Comments in the code call the modules by these letters ("module B" is the map).
 | POST | `/api/export/sidecar?for=<.dem in the video folder>` | JSON | `{ file }`; writes the `.studio.json` next to it |
 | GET | `/api/export/ffmpeg` | | `{ available }`: whether the server can start ffmpeg (asked once per server run) |
 | POST | `/api/reveal?path=` | | opens Explorer with the file selected (`&dry=1` returns the command) |
+| GET | `/api/share` | | `ShareState`: whether there is a clip site (`open`), its `host`, and the `name` of who is signed in there. Without a site every route below is 404 |
+| POST | `/api/share/check` | JSON `{}` | `{ name }`: the site was asked who is signed in, null for nobody; 429 when it takes no more clips today, 502 when it cannot be reached |
+| POST | `/api/share/signin` | JSON `{}` | `{ id, url }`; waits for the answer of the browser that opens `url` |
+| GET | `/api/share/signin?id=` | | `{ state, error? }`: `waiting`, `done`, `cancelled`, `late` or `failed`; `POST /api/share/signin/stop?id=` ends the waiting |
+| POST | `/api/share/signout` | JSON `{}` | 204; the token is gone, here and on the site |
+| POST | `/api/share/begin` | JSON `{}` | `{ id }` of a new share |
+| POST | `/api/share/file/begin?share=&name=video` or `small` | JSON `{}` | `{ id, file }`; then `append`, `write`, `finish` and `cancel` as for an export, and `/api/share/room` |
+| POST | `/api/share/picture?id=&name=picture` or `thumb` | JPEG bytes | 204 |
+| POST | `/api/share/send?id=` | JSON `ShareFacts` | `ShareStatus`; begins to send it to the site, or goes on with that |
+| GET | `/api/share/status?id=` | | `ShareStatus`: `making`, `sending` with `sent` of `total` bytes, `done` with the `url`, `signed out`, or `failed` with a sentence |
+| POST | `/api/share/alive?id=` | | 204; the page is still there |
+| POST | `/api/share/cancel?id=` / `/api/share/close?id=` | | 204; gives it up, here and on the site / the person has seen the end of it |
 | POST | `/api/content/check` | JSON `{ files: string[] }` (game paths) | `{ missing: string[], fetchAllowed }`: the paths no search folder has |
 | POST | `/api/content/fetch` | JSON `{ address, files: [{ path, name }], keep?, again? }` | `ContentJob`; fetches the missing files from the demo's download address (422 with a sentence when the address is refused, 409 when the setting is off); `keep`: every file the demo uses, none of them is deleted to make room; `again` waits longer for an address that was silent |
 | GET | `/api/content/job?id=` | | `ContentJob`: `state`, `done` of `total`, `fetched`, `failed` with a short reason each |
@@ -1496,7 +1573,7 @@ Request rules: only the app's own pages may call the API. Requests with `Origin:
 other than the server's own address (or the installed program's page address), or
 `Sec-Fetch-Site` other than `same-origin` / `none` get 403; requests from programs without those
 headers (tests, tools) are allowed. `PUT /api/config`, `PUT /api/edits`, `POST /api/edits/older`, the two export
-`begin` routes, `/api/export/room`, `/api/export/sidecar` and the `POST` routes of `/api/sites` take
+`begin` routes, `/api/export/room`, `/api/export/sidecar`, the `POST` routes of `/api/sites` and those of `/api/share` with JSON take
 `Content-Type: application/json` only (415 otherwise). Network paths (`\\server\share`) are refused in
 settings and in `/api/reveal`.
 
@@ -1744,6 +1821,10 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 - `test/export-stand.ts` is a page to export in, with a graphics card and encoders that fail, hang, go away
   and come back in the way it was measured: `test/export-page.test.ts` runs the real exporter on it.
   `test/export-server.test.ts` has the server half on real files, with other programs that hold them.
+- `test/fake/clipsite.ts` is a clip site that keeps to the contract and does what a test says goes wrong.
+  `test/share-server.test.ts` has the server half on it, `test/share-window.test.ts` the window with the real exporter and
+  the real server, `test/electron-share.test.ts` the installed program. Run as a program it is a site to try sharing with:
+  `node test/fake/clipsite.ts`, and `KZDS_SITE=http://127.0.0.1:9600` for the program.
 - `test/loading-demo.test.ts` opens demos with stand-ins for the parser, the map, the sound and the server.
   `test/server-files.test.ts` has made-up file servers with habits of all kinds; `test/damaged-files.test.ts`
   has files that would take for ever or all the memory.
@@ -1773,7 +1854,8 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
 - `KZDS_SMOKE=hold` starts the program hidden in the same way and keeps it running for a test that drives
   the page over `--remote-debugging-port`; it prints `KZDS_SMOKE_READY <server url>?mute=1
   page=http://kzds.localhost/?mute=1`. The settings are in `KZDS_SMOKE_DIR`, or `%TEMP%\kzds-smoke-<pid>`;
-  several runs may go at once. Requests from the test process go straight to the server url. No window for picking
+  several runs may go at once. Requests from the test process go straight to the server url. What would go to the
+  browser or onto the clipboard is printed instead (`KZDS_SMOKE_OPEN <address>`, `KZDS_SMOKE_COPY <text>`). No window for picking
   a folder comes up: `KZDS_SMOKE_FOLDER` is the folder that was "picked". `KZDS_GAME_DIRS` names the only folders in which
   the game is looked for (separated by `;`), to start the program as on a PC without the game.
 - The upgrade test: `node tools/upgrade-test.ts --old <3.1.0 portable program> --new <program>` lets the

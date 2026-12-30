@@ -27,12 +27,14 @@ export interface DesktopBridge {
   getUpdateStatus(): Promise<UpdateStatus>;
   onUpdate(cb: (s: UpdateStatus) => void): () => void;
   openExternal(url: string): void;
+  /** Puts a text on the clipboard, also while the window is behind others. False when another program holds it. */
+  copy?(text: string): Promise<boolean>;
   /** The window is about to close: `save` is waited for before it does. When it fails, or has not answered
    *  after 3 seconds, the person is asked. */
   onBeforeClose(save: () => Promise<void>): void;
-  /** A video or the render queue is being made (null: not any more). Windows stays awake meanwhile,
-   *  closing asks first, and the taskbar button shows the progress (0 to 1, null when unknown). */
-  setBusy(busy: { what: 'export' | 'queue'; progress: number | null } | null): void;
+  /** A video or the render queue is being made, or a clip is being shared (null: not any more). Windows stays
+   *  awake meanwhile, closing asks first, and the taskbar button shows the progress (0 to 1, null when unknown). */
+  setBusy(busy: { what: 'export' | 'queue' | 'share'; progress: number | null } | null): void;
   /** The text for a problem report: version, Windows, graphics card and the last lines of the log.
    *  `page`: a few lines the page knows (the open demo, whether the game was found). */
   getReport(page?: string[]): Promise<string>;

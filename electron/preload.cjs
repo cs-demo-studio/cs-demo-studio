@@ -29,6 +29,7 @@ contextBridge.exposeInMainWorld('kzds', {
     return () => ipcRenderer.removeListener('kzds:update', fn);
   },
   openExternal: (url) => ipcRenderer.send('kzds:openExternal', url),
+  copy: (text) => ipcRenderer.invoke('kzds:copy', text),
   onBeforeClose: (save) => { saves.push(save); ipcRenderer.send('kzds:wantsSave'); },
   setBusy: (busy) => ipcRenderer.send('kzds:busy', busy),
   getReport: (page) => ipcRenderer.invoke('kzds:report', page),

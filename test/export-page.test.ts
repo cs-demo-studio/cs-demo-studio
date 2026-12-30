@@ -816,6 +816,39 @@ test('through ffmpeg: the graphics card goes away in the middle, Cancel, a video
   assert.deepEqual([r.result!.sound, r.result!.note, r.api.wav], [false, NO_SOUND_NOTE, 0]);
 });
 
+test('a video for a web site: the index in front, the same file for the same pictures, words of its own, and always a sound track', async () => {
+  const { now } = Date, texts: string[] = [];
+  const frameText = (n: number, all: number, left: number): string => { assert.ok(n <= all && left >= 0); return `${n} of ${all}`; };
+  const made = async (later: number, extras: Extras = { forSite: true, frameText }): Promise<{ r: Run; file: Buffer }> => {
+    Date.now = () => now() + later;
+    try {
+      const r = await run({ extras, on: (l) => { if (/^\d+ of \d+$/.test(l)) texts.push(l); } }), file = Buffer.from([...r.api.files.values()][0]);
+      return { r, file };
+    } finally { Date.now = now; }
+  };
+  const one = await made(0), two = await made(86_400_000);
+  complete(one.r);
+  assert.equal(texts.at(-1), '180 of 180');
+  assert.equal(one.r.result!.bytes, one.file.length);
+  assert.ok(one.file.equals(two.file), 'it does not say when it was made');
+  assert.ok(!(await made(0, {})).file.equals((await made(86_400_000, {})).file), 'one that is exported does');
+  const at = (box: string): number => one.file.indexOf(box, 0, 'latin1');
+  assert.ok(at('moov') > 0 && at('moov') < at('mdat'));
+  // the sounds could not be loaded, or there is no encoder for them
+  sounding.none = true;
+  const none = await made(0);
+  sounding.none = false;
+  sounding.supported = false;
+  const without = await made(0);
+  for (const { r, file } of [none, without]) {
+    complete(r);
+    assert.equal(r.result!.sound, false);
+    assert.ok(file.includes('mp4a') && file.includes(Buffer.from([0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80, 0x21, 0x00, 0x49])), 'silence, frame after frame');
+  }
+  assert.equal(none.r.result!.note, NO_SOUND_NOTE);
+  assert.equal(without.r.result!.note, NO_AAC_NOTE.replace(' With ffmpeg installed the video gets its sound.', ''), 'ffmpeg is no help here');
+});
+
 test('the processor\'s encoder on demand, as the checks of the program ask for it', async () => {
   sessionStorage.setItem('kzds.exportMethod', 'software');
   const r = await run({ seconds: 1 });

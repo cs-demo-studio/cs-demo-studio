@@ -424,6 +424,8 @@ button.osd:focus-visible { outline: 1px dotted #f2f2f2; outline-offset: 0.35em; 
 .settings-field .vg-field > label { padding-top: 3px; width: 100px; }
 .settings-note { color: var(--BrightControlText); padding-bottom: 2px; }
 .settings-dirs-note { padding-left: 108px; font-size: 12px; }
+.settings-site .vg-field > label { width: 100px; }
+.settings-site .vg-field > .vg-label-dim { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .settings-status { min-height: 16px; font-size: 12px; }
 .settings-status.is-error { color: var(--BrightControlText); }
 .settings-updates > .vg-label-dim { min-height: 16px; line-height: 16px; }

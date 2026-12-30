@@ -1,6 +1,6 @@
 // The right column of the Export screen: what is exported (the movie, or one clip sent here from
 // the Clips screen), the format and its settings (size, view of a vertical picture, frame rate,
-// quality, HUD, blur quality), the Export button, and the render queue.
+// quality, HUD, blur quality), the Export button, the button for sharing, and the render queue.
 //
 // Sizes and frame rates are only offered when this PC's video encoder takes them: every
 // combination is tried once per run of the program with a one-frame encode (encoderOffers), the
@@ -27,6 +27,7 @@ import { highlightName, itemLength, roundText } from '../highlights/edit.ts';
 import { runDemoExport, runExport } from '../highlights/exportdialog.ts';
 import type { ExportFormat, Project } from '../highlights/project.ts';
 import type { Highlight, HudMode, VerticalView } from '../highlights/types.ts';
+import type { Sharing } from '../share/sharing.ts';
 import { errorText } from '../ui/dom.ts';
 import { messageBox } from '../ui/widgets.ts';
 import { entryMakes, stateText, type QueueEntry } from './queue.ts';
@@ -81,6 +82,7 @@ export class ExportPanel {
   private app: StudioApp;
   private project: Project;
   private queue: ExportQueue;
+  private sharing: Sharing | undefined;
   /** A dim line for "No demo open." and the like; hidden once there is something to show. */
   private head: HTMLElement;
   private body: HTMLElement;
@@ -97,16 +99,18 @@ export class ExportPanel {
   /** The longest side the graphics card draws the 3D view at; 0 = not asked yet. */
   private maxSide = 0;
 
-  constructor(app: StudioApp, project: Project, queue: ExportQueue) {
+  constructor(app: StudioApp, project: Project, queue: ExportQueue, sharing?: Sharing) {
     this.app = app;
     this.project = project;
     this.queue = queue;
+    this.sharing = sharing;
     this.head = el('div.ex-head.vg-label-dim');
     this.body = el('div.hl-tools.vg-scroll');
     this.foot = el('div.hl-foot');
     this.el = el('div.ex-panel', null, el('div.hl-label', null, 'Export'), this.head, this.body, this.foot);
     project.on(() => this.render());
     queue.on(() => this.render());
+    sharing?.on(() => this.render());
     app.on('state', () => this.render());
     app.viewer.canvas.addEventListener?.('webglcontextrestored', () => {
       // what was asked while the graphics card was away says nothing about it
@@ -219,7 +223,7 @@ export class ExportPanel {
     const key = JSON.stringify([
       !!tl, p.ready || p.waitText, p.exporting, p.output, p.format, clip ? highlightName(clip) : null, !!this.app.audio,
       count, movieLength, rows, parts.length, cuts, canExport, makes,
-      this.checked, this.support.size, open, q.running, q.problem(),
+      this.checked, this.support.size, open, q.running, q.problem(), !!this.sharing?.open,
       q.entries.map((e) => [e.id, e.state, e.state === 'rendering' ? Math.round(e.progress * 100) : 0, e.note]),
     ]);
     if (key === this.key) return;
@@ -319,7 +323,11 @@ export class ExportPanel {
     });
     go.classList.add('is-next-step');
     if (makes) this.foot.append(el('div.hl-foot-line', null, el('span', { title: SIZE_TITLE }, makes)));
-    this.foot.append(add, go);
+    // (sharing always makes a video of its own, whatever the format above says)
+    const share = this.sharing?.open ? vgButton(movie ? 'Share movie...' : 'Share clip...', () => this.sharing!.start(p.target), {
+      disabled: p.exporting || (movie && !(p.movieLength() > 0)), title: this.sharing.hint(movie ? 'movie' : 'clip'),
+    }) : null;
+    this.foot.append(share ? el('div.ex-ways', null, add, share) : add, go);
 
     // ---- queue
     this.body.append(this.queueGroup());

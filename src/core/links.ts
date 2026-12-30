@@ -1,5 +1,5 @@
-// The program's pages on GitHub, and the page of the game. The updater reads the same repository
-// (build.publish in package.json).
+// The program's pages on GitHub, the page of the game and the web site for shared clips. The updater reads the same
+// repository (build.publish in package.json).
 
 export const REPO_URL = 'https://github.com/cs-demo-studio/cs-demo-studio';
 
@@ -18,3 +18,8 @@ export const GAME_PAGE = 'https://store.steampowered.com/app/10/CounterStrike/';
 
 /** The form for a problem report (.github/ISSUE_TEMPLATE/bug_report.yml). */
 export const REPORT_PAGE = `${REPO_URL}/issues/new?template=bug_report.yml`;
+
+/** The web site for shared clips, and whether it is open. While it is not, the program shows nothing of sharing. Only the
+ *  local server reads these (server/clipsite.ts); KZDS_SITE=<address> in the environment switches another address on. */
+export const CLIP_SITE = 'https://clips.pugstars.xyz';
+export const CLIP_SITE_OPEN: boolean = false;

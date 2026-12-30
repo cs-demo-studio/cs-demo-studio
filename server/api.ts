@@ -1,6 +1,6 @@
 // Local API used by the app (mounted into the Vite dev server and served by server/main.ts).
-// Game files, demo list, demo bytes, settings, video export (server/export.ts), Explorer, and
-// the app window lifecycle (so server/main.ts can quit when the window closes).
+// Game files, demo list, demo bytes, settings, video export (server/export.ts), Explorer, sharing a
+// clip (server/share.ts), and the app window lifecycle (so server/main.ts can quit when the window closes).
 // See docs/DESIGN.md, "Server API".
 import './env.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -16,6 +16,7 @@ import { downloadedDemoFiles, setDownloadDir } from './sources/downloads.ts';
 import { siteRoutes } from './sources/routes.ts';
 import { contentFile, contentRoutes, isFetched } from './content.ts';
 import { EDITS_DIR, editsRoutes } from './edits.ts';
+import { shareRoutes } from './share.ts';
 import { APP_NAME } from '../src/core/product.ts';
 import { SIDECAR_BYTES } from '../src/core/sidecar.ts';
 
@@ -396,6 +397,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
     if (url.pathname.startsWith('/api/sites')) { await loadConfig(); if (await siteRoutes(req, res, url)) return true; }
     if (await handleExportRoutes(req, res, url, async () => (await loadConfig()).outputDir)) return true;
     if (await editsRoutes(req, res, url)) return true;
+    if (await shareRoutes(req, res, url)) return true;
     if (await contentRoutes(req, res, url, {
       find: resolveGameFile,
       fetchAllowed: async () => (await loadConfig()).fetchServerFiles,

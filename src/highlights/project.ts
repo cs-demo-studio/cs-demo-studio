@@ -1903,9 +1903,12 @@ export class Project {
   }
 
   /** The render job of what the Export screen exports (null when there is nothing). */
-  targetJob(): RenderJob | null {
-    if (this.target.kind === 'movie') return this.movieJob();
-    const h = this.byId(this.target.id);
+  targetJob(): RenderJob | null { return this.jobOf(this.target); }
+
+  /** The render job of the movie, or of one clip by itself with its edits (null when there is nothing). */
+  jobOf(t: ExportTarget): RenderJob | null {
+    if (t.kind === 'movie') return this.movieJob();
+    const h = this.byId(t.id);
     return h ? jobForClip(h, this.clipItems(h), this.output, this.demoPath()) : null;
   }
 

@@ -6,9 +6,15 @@ import { test } from 'node:test';
 import type { ServerApiClient, StudioConfig } from '../src/contract/modules.ts';
 import { smallPage, type SmallElement } from './small-dom.ts';
 
+/** What the local server answers, by route; it does not answer anything else. */
+const answers: Record<string, () => unknown> = {};
 Object.assign(globalThis, {
   localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-  fetch: async () => { throw new Error('no server here'); },
+  fetch: async (url: string) => {
+    if (!answers[url]) throw new Error('no server here');
+    const a = answers[url]();
+    return new Response(a === undefined ? null : JSON.stringify(a), { status: a === undefined ? 204 : 200 });
+  },
 });
 smallPage();
 const { openSettings } = await import('../src/ui/settings.ts');
@@ -159,6 +165,32 @@ test('the splash asks about a new version only in the installed program, and onl
     assert.equal(/asks whether to install it/.test(label.title), asks, JSON.stringify(status));
     await s.press('Cancel');
   }
+});
+
+test('the clip site: who is signed in there, and the way out; nothing of it without a site', async (t) => {
+  t.after(() => { for (const k of Object.keys(answers)) delete answers[k]; });
+  const row = () => windows()[0].querySelector('.settings-site')!, shown = () => row().querySelectorAll('label,span,button').filter((x) => !x.hidden).map((x) => x.textContent);
+  let s = await open(t);
+  assert.equal(row().hidden, true, 'the server does not answer');
+  await s.press('Cancel');
+  answers['/api/share'] = () => ({ open: false, host: '', name: null });
+  s = await open(t);
+  assert.equal(row().hidden, true);
+  await s.press('Cancel');
+  answers['/api/share'] = () => ({ open: true, host: 'clips.test', name: null });
+  s = await open(t);
+  assert.deepEqual([row().hidden, shown()], [false, ['Clip site', 'Not signed in']]);
+  await s.press('Cancel');
+  answers['/api/share'] = () => ({ open: true, host: 'clips.test', name: 'jean' });
+  let out = 0;
+  answers['/api/share/signout'] = () => { out++; return undefined; };
+  s = await open(t);
+  assert.deepEqual(shown(), ['Clip site', 'Signed in as jean', 'Sign out']);
+  row().querySelector('button')!.click();
+  await turn();
+  assert.deepEqual([out, shown()], [1, ['Clip site', 'Not signed in']]);
+  await s.press('OK');
+  assert.deepEqual(s.sent, [{}], 'it is none of the settings');
 });
 
 test('a demo folder that was just added and is not there is named once, one from before is not', async (t) => {

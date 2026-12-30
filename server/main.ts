@@ -13,6 +13,7 @@ import { promises as fsp, existsSync, createReadStream, readdirSync, statSync } 
 import path from 'node:path';
 import { handleApi, pageEvents } from './api.ts';
 import { activeExportCount, cancelAllExports, cleanStaleExports } from './export.ts';
+import { activeShareCount, cleanStaleShares, stopAllShares } from './share.ts';
 import { cleanStaleDownloads, stopAllDownloads } from './sources/downloads.ts';
 import { APP_NAME } from '../src/core/product.ts';
 
@@ -168,6 +169,7 @@ async function main(): Promise<void> {
   server.listen(PORT, HOST, () => {
     // partial videos and downloads that never finished (program closed by force or crashed)
     void cleanStaleExports();
+    void cleanStaleShares();
     void cleanStaleDownloads();
     console.log(`${APP_NAME} is running at ${URL_BASE}`);
     console.log('Close the app window to quit (or press Ctrl+C here).');
@@ -182,7 +184,7 @@ async function main(): Promise<void> {
       if (timer) { clearTimeout(timer); timer = null; }
       if (open > 0) return;
       const check = () => {
-        if (activeExportCount() > 0) { timer = setTimeout(check, 10_000); return; }
+        if (activeExportCount() + activeShareCount() > 0) { timer = setTimeout(check, 10_000); return; }
         console.log(`The app window was closed; ${APP_NAME} stops.`);
         void stopAllDownloads().finally(() => process.exit(0));
       };
@@ -190,12 +192,12 @@ async function main(): Promise<void> {
     };
   }
 
-  // Ctrl+C or closing the console window: unfinished videos and downloads are deleted first (a
+  // Ctrl+C or closing the console window: unfinished videos, shares and downloads are deleted first (a
   // second Ctrl+C quits at once)
   for (const sig of ['SIGINT', 'SIGHUP'] as const) {
     process.once(sig, () => {
       console.log(`${APP_NAME} stops.`);
-      void Promise.all([cancelAllExports().catch(() => 0), stopAllDownloads().catch(() => 0)]).finally(() => process.exit(0));
+      void Promise.all([cancelAllExports().catch(() => 0), stopAllShares().catch(() => 0), stopAllDownloads().catch(() => 0)]).finally(() => process.exit(0));
     });
   }
 }

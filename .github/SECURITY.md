@@ -28,7 +28,9 @@ Things that are in scope:
 - the update mechanism: updates come from this repository's Releases, and copies from version 3.2.0 on only
   take one that carries the owner's signature. Older copies do not check;
 - the web sites with demos: the built-in ones and the ones a person adds (for example a crafted page or
-  zip). A site on the internet must not lead the program to your own PC or network.
+  zip). A site on the internet must not lead the program to your own PC or network;
+- sharing a clip: the answer of the browser that the program waits for on 127.0.0.1, the key for the
+  clip site that it keeps (encrypted by Windows), and that this key goes to the clip site only.
 
 ## Is the download the real one?
 

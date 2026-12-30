@@ -60,8 +60,8 @@ export interface Mp4MuxerOptions {
   audio?: Mp4AudioTrack | null;
   /** seconds of one track written before switching to the other (default 0.5) */
   chunkDuration?: number;
-  /** creation time, Unix seconds (default: now) */
-  creationTime?: number;
+  /** creation time, Unix seconds (default: now); null: the file does not say */
+  creationTime?: number | null;
   /** bytes kept free after ftyp for the moov (see estimateMoovBytes); 0 = moov at the end */
   reserveMoov?: number;
 }
@@ -165,7 +165,7 @@ export class Mp4Muxer {
     this.videoCfg = opts.video ?? null;
     this.audioCfg = opts.audio ?? null;
     this.chunkDuration = opts.chunkDuration ?? 0.5;
-    this.creationTime = Math.floor(opts.creationTime ?? Date.now() / 1000);
+    this.creationTime = opts.creationTime === null ? -MP4_EPOCH_OFFSET : Math.floor(opts.creationTime ?? Date.now() / 1000);
     if (!this.videoCfg && !this.audioCfg) throw new Error('an MP4 needs at least one track');
     if (this.videoCfg) {
       const v = this.videoCfg;
