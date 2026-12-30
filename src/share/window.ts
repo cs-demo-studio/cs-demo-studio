@@ -10,7 +10,7 @@ import { desktop } from '../app/desktop.ts';
 import { whenDemoOpens } from '../app/loaddemo.ts';
 import { SAMPLE } from '../app/sample.ts';
 import { fmtLength } from '../clips/dom.ts';
-import { expectedBytes, outputText, sizeText } from '../clips/output.ts';
+import { outputText, sizeText } from '../clips/output.ts';
 import { planJob } from '../clips/plan.ts';
 import { pause, throwIfAborted, untilAborted } from '../clips/wait.ts';
 import { TITLE_MOST, type ShareFacts, type ShareStatus } from '../contract/share.ts';
@@ -23,7 +23,7 @@ import { clear, errorText, h, setText, toggleClass } from '../ui/dom.ts';
 import { button, checkBox, Dialog, messageBox, ProgressBar } from '../ui/widgets.ts';
 import type { ShareApi } from './api.ts';
 import { makeShare, MAKING, type Made } from './make.ts';
-import { factsFor, killsIn, pictureFrame, previewPart, sendingCost, shareOutput, Steps, titleFor, tooLong, uploadText } from './plan.ts';
+import { factsFor, killsIn, pictureFrame, previewPart, sendingCost, shareOutput, Steps, titleFor, tooLong, tooShort, uploadBytes, uploadText } from './plan.ts';
 
 export const SAMPLE_CLIP = 'This is a clip of the sample match. Share one from a demo of your own.';
 /** The last choice of the tick. */
@@ -31,6 +31,8 @@ const LISTED_KEY = 'kzds.shareListed';
 /** Between two looks at the browser's answer, and at an upload. */
 const ANSWER_MS = 500, STATUS_MS = 250;
 const ALIVE_MS = 60_000;
+/** An Enter this soon after the window has opened belongs to the button that opened it. */
+const ENTER_MS = 500;
 
 /** What the window needs of the program. */
 export interface SharePlaces {
@@ -70,6 +72,8 @@ class ShareWindow {
   private first: Highlight | undefined;
   /** Who is signed in as far as the program knows; undefined while it has to ask the site. */
   private name: string | null | undefined;
+  /** What the site is called. */
+  private host = 'the clip site';
   /** What runs now. */
   private work: AbortController | null = null;
   private alive: ReturnType<typeof setInterval> | undefined;
@@ -97,20 +101,27 @@ class ShareWindow {
     const plan = planJob(this.job), clips = [...new Set(this.job.clips.map((c) => project.byId(c.highlightId)))].filter((c): c is Highlight => !!c);
     const { output } = this.job, kills = killsIn(plan, (id) => project.byId(id), (slot, t) => tl.nameAt(slot, t));
     this.seconds = plan.duration;
-    this.frame = pictureFrame(plan, kills, output.fps);
+    // (only through a player's eyes there is a flashbang to be blinded by)
+    const { showWhiteout } = this.job.show ?? app.state;
+    this.frame = pictureFrame(plan, kills, output.fps, (t) => Math.max(0, ...plan.at(t).layers.map(({ camera: c, demoTime }) => (c.mode === 'pov' ? app.viewer.covered?.(c.slot, demoTime, showWhiteout) ?? 0 : 0))));
     this.facts = factsFor(plan, output, clips, tl.info.mapName, kills);
     this.suggestion = titleFor(clips, tl.info.mapName, movie);
 
     this.dlg = new Dialog(movie ? 'Share movie' : 'Share clip', { width: 600, onClose: () => this.leave() });
     this.title = h('input.vg-input', { type: 'text', spellcheck: false, maxLength: TITLE_MOST, placeholder: this.suggestion });
     this.title.value = this.suggestion;
-    this.title.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); this.dlg.buttons.querySelector<HTMLElement>('.is-default')?.click(); } });
     this.listed = checkBox('Show it on the home page', wasListed(), () => {});
     this.form = h('div.share-main', null, h('label.vg-label', null, 'Title', this.title), this.listed.el,
       h('div.vg-label-dim', null, 'Without the tick it is in no list. People need the link to watch it.'));
+    const since = performance.now();
+    this.form.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Enter') return;
+      ev.preventDefault();
+      if (!ev.repeat && performance.now() - since > ENTER_MS) this.dlg.buttons.querySelector<HTMLElement>('.is-default')?.click();
+    });
     this.page = h('div.share-main', { hidden: true });
     this.picture = h('div.share-picture', null, this.still);
-    setText(this.about, `${outputText(output)}, ${fmtLength(this.seconds)}, about ${sizeText(expectedBytes(output, this.seconds))}`);
+    setText(this.about, `${outputText(output)}, ${fmtLength(this.seconds)}, about ${sizeText(uploadBytes(output, this.seconds))} to upload`);
     this.dlg.body.insertBefore(h('div.share', null, h('div.share-top', null, this.picture, this.form, this.page), this.about, this.bar.el, this.line), this.dlg.buttons);
     // another demo takes the place of the one that this clip is from; a video that is made does not need it any more
     this.forget = whenDemoOpens(() => { if (!this.made) this.cancel(); });
@@ -146,27 +157,32 @@ class ShareWindow {
     this.dlg.fit();
   }
 
-  /** Before Upload: who is signed in, or that the clip is too long. */
+  /** Before Upload: who is signed in, or that the clip is too long or too short. */
   private ready(): void {
     this.bar.el.hidden = true;
     toggleClass(this.line, 'is-problem', false);
     this.open(true);
     const [upload] = this.buttons(['Upload', () => void this.go(), true], ['Cancel', () => this.cancel()]);
-    if (tooLong(this.seconds)) {
+    if (tooLong(this.seconds) || tooShort(this.seconds)) {
       upload.disabled = true;
       toggleClass(this.line, 'is-problem', true);
-      this.say(`A shared clip can be up to 3 minutes long. This one is ${fmtLength(this.seconds)}.`);
+      this.say(tooShort(this.seconds) ? 'This clip is too short to share.' : `A shared clip can be up to 3 minutes long. This one is ${fmtLength(this.seconds)}.`);
       return;
     }
     this.say('');
-    this.places.api.state().then(({ name }) => { if (!this.work && !this.ended) this.whoIsThere(name); }, (err: unknown) => this.problem(err));
+    this.places.api.state().then(({ host, name }) => { this.host = host; if (!this.work && !this.ended) this.whoIsThere(name); }, (err: unknown) => { if (!this.work) this.problem(err); });
   }
 
   private whoIsThere(name: string | null): void {
     this.name = name;
     if (name === null) { this.say('You are not signed in. Your browser opens when you press Upload.'); return; }
     this.say(`You are signed in as ${name}.`, button('Sign out', () => {
-      void this.places.api.signOut().then(() => this.whoIsThere(null), (err: unknown) => this.problem(err));
+      this.places.api.signOut().then(() => {
+        if (this.work || this.ended) return;
+        this.whoIsThere(null);
+        // (the button that had the keyboard is gone)
+        this.dlg.buttons.querySelector<HTMLElement>('.is-default')?.focus();
+      }, (err: unknown) => { if (!this.work) this.problem(err); });
     }, { cls: 'is-small' }));
   }
 
@@ -231,7 +247,7 @@ class ShareWindow {
         }
         // (the site is asked first whether they may share one more clip today, so that no video is made for nothing)
         this.busy(0);
-        this.running(this.made ? uploadText(0, this.made.bytes) : MAKING, true);
+        this.running(`Connecting to ${this.host}...`, true);
         this.name = await api.check(signal);
         if (this.name === null) continue;
         this.made ??= await this.make(steps, signal);

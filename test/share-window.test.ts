@@ -161,7 +161,7 @@ async function open(o: Setup = {}): Promise<Shown> {
   await pause(5);
   if (windows().length && !/sample/.test(s.text())) {
     assert.equal(paused, true, 'nothing plays behind the window');
-    await s.until(/signed in|up to 3 minutes/);
+    await s.until(/signed in|up to 3 minutes|too short/);
   }
   return s;
 }
@@ -202,7 +202,7 @@ run('it shows what is shared, and waits for Upload', async () => {
   assert.equal(s.title().value, 'Nightjar 4K on de_inferno');
   assert.equal(s.tick().checked, true);
   assert.match(s.text(), /Show it on the home pageWithout the tick it is in no list\. People need the link to watch it\./);
-  assert.match(s.text(), /1920 x 1080, 60 fps, 0:04, about 4\.9 MB/);
+  assert.match(s.text(), /1920 x 1080, 60 fps, 0:04, about 5\.4 MB to upload/);
   assert.equal(s.line(), 'You are not signed in. Your browser opens when you press Upload.');
   assert.deepEqual(s.buttons(), ['Upload <', 'Cancel']);
   assert.equal(windows()[0].querySelector('img')!.getAttribute('src') ?? (windows()[0].querySelector('img') as unknown as { src: string }).src, 'data:picture');
@@ -235,6 +235,23 @@ run('a clip that is longer than three minutes cannot be uploaded, and the window
   just.press('Cancel');
 });
 
+run('a clip that is hardly there cannot be uploaded either', async () => {
+  const s = await open({ seconds: 0.3, kills: [] });
+  assert.deepEqual([s.line(), s.buttons()], ['This clip is too short to share.', ['Upload (off) <', 'Cancel']]);
+  s.press('Cancel');
+});
+
+run('the Enter that has opened the window uploads nothing, held down or pressed twice; a later one does, also on the tick', async () => {
+  await signedIn();
+  const s = await open();
+  s.title().press('Enter');
+  for (let i = 0; i < 20; i++) { s.title().press('Enter', { repeat: true }); await pause(50); }
+  assert.deepEqual([site.asked, s.buttons()], [[], ['Upload <', 'Cancel']]);
+  s.tick().press('Enter');
+  await s.until('Clip shared');
+  s.press('Close');
+});
+
 run('a clip of the sample match: a message, and nothing else', async () => {
   for (const movie of [false, true]) {
     const s = await open({ movie, state: { demoPath: SAMPLE.path } });
@@ -256,6 +273,8 @@ run('another demo is opened while the window waits: it closes', async () => {
 // ------------------------------------------------------------------ the whole way
 
 run('the whole way: signing in, making, uploading, the link', async () => {
+  // (long enough to be read)
+  wrong('GET /api/program/me', 'late');
   const s = await open();
   s.press('Upload');
   await s.until('Sign in in your browser, then come back here.');
@@ -275,7 +294,7 @@ run('the whole way: signing in, making, uploading, the link', async () => {
   assert.deepEqual([link.value, clipboard], [`${site.url}/c/${c.id}`, `${site.url}/c/${c.id}`]);
   assert.doesNotMatch(s.text(), /before|No sound/);
   // what it said on the way
-  assert.deepEqual(s.lines, ['Sign in in your browser, then come back here.', 'Making the video...', 'Making the video... n of 240 frames', 'Uploading... n of 5.8 MB']);
+  assert.deepEqual(s.lines, ['Sign in in your browser, then come back here.', `Connecting to ${new URL(site.url).host}...`, 'Making the video...', 'Making the video... n of 240 frames', 'Uploading... n of 5.8 MB']);
   // Windows was told all the time, and the bar never went back
   const went = busy.slice(1, -1).map((b) => { assert.equal(b?.what, 'share'); return b!.progress; });
   assert.deepEqual([...went].sort((a, b) => a - b), went);
@@ -283,7 +302,7 @@ run('the whole way: signing in, making, uploading, the link', async () => {
   // what the site has
   assert.deepEqual({ ...c.said, files: 0 }, {
     title: 'Nightjar 4K on de_inferno', listed: true, map: 'de_inferno', player: 'Nightjar', badges: ['4K', '1v1 clutch'],
-    kills: [{ at: 1, weapon: 'deagle', headshot: true, victim: 'kestrel' }, { at: 2.5, weapon: 'deagle', headshot: false, victim: 'Wren' }],
+    kills: [{ at: 1, weapon: 'deagle', headshot: true, victim: 'kestrel', killer: 'Nightjar' }, { at: 2.5, weapon: 'deagle', headshot: false, victim: 'Wren', killer: 'Nightjar' }],
     seconds: 4, width: 1920, height: 1080, fps: 60, files: 0,
   });
   // the picture is a frame of the video: 0.15 s after the first kill. Nothing was drawn for it alone, only 120 pictures of
@@ -308,8 +327,25 @@ run('who is signed in is said, and can sign out', async () => {
   assert.equal(s.line(), 'You are signed in as jean.');
   s.press('Sign out');
   await s.until('You are not signed in.');
-  assert.equal(site.tokens.size, 0);
+  assert.equal((page as unknown as { activeElement: SmallElement }).activeElement, s.button('Upload'), 'the button that had the keyboard is gone');
+  await s.until(() => site.tokens.size === 0);
   s.press('Cancel');
+});
+
+run('Upload right after Sign out: what is said to the sign-out late does not stand over what runs', async () => {
+  await signedIn();
+  const s = await open(), { api } = s.places, out = api.signOut.bind(api);
+  let answer = (): void => {};
+  api.signOut = async () => { await out(); await new Promise<void>((r) => { answer = r; }); };
+  s.press('Sign out');
+  s.press('Upload');
+  await s.until('Sign in in your browser, then come back here.');
+  answer();
+  await pause(50);
+  assert.deepEqual([s.line(), s.buttons()], ['Sign in in your browser, then come back here.', ['Cancel']]);
+  await s.browse();
+  await s.until('Clip shared');
+  s.press('Close');
 });
 
 run('the title and the tick go along, Enter is Upload, and the tick is remembered', async () => {
@@ -317,6 +353,7 @@ run('the title and the tick go along, Enter is Upload, and the tick is remembere
   let s = await open();
   s.title().value = '  My clip  ';
   s.tick().checked = false;
+  await pause(600);
   s.title().press('Enter');
   await s.until('Clip shared');
   assert.deepEqual([online()[0].said.title, online()[0].said.listed], ['My clip', false]);
@@ -354,7 +391,7 @@ run('the same clip once more: the site has it already, and the link is the one f
 run('a long clip gets a smaller video beside the large one, under one bar', async () => {
   await signedIn();
   const s = await open({ seconds: 60, kills: [130] });
-  assert.match(s.text(), /1:00, about 73 MB/);
+  assert.match(s.text(), /1:00, about 118 MB to upload/);
   s.press('Upload');
   const totals = new Set<string>(), counted: number[] = [];
   await s.until(() => { const m = /(\d+) of (\d+) frames/.exec(s.line()); if (m) { counted.push(Number(m[1])); totals.add(m[2]); } return /Clip shared/.test(s.text()); });
@@ -446,6 +483,18 @@ run('the graphics card restarts in the moment of the picture: the picture is not
   s.press('Upload');
   await s.until('Clip shared');
   assert.equal(shows(online()[0], 'picture'), '@101.1500 1280x720');
+  s.press('Close');
+});
+
+run('a flashbang goes off at the first kill: the picture is the second one', async () => {
+  await signedIn();
+  const asked: unknown[][] = [];
+  view.covered = (...a) => { asked.push(a); return a[1] < 102 ? 0.8 : 0; };
+  const s = await open({ state: { showWhiteout: true } });
+  s.press('Upload');
+  await s.until('Clip shared');
+  assert.deepEqual([shows(online()[0], 'picture'), shows(online()[0], 'thumb')], ['@102.6500 1280x720', '@102.6500 640x360']);
+  assert.deepEqual(asked.map(([slot, , whiteout]) => [slot, whiteout]), [[3, true], [3, true]]);
   s.press('Close');
 });
 

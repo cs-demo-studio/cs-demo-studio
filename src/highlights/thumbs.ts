@@ -1,8 +1,9 @@
-// Thumbnail pictures of clips: one raw frame (no effects) at the first kill, rendered through
-// the same engine as the preview, a few at a time between the main view's frames, and kept for
-// as long as the demo is open.
+// Thumbnail pictures of clips: one raw frame (no effects) at the first kill that can be seen, rendered
+// through the same engine as the preview, a few at a time between the main view's frames, and kept
+// for as long as the demo is open.
 import type { StudioApp } from '../app/app.ts';
 import { createJobSource } from '../clips/compositor.ts';
+import { clearest, near } from './clearest.ts';
 import { jobForClip } from './edit.ts';
 import type { Highlight } from './types.ts';
 
@@ -22,11 +23,13 @@ export class Thumbs {
     app.on('timeline', () => { this.cache.clear(); this.waiting.clear(); });
   }
 
-  /** The moment the thumbnail shows: a beat before the first kill, else the middle. */
+  /** The moment the thumbnail shows: a beat before the first kill, else the middle. While a flashbang covers that, a beat
+   *  before the next kill that can be seen, or the nearest moment. */
   private momentOf(h: Highlight): number {
-    const k = h.kills.find((x) => x.time >= h.start && x.time <= h.end);
-    const t = k ? k.time - 0.15 : (h.start + h.end) / 2;
-    return Math.min(h.end - 0.05, Math.max(h.start, t));
+    const { viewer, state } = this.app, last = Math.max(h.start, h.end - 0.05);
+    const kills = h.kills.filter((k) => k.time >= h.start && k.time <= h.end).map((k) => Math.min(last, Math.max(h.start, k.time - 0.15)));
+    if (!kills.length) kills.push(Math.min(last, (h.start + h.end) / 2));
+    return clearest([...kills, ...near(kills[0], h.start, last)], (t) => viewer.covered?.(h.slot, t, state.showWhiteout) ?? 0);
   }
 
   private keyOf(h: Highlight): string {

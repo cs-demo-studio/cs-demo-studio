@@ -134,7 +134,7 @@ let downloadsApi: { activeDownloadCount(): number; stopAllDownloads(): Promise<n
 /** Fetches of server files by the local server (loaded with it). */
 let contentApi: { activeContentJobs(): number; stopAllContentJobs(): Promise<unknown> } | null = null;
 /** Clips that are being shared by the local server (loaded with it). */
-let shareApi: { activeShareCount(): number; stopAllShares(): Promise<number>; cleanStaleShares(): Promise<void> } | null = null;
+let shareApi: { activeShareCount(): number; stopAllShares(): Promise<number>; giveUpShares(): void; cleanStaleShares(): Promise<void> } | null = null;
 /** Settings and edits the local server is writing right now. */
 const writes = new Set<Promise<unknown>>();
 /** The way out is free: the window closes without being held. */
@@ -290,6 +290,8 @@ function stayOpen(): void {
 }
 
 const pageSave = new PageSave((id) => win?.webContents.send('kzds:save', id));
+/** Takes the question away that asks whether to stop what runs: it has come to its end by itself. */
+let workIsOver = (): void => {};
 
 const STOP_TEXT: Record<Busy['what'], { message: string; quit: string; update: string; stay: string }> = {
   export: {
@@ -330,11 +332,16 @@ async function leave(action: 'quit' | 'update'): Promise<'stay' | 'go' | 'go at 
     r = await prepareToLeave({
       working: () => busy.now?.what ?? (runningExports() ? 'export' : null),
       confirmStop: async (what) => {
-        const t = STOP_TEXT[what];
-        return SMOKE || await askToLeave({
+        const t = STOP_TEXT[what], over = new AbortController();
+        // (then the program stays open, and they see what has become of it)
+        workIsOver = () => over.abort();
+        const stop = SMOKE || await askToLeave({
           type: 'question', message: t.message, detail: t[action],
-          buttons: [t.stay, action === 'update' ? 'Restart and update' : 'Quit'], defaultId: 0, cancelId: 0,
+          buttons: [t.stay, action === 'update' ? 'Restart and update' : 'Quit'], defaultId: 0, cancelId: 0, signal: over.signal,
         }) === 1;
+        workIsOver = () => {};
+        if (stop && what === 'share') shareApi?.giveUpShares();
+        return stop;
       },
       save: async () => {
         const saved = await pageSave.ask();
@@ -389,6 +396,7 @@ const busy = new BusyState({
     else win.setProgressBar(p, { mode: 'normal' });
   },
   finished: () => {
+    workIsOver();
     // the taskbar button flashes until the person looks at the window
     const w = win;
     if (SMOKE || !w || w.isDestroyed() || w.isFocused()) return;

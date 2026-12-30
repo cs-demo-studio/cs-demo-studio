@@ -19,7 +19,7 @@ import { tidy } from './tidy.ts';
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'kzds-share-test-'));
 after(() => tidy(dir));
-const DATA = path.join(dir, 'data'), VIDEOS = path.join(dir, 'videos'), TOKEN_FILE = path.join(DATA, 'clip-site.json'), SHARES = path.join(DATA, 'tmp', 'share');
+const DATA = path.join(dir, 'data'), VIDEOS = path.join(dir, 'videos'), TOKEN_FILE = path.join(DATA, 'clip-site.json'), OWED = path.join(DATA, 'clip-site-delete.json'), SHARES = path.join(DATA, 'tmp', 'share');
 Object.assign(process.env, { KZDS_DATA_DIR: DATA, KZDS_VIDEOS_DIR: VIDEOS, KZDS_KZ_OFFLINE: '1' });
 delete process.env.KZDS_SITE;
 
@@ -34,7 +34,7 @@ const said: string[] = [];
 const secrets = new Set<string>();
 let site: ClipSite;
 beforeEach(async () => {
-  Object.assign(patience, usual, { againMs: [10, 20, 30], lateMs: 2_000, quickMs: 300, endMs: 2_000 });
+  Object.assign(patience, usual, { againMs: [10, 20, 30], lateMs: 2_000, quickMs: 300, endMs: 2_000, owedMs: 1e9 });
   site = await clipSite();
   process.env.KZDS_SITE = site.url;
   console.log = console.warn = console.error = (...a: unknown[]) => { said.push(a.map((x) => (x instanceof Error ? x.stack : String(x))).join(' ')); };
@@ -43,7 +43,10 @@ afterEach(async () => {
   Object.assign(console, { log, warn, error });
   Object.assign(site, { trouble: () => {}, speed: Infinity });
   await share.stopAllShares();
+  // (nothing is owed to a site that is gone)
+  if (existsSync(OWED)) { await signIn(); await call('POST', 'check', {}); }
   await call('POST', 'signout', {});
+  await until(() => share.activeShareCount() === 0);
   await site.close();
   for (const s of site.secrets) if (s) secrets.add(s);
 });
@@ -79,7 +82,7 @@ const JPEG = new Uint8Array(3000).fill(7);
 JPEG.set([0xff, 0xd8]);
 const FACTS: ShareFacts = {
   title: 'Nightjar 4K on de_inferno', listed: true, map: 'de_inferno', player: 'Nightjar', badges: ['4K', '1v1 clutch'],
-  kills: [{ at: 1.42, weapon: 'deagle', headshot: true, victim: 'kestrel' }], seconds: 1.5, width: 1920, height: 1080, fps: 60,
+  kills: [{ at: 1.42, weapon: 'deagle', headshot: true, victim: 'kestrel', killer: 'Nightjar' }], seconds: 1.5, width: 1920, height: 1080, fps: 60,
 };
 
 /** Sends a file as the page does: the bytes in order, then the sizes that are known last. */
@@ -259,7 +262,8 @@ test('the token is in a file of its own, and only there', async () => {
   process.env.KZDS_SITE = site.url;
   assert.equal(await name(), 'jean');
   assert.equal((await call('POST', 'signout', {})).status, 204);
-  assert.deepEqual([await name(), existsSync(TOKEN_FILE), site.tokens.size], [null, false, 0], 'signed out here and there');
+  assert.deepEqual([await name(), existsSync(TOKEN_FILE)], [null, false], 'signed out here');
+  await until(() => !site.tokens.size);
 });
 
 test('the installed program has the token encrypted, and keeps it in memory only when that does not work', async () => {
@@ -433,11 +437,53 @@ test('it breaks every time: the person is asked, and the next try sends only wha
 
 test('a site that is silent is a broken connection too', async () => {
   await signIn();
-  patience.silentMs = 80;
-  wrong('POST /api/clips', 'silent');
-  const end = await sent(await made());
-  assert.deepEqual([end.state, end.error], ['failed', `${new URL(site.url).host} did not answer. Check your internet connection and try again.`]);
-  assert.equal(site.asked.filter((x) => x === 'POST /api/clips').length, 4);
+  Object.assign(patience, { silentMs: 90, askMs: 80 });
+  for (const what of ['POST /api/clips', 'PUT /api/clips/<clip>/video']) {
+    wrong(what, 'silent');
+    const end = await sent(await made());
+    assert.deepEqual([end.state, end.error], ['failed', `${new URL(site.url).host} did not answer. Check your internet connection and try again.`]);
+    assert.equal(site.asked.filter((x) => x === what).length, 4, what);
+  }
+});
+
+test('the question before a video is made does not take minutes when the site is silent', async () => {
+  assert.ok(usual.askMs <= 15_000);
+  await signIn();
+  patience.askMs = 80;
+  wrong('GET /api/program/me', 'silent');
+  const r = await call('POST', 'check', {});
+  assert.deepEqual([r.status, r.json.error], [502, `${new URL(site.url).host} did not answer. Check your internet connection and try again.`]);
+  assert.equal(site.asked.filter((x) => x === 'GET /api/program/me').length, 2);
+});
+
+test('a connection that ends without an answer, or with something else, is one that broke', async () => {
+  let says = '';
+  const odd = net.createServer((s) => { s.on('error', () => {}); s.once('data', () => { s.end(says); }); });
+  await new Promise<void>((r) => { odd.listen(0, '127.0.0.1', r); });
+  try {
+    process.env.KZDS_SITE = `http://127.0.0.1:${(odd.address() as net.AddressInfo).port}`;
+    for (says of ['', 'HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: other\r\n\r\n', 'SSH-2.0-OpenSSH_9.6\r\n', 'HTTP/1.1 200 OK\r\nContent-Length: 90\r\n\r\n{"name":']) {
+      const r = await Promise.race([askSite('GET', '/api/program/me').then(() => 'an answer', (err: unknown) => err), wait(5_000).then(() => 'nothing at all')]);
+      assert.ok(r instanceof SiteError && r.trouble === 'broken', `${JSON.stringify(says)}: ${String(r)}`);
+    }
+  } finally { await new Promise((r) => { odd.close(r); }); }
+});
+
+test('somebody on the way answers in the place of the site, with a page: nothing is taken for done', async () => {
+  await signIn();
+  const strange = `${new URL(site.url).host} gave an answer that the program does not understand. Try again later.`;
+  for (const what of ['POST /api/clips', 'PUT /api/clips/<clip>/video', 'POST /api/clips/<clip>/done']) {
+    let times = 0;
+    site.trouble = (w) => (w === what && ++times <= 4 ? 'page' : undefined);
+    const id = await made(), end = await sent(id, { title: what });
+    assert.deepEqual([end.state, end.error, online().length], ['failed', strange, 0], what);
+    assert.equal((await sent(id, { title: what })).state, 'done', what);
+    assert.equal(online()[0].files.size, 3);
+    await call('POST', `cancel?id=${id}`);
+    await nothingLeft();
+  }
+  wrong('GET /api/program/me', 'page');
+  assert.equal((await call('POST', 'check', {})).json.error, strange);
 });
 
 test('a problem of the site itself is tried again, a no is not', async () => {
@@ -482,6 +528,49 @@ test('another title after a no: the site gets it as a new clip, and the old try 
   await until(() => site.clips.size === 1);
   assert.equal(online()[0].said.title, 'Another title');
   assert.equal(online()[0].files.size, 3, 'with all its files');
+});
+
+test('the clip got online and no answer came through. With another title it is a new clip, and the link leads to that one', async () => {
+  await signIn();
+  const id = await made();
+  let times = 0;
+  site.trouble = (w) => (w.endsWith('/done') && ++times <= 4 ? 'lost' : undefined);
+  assert.equal((await sent(id)).state, 'failed');
+  const [old] = online();
+  // (the site takes its time to delete it, and until then it takes the same video for the old one)
+  site.trouble = (w) => (w.startsWith('DELETE') ? 'late' : undefined);
+  const end = await sent(id, { title: 'Another title' });
+  assert.deepEqual([end.state, end.before, online().map((c) => c.said.title)], ['done', false, ['Another title']]);
+  assert.ok(online()[0].id !== old.id && end.url === `${site.url}/c/${online()[0].id}`, 'a link that works');
+});
+
+test('one answer is lost in the moment when it is done: nobody hears that the clip was shared before', async () => {
+  await signIn();
+  wrong('POST /api/clips/<clip>/done', 'lost', 1);
+  site.trouble = ((lost) => (w, n) => { if (w.endsWith('/done') && n > 1) return { status: 409, error: 'This clip is online already.', url: `${site.url}/c/${[...site.clips.keys()][0]}` }; return lost(w, n); })(site.trouble);
+  const end = await sent(await made());
+  assert.deepEqual([end.state, end.before, end.url], ['done', false, `${site.url}/c/${online()[0].id}`]);
+});
+
+test('the last clip of the day broke off: it can be finished, and the next one has to wait', async () => {
+  await signIn();
+  const id = await made(), none = 'You cannot share any more clips today. Try again tomorrow.';
+  wrong('PUT /api/clips/<clip>/thumb', 'break', 4);
+  assert.equal((await sent(id)).state, 'failed');
+  // (it counts from the moment when the site is told of it)
+  site.uploadsLeft = 0;
+  assert.deepEqual((await call('POST', 'check', {})).json, { name: 'jean' });
+  assert.equal((await sent(id)).state, 'done');
+  assert.equal((await call('POST', 'check', {})).json.error, none);
+});
+
+test('a file that the site has lost meanwhile: the next try sends it again', async () => {
+  await signIn();
+  const id = await made();
+  site.trouble = (w) => { if (w.endsWith('/done')) for (const c of site.clips.values()) c.files.delete('video'); };
+  assert.deepEqual([(await sent(id)).error, (await sent(id)).error], ['The video is missing.', 'The video is missing.']);
+  site.trouble = () => {};
+  assert.equal((await sent(id)).state, 'done');
 });
 
 test('the site has given up on the upload meanwhile: it is told of the clip once more', async () => {
@@ -567,6 +656,109 @@ for (const what of ['POST /api/clips', 'POST /api/clips/<clip>/done']) {
   });
 }
 
+test('Cancel after signing in once more in the middle: the site is asked with the new key', async () => {
+  await signIn();
+  const id = await made();
+  wrong('PUT /api/clips/<clip>/picture', { status: 401 }, 1);
+  assert.equal((await sent(id)).state, 'signed out');
+  site.tokens.clear();
+  await signIn();
+  site.trouble = (w) => (w.endsWith('/picture') ? 'silent' : undefined);
+  await call('POST', `send?id=${id}`, FACTS);
+  await until(() => site.asked.filter((x) => x.endsWith('/picture')).length === 2);
+  await call('POST', `cancel?id=${id}`);
+  await nothingLeft();
+});
+
+test('Cancel while a picture is still on its way from the page: its folder is not made again', async () => {
+  const id = (await call('POST', 'begin', {})).json.id as string;
+  let more = (_b: Buffer | null): void => {};
+  const body = new Readable({ read() {} });
+  more = (b) => { body.push(b); };
+  const req = Object.assign(body, { method: 'POST', url: `/api/share/picture?id=${id}&name=picture`, headers: { host: '127.0.0.1:1', 'content-type': 'application/octet-stream' } });
+  const res = { statusCode: 200, headersSent: false, setHeader() {}, end() { this.headersSent = true; } };
+  const answered = handleApi(req as unknown as IncomingMessage, res as unknown as ServerResponse);
+  more(Buffer.from(JPEG.subarray(0, 1000)));
+  await wait(20);
+  await call('POST', `cancel?id=${id}`);
+  await until(() => share.activeShareCount() === 0);
+  more(Buffer.from(JPEG.subarray(1000)));
+  more(null);
+  await answered;
+  assert.deepEqual([res.statusCode, folders()], [404, []]);
+});
+
+// ------------------------------------------------------------------ given up, and the site cannot be reached
+
+/** A clip that is online, whose person has pressed Cancel because the program did not hear of it. The site is still away. */
+async function owed(): Promise<void> {
+  const id = await made();
+  let done = false;
+  site.trouble = (w) => { if (done) return 'break'; if (w.endsWith('/done')) { done = true; return 'lost'; } };
+  await call('POST', `send?id=${id}`, FACTS);
+  await until(async () => (await status(id)).again);
+  await call('POST', `cancel?id=${id}`);
+  await until(() => share.activeShareCount() === 0);
+  assert.deepEqual([online().length, folders()], [1, []]);
+}
+
+test('Cancel in the moment when the clip got online and the connection broke: it is deleted before the next one is shared', async () => {
+  await signIn();
+  await owed();
+  const kept = readFileSync(OWED, 'utf8');
+  assert.ok(kept.includes(online()[0].id) && !/jean|Nightjar/.test(kept), kept);
+  site.trouble = () => {};
+  site.uploadsLeft = 0;
+  site.trouble = (w) => { if (w.startsWith('DELETE')) site.uploadsLeft = 1; };
+  assert.deepEqual((await call('POST', 'check', {})).json, { name: 'jean' }, 'and it does not count any more');
+  assert.deepEqual([site.clips.size, existsSync(OWED)], [0, false]);
+});
+
+test('... or by itself, as soon as the site is there again', async () => {
+  patience.owedMs = 40;
+  await signIn();
+  await owed();
+  const asked = site.asked.length;
+  await until(() => site.asked.length > asked + 2);
+  assert.equal(online().length, 1);
+  site.trouble = () => {};
+  await until(() => site.clips.size === 0 && !existsSync(OWED));
+  const after = site.asked.length;
+  await wait(200);
+  assert.equal(site.asked.length, after, 'and then nobody asks any more');
+});
+
+test('... or at the next start of the program, for the person whose clip it is', async () => {
+  await signIn();
+  await owed();
+  site.trouble = () => {};
+  const next = await import('../server/owed.ts?next' as string) as typeof import('../server/owed.ts');
+  await call('POST', 'signout', {});
+  assert.equal(await next.payUp(), false, 'nobody is signed in');
+  await signIn('Vesper');
+  assert.equal(await next.payUp(), false, 'somebody else is');
+  assert.equal(online().length, 1);
+  await signIn();
+  assert.equal(await next.payUp(), true);
+  assert.deepEqual([site.clips.size, existsSync(OWED)], [0, false]);
+  // (the program that runs here has not heard of that; the site says that there is no such clip)
+  await call('POST', 'check', {});
+});
+
+test('... unless the person shares the same clip once more before that: then it stays, and they have its link', async () => {
+  await signIn();
+  await owed();
+  const [{ id }] = online();
+  site.trouble = (w) => (w.startsWith('DELETE') ? 'break' : undefined);
+  await call('POST', 'check', {});
+  const end = await sent(await made());
+  assert.deepEqual([end.state, end.before, end.url], ['done', true, `${site.url}/c/${id}`]);
+  await until(() => !existsSync(OWED));
+  site.trouble = () => {};
+  await call('POST', 'check', {});
+  assert.equal(online().length, 1);
+});
+
 test('Cancel in the moment when it was done: the clip goes again', async () => {
   await signIn();
   const id = await made();
@@ -618,6 +810,84 @@ test('the program ends in the middle: it does not wait long for the site', async
   await share.stopAllShares();
   assert.ok(performance.now() - t < 1_500);
   assert.deepEqual(folders(), []);
+});
+
+test('the program ends while the site is still waited for after Cancel: only a little longer', async () => {
+  Object.assign(patience, { lateMs: 20_000, quickMs: 100, endMs: 5_000 });
+  await signIn();
+  const id = await made();
+  // (the answer that the clip is online does not come; it is deleted all the same)
+  wrong('POST /api/clips/<clip>/done', 'silent');
+  await call('POST', `send?id=${id}`, FACTS);
+  await until(() => site.asked.some((x) => x.endsWith('/done')));
+  await call('POST', `cancel?id=${id}`);
+  const from = performance.now();
+  await share.stopAllShares();
+  assert.ok(performance.now() - from < 1_500, `${performance.now() - from} ms`);
+  assert.deepEqual([site.clips.size, folders()], [0, []]);
+});
+
+test('the program ends in the pause before the next try to delete it: one more try, and it is noted down', async () => {
+  patience.againMs = [20_000];
+  await signIn();
+  const id = await made();
+  await sent(id);
+  wrong('DELETE /api/clips/<clip>', 'break');
+  await call('POST', `cancel?id=${id}`);
+  const deletes = (): number => site.asked.filter((x) => x.startsWith('DELETE')).length, asked = deletes();
+  await until(() => deletes() > asked);
+  await wait(20);
+  const from = performance.now();
+  await share.stopAllShares();
+  assert.ok(performance.now() - from < 1_500);
+  assert.equal(deletes(), asked + 2);
+  assert.ok(readFileSync(OWED, 'utf8').includes(online()[0].id));
+});
+
+test('the program is gone before the site has answered anything: the clip is noted down by then', async () => {
+  Object.assign(patience, { quickMs: 1_000, endMs: 150 });
+  await signIn();
+  const id = await made();
+  wrong('POST /api/clips/<clip>/done', 'silent');
+  await call('POST', `send?id=${id}`, FACTS);
+  await until(() => site.asked.some((x) => x.endsWith('/done')));
+  await share.stopAllShares();
+  assert.ok(!site.asked.some((x) => x.startsWith('DELETE')));
+  assert.ok(readFileSync(OWED, 'utf8').includes([...site.clips.keys()][0]));
+  await nothingLeft();
+});
+
+test('another title while the site cannot delete the old try: that is done later', async () => {
+  await signIn();
+  const id = await made();
+  wrong('PUT /api/clips/<clip>/thumb', { status: 422, error: 'no' });
+  await sent(id);
+  const [old] = site.clips.keys();
+  site.trouble = (w) => (w.startsWith('DELETE') ? 'break' : undefined);
+  assert.equal((await sent(id, { title: 'Another title' })).state, 'done');
+  assert.deepEqual([site.clips.has(old), readFileSync(OWED, 'utf8').includes(old)], [true, true]);
+  site.trouble = () => {};
+  await call('POST', 'check', {});
+  assert.deepEqual([...site.clips.values()].map((c) => c.said.title), ['Another title']);
+});
+
+test('the person has said that they want to end the program without it: it goes, also when it is on the site by now', async () => {
+  await signIn();
+  const id = await made();
+  await sent(id);
+  share.giveUpShares();
+  await nothingLeft();
+  assert.equal((await call('GET', `status?id=${id}`)).status, 404);
+});
+
+test('signing out does not wait for the site, which hears of it later', async () => {
+  await signIn();
+  wrong('DELETE /api/program/token', 'late');
+  const from = performance.now();
+  assert.equal((await call('POST', 'signout', {})).status, 204);
+  assert.ok(performance.now() - from < 150, `${performance.now() - from} ms`);
+  assert.deepEqual([await name(), existsSync(TOKEN_FILE)], [null, false]);
+  await until(() => !site.tokens.size && share.activeShareCount() === 0);
 });
 
 // ------------------------------------------------------------------ only the site itself

@@ -13,8 +13,8 @@ import path from 'node:path';
 
 /** `break`: the connection breaks in the middle of what is sent. `lost`: the site does what it was asked for, and the
  *  connection breaks before its answer. `late`: the same, but the answer comes a moment later. `silent`: nothing comes at
- *  all. */
-export type Trouble = { status: number; error?: string; url?: string } | 'break' | 'lost' | 'late' | 'silent';
+ *  all. `page`: somebody on the way answers in its place, with a page of their own and "200". */
+export type Trouble = { status: number; error?: string; url?: string } | 'break' | 'lost' | 'late' | 'silent' | 'page';
 
 export interface Clip {
   id: string;
@@ -58,7 +58,7 @@ function wrongWith(c: Clip['said']): [number, string] | null {
   if (!text(c.map, 0, 64) || !text(c.player, 0, 64)) return [422, 'The map or the player is not right.'];
   if (!Array.isArray(c.badges) || c.badges.length > 4 || !c.badges.every((b) => text(b, 1, 20))) return [422, 'The badges are not right.'];
   if (!num(c.seconds, 0.01, 180.5)) return [413, 'A clip can be up to 3 minutes long.'];
-  const kill = (k: Record<string, unknown>): boolean => num(k.at, 0, c.seconds as number) && text(k.weapon, 1, 64) && typeof k.headshot === 'boolean' && text(k.victim, 0, 64);
+  const kill = (k: Record<string, unknown>): boolean => num(k.at, 0, c.seconds as number) && text(k.weapon, 1, 64) && typeof k.headshot === 'boolean' && text(k.victim, 0, 64) && text(k.killer, 0, 64);
   if (!Array.isArray(c.kills) || c.kills.length > 40 || !c.kills.every(kill)) return [422, 'The kills are not right.'];
   if (!['1920x1080', '1440x1080', '1080x1920'].includes(`${c.width}x${c.height}`) || !num(c.fps, 1, 60)) return [422, 'The size of the picture is not right.'];
   const names = Object.keys(c.files ?? {}), wanted = ['video', ...(c.files?.video?.bytes > 48_000_000 ? ['small'] : []), ...(c.files?.preview ? ['preview'] : []), 'picture', 'thumb'];
@@ -113,6 +113,7 @@ export async function clipSite(o: { port?: number; keep?: string } = {}): Promis
       }
     } catch { return; } // the program has left in the middle
     if (trouble === 'break') { req.socket.destroy(); return; }
+    if (trouble === 'page') { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end('<!DOCTYPE html><title>Welcome to this network</title>'); return; }
     if (trouble && typeof trouble === 'object') { say(trouble.status, { ...(trouble.error ? { error: trouble.error } : {}), ...(trouble.url ? { url: trouble.url } : {}) }); return; }
     const body = Buffer.concat(chunks);
     const json = <T>(): T | null => { try { return req.headers['content-type'] === 'application/json' ? JSON.parse(body.toString('utf8')) as T : null; } catch { return null; } };

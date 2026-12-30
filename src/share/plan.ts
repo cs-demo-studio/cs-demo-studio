@@ -7,8 +7,10 @@
 // small and without sound. The lists of the site play it, so nobody has to fetch the whole video for a look.
 import { AAC_BITRATE, crfFor, videoBitrate } from '../clips/mp4/codec.ts';
 import { estimateMoovBytes } from '../clips/mp4/mux.ts';
+import { expectedBytes } from '../clips/output.ts';
 import type { JobPlan } from '../clips/plan.ts';
-import { TITLE_MOST, type ShareFacts, type ShareKill } from '../contract/share.ts';
+import { SMALL_FROM, TITLE_MOST, type ShareFacts, type ShareKill } from '../contract/share.ts';
+import { clearest, near } from '../highlights/clearest.ts';
 import type { Highlight, RenderJob } from '../highlights/types.ts';
 
 type Output = RenderJob['output'];
@@ -27,6 +29,8 @@ const LEAST_AT_60 = 3e6;
 
 /** A shared clip can be 3 minutes long, as its length is shown ("3:00"). */
 export function tooLong(seconds: number): boolean { return Math.round(seconds) > 180; }
+/** Of less than that there is nothing to watch, and the site does not take it. */
+export function tooShort(seconds: number): boolean { return seconds < 0.5; }
 
 /** The video of a clip. What the Export screen says about the HUD and the blur counts here too. */
 export function shareOutput(view: '16:9' | '4:3', from: Output): Output {
@@ -61,6 +65,12 @@ export function previewPart(seconds: number, kills: readonly ShareKill[]): { fro
 }
 export function previewOutput(o: Output, seconds: number): Output {
   return inBytes({ ...o, width: (o.width * 360) / o.height, height: 360, fps: FPS / 2 }, seconds, PREVIEW.bytes);
+}
+
+/** About how many bytes go to the site for the video `o`: the smaller one and the preview are among them. */
+export function uploadBytes(o: Output, seconds: number): number {
+  const video = expectedBytes(o, seconds), small = video > SMALL_FROM ? expectedBytes(smallOutput(o, seconds), seconds) : 0;
+  return video + small + PREVIEW.bytes * Math.min(1, seconds / PREVIEW.seconds);
 }
 
 // ------------------------------------------------------------------ words
@@ -101,7 +111,7 @@ export function killsIn(plan: JobPlan, clipOf: (id: string) => Highlight | null,
       if (k.time < p.clip.demoStart || k.time > p.clip.demoEnd) continue;
       const at = Math.round(100 * Math.min(plan.duration, p.outStart + p.outAt(k.time))) / 100, id = `${h!.slot} ${k.victim} ${k.time}`;
       if ((found.get(id)?.at ?? Infinity) <= at) continue;
-      found.set(id, { at, weapon: line(k.weapon, 64), headshot: k.headshot, victim: line(nameAt(k.victim, k.time), 64) });
+      found.set(id, { at, weapon: line(k.weapon, 64), headshot: k.headshot, victim: line(nameAt(k.victim, k.time), 64), killer: line(h!.playerName, 64) });
     }
   }
   return [...found.values()].sort((a, b) => a.at - b.at).slice(0, 40);
@@ -110,10 +120,12 @@ export function killsIn(plan: JobPlan, clipOf: (id: string) => Highlight | null,
 /** How many frames the video of a plan has. */
 export function framesOf(plan: Pick<JobPlan, 'duration'>, fps: number): number { return Math.max(1, Math.round(plan.duration * fps)); }
 
-/** The frame that is the picture of the clip: a moment after its first kill, or its middle when there is none. */
-export function pictureFrame(plan: Pick<JobPlan, 'duration'>, kills: readonly ShareKill[], fps: number): number {
-  const at = kills.length ? kills[0].at + 0.15 : plan.duration / 2;
-  return Math.min(framesOf(plan, fps) - 1, Math.round(at * fps));
+/** The frame that is the picture of the clip: a moment after its first kill, or its middle when there is none. While a
+ *  flashbang covers that, a moment after the next kill that can be seen, or the nearest one. `covered`: how much of the
+ *  video's picture is hidden at a time, 0 to 1. */
+export function pictureFrame(plan: Pick<JobPlan, 'duration'>, kills: readonly ShareKill[], fps: number, covered: (t: number) => number = () => 0): number {
+  const last = framesOf(plan, fps) - 1, wanted = kills.length ? kills.map((k) => k.at + 0.15) : [plan.duration / 2];
+  return clearest([...wanted, ...near(wanted[0], 0, plan.duration)].map((t) => Math.min(last, Math.round(t * fps))), (n) => covered(n / fps));
 }
 
 /** What the site is told about a clip, apart from what the person says in the window. */

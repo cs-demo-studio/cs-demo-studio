@@ -496,14 +496,8 @@ export class Viewer implements ViewerApi {
     if (xrayStrength > 0.001) r.render(this.xrayScene, this.camera);
     r.clearDepth();
     r.render(this.vmScene, this.vmCamera);
-    // The screen fade of the player whose eyes the camera shows: the recorded one when the camera is
-    // the recorder's screen (his own eyes or the player he watches in eye), else the flashbang
-    // whiteout worked out from the grenades (the game itself shows none there, so it can be off).
-    const pov = snap.pov;
-    const recorded = !!pov && pov.viewEntity === plan.slot;
-    const fades = recorded || opts.flashWhiteout !== false;
-    if (this.tl && fades && spec.mode === 'pov' && plan.slot !== null && (recorded || plan.firstPerson !== null)) {
-      const fade = screenFadeAt(recorded ? this.tl.screenFades : this.effects.flashFades(plan.slot), time);
+    if (spec.mode === 'pov' && plan.slot !== null) {
+      const fade = this.fadeOver(snap, plan.slot, time, opts.flashWhiteout !== false && plan.firstPerson !== null);
       if (fade) {
         const m = this.fadeMaterial;
         if (fade.modulate) {
@@ -524,6 +518,19 @@ export class Viewer implements ViewerApi {
     this.lastViewProj.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     this.lastValid = true;
     return { origin: plan.origin, angles: plan.angles, fovY, slot: plan.slot, present: plan.present, dead: plan.dead ?? false };
+  }
+
+  /** The screen fade of a player through whose eyes the camera looks: the recorded one when that is the recorder's screen
+   *  (his own eyes or the player he watches in eye), else, with `worked`, the flashbang whiteout worked out from the
+   *  grenades (the game itself shows none there, so it can be off). */
+  private fadeOver(snap: Snapshot, slot: number, time: number, worked: boolean): ReturnType<typeof screenFadeAt> {
+    const recorded = !!snap.pov && snap.pov.viewEntity === slot;
+    if (!this.tl || !(recorded || worked)) return null;
+    return screenFadeAt(recorded ? this.tl.screenFades : this.effects.flashFades(slot), time);
+  }
+
+  covered(slot: number, time: number, whiteout = true): number {
+    return this.tl ? this.fadeOver(this.tl.sample(time), slot, time, whiteout)?.strength ?? 0 : 0;
   }
 
   /**

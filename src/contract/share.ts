@@ -28,6 +28,8 @@ export interface ShareKill {
   weapon: string;
   headshot: boolean;
   victim: string;
+  /** The player of the clip it is from. The site shows it when a movie has several. */
+  killer: string;
 }
 
 /** What the site is told about a clip. */

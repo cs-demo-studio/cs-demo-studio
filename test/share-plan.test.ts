@@ -11,7 +11,8 @@ import { againItem } from '../src/edit/shots.ts';
 import { jobForClip, jobForItems, newItem, roundText } from '../src/highlights/edit.ts';
 import { DEFAULT_OUTPUT, type Highlight, type MovieItem, type RenderJob, type StitchTransition } from '../src/highlights/types.ts';
 import {
-  factsFor, framesOf, killsIn, line, pictureFrame, previewOutput, previewPart, shareOutput, smallerOutput, smallOutput, Steps, titleFor, tooLong, uploadText,
+  factsFor, framesOf, killsIn, line, pictureFrame, previewOutput, previewPart, shareOutput, smallerOutput, smallOutput, Steps, titleFor, tooLong, tooShort, uploadBytes,
+  uploadText,
 } from '../src/share/plan.ts';
 
 type Output = RenderJob['output'];
@@ -51,6 +52,19 @@ test('the crf for a bit rate is the other way round of the bit rate for a crf', 
   assert.equal(crfFor(1920, 1080, 60, 20e6), 18);
 });
 
+test('about how much goes to the site: with the smaller video beside a large one, and with the preview', () => {
+  const o = shareOutput('16:9', DEFAULT_OUTPUT);
+  near(uploadBytes(o, 10), expectedBytes(o, 10) + 900_000, 1);
+  near(uploadBytes(o, 1), expectedBytes(o, 1) + 150_000, 1);
+  // (42 seconds were 51 MB in the window and 97 MB on the way)
+  near(uploadBytes(o, 42), expectedBytes(o, 42) + 45e6, 3e6);
+  assert.ok(uploadBytes(o, 180) > 260e6 && uploadBytes(o, 180) < 280e6, `${uploadBytes(o, 180)}`);
+});
+
+test('less than half a second is nothing to share', () => {
+  assert.deepEqual([0.1, 0.49, 0.5, 3].map(tooShort), [true, true, false, false]);
+});
+
 test('up to three minutes, also for the length that is shown', () => {
   for (const s of [1, 24, 179.9, 180, 180.49]) assert.equal(tooLong(s), false, `${s}`);
   for (const s of [180.5, 181, 200]) assert.equal(tooLong(s), true, `${s}`);
@@ -76,7 +90,7 @@ test('short and long clips: the video stays below the limit of the site, and the
 });
 
 test('the preview: six seconds with the first kill in them, small, and never more than the video has', () => {
-  const kills = (...at: number[]) => at.map((t) => ({ at: t, weapon: 'ak47', headshot: false, victim: 'rook' }));
+  const kills = (...at: number[]) => at.map((t) => ({ at: t, weapon: 'ak47', headshot: false, victim: 'rook', killer: 'Nightjar' }));
   assert.deepEqual(previewPart(30, kills(10, 20)), { from: 8, seconds: 6 });
   assert.deepEqual(previewPart(30, kills(0.5)), { from: 0, seconds: 6 });
   assert.deepEqual(previewPart(30, kills(29.5)), { from: 24, seconds: 6 });
@@ -129,7 +143,7 @@ test('how much of it is on its way', () => {
 test('the kills have their moments in the video, with weapon, headshot and the name of the victim', () => {
   const h = clip(100, 112, [103.42, 106.5]), job = jobForClip(h, null, DEFAULT_OUTPUT, 'x.dem');
   assert.deepEqual(killsIn(planJob(job), () => h, nameAt), [
-    { at: 3.42, weapon: 'deagle', headshot: true, victim: 'kestrel' }, { at: 6.5, weapon: 'ak47', headshot: false, victim: 'Wren' },
+    { at: 3.42, weapon: 'deagle', headshot: true, victim: 'kestrel', killer: 'Nightjar' }, { at: 6.5, weapon: 'ak47', headshot: false, victim: 'Wren', killer: 'Nightjar' },
   ]);
   assert.equal(roundText(h), 'round 4');
 });
@@ -167,6 +181,11 @@ test('a kill that is shown once more in slow motion is still one kill, where it 
   assert.deepEqual(moments(movie([h], [again, item])), [3, 10.2]);
 });
 
+test('a movie with clips of two players says of each kill whose it is', () => {
+  const a = clip(100, 110, [105]), b = clip(200, 208, [203, 204], { slot: 4, playerName: 'Vesper' }), m = movie([a, b], [newItem(a), newItem(b)]);
+  assert.deepEqual(killsIn(planJob(m.job), m.clipOf, nameAt).map((k) => k.killer), ['Nightjar', 'Vesper', 'Vesper']);
+});
+
 test('no more than 40, in the order of the video', () => {
   const h = clip(0, 100, Array.from({ length: 60 }, (_, i) => 1 + i)), k = killsIn(planJob(jobForClip(h, null, DEFAULT_OUTPUT, '')), () => h, nameAt);
   assert.deepEqual([k.length, k[0].at, k[39].at], [40, 1, 40]);
@@ -175,12 +194,22 @@ test('no more than 40, in the order of the video', () => {
 // ------------------------------------------------------------------ the picture
 
 test('the picture is a moment after the first kill, or the middle', () => {
-  const plan = { duration: 12 }, kill = (at: number) => [{ at, weapon: 'awp', headshot: false, victim: 'x' }];
+  const plan = { duration: 12 }, kill = (at: number) => [{ at, weapon: 'awp', headshot: false, victim: 'x', killer: 'y' }];
   assert.equal(pictureFrame(plan, kill(3.42), 60), Math.round(3.57 * 60));
   assert.equal(pictureFrame(plan, [], 60), 360);
   assert.equal(framesOf(plan, 60), 720);
   assert.equal(pictureFrame(plan, kill(11.95), 60), 719, 'not behind the end');
   assert.equal(pictureFrame({ duration: 0.01 }, [], 60), 0);
+});
+
+test('a flashbang covers the first kill: the picture is the next kill that can be seen, else the nearest moment, else the clearest one', () => {
+  const plan = { duration: 12 }, kills = [3, 4, 8].map((at) => ({ at, weapon: 'awp', headshot: false, victim: 'x', killer: 'y' })), at = (white: (t: number) => number): number => pictureFrame(plan, kills, 60, white) / 60;
+  near(at((t) => (t < 3.5 ? 0.9 : 0.1)), 4.15, 0.01, 'the second kill');
+  near(at((t) => (t < 7 ? 1 : 0)), 8.15, 0.01, 'the third kill');
+  near(at((t) => (t > 3 ? 1 : 0.2)), 3, 0.01, 'the nearest moment without it');
+  near(at((t) => (t > 11 ? 0.6 : 0.9)), 11.5, 0.01, 'white all the time: where it is least');
+  near(at(() => 0.29), 3.15, 0.01, 'a little white is no reason');
+  near(at(() => 1), 3.15, 0.01);
 });
 
 // ------------------------------------------------------------------ what the site is told

@@ -12,6 +12,7 @@ import { addDlightsToModel } from '../src/render/dlights.ts';
 import { parseHpk } from '../src/formats/hpk.ts';
 import { ShotSim } from '../src/render/shotsim.ts';
 import { FlashBlind } from '../src/render/flashblind.ts';
+import { Viewer } from '../src/render/viewer.ts';
 import { screenFadeAt } from '../src/render/screenfade.ts';
 import { worldSounds } from '../src/audio/worldsounds.ts';
 
@@ -174,6 +175,17 @@ test('a wall, a dead player or more than 1500 units: no whiteout; another player
   const two = blind([player(1, [0, 0, 36], 0), player(2, [150, 0, 36], 0)], [flash(50, [300, 0, 36])], roomMap(0));
   assert.equal(two.fades(1).length, 0, 'player 2 stands between');
   assert.equal(two.fades(2).length, 1);
+});
+
+test('how much of a player\'s picture is covered: the recorded fade for the recorder\'s screen, the worked out one for all others, unless that is switched off', () => {
+  const fade = (time: number, alpha: number) => ({ time, duration: 2, hold: 1, flags: 0, color: [255, 255, 255, alpha] });
+  const tl = { screenFades: [fade(10, 255)], sample: () => ({ pov: { viewEntity: 5 } }) }, effects = { flashFades: (slot: number) => (slot === 3 ? [fade(20, 200)] : []) };
+  const v = Object.assign(Object.create(Viewer.prototype) as object, { tl, effects }) as unknown as Viewer;
+  const at = (...a: Parameters<Viewer['covered']>): number => Math.round(100 * v.covered(...a)) / 100;
+  assert.deepEqual([at(5, 10.5), at(5, 12), at(5, 14), at(5, 10.5, false)], [1, 0.5, 0, 1]);
+  assert.deepEqual([at(3, 10.5), at(3, 20.5), at(3, 20.5, false), at(4, 20.5)], [0, 0.78, 0, 0]);
+  Object.assign(v, { tl: null });
+  assert.equal(at(5, 10.5), 0, 'without a demo');
 });
 
 test('a second flashbang while still blind adds the hold that was left and keeps the longer clearing time', () => {
