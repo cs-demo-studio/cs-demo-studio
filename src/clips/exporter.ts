@@ -67,6 +67,8 @@ export interface ExportExtras {
   /** The video goes to a web site. Its index is in front of the pictures whatever the encoder does, it does not say when it
    *  was made, and without sound it has a silent track, because the site wants one. */
   forSite?: boolean;
+  /** Only this part of the video (seconds), and without sound: what the lists of that site play of it. */
+  part?: { from: number; seconds: number };
   /** Shorter waits, for the tests: for the graphics card to come back, for an encoder to answer. */
   waits?: { backMs?: number; stallMs?: number };
 }
@@ -116,17 +118,26 @@ interface Studio {
   dispose(): void;
 }
 
-function openStudio(job: RenderJob, app: AppContext, backMs?: number): Studio {
+function openStudio(job: RenderJob, app: AppContext, { part, waits }: ExportExtras): Studio {
   const canvas = document.createElement('canvas');
   // 4:2:0 H.264 needs even sizes
   canvas.width = job.output.width & ~1;
   canvas.height = job.output.height & ~1;
   const ctx = canvas.getContext('2d', { alpha: false });
   if (!ctx) throw new Error('2D canvas is not available');
-  const card = new Card(app.viewer, canvas, { flat: () => ctx.isContextLost?.() === true || source.lost, backMs });
+  const card = new Card(app.viewer, canvas, { flat: () => ctx.isContextLost?.() === true || source.lost, backMs: waits?.backMs });
   // the same app, but its viewer notices when the graphics card goes away in the middle of a picture
   const source = createJobSource(job, Object.create(app, { viewer: { value: card.viewer } }) as AppContext, { pixelRatio: 1, blend: () => 'full' });
-  return { canvas, ctx, card, source, dispose() { source.dispose(); card.dispose(); } };
+  return { canvas, ctx, card, source: part ? partOf(source, part) : source, dispose() { source.dispose(); card.dispose(); } };
+}
+
+/** The same pictures, but only those of a part of the video. */
+function partOf(source: JobSource, { from, seconds }: { from: number; seconds: number }): JobSource {
+  return Object.create(source, {
+    duration: { value: seconds },
+    draw: { value: (ctx: CanvasRenderingContext2D, width: number, height: number, t: number) => source.draw(ctx, width, height, from + t) },
+    lost: { get: () => source.lost },
+  }) as JobSource;
 }
 
 /** The frames come from the open demo: stop when another demo was opened since the export began. */
@@ -198,13 +209,13 @@ async function exportWithBestMethod(
 ): Promise<ExportResult> {
   if (!app.timeline) throw new Error('Open the demo of this clip before exporting it.');
   throwIfAborted(signal);
-  const seconds = planJob(job).duration;
+  const seconds = extras.part?.seconds ?? planJob(job).duration;
   if (!(seconds > 0)) throw new Error('There is nothing to export: every clip is empty.');
   // (the program goes on without a 3D view: a video of it would be black)
   if (app.viewer.standIn) throw new Error(CARD_AWAY_MESSAGE);
   onProgress(0, 'Looking into the video folder');
   await checkRoom(job, seconds, app.api, signal, extras);
-  const studio = openStudio(job, app, extras.waits?.backMs);
+  const studio = openStudio(job, app, extras);
   try {
     return await exportInStudio(studio, job, app, onProgress, signal, extras);
   } finally {
@@ -240,6 +251,10 @@ async function exportInStudio(
       }
     };
     const choice = await pick((label) => onProgress(0, label), true);
+    if (extras.part) {
+      if (!choice) throw new Error(NO_ENCODER_MESSAGE);
+      return exportInPage(studio, job, app, api, choice, pick, onProgress, signal, extras, false);
+    }
     const aacOk = !app.audio || (forced !== 'noaac' && await untilAborted(aacSupported(AUDIO_RATE, 2), signal));
     if (choice && aacOk) return exportInPage(studio, job, app, api, choice, pick, onProgress, signal, extras, true);
     const ffmpeg = await untilAborted(serverFfmpeg(app.api), signal);
@@ -566,7 +581,7 @@ async function exportInPage(
     try {
       if (app.audio && withSound) attempt.audio ??= await makeSound();
       else if (!app.audio) console.warn('[clips] no audio module: exporting the video without sound');
-      if (extras.forSite) attempt.audio ??= silence(frames / fps);
+      if (extras.forSite && !extras.part) attempt.audio ??= silence(frames / fps);
       const { say } = attempt;
       written = await write(attempt, file.sink);
       const slow = setTimeout(() => say(0.99, 'The video is complete. Waiting for another program to let go of it...'), NAME_MS);
@@ -584,9 +599,9 @@ async function exportInPage(
     const { audio } = attempt, { summary, videoSeconds } = written;
     const rate = frames / videoSeconds;
     console.info(`[clips] ${done.file}: ${frames} frames ${width}x${height} @ ${fps}, ${choice.label}, ${audio ? `sound ${audio.channels} ch (encoder delay ${audio.priming})` : 'no sound'}, ${(summary.bytes / 1e6).toFixed(1)} MB in ${file.sink.requests} requests, moov ${summary.moovBytes} bytes at the ${summary.moovAtStart ? 'start' : 'end'}, ${rate.toFixed(1)} frames/s`);
-    rememberCosts({ mixPerSecond: mixSeconds !== undefined ? mixSeconds / source.duration : undefined, framePerMpx: videoSeconds / (frames * ((width * height) / 1e6)) });
+    if (!extras.part) rememberCosts({ mixPerSecond: mixSeconds !== undefined ? mixSeconds / source.duration : undefined, framePerMpx: videoSeconds / (frames * ((width * height) / 1e6)) });
     if (done.note) notes.unshift(done.note);
-    notes.push(...missing(app, withSound || (extras.forSite ? NO_AAC : NO_AAC_NOTE)));
+    if (!extras.part) notes.push(...missing(app, withSound || (extras.forSite ? NO_AAC : NO_AAC_NOTE)));
     onProgress(1, `Done: ${frames} frames at ${rate.toFixed(1)} frames/s`);
     return {
       file: done.file, frames, seconds: (performance.now() - t0) / 1000, fps: rate, sound: !!app.audio && withSound, encoder: choice.label, bytes: summary.bytes,

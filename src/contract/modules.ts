@@ -3,6 +3,7 @@
 import type * as THREE from 'three';
 import type { FocusSpec } from '../clips/focus.ts';
 import type { GameFS } from '../core/gamefs.ts';
+import type { ShareVideo } from './share.ts';
 import type { DemoTimeline, Snapshot, SolidMap, Team, Vec3 } from './types.ts';
 
 // ================================================================ demo module (src/demo/)
@@ -376,7 +377,7 @@ export interface ServerApiClient {
   exportFileCancel?(id: string): Promise<void>;
   /** This client for the file `name` of a clip that is being shared (server/share.ts): what is exported with it lands there
    *  and not in the video folder. */
-  forShare?(share: string, name: 'video' | 'small'): ServerApiClient;
+  forShare?(share: string, name: ShareVideo): ServerApiClient;
   /** True when the server can start ffmpeg (the fallback export needs it; the installed program
    *  ships none). Optional: without it the exporter only uses ffmpeg when the page has no H.264. */
   ffmpegAvailable?(): Promise<boolean>;

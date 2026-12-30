@@ -23,7 +23,7 @@ import { clear, errorText, h, setText, toggleClass } from '../ui/dom.ts';
 import { button, checkBox, Dialog, messageBox, ProgressBar } from '../ui/widgets.ts';
 import type { ShareApi } from './api.ts';
 import { makeShare, MAKING, type Made } from './make.ts';
-import { factsFor, killsIn, pictureFrame, sendingCost, shareOutput, Steps, titleFor, tooLong, uploadText } from './plan.ts';
+import { factsFor, killsIn, pictureFrame, previewPart, sendingCost, shareOutput, Steps, titleFor, tooLong, uploadText } from './plan.ts';
 
 export const SAMPLE_CLIP = 'This is a clip of the sample match. Share one from a demo of your own.';
 /** The last choice of the tick. */
@@ -296,7 +296,7 @@ class ShareWindow {
     project.emit();
     try {
       return await makeShare(app, api, {
-        share: this.share, job: this.job, seconds: this.seconds, picture: this.frame, steps, signal,
+        share: this.share, job: this.job, seconds: this.seconds, picture: this.frame, part: previewPart(this.seconds, this.facts.kills), steps, signal,
         say: (text) => { if (!signal.aborted) this.say(text); },
         moved: () => { this.bar.set(steps.at); this.busy(steps.at); },
         // (the picture of the clip gives way once there is a frame to see)

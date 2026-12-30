@@ -48,7 +48,7 @@ export interface ClipSite {
 }
 
 const digest = (b: Buffer | string): Buffer => createHash('sha256').update(b).digest();
-const LIMIT: Record<string, number> = { video: 260_000_000, small: 47_999_999, picture: 600_000, thumb: 150_000 };
+const LIMIT: Record<string, number> = { video: 260_000_000, small: 47_999_999, preview: 3_000_000, picture: 600_000, thumb: 150_000 };
 
 /** Why the site does not take this clip, null when it does. */
 function wrongWith(c: Clip['said']): [number, string] | null {
@@ -61,7 +61,7 @@ function wrongWith(c: Clip['said']): [number, string] | null {
   const kill = (k: Record<string, unknown>): boolean => num(k.at, 0, c.seconds as number) && text(k.weapon, 1, 64) && typeof k.headshot === 'boolean' && text(k.victim, 0, 64);
   if (!Array.isArray(c.kills) || c.kills.length > 40 || !c.kills.every(kill)) return [422, 'The kills are not right.'];
   if (!['1920x1080', '1440x1080', '1080x1920'].includes(`${c.width}x${c.height}`) || !num(c.fps, 1, 60)) return [422, 'The size of the picture is not right.'];
-  const names = Object.keys(c.files ?? {}), wanted = ['video', ...(c.files?.video?.bytes > 48_000_000 ? ['small'] : []), 'picture', 'thumb'];
+  const names = Object.keys(c.files ?? {}), wanted = ['video', ...(c.files?.video?.bytes > 48_000_000 ? ['small'] : []), ...(c.files?.preview ? ['preview'] : []), 'picture', 'thumb'];
   if (names.join() !== wanted.join()) return [422, `The files are ${names.join(', ')} and not ${wanted.join(', ')}.`];
   for (const n of names) {
     const f = c.files[n];

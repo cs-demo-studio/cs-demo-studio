@@ -3,11 +3,12 @@
 import type { StudioApp } from '../app/app.ts';
 import { exportJob, formatEta, type ExportExtras, type ExportResult } from '../clips/exporter.ts';
 import { expectedBytes } from '../clips/output.ts';
+import { throwIfAborted } from '../clips/wait.ts';
 import type { AppContext } from '../contract/modules.ts';
-import { PICTURE_MOST, SMALL_FROM, THUMB_MOST, VIDEO_MOST } from '../contract/share.ts';
+import { PICTURE_MOST, SMALL_FROM, THUMB_MOST, VIDEO_MOST, type ShareVideo } from '../contract/share.ts';
 import type { RenderJob } from '../highlights/types.ts';
 import type { ShareApi } from './api.ts';
-import { framesOf, makingCost, sendingCost, smallerOutput, smallOutput, type Steps } from './plan.ts';
+import { framesOf, makingCost, previewOutput, sendingCost, smallerOutput, smallOutput, type Steps } from './plan.ts';
 
 /** The longer side of the picture, and of the one for lists. */
 const PICTURE_SIDE = 1280, THUMB_SIDE = 640;
@@ -22,6 +23,8 @@ export interface MakeOptions {
   seconds: number;
   /** Which of its frames is the picture. */
   picture: number;
+  /** Which part of it the preview is. */
+  part: { from: number; seconds: number };
   steps: Steps;
   /** The bar has moved. */
   moved: () => void;
@@ -75,6 +78,20 @@ export async function makeShare(app: StudioApp, api: ShareApi, o: MakeOptions): 
     return r.bytes ?? 0;
   };
 
+  /** Some seconds of it for the lists of the site. They are nice to have: when they cannot be made the clip goes without. */
+  const makePreview = async (later: RenderJob['output'] | null): Promise<number> => {
+    const { part } = o, output = previewOutput(main, part.seconds);
+    steps.begin(makingCost(output, part.seconds), (later ? makingCost(later, seconds) : 0) + sendingCost(expected + (later ? SMALL_FROM : 0)));
+    try {
+      const r = await exportJob({ ...job, name: 'clip', output }, into(app, o.share, 'preview'), (f) => { steps.set(f); o.moved(); }, signal, { forSite: true, part });
+      return r.bytes ?? 0;
+    } catch (err) {
+      throwIfAborted(signal);
+      console.warn('[share] the clip goes without a preview', err);
+      return 0;
+    }
+  };
+
   // the video, once more when the encoder has given far more than it was asked for
   let output = main, over = 1, bytes = 0;
   for (let tries = 1; ; tries++) {
@@ -84,6 +101,7 @@ export async function makeShare(app: StudioApp, api: ShareApi, o: MakeOptions): 
     if (tries === TRIES) throw new Error(TOO_LARGE);
     output = smallerOutput(main, seconds, over * tries);
   }
+  const preview = await makePreview(bytes > SMALL_FROM ? smallOutput(main, seconds, over) : null);
   let small = 0;
   for (let tries = 1; bytes > SMALL_FROM && (!small || small >= SMALL_FROM); tries++) {
     if (tries > TRIES) throw new Error(TOO_LARGE);
@@ -93,13 +111,13 @@ export async function makeShare(app: StudioApp, api: ShareApi, o: MakeOptions): 
 
   await api.picture(o.share, 'picture', await still.jpeg(PICTURE_SIDE, PICTURE_MOST), signal);
   await api.picture(o.share, 'thumb', await still.jpeg(THUMB_SIDE, THUMB_MOST), signal);
-  return { bytes: bytes + small, notes: [...notes] };
+  return { bytes: bytes + small + preview, notes: [...notes] };
 }
 
 const TOO_LARGE = 'This PC\'s video encoder makes the video too large to share. Make the clip shorter, or restart the program and try again.';
 
 /** The app as the exporter sees it: the file that it writes is one of the share. */
-function into(app: StudioApp, share: string, name: 'video' | 'small'): AppContext {
+function into(app: StudioApp, share: string, name: ShareVideo): AppContext {
   return Object.create(app, { api: { value: app.api.forShare!(share, name) } }) as AppContext;
 }
 

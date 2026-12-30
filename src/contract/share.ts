@@ -16,8 +16,11 @@ export interface SignIn { id: string; url: string }
 /** `cancelled`: the person said no in the browser. `late`: nothing came for ten minutes. */
 export interface SignInAnswer { state: 'waiting' | 'done' | 'cancelled' | 'late' | 'failed'; error?: string }
 
-/** The files of a clip: the video, a smaller one when that is large, its picture, and the same picture for lists. */
-export type ShareFile = 'video' | 'small' | 'picture' | 'thumb';
+/** The videos of a clip: the video itself, a smaller one when that is large, and some seconds of it for the lists of the
+ *  site, small and without sound. */
+export type ShareVideo = 'video' | 'small' | 'preview';
+/** The files of a clip: its videos, its picture, and the same picture for lists. */
+export type ShareFile = ShareVideo | 'picture' | 'thumb';
 
 export interface ShareKill {
   /** Seconds in the finished video. */
