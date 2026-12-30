@@ -10,7 +10,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
-import type { ShareFacts, ShareStatus, SignIn, SignInAnswer } from '../src/contract/share.ts';
+import { PREVIEW_MOST, type ShareFacts, type ShareStatus, type SignIn, type SignInAnswer } from '../src/contract/share.ts';
 import { CLIP_SITE, CLIP_SITE_OPEN } from '../src/core/links.ts';
 import { madeUpVideo } from './export-calls.ts';
 import { clipSite, type ClipSite, type Trouble } from './fake/clipsite.ts';
@@ -374,6 +374,15 @@ test('a preview goes along when it is whole, and the clip goes without one that 
   assert.deepEqual([...online()[1].files.keys()], ['video', 'picture', 'thumb']);
 });
 
+test('... or without one that is larger than the site takes', async () => {
+  await signIn();
+  const id = await made(), large = new Uint8Array(PREVIEW_MOST + 1);
+  large.set(video.file);
+  await sendFile(id, 'preview', large);
+  assert.equal((await sent(id)).state, 'done');
+  assert.deepEqual([...online()[0].files.keys()], ['video', 'picture', 'thumb']);
+});
+
 test('how far it is can be seen while it goes', async () => {
   await signIn();
   const id = await made();
@@ -564,6 +573,17 @@ test('the last clip of the day broke off: it can be finished, and the next one h
   assert.deepEqual((await call('POST', 'check', {})).json, { name: 'jean' });
   assert.equal((await sent(id)).state, 'done');
   assert.equal((await call('POST', 'check', {})).json.error, none);
+});
+
+test('... also when the program never heard that the site knows of it', async () => {
+  await signIn();
+  const id = await made();
+  wrong('POST /api/clips', 'lost', 4);
+  assert.equal((await sent(id)).state, 'failed');
+  site.uploadsLeft = 0;
+  assert.deepEqual((await call('POST', 'check', {})).json, { name: 'jean' });
+  assert.equal((await sent(id)).state, 'done');
+  assert.equal((await call('POST', 'check', {})).status, 429);
 });
 
 test('a file that the site has lost meanwhile: the next try sends it again', async () => {
@@ -758,7 +778,7 @@ test('... or with the last use of the key, when the person signs out', async () 
 test('only when the site itself says that it is deleted it is struck out', async () => {
   await signIn();
   await owed();
-  for (const trouble of [{ status: 302 }, { status: 400 }, { status: 403 }, { status: 429 }, 'page', 'break'] as Trouble[]) {
+  for (const trouble of [{ status: 302 }, { status: 400 }, { status: 403 }, { status: 409, url: `${site.url}/c/x` }, { status: 429 }, 'page', 'break'] as Trouble[]) {
     wrong('DELETE /api/clips/<clip>', trouble);
     await call('POST', 'check', {});
     assert.deepEqual([online().length, notedDown().length], [1, 1], JSON.stringify(trouble));
@@ -766,6 +786,18 @@ test('only when the site itself says that it is deleted it is struck out', async
   site.trouble = () => {};
   await call('POST', 'check', {});
   assert.deepEqual([site.clips.size, notedDown()], [0, []]);
+});
+
+test('a no to one of them does not keep the others waiting', async () => {
+  await signIn();
+  await owed();
+  const [{ id: first, said, files }] = online(), later = await import('../server/owed.ts');
+  site.clips.set('second', { id: 'second', owner: 'jean', said, files, online: true });
+  await later.owe('second', site.url);
+  let no = true;
+  site.trouble = (w) => { if (!no || !w.startsWith('DELETE')) return undefined; no = false; return { status: 500 }; };
+  await call('POST', 'check', {});
+  assert.deepEqual([[...site.clips.keys()], notedDown()], [[first], [first]]);
 });
 
 test('the key was taken away on the site: the program does not go on asking with it', async () => {

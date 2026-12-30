@@ -49,9 +49,10 @@ export async function payUp(who: Account): Promise<boolean> {
     if (site !== who.site || site !== siteAddress()) continue;
     if (!(since > Date.now() - KEPT_MS)) { await settle(clip); continue; }
     try { await askSite('DELETE', `/api/clips/${clip}`, { token: who.token, silentMs: patience.askMs }); } catch (err) {
-      // (404: it is the clip of somebody else who was signed in here)
-      if (err instanceof SiteError && err.status === 404) continue;
-      if (err instanceof SiteError && err.trouble === 'signed out') await forget(who);
+      const of = err instanceof SiteError ? err : null;
+      if (of?.trouble === 'signed out') await forget(who);
+      // (a no is for this clip alone. Most often it is 404: the clip of somebody else who was signed in here)
+      else if (of?.status) continue;
       break;
     }
     await settle(clip);

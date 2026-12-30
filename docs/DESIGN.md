@@ -1013,15 +1013,17 @@ What is made (`src/share/plan.ts`, `src/share/make.ts`):
   asked for less, and a video that is too large all the same is made once more. The person sees one bar and one number of frames.
 - A preview (`previewPart`, `ExportExtras.part`): six seconds from two seconds before the kill of the picture, 640 x 360 (480 x 360) with 30
   frames a second, about 1 Mbit/s and without sound. The lists of the site play it, so that nobody fetches a whole video for a
-  look. It goes the same way as every video. When it cannot be made the clip goes without one, and only the log says so.
+  look. It goes the same way as every video. When it cannot be made, or is larger than the site takes (3,000,000 bytes), the clip
+  goes without one, and only the log says so.
 - `ExportExtras.forSite`: there is room for the index in front of the pictures whatever the encoder does, the file does not say
   when it was made, and without a sound it has a silent track, because the site takes H.264 with AAC only. (Two videos of one
   clip are not the same file all the same. The pictures are drawn the same every time, but the encoder of the graphics card
   does not make the same bytes of them twice, and some packets of the sound differ too.)
 - The picture is the frame 0.15 s after the first kill, or the middle one. While a flashbang covers that, or the player is dead by
-  then (`ViewerApi.covered`), it is the next kill that can be seen, else the nearest moment (`src/highlights/clearest.ts`, also for the pictures in the list of the
-  Clips screen). It is copied while the video is drawn (`Still`), into memory and not onto the card, and the last time counts when
-  the card restarts. The quality of the JPEG goes down until it fits.
+  then (`ViewerApi.covered`), it is the next kill that can be seen, else the nearest moment (`src/highlights/clearest.ts`, also for
+  the pictures in the list of the Clips screen). That counts only for a view through the player's own eyes: a camera beside him is
+  not blinded. The picture is copied while the video is drawn (`Still`), into memory and not onto the card, and the last time
+  counts when the card restarts. The quality of the JPEG goes down until it fits.
 - The kills come from the plan of the video (`killsIn`), so slow motion, cuts and transitions are in their moments. A kill that
   is shown again counts once, where it is seen first. Each says whose it is, because a movie can have clips of several players.
 
@@ -1038,13 +1040,16 @@ followed, and the page of a clip is only taken from the site itself.
 The files lie in `<data>/tmp/share/<pid>-<id>` until the clip is on the site. Cancel, a page that goes away, ten minutes without
 a request from it, and the end of the program all give a share up: its files go, and the site gets `DELETE /api/clips/<number>`.
 What makes or finishes the clip on the site is not broken off by Cancel but waited for a moment, because without that answer
-nobody would know what to delete there. What a crash leaves goes at the next start.
+nobody would know what to delete there. What a crash leaves goes at the next start. Somebody who quits while a clip is shared is
+asked first, and it is given up only when nothing can keep the program open any more: until then the edits may not be saved, or
+the file of the update may be gone, and the upload goes on (`withoutTheClip` in `electron/main.ts`).
 
 A clip that is given up while the site cannot be reached may be online, when the connection broke in just that moment. So its number
 is noted in `<data>/clip-site-delete.json` before the site is asked to delete it, and struck out only when the site says that this
 is done (`server/owed.ts`). What is left is asked for again after 1, 2, 4 ... minutes, at most an hour, before the next clip is
 shared, when the person signs out (it is the last use of the key), and at the next start; after 30 days nobody asks any more. The
 file does not say whose the clips are: the site deletes a clip only for the person who shared it, and answers 404 to anybody else.
+It does the same for a clip that a report hides, because that one can be put back.
 What was given up is never handed out again: when the site takes a new clip for the same (409), the old one is deleted first.
 
 Signing in (`server/signin.ts`): the program listens on 127.0.0.1 at a free port and opens
