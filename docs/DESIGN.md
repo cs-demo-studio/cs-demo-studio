@@ -1009,6 +1009,9 @@ What is made (`src/share/plan.ts`, `src/share/make.ts`):
   second one of 720 lines goes along, which Discord and phones can play: as good as fits into 46,000,000 bytes, with 30 frames a
   second when 60 would leave it less than 3 Mbit/s (from 115 seconds on). An encoder that gives more than it is asked for is
   asked for less, and a video that is too large all the same is made once more. The person sees one bar and one number of frames.
+- A preview (`previewPart`, `ExportExtras.part`): six seconds from two seconds before the first kill, 640 x 360 (480 x 360) with 30
+  frames a second, about 1 Mbit/s and without sound. The lists of the site play it, so that nobody fetches a whole video for a
+  look. It goes the same way as every video. When it cannot be made the clip goes without one, and only the log says so.
 - `ExportExtras.forSite`: there is room for the index in front of the pictures whatever the encoder does, the file does not say
   when it was made, and without a sound it has a silent track, because the site takes H.264 with AAC only. (Two videos of one
   clip are not the same file all the same. The pictures are drawn the same every time, but the encoder of the graphics card
@@ -1019,7 +1022,7 @@ What is made (`src/share/plan.ts`, `src/share/make.ts`):
   is shown again counts once, where it is seen first.
 
 The way to the site (`server/share.ts`, `server/clipsite.ts`). `POST /api/clips` says everything about the clip with the size and
-SHA-256 of each file and gets its number; `PUT /api/clips/<number>/video` (`small`, `picture`, `thumb`) are the files;
+SHA-256 of each file and gets its number; `PUT /api/clips/<number>/video` (`small`, `preview`, `picture`, `thumb`) are the files;
 `POST /api/clips/<number>/done` puts it online. A connection that breaks and a problem of the site itself (5xx) are tried again
 after 2, 5 and 10 seconds; then the person is asked, and only what the site does not have yet is sent. Any other no is shown in
 the words of the site. 401 forgets the token and asks to sign in again, then it goes on; for another person it is announced
@@ -1547,7 +1550,7 @@ Comments in the code call the modules by these letters ("module B" is the map).
 | GET | `/api/share/signin?id=` | | `{ state, error? }`: `waiting`, `done`, `cancelled`, `late` or `failed`; `POST /api/share/signin/stop?id=` ends the waiting |
 | POST | `/api/share/signout` | JSON `{}` | 204; the token is gone, here and on the site |
 | POST | `/api/share/begin` | JSON `{}` | `{ id }` of a new share |
-| POST | `/api/share/file/begin?share=&name=video` or `small` | JSON `{}` | `{ id, file }`; then `append`, `write`, `finish` and `cancel` as for an export, and `/api/share/room` |
+| POST | `/api/share/file/begin?share=&name=video`, `small` or `preview` | JSON `{}` | `{ id, file }`; then `append`, `write`, `finish` and `cancel` as for an export, and `/api/share/room` |
 | POST | `/api/share/picture?id=&name=picture` or `thumb` | JPEG bytes | 204 |
 | POST | `/api/share/send?id=` | JSON `ShareFacts` | `ShareStatus`; begins to send it to the site, or goes on with that |
 | GET | `/api/share/status?id=` | | `ShareStatus`: `making`, `sending` with `sent` of `total` bytes, `done` with the `url`, `signed out`, or `failed` with a sentence |

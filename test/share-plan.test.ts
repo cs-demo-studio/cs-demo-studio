@@ -11,7 +11,7 @@ import { againItem } from '../src/edit/shots.ts';
 import { jobForClip, jobForItems, newItem, roundText } from '../src/highlights/edit.ts';
 import { DEFAULT_OUTPUT, type Highlight, type MovieItem, type RenderJob, type StitchTransition } from '../src/highlights/types.ts';
 import {
-  factsFor, framesOf, killsIn, line, pictureFrame, shareOutput, smallerOutput, smallOutput, Steps, titleFor, tooLong, uploadText,
+  factsFor, framesOf, killsIn, line, pictureFrame, previewOutput, previewPart, shareOutput, smallerOutput, smallOutput, Steps, titleFor, tooLong, uploadText,
 } from '../src/share/plan.ts';
 
 type Output = RenderJob['output'];
@@ -73,6 +73,20 @@ test('short and long clips: the video stays below the limit of the site, and the
     }
   }
   assert.deepEqual([smallOutput(shareOutput('16:9', DEFAULT_OUTPUT), 60).fps, smallOutput(shareOutput('16:9', DEFAULT_OUTPUT), 180).fps], [60, 30]);
+});
+
+test('the preview: six seconds with the first kill in them, small, and never more than the video has', () => {
+  const kills = (...at: number[]) => at.map((t) => ({ at: t, weapon: 'ak47', headshot: false, victim: 'rook' }));
+  assert.deepEqual(previewPart(30, kills(10, 20)), { from: 8, seconds: 6 });
+  assert.deepEqual(previewPart(30, kills(0.5)), { from: 0, seconds: 6 });
+  assert.deepEqual(previewPart(30, kills(29.5)), { from: 24, seconds: 6 });
+  assert.deepEqual(previewPart(30, []), { from: 12, seconds: 6 });
+  assert.deepEqual(previewPart(4, kills(3)), { from: 0, seconds: 4 });
+  for (const view of ['16:9', '4:3'] as const) {
+    const o = previewOutput(shareOutput(view, { ...DEFAULT_OUTPUT, samples: 8, hud: 'feed' }), 6);
+    assert.deepEqual([o.width, o.height, o.fps, o.samples, o.hud], [view === '4:3' ? 480 : 640, 360, 30, 8, 'feed']);
+    assert.ok(expectedBytes(o, 6) <= 900_000, `${expectedBytes(o, 6)}`);
+  }
 });
 
 test('an encoder that gives more than it is asked for is asked for less', () => {

@@ -28,8 +28,8 @@ export { keepTokenIn } from './signin.ts';
 
 const SHARE_DIR = path.join(TMP_DIR, 'share');
 /** In the order the site gets them. */
-const FILES: readonly ShareFile[] = ['video', 'small', 'picture', 'thumb'];
-const TYPE: Record<ShareFile, string> = { video: 'video/mp4', small: 'video/mp4', picture: 'image/jpeg', thumb: 'image/jpeg' };
+const FILES: readonly ShareFile[] = ['video', 'small', 'preview', 'picture', 'thumb'];
+const TYPE: Record<ShareFile, string> = { video: 'video/mp4', small: 'video/mp4', preview: 'video/mp4', picture: 'image/jpeg', thumb: 'image/jpeg' };
 /** A share without a request for this many ticks is given up: ten minutes in which the PC was awake. */
 const IDLE_TICK_MS = 30_000, IDLE_TICKS = 20;
 
@@ -214,7 +214,9 @@ async function digestOf(file: string): Promise<string> {
 /** Begins to take the clip to the site, or goes on with that. */
 function send(s: Share, facts: ShareFacts): ShareStatus {
   if (s.status.state === 'sending' || s.status.state === 'done') return s.status;
-  const parts = FILES.filter((n) => s.parts.has(n) && (n !== 'small' || s.parts.get('video')!.size > SMALL_FROM));
+  // (the small one is only for a large video, and a preview that could not be made is no reason to stop)
+  const wanted = (n: ShareFile): boolean => (n === 'small' ? s.parts.get('video')!.size > SMALL_FROM : n !== 'preview' || s.parts.get(n)!.whole);
+  const parts = FILES.filter((n) => s.parts.has(n) && wanted(n));
   if (!['video', 'picture', 'thumb'].every((n) => s.parts.get(n as ShareFile)?.whole) || !parts.every((n) => s.parts.get(n)!.whole)) throw new HttpError(409, 'The clip is not complete.');
   if (s.parts.get('video')!.size > VIDEO_MOST) throw new HttpError(413, 'The video is too large to share. Make the clip shorter.');
   s.status = { state: 'sending', sent: 0, total: parts.reduce((n, p) => n + s.parts.get(p)!.size, 0) };
@@ -417,7 +419,7 @@ async function answer(req: IncomingMessage, url: URL, what: string): Promise<unk
       await makeFolder(SHARE_DIR).catch((err: unknown) => { throw fileError(err); });
       return { folder: SHARE_DIR, disk: path.parse(SHARE_DIR).root.replace(/[\\/]+$/, ''), free: await freeBytes(SHARE_DIR) };
     }
-    case 'file/begin': await jsonOf(req); return fileBegin(shareOf(q('share')), q('name') === 'small' ? 'small' : 'video');
+    case 'file/begin': await jsonOf(req); return fileBegin(shareOf(q('share')), q('name') === 'small' ? 'small' : q('name') === 'preview' ? 'preview' : 'video');
     case 'file/append': return fileBytes(req, partOf(q('id')), offsetParam(url), true);
     case 'file/write': return fileBytes(req, partOf(q('id')), offsetParam(url), false);
     case 'file/finish': return fileFinish(partOf(q('id')));

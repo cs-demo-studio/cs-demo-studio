@@ -158,7 +158,8 @@ text first, and take out what you do not want to show. It is only sent when you 
 This is the only thing with which the program puts something of yours on the internet, and it does nothing of it before you press
 **Upload** in the window **Share clip** or **Share movie**. Then this goes to clips.pugstars.xyz:
 
-- the video of this clip, and a smaller one for Discord and phones when it is large;
+- the video of this clip, six seconds of it in small and without sound for the lists of the site, and a smaller one for Discord
+  and phones when it is large;
 - one picture out of it, in two sizes;
 - the title that you see in the window, and whether the clip is shown on the home page;
 - the map, the name of the player in the clip, and what the program calls it ("4K", "1v1 clutch");

@@ -352,6 +352,22 @@ test('a video above 48,000,000 bytes needs the small one beside it, and that goe
   assert.deepEqual([...online()[1].files.keys()], ['video', 'picture', 'thumb']);
 });
 
+test('a preview goes along when it is whole, and the clip goes without one that is not', async () => {
+  await signIn();
+  const id = await made();
+  await sendFile(id, 'preview', video.file);
+  assert.equal((await sent(id)).state, 'done');
+  assert.deepEqual([...online()[0].files.keys()], ['video', 'preview', 'picture', 'thumb']);
+  const other = await made(), another = Uint8Array.from(video.file);
+  another[another.length - 1] ^= 1;
+  await sendFile(other, 'video', another);
+  const begun = (await call('POST', `file/begin?share=${other}&name=preview`, {})).json.id as string;
+  await call('POST', `file/append?id=${begun}&at=0`, video.file.subarray(0, 100));
+  await call('POST', `file/cancel?id=${begun}`);
+  assert.equal((await sent(other)).state, 'done');
+  assert.deepEqual([...online()[1].files.keys()], ['video', 'picture', 'thumb']);
+});
+
 test('how far it is can be seen while it goes', async () => {
   await signIn();
   const id = await made();

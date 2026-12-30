@@ -1,5 +1,6 @@
 // Client for the local server API (server/api.ts). Same origin in dev (Vite) and in the app (server/main.ts).
 import type { DemoEntry, ExportBegin, ExportFileBegin, ServerApiClient, StudioConfig } from '../contract/modules.ts';
+import type { ShareVideo } from '../contract/share.ts';
 import { readSample, SAMPLE } from './sample.ts';
 
 async function check(r: Response, what: string): Promise<Response> {
@@ -140,7 +141,7 @@ export class HttpServerApi implements ServerApiClient {
 
   /** The same for a video that is to be shared: its file goes to server/share.ts, as the file `name` of the share `share`,
    *  and never into the video folder. (There is no ffmpeg on this way.) */
-  forShare(share: string, name: 'video' | 'small'): HttpServerApi {
+  forShare(share: string, name: ShareVideo): HttpServerApi {
     const url = (what: string, id: string, more = ''): string => `${this.base}/api/share/file/${what}?id=${encodeURIComponent(id)}${more}`;
     const WRITING = 'Writing the video file';
     const files: Partial<HttpServerApi> = {
