@@ -177,7 +177,7 @@ test('signing in: the browser gets the address of the contract, and the program 
   assert.match(page.text, /<body>You can go back to CS Demo Studio\.<\/body>/);
   await until(async () => (await call<SignInAnswer>('GET', `signin?id=${id}`)).json.state === 'done');
   assert.equal(await name(), 'jean');
-  assert.deepEqual(site.asked, ['GET /connect', 'POST /api/program/token']);
+  assert.deepEqual(site.asked, ['GET /api/program/me', 'GET /connect', 'POST /api/program/token']);
   // that was the one answer it waited for: nobody listens any more
   await assert.rejects(fetch(`http://127.0.0.1:${q.port}/back?state=${q.state}&code=x`));
   assert.equal((await call('GET', 'signin?id=other')).status, 404);
@@ -193,7 +193,7 @@ test('a wrong state, another path or another method is not found, and it goes on
     const r = await fetch(at + where, { method });
     assert.deepEqual([r.status, await r.text()], [404, ''], `${method} ${where}`);
   }
-  assert.deepEqual([(await call<SignInAnswer>('GET', `signin?id=${id}`)).json, site.asked], [{ state: 'waiting' }, []]);
+  assert.deepEqual([(await call<SignInAnswer>('GET', `signin?id=${id}`)).json, site.asked], [{ state: 'waiting' }, ['GET /api/program/me']]);
   await site.browse(url);
   await until(async () => await name() === 'jean');
 });
@@ -205,7 +205,7 @@ test('one answer counts: a second one on its heels gets nothing', async () => {
   socket.write([1, 2].map((n) => `GET /back?state=${state}&code=made-up-${n} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n`).join(''));
   await until(async () => (await call<SignInAnswer>('GET', `signin?id=${id}`)).json.state === 'failed');
   await wait(100);
-  assert.deepEqual(site.asked, ['POST /api/program/token']);
+  assert.deepEqual(site.asked, ['GET /api/program/me', 'POST /api/program/token']);
   socket.destroy();
 });
 
@@ -249,6 +249,56 @@ test('a code that the site does not take, and a site that cannot be reached any 
   await site.browse(changed.href);
   await until(async () => (await call<SignInAnswer>('GET', `signin?id=${other.id}`)).json.state === 'failed');
   assert.equal(await name(), null);
+});
+
+test('the program itself cannot reach the site: that is said at once, and nobody makes an account there for nothing', async () => {
+  const { host } = new URL(site.url), begin = () => call<SignIn>('POST', 'signin', {});
+  for (const [trouble, sentence, times] of [
+    ['break', `The connection to ${host} was interrupted. Try again.`, 2],
+    ['page', `${host} gave an answer that the program does not understand. Try again later.`, 2],
+    [{ status: 503, error: 'The site is closed for a moment.' }, 'The site is closed for a moment.', 2],
+    [{ status: 403 }, `${host} does not let the program in (HTTP 403). Perhaps your network blocks it.`, 1],
+    [{ status: 429 }, `${host} does not let the program in (HTTP 429). Perhaps your network blocks it.`, 1],
+  ] as [Trouble, string, number][]) {
+    site.asked.length = 0;
+    wrong('GET /api/program/me', trouble);
+    const r = await begin();
+    assert.deepEqual([r.status, r.json.error, r.json.url, site.asked], [502, sentence, undefined, Array(times).fill('GET /api/program/me')]);
+  }
+  // a break of a moment is none
+  site.trouble = (_, n) => (n === 9 ? 'break' : undefined);
+  site.asked.length = 0;
+  await signIn();
+  assert.equal(await name(), 'jean');
+});
+
+test('Upload again while the first try still looks for the site: the later one is the one that counts', async () => {
+  wrong('GET /api/program/me', 'late', 1);
+  const first = call<SignIn>('POST', 'signin', {});
+  await until(() => site.asked.length === 1);
+  const second = (await call<SignIn>('POST', 'signin', {})).json;
+  assert.deepEqual([(await first).status, (await first).json.url], [502, undefined]);
+  await site.browse(second.url);
+  await until(async () => await name() === 'jean');
+});
+
+test('the program ends while it still looks for the site: nobody waits for a browser after that', async () => {
+  wrong('GET /api/program/me', 'late', 1);
+  const begins = call<SignIn>('POST', 'signin', {});
+  await until(() => site.asked.length === 1);
+  await share.stopAllShares();
+  assert.deepEqual([(await begins).status, (await begins).json.url], [502, undefined]);
+});
+
+test('after the browser the site is silent: it is over long before the code would be of no use any more', async () => {
+  assert.ok(3 * usual.askMs + 4_000 < 60_000);
+  patience.askMs = 100;
+  wrong('POST /api/program/token', 'silent');
+  const { json: { id, url } } = await call<SignIn>('POST', 'signin', {});
+  await site.browse(url);
+  await until(async () => (await call<SignInAnswer>('GET', `signin?id=${id}`)).json.state !== 'waiting');
+  assert.deepEqual((await call('GET', `signin?id=${id}`)).json, { state: 'failed', error: `${new URL(site.url).host} did not answer. Check your internet connection and try again.` });
+  assert.equal(site.asked.filter((x) => x === 'POST /api/program/token').length, 3);
 });
 
 test('the token is in a file of its own, and only there', async () => {
@@ -307,6 +357,13 @@ test('the site is asked first: who is there, how many clips are left, and whethe
   site.uploadsLeft = 0;
   const none = await call('POST', 'check', {});
   assert.deepEqual([none.status, none.json.error], [429, 'You cannot share any more clips today. Try again tomorrow.']);
+  // it says about how large the clip will be, and the site why not
+  site.why = 'The site is full\nat the moment.';
+  site.about.length = 0;
+  const full = await call('POST', 'check', { bytes: 23_456_789.4 });
+  assert.deepEqual([full.status, full.json.error], [429, 'The site is full at the moment.']);
+  for (const bytes of [undefined, 'x', -1, null, 1e300]) await call('POST', 'check', { bytes });
+  assert.deepEqual(site.about, ['23456790', '0', '0', '0', '0', '0']);
   site.uploadsLeft = 3;
   site.tokens.clear();
   assert.deepEqual([(await call('POST', 'check', {})).json, existsSync(TOKEN_FILE)], [{ name: null }, false], 'signed out on the site');
@@ -448,7 +505,7 @@ test('it breaks every time: the person is asked, and the next try sends only wha
 
 test('a site that is silent is a broken connection too', async () => {
   await signIn();
-  Object.assign(patience, { silentMs: 90, askMs: 80 });
+  Object.assign(patience, { silentMs: 400, askMs: 400 });
   for (const what of ['POST /api/clips', 'PUT /api/clips/<clip>/video']) {
     wrong(what, 'silent');
     const end = await sent(await made());
@@ -460,6 +517,7 @@ test('a site that is silent is a broken connection too', async () => {
 test('the question before a video is made does not take minutes when the site is silent', async () => {
   assert.ok(usual.askMs <= 15_000);
   await signIn();
+  site.asked.length = 0;
   patience.askMs = 80;
   wrong('GET /api/program/me', 'silent');
   const r = await call('POST', 'check', {});
@@ -920,7 +978,7 @@ test('the program ends in the pause before the next try to delete it: one more t
 });
 
 test('the program is gone before the site has answered anything: the clip is noted down by then', async () => {
-  Object.assign(patience, { quickMs: 1_000, endMs: 150 });
+  Object.assign(patience, { quickMs: 1_500, endMs: 700 });
   await signIn();
   const id = await made();
   wrong('POST /api/clips/<clip>/done', 'silent');

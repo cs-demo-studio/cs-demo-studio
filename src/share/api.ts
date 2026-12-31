@@ -16,8 +16,9 @@ export class ShareApi {
   /** Whether there is a site, and who is signed in there. Asks nobody but the program itself. */
   state(): Promise<ShareState> { return get(''); }
 
-  /** Asks the site who is signed in there, null for nobody. */
-  async check(signal: AbortSignal): Promise<string | null> { return (await send<{ name: string | null }>('check', {}, undefined, signal)).name; }
+  /** Asks the site who is signed in there, null for nobody. When they cannot share a clip of about so many bytes now, it
+   *  throws why. */
+  async check(bytes: number, signal: AbortSignal): Promise<string | null> { return (await send<{ name: string | null }>('check', { bytes }, undefined, signal)).name; }
 
   signIn(): Promise<SignIn> { return send('signin'); }
   signInAnswer(id: string): Promise<SignInAnswer> { return get('signin', id); }

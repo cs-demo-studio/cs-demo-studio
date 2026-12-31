@@ -184,8 +184,8 @@ class ShareWindow {
 
   private whoIsThere(name: string | null): void {
     this.name = name;
-    if (name === null) { this.say('You are not signed in. Your browser opens when you press Upload.'); return; }
-    this.say(`You are signed in as ${name}.`, button('Sign out', () => this.unlessGone(this.places.api.signOut(), () => {
+    if (name === null) { this.say(`You are not signed in to ${this.host}. Your browser opens when you press Upload.`); return; }
+    this.say(`You are signed in to ${this.host} as ${name}.`, button('Sign out', () => this.unlessGone(this.places.api.signOut(), () => {
       this.whoIsThere(null);
       // (the button that had the keyboard is gone)
       this.dlg.buttons.querySelector<HTMLElement>('.is-default')?.focus();
@@ -252,10 +252,10 @@ class ShareWindow {
           await this.signIn(signal);
           this.name = undefined;
         }
-        // (the site is asked first whether they may share one more clip today, so that no video is made for nothing)
+        // (the site is asked first whether they may share one more clip of this size, so that no video is made for nothing)
         this.busy(0);
         this.running(`Connecting to ${this.host}...`, true);
-        this.name = await api.check(signal);
+        this.name = await api.check(this.made?.bytes ?? uploadBytes(this.job.output, this.seconds), signal);
         if (this.name === null) continue;
         this.made ??= await this.make(steps, signal);
         const end = await this.send(facts, this.made.bytes, steps, signal);
@@ -286,10 +286,11 @@ class ShareWindow {
     const { api } = this.places;
     // (waiting for a person is no work)
     this.busy(null);
-    this.running('Sign in in your browser, then come back here.', false);
+    this.running(`Connecting to ${this.host}...`, false);
     const { id, url } = await api.signIn();
     try {
       throwIfAborted(signal);
+      this.say('Sign in in your browser, then come back here.');
       openInBrowser(url);
       for (;;) {
         await untilAborted(pause(ANSWER_MS), signal);

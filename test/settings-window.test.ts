@@ -179,7 +179,7 @@ test('the clip site: who is signed in there, and the way out; nothing of it with
   await s.press('Cancel');
   answers['/api/share'] = () => ({ open: true, host: 'clips.test', name: null });
   s = await open(t);
-  assert.deepEqual([row().hidden, shown()], [false, ['Clip site', 'Not signed in']]);
+  assert.deepEqual([row().hidden, shown()], [false, ['Clip site', 'Not signed in. You sign in when you share a clip.']]);
   await s.press('Cancel');
   answers['/api/share'] = () => ({ open: true, host: 'clips.test', name: 'jean' });
   let out = 0;
@@ -188,7 +188,7 @@ test('the clip site: who is signed in there, and the way out; nothing of it with
   assert.deepEqual(shown(), ['Clip site', 'Signed in as jean', 'Sign out']);
   row().querySelector('button')!.click();
   await turn();
-  assert.deepEqual([out, shown()], [1, ['Clip site', 'Not signed in']]);
+  assert.deepEqual([out, shown()], [1, ['Clip site', 'Not signed in. You sign in when you share a clip.']]);
   await s.press('OK');
   assert.deepEqual(s.sent, [{}], 'it is none of the settings');
 });

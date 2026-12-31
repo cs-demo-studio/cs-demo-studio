@@ -6,7 +6,7 @@ import { ShareApi } from './api.ts';
 /** The line for the window. It stays hidden while there is no site. */
 export function clipSiteRow(api = new ShareApi()): HTMLElement {
   const who = h('span.vg-label-dim'), row = h('div.settings-site', { hidden: true });
-  const show = (name: string | null): void => { setText(who, name === null ? 'Not signed in' : `Signed in as ${name}`); out.hidden = name === null; };
+  const show = (name: string | null): void => { setText(who, name === null ? 'Not signed in. You sign in when you share a clip.' : `Signed in as ${name}`); out.hidden = name === null; };
   const out = button('Sign out', async () => {
     out.disabled = true;
     try { await api.signOut(); show(null); } catch (err) { setText(who, errorText(err)); }

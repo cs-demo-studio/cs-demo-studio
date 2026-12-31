@@ -166,6 +166,7 @@ server/         the local API
                           programs; real folder case, drive letter kept, \\server\share skipped)
   server/names.ts, server/paths.ts   data, video and download folders
   server/address.ts       which addresses may be asked when a demo or a web page names them
+  server/authorities.ts   who vouches for a secure connection: the list of Node, and that of Windows when it is refused
   server/unzip.ts         the demos in a zip file
   server/share.ts         /api/share/*: the files of a shared clip, and their way to the clip site
   server/owed.ts          clips that were given up and are still to be deleted there
@@ -1000,8 +1001,8 @@ it is not found.
 The window (`src/share/window.ts`) is one from the click to the link. What the person has typed stays in it, and "Try again"
 goes on where it was: a video that is made is not made again. It closes when another demo begins to open, unless the video is
 made by then. Nothing goes to the site before Upload is pressed. (Enter is Upload, but not in the first half second and not while
-it is held down: that is the Enter with which the window was opened.) Then the site is asked who is signed in and whether they may
-share one more clip today (`GET /api/program/me`), so that no video is made for nothing. The program is "busy" (Windows stays
+it is held down: that is the Enter with which the window was opened.) Then the site is asked who is signed in and whether they can
+share one more clip of about this size (`GET /api/program/me?bytes=`), so that no video is made for nothing. The program is "busy" (Windows stays
 awake, closing asks) while the video is made and sent, not while a person signs in.
 
 What is made (`src/share/plan.ts`, `src/share/make.ts`):
@@ -1052,7 +1053,9 @@ file does not say whose the clips are: the site deletes a clip only for the pers
 It does the same for a clip that a report hides, because that one can be put back.
 What was given up is never handed out again: when the site takes a new clip for the same (409), the old one is deleted first.
 
-Signing in (`server/signin.ts`): the program listens on 127.0.0.1 at a free port and opens
+Signing in (`server/signin.ts`): first the program looks whether it can reach the site itself, so that nobody makes an account
+for nothing. A browser can get through where the program does not: its requests (`server/clipsite.ts`, `server/sources/web.ts`)
+do not use a proxy that is set in Windows. Then it listens on 127.0.0.1 at a free port and opens
 `<site>/connect?challenge=&state=&port=` in the browser. The site sends the browser to `/back?state=&code=` there. Everything but
 one GET with the right `state` is not found, and after it, or after ten minutes, nobody listens any more. The code becomes a
 token with `POST /api/program/token` and the verifier that belongs to the challenge (PKCE, S256). The token is in
@@ -1564,8 +1567,8 @@ Comments in the code call the modules by these letters ("module B" is the map).
 | GET | `/api/export/ffmpeg` | | `{ available }`: whether the server can start ffmpeg (asked once per server run) |
 | POST | `/api/reveal?path=` | | opens Explorer with the file selected (`&dry=1` returns the command) |
 | GET | `/api/share` | | `ShareState`: whether there is a clip site (`open`), its `host`, and the `name` of who is signed in there. Without a site every route below is 404 |
-| POST | `/api/share/check` | JSON `{}` | `{ name }`: the site was asked who is signed in, null for nobody; 429 when it takes no more clips today (one that is on its way can still be finished), 502 when it cannot be reached |
-| POST | `/api/share/signin` | JSON `{}` | `{ id, url }`; waits for the answer of the browser that opens `url` |
+| POST | `/api/share/check` | JSON `{ bytes }`, about what the clip will take | `{ name }`: the site was asked who is signed in, null for nobody; 429 with a sentence when it takes no more clips today or has no room (one that is on its way can still be finished), 502 when it cannot be reached |
+| POST | `/api/share/signin` | JSON `{}` | `{ id, url }`; waits for the answer of the browser that opens `url`. 502 when the program itself cannot reach the site |
 | GET | `/api/share/signin?id=` | | `{ state, error? }`: `waiting`, `done`, `cancelled`, `late` or `failed`; `POST /api/share/signin/stop?id=` ends the waiting |
 | POST | `/api/share/signout` | JSON `{}` | 204; the token is gone here, and after that the site is told of it |
 | POST | `/api/share/begin` | JSON `{}` | `{ id }` of a new share |

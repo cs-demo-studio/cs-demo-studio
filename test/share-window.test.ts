@@ -203,7 +203,7 @@ run('it shows what is shared, and waits for Upload', async () => {
   assert.equal(s.tick().checked, true);
   assert.match(s.text(), /Show it on the home pageWithout the tick it is in no list\. People need the link to watch it\./);
   assert.match(s.text(), /1920 x 1080, 60 fps, 0:04, about 5\.4 MB to upload/);
-  assert.equal(s.line(), 'You are not signed in. Your browser opens when you press Upload.');
+  assert.equal(s.line(), `You are not signed in to ${new URL(site.url).host}. Your browser opens when you press Upload.`);
   assert.deepEqual(s.buttons(), ['Upload <', 'Cancel']);
   assert.equal(windows()[0].querySelector('img')!.getAttribute('src') ?? (windows()[0].querySelector('img') as unknown as { src: string }).src, 'data:picture');
   assert.deepEqual([site.asked, opened, view.renders], [[], [], 0], 'and nothing goes anywhere before that');
@@ -294,7 +294,8 @@ run('the whole way: signing in, making, uploading, the link', async () => {
   assert.deepEqual([link.value, clipboard], [`${site.url}/c/${c.id}`, `${site.url}/c/${c.id}`]);
   assert.doesNotMatch(s.text(), /before|No sound/);
   // what it said on the way
-  assert.deepEqual(s.lines, ['Sign in in your browser, then come back here.', `Connecting to ${new URL(site.url).host}...`, 'Making the video...', 'Making the video... n of 240 frames', 'Uploading... n of 5.8 MB']);
+  const connecting = `Connecting to ${new URL(site.url).host}...`;
+  assert.deepEqual(s.lines, [connecting, 'Sign in in your browser, then come back here.', connecting, 'Making the video...', 'Making the video... n of 240 frames', 'Uploading... n of 5.8 MB']);
   // Windows was told all the time, and the bar never went back
   const went = busy.slice(1, -1).map((b) => { assert.equal(b?.what, 'share'); return b!.progress; });
   assert.deepEqual([...went].sort((a, b) => a - b), went);
@@ -324,9 +325,9 @@ run('the whole way: signing in, making, uploading, the link', async () => {
 run('who is signed in is said, and can sign out', async () => {
   await signedIn();
   const s = await open();
-  assert.equal(s.line(), 'You are signed in as jean.');
+  assert.equal(s.line(), `You are signed in to ${new URL(site.url).host} as jean.`);
   s.press('Sign out');
-  await s.until('You are not signed in.');
+  await s.until('You are not signed in to ');
   assert.equal((page as unknown as { activeElement: SmallElement }).activeElement, s.button('Upload'), 'the button that had the keyboard is gone');
   await s.until(() => site.tokens.size === 0);
   s.press('Cancel');
@@ -607,6 +608,33 @@ run('no connection at all is said before a video is made', async () => {
   await s.until(() => s.closed);
 });
 
+run('there is no room for a clip of this size: the site says so, and no video is made for it', async () => {
+  await signedIn();
+  Object.assign(site, { uploadsLeft: 0, why: 'Your clips can take 5 GB here, and there is not enough of it left for this one.' });
+  const s = await open();
+  s.press('Upload');
+  await s.until(site.why!);
+  // (the line above says "about 5.4 MB to upload")
+  assert.deepEqual([view.renders, site.about.length, (Number(site.about[0]) / 2 ** 20).toFixed(1)], [0, 1, '5.4']);
+  s.press('Cancel');
+  await nothingLeft(s);
+});
+
+run('the program cannot reach the site: it says so before the browser opens, and Try again goes on', async () => {
+  wrong('GET /api/program/me', 'break');
+  const s = await open(), { host } = new URL(site.url);
+  s.press('Upload');
+  await s.until(`Connecting to ${host}...`);
+  assert.deepEqual(s.buttons(), ['Cancel']);
+  await s.until(`The connection to ${host} was interrupted. Try again.`);
+  assert.deepEqual([opened, view.renders, s.buttons(), s.title().disabled], [[], 0, ['Try again <', 'Cancel'], false]);
+  site.trouble = () => {};
+  s.press('Try again');
+  await s.browse();
+  await s.until('Clip shared');
+  s.press('Close');
+});
+
 run('the connection breaks in the middle: it says so, and goes on by itself', async () => {
   await signedIn();
   wrong('PUT /api/clips/<clip>/video', 'break', 3);
@@ -650,7 +678,7 @@ run('No in the browser: the window is as it was, and Upload opens the browser ag
   s.title().value = 'My clip';
   s.press('Upload');
   await s.browse('cancel');
-  await s.until('You are not signed in. Your browser opens when you press Upload.');
+  await s.until(`You are not signed in to ${new URL(site.url).host}. Your browser opens when you press Upload.`);
   assert.deepEqual([s.buttons(), s.title().value, s.title().disabled, view.renders], [['Upload <', 'Cancel'], 'My clip', false, 0]);
   s.press('Upload');
   await s.browse();
