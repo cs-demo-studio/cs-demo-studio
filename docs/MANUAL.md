@@ -100,7 +100,7 @@ your sight are hidden. Tick **Show ... outside view** above the pictures to see 
 - To add your own clip, go back to the demo, move to the moment, press **I** (mark in) and **O** (mark out), then
   click **Add clip**.
 - **Export this clip...** sends one clip straight to Export.
-- **Share this clip...** uploads it and gives you a link: see [Share a clip](#share-a-clip).
+- **Share this clip...** opens the window that uploads it and gives you a link: see [Share a clip](#share-a-clip).
 
 **Back to the demo**, next to the three screen buttons, returns to watching the demo from any screen, at the time you
 left it.
@@ -163,8 +163,11 @@ and about how large.
 ## Share a clip
 
 **Share this clip...** on the Clips screen, and **Share clip...** or **Share movie...** on the Export screen, put a clip on the
-clip site clips.pugstars.xyz. You get a link that you can post, for example in Discord. Everybody can watch it, without an
-account. To upload you need one: you make it on the site, with Discord or with an email address.
+clip site [clips.pugstars.xyz](https://clips.pugstars.xyz). You get a link that you can post. Discord plays the clip in the
+chat, and everybody can watch it on its page, without an account. To upload you need one: you make it on the site, with
+Discord or with an email address.
+
+<img src="images/share-window.webp" width="600" alt="The window Share clip: a picture of the clip, its title, the tick &quot;Show it on the home page&quot;, and the buttons Upload and Cancel">
 
 1. The window has a title for the clip, which you can change. Without the tick at **Show it on the home page** it is in no
    list there, and people need the link to watch it.
@@ -178,8 +181,10 @@ other settings there are for exports only. Nothing lands in your video folder. C
 
 **Cancel** works at any moment, and nothing is left of the clip then, here or on the site. (When the site cannot be reached in that
 moment, the program deletes it there as soon as it can, also at its next start.) When the connection breaks, the program tries again
-by itself for a while and then asks you. **Try again** does not make the video once more. To rename or delete a clip
-that is on the site, open its page.
+by itself for a while and then asks you. **Try again** does not make the video once more.
+
+To change the title or the tick of a clip that is on the site, or to delete it, open its page while you are signed in there. A
+click on your name at the top of the site shows all your clips.
 
 You stay signed in until you press **Sign out**, in that window or in Settings. What exactly goes to the site is in
 [Is it safe?](SAFETY.md#sharing-a-clip)

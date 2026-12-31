@@ -68,6 +68,22 @@ You can also save a kill as a small `.dem` and send it to a friend, who watches 
 
 <img src="docs/images/formats.webp" width="838" alt="The same moment as a wide and as a tall video">
 
+## Gives you a link
+
+Press **Share this clip...** and then **Upload**: the program makes the video, uploads it to
+[clips.pugstars.xyz](https://clips.pugstars.xyz) and copies the link. Everybody who has the link can watch the clip, also on a
+phone, and Discord plays it in the chat.
+
+The home page of the site shows the most watched clips of the last 30 days. If you take away the tick **Show it on the home
+page**, yours is in no list there. You can also delete it.
+
+You need an account only for sharing. It is free, and you make it on the site, with Discord or with an email address.
+
+<picture>
+  <source media="(max-width: 600px)" srcset="docs/images/share-small.webp">
+  <img src="docs/images/share.webp" width="640" alt="The page of a shared clip: the video with a mark for each kill below it, and the buttons Copy link and Download">
+</picture>
+
 ## What you need
 
 - Windows 10 or 11, 64-bit
@@ -88,11 +104,11 @@ The program can also download demos from kill-zone.net, the10man.net and other s
    one also has no certificate with a name on it: that costs money every year, and the program is free. If the check found nothing
    wrong, **More info** and then **Run anyway** starts it.
 4. It finds your game by itself. If not, it asks you for the game folder, the one with `cstrike` in it.
-5. No demo yet? A sample match comes with the program: two rounds with eight clips to try everything on.
+5. No demo yet? A sample match comes with the program: two rounds with eight clips, for a first try.
 
 ## Is it safe?
 
-**Who makes it?** jean. You can
+**Who makes it?** jean, who also runs the clip site. You can
 [ask a question or report a problem](https://github.com/cs-demo-studio/cs-demo-studio/issues/new/choose) here on GitHub, with a
 free account.
 

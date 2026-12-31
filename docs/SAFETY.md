@@ -130,7 +130,7 @@ requests, and no others:
 - **The web address that a demo's server gave its players**, and any address it forwards to, when you open a demo and you do not
   have its map, or other files of that server.
 - **clips.pugstars.xyz**, the clip site, when you [share a clip](#sharing-a-clip) and press **Upload**, and when you press **Sign
-  out** there. If you cancelled a clip while that site could not be reached, the program asks it again until the clip is deleted:
+  out** in the program. If you cancelled a clip while that site could not be reached, the program asks it again until the clip is deleted:
   after a minute and then less and less often while it is open, and at its next start.
 
 When the program starts, it only contacts GitHub, and the clip site if there is still a clip like that to delete. As with every web
@@ -156,11 +156,11 @@ text first, and take out what you do not want to show. It is only sent when you 
 
 ## Sharing a clip
 
-This is the only thing with which the program puts something of yours on the internet, and it does nothing of it before you press
-**Upload** in the window **Share clip** or **Share movie**. Then this goes to clips.pugstars.xyz:
+This is the only way the program puts anything of yours on the internet, and nothing is sent before you press **Upload** in the
+window **Share clip** or **Share movie**. Then this goes to [clips.pugstars.xyz](https://clips.pugstars.xyz):
 
-- the video of this clip, six seconds of it in small and without sound for the lists of the site, and a smaller one for Discord
-  and phones when it is large;
+- the video of this clip as you see it, with the names and the chat in it; six seconds of it, small and without sound, for the
+  lists of the site; and a smaller copy for Discord and phones when it is large;
 - one picture out of it, in two sizes;
 - the title that you see in the window, and whether the clip is shown on the home page;
 - the map, the name of the player in the clip, and what the program calls it ("4K", "1v1 clutch");
@@ -169,17 +169,21 @@ This is the only thing with which the program puts something of yours on the int
 
 These are the names that the players had in the match. Your demo stays on your PC, and so do your edits, your settings and the
 name of your Windows user. When you cancel, or close the program in the middle, it has the site delete what is there of the clip.
-When the site cannot be reached in that moment, it keeps the number of the clip in a file and has it deleted as soon as it can. An
-upload that is never finished goes there by itself after six hours.
+When the site cannot be reached in that moment, it keeps the number of the clip in a file and has it deleted as soon as it can. The
+site itself deletes an upload that is not finished after six hours.
 
-Everybody who has the link can watch a shared clip. With the tick **Show it on the home page** it is also in the lists and in the
-search of the site. You can delete it there.
+Everybody who has the link can watch and download a shared clip. Its page shows the name of your account, and your Discord picture
+if you use Discord. With the tick **Show it on the home page**, which is set at first, it is also in the lists and in the search of
+the site, and search engines can find it. While you are signed in there you can change the title and the tick, or delete the clip.
 
-To upload you need an account on the site. You sign in in your own browser, so the program sees neither your password nor your
-email address. It gets a key for uploading and deleting clips there, and the name of your account. Windows encrypts both on your PC, so that only your
-Windows user can read them; where it cannot, the program forgets them when it ends. **Sign out**, in that window or in Settings,
-deletes them, and the key does not work any more on the site either. While you sign in, the program waits for the answer of your
-browser at an address of this PC (127.0.0.1), for ten minutes at most.
+To upload you need an account on the site. It is free, and the site is run by jean, too: see its
+[rules](https://clips.pugstars.xyz/rules), also for people who are in somebody's clip, and
+[what it stores about you](https://clips.pugstars.xyz/privacy). You sign in in your own browser, so the program sees neither your
+password nor your email address. It gets a key for uploading and deleting clips there, and the name of your account. Windows
+encrypts both on your PC, so that only your Windows user can read them; where it cannot, the program forgets them when it ends.
+**Sign out**, in that window or in Settings, deletes them and tells the site, if it can be reached, that the key is not valid any
+more. While you sign in, the program waits for the answer of your browser at an address of this PC (127.0.0.1), for ten minutes at
+most.
 
 ## Why does it need my game?
 

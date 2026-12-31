@@ -125,8 +125,6 @@ const wrong = (what: string, trouble: Trouble, times = Infinity): void => { site
 // ------------------------------------------------------------------ the switch
 
 test('without the switch nothing of it is there, and no site is asked', async () => {
-  // (this line is turned together with the switch)
-  assert.equal(CLIP_SITE_OPEN, false, 'a released program shows nothing of sharing until the site is there');
   withoutSite();
   assert.deepEqual((await call('GET', '')).json, { open: false, host: '', name: null });
   for (const [method, route] of [['POST', 'check'], ['POST', 'signin'], ['POST', 'begin'], ['POST', 'send?id=x'], ['GET', 'status?id=x']]) {
@@ -138,7 +136,15 @@ test('without the switch nothing of it is there, and no site is asked', async ()
     process.env.KZDS_SITE = other;
     assert.equal((await call('GET', '')).json.open, false, other);
   }
+});
+
+test('with the switch, which is on since 3.6.0, it is the clip site itself, and to look asks nobody', async () => {
+  assert.equal(CLIP_SITE_OPEN, true);
   assert.match(CLIP_SITE, /^https:\/\/[\w.-]+$/, 'https, and no slash at the end');
+  delete process.env.KZDS_SITE;
+  assert.equal(siteAddress(), CLIP_SITE);
+  assert.deepEqual((await call('GET', '')).json, { open: true, host: 'clips.pugstars.xyz', name: null });
+  assert.deepEqual(site.asked, []);
 });
 
 test('KZDS_SITE switches another address on', async () => {

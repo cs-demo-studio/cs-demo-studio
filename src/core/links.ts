@@ -22,4 +22,4 @@ export const REPORT_PAGE = `${REPO_URL}/issues/new?template=bug_report.yml`;
 /** The web site for shared clips, and whether it is open. While it is not, the program shows nothing of sharing. Only the
  *  local server reads these (server/clipsite.ts); KZDS_SITE=<address> in the environment switches another address on. */
 export const CLIP_SITE = 'https://clips.pugstars.xyz';
-export const CLIP_SITE_OPEN: boolean = false;
+export const CLIP_SITE_OPEN: boolean = true;
