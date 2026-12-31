@@ -121,7 +121,7 @@ const PAGE = `<!DOCTYPE html>
 /** Changes the code into a token. The code is good for one time and one minute. */
 async function takeToken(site: string, code: string, verifier: string): Promise<SignInAnswer> {
   try {
-    const { body } = await patiently(() => askSite('POST', '/api/program/token', { json: { code, verifier } }), { pauses: [1_000, 3_000] });
+    const { body } = await patiently(() => askSite('POST', '/api/program/token', { json: { code, verifier }, silentMs: patience.askMs }), { pauses: [1_000, 3_000] });
     if (typeof body.token !== 'string' || !/^[\x21-\x7e]{1,4096}$/.test(body.token)) throw strange('no token');
     await keep({ site, token: body.token, name: nameFrom(body.name) });
     console.log('[share] signed in');
@@ -137,8 +137,21 @@ export function nameFrom(v: unknown): string {
   return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 64) : '';
 }
 
+/** Whether the program itself can reach the site. Where only the browser can, nobody is to make an account for nothing. */
+async function siteIsThere(): Promise<void> {
+  try { await patiently(() => askSite('GET', '/api/program/me', { silentMs: patience.askMs }), { pauses: [1_000] }); } catch (err) {
+    // (without a key that is the right answer)
+    if (!(err instanceof SiteError) || err.trouble !== 'signed out') throw err;
+  }
+}
+
+let begun = 0;
 /** Begins to wait for the browser, and answers with the address to open in it. An earlier try ends. */
 export async function beginSignIn(): Promise<SignIn> {
+  const n = ++begun;
+  await siteIsThere();
+  // (somebody has cancelled and pressed Upload again meanwhile: that try is not to end by this one)
+  if (n !== begun) throw new SiteError('refused', 'Signing in has begun once more.', 'a later try');
   stopSignIn();
   const site = siteAddress(), id = secret(8), state = secret(24), verifier = secret(48), expected = digest(state);
   const server = http.createServer((req, res) => {
@@ -188,7 +201,8 @@ export function signInAnswer(id: string): SignInAnswer | null {
   return attempt?.id === id ? attempt.answer : null;
 }
 
-/** Nobody waits for the browser any more. Without an id: whatever try there is. */
+/** Nobody waits for the browser any more. Without an id: whatever try there is, also one that only looks for the site yet. */
 export function stopSignIn(id?: string): void {
+  if (id === undefined) begun++;
   if (attempt && (id === undefined || attempt.id === id)) attempt.end({ state: 'cancelled' });
 }

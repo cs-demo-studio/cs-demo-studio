@@ -107,6 +107,7 @@ test('the clip gets onto the site while the question stands there: it goes by it
   assert.ok(!p.e.events.some((x) => x.startsWith('box gone')));
   p.page.kzds.setBusy(null);
   await until(() => p.e.events.includes('box gone: A clip is still being shared.'));
+  await until(() => [...site.clips.values()].some((c) => c.online));
   await wait(50);
   assert.deepEqual([p.e.app.ended, [...site.clips.values()].map((c) => c.online)], [false, [true]]);
   // the next time there is nothing to ask, and the clip stays where it is

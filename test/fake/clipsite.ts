@@ -38,6 +38,10 @@ export interface ClipSite {
   /** Whom it signs in. */
   person: string;
   uploadsLeft: number;
+  /** The sentence for somebody who has none left. */
+  why?: string;
+  /** How large the next clip will be, as the program said each time it asked (null: it did not say). */
+  about: (string | null)[];
   /** Gets every request with how often it came so far, from 1. */
   trouble: (what: string, times: number) => Trouble | undefined | void;
   /** Bytes of a file that it takes in a second. */
@@ -82,7 +86,7 @@ function wrongFile(name: string, b: Buffer): string | null {
 export async function clipSite(o: { port?: number; keep?: string } = {}): Promise<ClipSite> {
   const codes = new Map<string, { challenge: string; name: string; until: number }>(), times = new Map<string, number>();
   const site = {
-    asked: [], clips: new Map(), tokens: new Map(), secrets: new Set(), person: 'jean', uploadsLeft: 20, trouble: () => {}, speed: Infinity,
+    asked: [], about: [], clips: new Map(), tokens: new Map(), secrets: new Set(), person: 'jean', uploadsLeft: 20, trouble: () => {}, speed: Infinity,
   } as unknown as ClipSite;
 
   const server = http.createServer(async (req, res) => {
@@ -152,7 +156,7 @@ export async function clipSite(o: { port?: number; keep?: string } = {}): Promis
     // ---------------------------------------------------------------- everything else needs the token
     const token = /^Bearer (.+)$/.exec(req.headers.authorization ?? '')?.[1] ?? '', who = site.tokens.get(token);
     if (!who) { no(401, 'You are signed out.'); return; }
-    if (what === 'GET /api/program/me') { say(200, { name: who, uploadsLeft: site.uploadsLeft }); return; }
+    if (what === 'GET /api/program/me') { site.about.push(url.searchParams.get('bytes')); say(200, { name: who, uploadsLeft: site.uploadsLeft, ...(site.uploadsLeft || !site.why ? {} : { why: site.why }) }); return; }
     if (what === 'DELETE /api/program/token') { site.tokens.delete(token); say(204); return; }
     if (what === 'POST /api/clips') {
       const said = json<Clip['said']>();

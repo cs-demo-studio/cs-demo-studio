@@ -21,6 +21,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { guardedLookup, isPublicAddress, mayAsk } from './address.ts';
+import { trusting } from './authorities.ts';
 import { EntryFile, plainFileError, renameWithRetry } from './files.ts';
 import { DATA_DIR } from './paths.ts';
 import {
@@ -442,7 +443,7 @@ async function answerTo(target: URL, call: Call, a: Asking): Promise<IncomingMes
     let req: http.ClientRequest | undefined;
     let connected = false;
     try {
-      return await new Promise<IncomingMessage>((resolve, reject) => {
+      return await trusting(() => new Promise<IncomingMessage>((resolve, reject) => {
         req = mod.get(target, {
           agent,
           lookup: guardedLookup(a.opts.allowLocal),
@@ -454,7 +455,7 @@ async function answerTo(target: URL, call: Call, a: Asking): Promise<IncomingMes
         req.on('close', () => reject(new FetchError('closed', 'closed')));
         req.on('socket', (s) => { if (s.connecting) s.once('connect', () => { connected = true; }); else connected = true; });
         call.cut = (why) => { req!.destroy(why); };
-      });
+      }));
     } catch (err) {
       if (err instanceof FetchError || a.signal.aborted) throw err;
       if (/local network|this PC/.test(String((err as Error)?.message))) throw new FetchError('address refused', 'unreachable');

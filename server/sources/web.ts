@@ -6,6 +6,7 @@ import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream';
 import { createBrotliDecompress, createGunzip, createInflate } from 'node:zlib';
 import { guardedLookup, mayAsk } from '../address.ts';
+import { ofCertificate, trusting } from '../authorities.ts';
 import { codeOf, PlainError } from '../files.ts';
 
 /** How the program names itself to a site. */
@@ -38,7 +39,7 @@ export async function ask(address: string, o: AskOptions): Promise<Answer> {
   for (let hops = 0; ; hops++) {
     const local = isLocal(address), url = mayAsk(address, local);
     if (typeof url === 'string') throw new PlainError(`The address ${address.slice(0, 200)} ${url}`);
-    const res = await once(url, local, o.signal, from);
+    const res = await trusting(() => once(url, local, o.signal, from));
     const status = res.statusCode ?? 0, to = res.headers.location;
     if (![301, 302, 303, 307, 308].includes(status) || !to) return { status, headers: res.headers, url, body: unpacked(res) };
     // (a short answer is read to its end, so the connection can be used again)
@@ -91,7 +92,6 @@ export function refusal(status: number, site: string, missing: string): string {
 export const BY_HAND = 'Download the demo with your web browser, unpack it, and drop the .dem on this window.';
 
 const CONNECTION = /^(?:ENOTFOUND|EAI_AGAIN|EAI_NODATA|ECONNREFUSED|ENETUNREACH|ENETDOWN|EHOSTUNREACH|ETIMEDOUT|EPROTO|ERR_SSL_\w+)$/;
-const CERTIFICATE = /CERT|SELF_SIGNED|UNABLE_TO_(?:VERIFY|GET)/;
 
 /** It was no file: Windows also says "no permission" when a firewall keeps the program off the internet. */
 export const ofConnecting = (err: unknown): boolean => /^(?:connect|getaddrinfo)$/.test((err as NodeJS.ErrnoException | undefined)?.syscall ?? '');
@@ -102,7 +102,7 @@ export function connectionError(err: unknown, site: string): string | null {
   const code = codeOf(err) || codeOf((err as AggregateError | undefined)?.errors?.[0]), name = (err as Error | undefined)?.name;
   if (name === 'TimeoutError' || (err as Error & { cause?: Error })?.cause?.name === 'TimeoutError') return `${site} did not answer. Check your internet connection and try again.`;
   if (/this PC or the local network/.test(String((err as Error | undefined)?.message))) return `${site} leads to this PC or the local network, where the program does not follow.`;
-  if (CERTIFICATE.test(code)) return `The security certificate of ${site} is not valid, so the program does not trust the connection.`;
+  if (ofCertificate(err)) return `The program does not trust the connection to ${site}, because its security certificate was not accepted. The reason can be a mistake of the site, a wrong date or time on this PC, or a virus scanner or network that looks into secure connections.`;
   if (CONNECTION.test(code) || ofConnecting(err)) return `${site} could not be reached. Check your internet connection.`;
   if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'ERR_STREAM_PREMATURE_CLOSE' || code === 'ABORT_ERR' || name === 'AbortError' || code.startsWith('HPE_')) return `The connection to ${site} was interrupted. Try again.`;
   return null;

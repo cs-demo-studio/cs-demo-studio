@@ -9,6 +9,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { createReadStream } from 'node:fs';
 import { CLIP_SITE, CLIP_SITE_OPEN } from '../src/core/links.ts';
+import { trusting } from './authorities.ts';
 import { codeOf, pause } from './files.ts';
 import { connectionError } from './sources/web.ts';
 
@@ -129,14 +130,20 @@ function once(method: string, url: URL, o: AskSite): Promise<Raw> {
   });
 }
 
-/** What a refusal means when the site does not say it itself. */
-function meaning(status: number, host: string): string {
+/** What a refusal means when the site does not say it itself. `signedIn`: the request had the key of an account. */
+function meaning(status: number, host: string, signedIn: boolean): string {
   if (status >= 500) return `${host} has a problem right now. Try again later.`;
+  if (status >= 400 && !signedIn) return `${host} does not let the program in (HTTP ${status}). Perhaps your network blocks it.`;
   if (status === 403) return `${host} does not take clips from this account.`;
   if (status === 413) return `The clip is too large or too long for ${host}. Make it shorter.`;
   if (status === 429) return `${host} takes no more clips from you today. Try again tomorrow.`;
   if (status >= 300 && status < 400) return `${host} sends the program to another address, which it does not follow. Try again later.`;
   return `${host} did not take the clip (HTTP ${status}). Try again later.`;
+}
+
+/** A sentence of the site for the person, '' for none. */
+export function sentenceOf(v: unknown): string {
+  return typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 400) : '';
 }
 
 function objectIn(text: string): Record<string, unknown> | null {
@@ -156,7 +163,7 @@ export function strange(short: string, trouble: Trouble = 'refused'): SiteError 
 export async function askSite(method: string, route: string, o: AskSite = {}): Promise<SiteAnswer> {
   const url = new URL(siteAddress() + route), { host } = url;
   let raw: Raw;
-  try { raw = await once(method, url, o); } catch (err) {
+  try { raw = await trusting(() => once(method, url, o)); } catch (err) {
     o.signal?.throwIfAborted();
     if (o.file && (err as NodeJS.ErrnoException).path === o.file.path) throw err;
     throw new SiteError('broken', connectionError(err, host) ?? `The connection to ${host} was interrupted. Try again.`, codeOf(err) || (err as Error).name);
@@ -165,9 +172,8 @@ export async function askSite(method: string, route: string, o: AskSite = {}): P
   // (somebody on the way can answer in the place of the site, with a page of their own: then it has not heard of this)
   if (fine && !found && raw.text) throw strange('no JSON', 'broken');
   if (fine || (status === 409 && body.url && method !== 'DELETE')) return { status, body };
-  const said = typeof body.error === 'string' ? body.error.replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 400) : '';
   const trouble = status === 401 ? 'signed out' : status >= 500 || status === 408 ? 'broken' : 'refused';
-  throw new SiteError(trouble, said || meaning(status, host), `HTTP ${status}`, status);
+  throw new SiteError(trouble, sentenceOf(body.error) || meaning(status, host, !!o.token), `HTTP ${status}`, status);
 }
 
 /** Does it again when the connection broke, after a pause that grows, until there are no pauses left. `waits` hears when a

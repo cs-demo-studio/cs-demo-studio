@@ -18,7 +18,7 @@ import path from 'node:path';
 import {
   PICTURE_MOST, PREVIEW_MOST, SMALL_FROM, THUMB_MOST, TITLE_MOST, VIDEO_MOST, type ShareFacts, type ShareFile, type ShareState, type ShareStatus,
 } from '../src/contract/share.ts';
-import { askSite, clipPage, patience, patiently, siteAddress, SiteError, siteHost, strange } from './clipsite.ts';
+import { askSite, clipPage, patience, patiently, sentenceOf, siteAddress, SiteError, siteHost, strange } from './clipsite.ts';
 import {
   freeBytes, HttpError, MAX_APPEND_BYTES, noContent, offsetParam, processAlive, readBody, requireJson, sendJson, TMP_DIR, writeAt,
 } from './export.ts';
@@ -391,18 +391,19 @@ async function state(): Promise<ShareState> {
   return { open: !!site, host: siteHost(), name: site ? (await signedIn())?.name ?? null : null };
 }
 
-/** Asks the site who is signed in, before a video is made for nothing. */
-async function check(): Promise<{ name: string | null }> {
+/** Asks the site who is signed in, and whether they can share a clip of about so many bytes, before a video is made for
+ *  nothing. */
+async function check(bytes: number): Promise<{ name: string | null }> {
   const who = await signedIn();
   if (!who) return { name: null };
-  const me = async (): Promise<Record<string, unknown>> => (await patiently(() => askSite('GET', '/api/program/me', { token: who.token, silentMs: patience.askMs }), { pauses: [1_000] })).body;
+  const me = async (): Promise<Record<string, unknown>> => (await patiently(() => askSite('GET', `/api/program/me?bytes=${bytes}`, { token: who.token, silentMs: patience.askMs }), { pauses: [1_000] })).body;
   try {
     let body = await me();
     // (what was given up without a connection takes room there, and counts as one of today)
     if (await payAll() && body.uploadsLeft === 0) body = await me();
     // (and so does the clip that is on its way already and only goes on. The site may know of it when its answer to that
     // got lost: then it is the site that says no, or does not)
-    if (body.uploadsLeft === 0 && ![...shares.values()].some((s) => s.owner && s.status.state !== 'done')) throw new HttpError(429, 'You cannot share any more clips today. Try again tomorrow.');
+    if (body.uploadsLeft === 0 && ![...shares.values()].some((s) => s.owner && s.status.state !== 'done')) throw new HttpError(429, sentenceOf(body.why) || 'You cannot share any more clips today. Try again tomorrow.');
     const name = nameFrom(body.name) || who.name;
     await renamed(who, name);
     return { name };
@@ -460,7 +461,7 @@ async function answer(req: IncomingMessage, url: URL, what: string): Promise<unk
     return a;
   }
   switch (what) {
-    case 'check': await jsonOf(req); return check();
+    case 'check': { const { bytes } = await jsonOf(req); return check(typeof bytes === 'number' && bytes > 0 && bytes < 1e12 ? Math.ceil(bytes) : 0); }
     case 'signin': await jsonOf(req); return beginSignIn();
     case 'signin/stop': stopSignIn(q('id')); return;
     case 'signout': {
