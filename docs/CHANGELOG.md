@@ -3,25 +3,28 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [3.6.0] - 2026-12-31
 
 ### Added
 
 - Sharing a clip. "Share this clip..." on the Clips screen, and "Share clip..." or "Share movie..." on the Export screen, make
   the video, upload it to clips.pugstars.xyz and copy the link to it. Everybody can watch a clip there. To upload you sign in in
   your browser, with Discord or with an email address. A clip can be up to 3 minutes long, and without the tick "Show it on the
-  home page" it is in no list of the site. The buttons are not there before the site is open.
-- Settings says who is signed in on the clip site, and signs out.
+  home page" it is in no list of the site.
+- Settings shows who is signed in on the clip site, with a button to sign out.
 
 ### Changed
 
-- You close the program while a video is being made, and it asks whether to stop that. When the video is finished before you have
-  answered, the question goes away by itself and the program stays open.
+- When you close the program while a video is being made, it asks whether to stop. If the video is finished before you answer,
+  that question now goes away by itself and the program stays open.
 
 ### Fixed
 
-- About one clip in 15 had a white picture in the list, because a flashbang had just gone off at its first kill. Its picture is the
-  next kill that can be seen now.
+- About one clip in 15 had a white picture in the list, because a flashbang had just gone off at its first kill. Now the picture
+  shows the next kill that can be seen.
+- Some virus scanners and company networks look into secure connections. There the program could not read the list of a web site
+  with demos or download from it, although the browser could. Now the authorities that Windows trusts count there too, as in
+  a browser. When a connection cannot be trusted all the same, the program says what the reasons can be.
 
 ## [3.5.0] - 2026-12-29
 
@@ -852,6 +855,7 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
+[3.6.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.6.0
 [3.5.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.5.0
 [3.4.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.4.0
 [3.3.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.3.0
