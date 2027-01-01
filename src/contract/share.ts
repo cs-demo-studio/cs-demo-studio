@@ -16,8 +16,8 @@ export interface SignIn { id: string; url: string }
 /** `cancelled`: the person said no in the browser. `late`: nothing came for ten minutes. */
 export interface SignInAnswer { state: 'waiting' | 'done' | 'cancelled' | 'late' | 'failed'; error?: string }
 
-/** The videos of a clip: the video itself, a smaller one when that is large, and some seconds of it for the lists of the
- *  site, small and without sound. */
+/** The videos of a clip: the video itself, a smaller one for phones and Discord, and some seconds of it for the lists of
+ *  the site, without sound. */
 export type ShareVideo = 'video' | 'small' | 'preview';
 /** The files of a clip: its videos, its picture, and the same picture for lists. */
 export type ShareFile = ShareVideo | 'picture' | 'thumb';
@@ -69,7 +69,7 @@ export interface ShareStatus {
 
 /** Characters of a title. */
 export const TITLE_MOST = 80;
-/** A video that is larger needs a smaller one beside it, which has to be under this (bytes). */
+/** The smaller video is under this (bytes), and the site does not take a larger one without it. */
 export const SMALL_FROM = 48_000_000;
 /** The largest video (bytes), picture and small picture. */
 export const VIDEO_MOST = 260_000_000;

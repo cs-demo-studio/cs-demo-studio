@@ -394,7 +394,7 @@ test('the whole way: the clip is on the site with everything about it, and nothi
   assert.deepEqual(site.asked, ['POST /api/clips', 'PUT /api/clips/<clip>/video', 'PUT /api/clips/<clip>/picture', 'PUT /api/clips/<clip>/thumb', 'POST /api/clips/<clip>/done']);
   const { files, ...facts } = clip.said;
   assert.deepEqual(facts, FACTS);
-  assert.deepEqual(Object.keys(files), ['video', 'picture', 'thumb'], 'a small video is only for a large one');
+  assert.deepEqual(Object.keys(files), ['video', 'picture', 'thumb'], 'what was not made is not announced');
   assert.deepEqual(clip.files.get('video'), Buffer.from(video.file));
   await until(() => !folders().length);
   assert.equal(existsSync(VIDEOS), false);
@@ -403,22 +403,42 @@ test('the whole way: the clip is on the site with everything about it, and nothi
   assert.equal(online().length, 1, 'closing the window takes nothing back');
 });
 
-test('a video above 48,000,000 bytes needs the small one beside it, and that goes along', async () => {
+test('the smaller video goes along with every clip', async () => {
   await signIn();
-  const id = (await call('POST', 'begin', {})).json.id as string, large = new Uint8Array(48_000_001);
-  large.set(video.file);
-  await sendFile(id, 'video', large);
+  const id = await made();
   await sendFile(id, 'small', video.file);
-  for (const n of ['picture', 'thumb']) await call('POST', `picture?id=${id}&name=${n}`, JPEG);
-  assert.equal((await sent(id)).state, 'done');
+  const end = await sent(id);
+  assert.deepEqual([end.state, end.total], ['done', 2 * video.file.length + 2 * JPEG.length]);
   assert.deepEqual([...online()[0].files.keys()], ['video', 'small', 'picture', 'thumb']);
-  // the same with one byte less: the small one stays here
-  const other = (await call('POST', 'begin', {})).json.id as string;
-  await sendFile(other, 'video', large.subarray(0, 48_000_000));
-  await sendFile(other, 'small', video.file);
-  for (const n of ['picture', 'thumb']) await call('POST', `picture?id=${other}&name=${n}`, JPEG);
-  assert.equal((await sent(other)).state, 'done');
-  assert.deepEqual([...online()[1].files.keys()], ['video', 'picture', 'thumb']);
+  assert.deepEqual(online()[0].files.get('small'), Buffer.from(video.file));
+});
+
+test('... and when it could not be made, or got too large, only a video above 48,000,000 bytes is not sent without it', async () => {
+  await signIn();
+  const large = new Uint8Array(48_000_001);
+  large.set(video.file);
+  for (const bytes of [48_000_000, 48_000_001]) {
+    for (const small of ['given up', 'too large']) {
+      const id = await made(), n = online().length, what = `${bytes}, ${small}`;
+      // (each clip is another one for the site)
+      large[video.file.length - 1] ^= 1 + n;
+      await sendFile(id, 'video', large.subarray(0, bytes));
+      if (small === 'too large') await sendFile(id, 'small', large);
+      else {
+        const begun = (await call('POST', `file/begin?share=${id}&name=small`, {})).json.id as string;
+        await call('POST', `file/append?id=${begun}&at=0`, video.file.subarray(0, 100));
+        await call('POST', `file/cancel?id=${begun}`);
+      }
+      if (bytes === 48_000_000) {
+        assert.equal((await sent(id)).state, 'done', what);
+        assert.deepEqual([...online().at(-1)!.files.keys()], ['video', 'picture', 'thumb'], what);
+        continue;
+      }
+      if (small === 'too large') assert.match((await sent(id)).error!, /too large/, what);
+      else assert.deepEqual((await call('POST', `send?id=${id}`, FACTS)).json, { error: 'The clip is not complete.' }, what);
+      assert.equal(online().length, n, what);
+    }
+  }
 });
 
 test('a preview goes along when it is whole, and the clip goes without one that is not', async () => {

@@ -65,7 +65,8 @@ function wrongWith(c: Clip['said']): [number, string] | null {
   const kill = (k: Record<string, unknown>): boolean => num(k.at, 0, c.seconds as number) && text(k.weapon, 1, 64) && typeof k.headshot === 'boolean' && text(k.victim, 0, 64) && text(k.killer, 0, 64);
   if (!Array.isArray(c.kills) || c.kills.length > 40 || !c.kills.every(kill)) return [422, 'The kills are not right.'];
   if (!['1920x1080', '1440x1080', '1080x1920'].includes(`${c.width}x${c.height}`) || !num(c.fps, 1, 60)) return [422, 'The size of the picture is not right.'];
-  const names = Object.keys(c.files ?? {}), wanted = ['video', ...(c.files?.video?.bytes > 48_000_000 ? ['small'] : []), ...(c.files?.preview ? ['preview'] : []), 'picture', 'thumb'];
+  // (a smaller video and a preview may be missing, but a large one is not taken without the smaller one)
+  const names = Object.keys(c.files ?? {}), wanted = ['video', ...(c.files?.small || c.files?.video?.bytes > 48_000_000 ? ['small'] : []), ...(c.files?.preview ? ['preview'] : []), 'picture', 'thumb'];
   if (names.join() !== wanted.join()) return [422, `The files are ${names.join(', ')} and not ${wanted.join(', ')}.`];
   for (const n of names) {
     const f = c.files[n];

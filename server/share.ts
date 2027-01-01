@@ -227,8 +227,10 @@ async function digestOf(file: string): Promise<string> {
 /** Begins to take the clip to the site, or goes on with that. */
 function send(s: Share, facts: ShareFacts): ShareStatus {
   if (s.status.state === 'sending' || s.status.state === 'done') return s.status;
-  // (the small one is only for a large video, and a preview that could not be made, or got too large, is no reason to stop)
-  const wanted = (n: ShareFile): boolean => { const p = s.parts.get(n)!; return n === 'small' ? s.parts.get('video')!.size > SMALL_FROM : n !== 'preview' || (p.whole && p.size <= PREVIEW_MOST); };
+  // (a smaller video or a preview that could not be made, or got too large, is no reason to stop; but the site does not take a
+  // large video without the smaller one)
+  const fits = (n: ShareFile, most: number): boolean => { const p = s.parts.get(n)!; return p.whole && p.size <= most; };
+  const wanted = (n: ShareFile): boolean => (n === 'small' ? s.parts.get('video')!.size > SMALL_FROM || fits(n, SMALL_FROM) : n !== 'preview' || fits(n, PREVIEW_MOST));
   const parts = FILES.filter((n) => s.parts.has(n) && wanted(n));
   if (!['video', 'picture', 'thumb'].every((n) => s.parts.get(n as ShareFile)?.whole) || !parts.every((n) => s.parts.get(n)!.whole)) throw new HttpError(409, 'The clip is not complete.');
   if (s.parts.get('video')!.size > VIDEO_MOST) throw new HttpError(413, 'The video is too large to share. Make the clip shorter.');

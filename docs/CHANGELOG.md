@@ -3,6 +3,18 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- A shared clip stops much less on a phone with a slow connection: it needs about 4 Mbit/s there, where it was 10. Every clip
+  gets a smaller copy for that, 1280x720 or 960x720, and phones and Discord play it. Until now only videos above 48 MB had one.
+  On a computer the page of the clip plays the large video, in a narrow window the smaller one. The download is always the large
+  one. Clips that you have shared before stay as they are.
+- The smaller copy is made together with the video. So a short clip takes hardly longer to make, and a movie of more than about
+  40 seconds is ready sooner than before. A clip of up to about 40 seconds is more to upload: about 42 MB for 24 seconds, where
+  it was 30 MB. A movie of 40 to 90 seconds is less: about 103 MB for a minute, where it was 118 MB.
+
 ## [3.6.0] - 2026-12-31
 
 ### Added

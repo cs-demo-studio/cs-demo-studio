@@ -52,12 +52,12 @@ test('the crf for a bit rate is the other way round of the bit rate for a crf', 
   assert.equal(crfFor(1920, 1080, 60, 20e6), 18);
 });
 
-test('about how much goes to the site: with the smaller video beside a large one, and with the preview', () => {
-  const o = shareOutput('16:9', DEFAULT_OUTPUT);
-  near(uploadBytes(o, 10), expectedBytes(o, 10) + 900_000, 1);
-  near(uploadBytes(o, 1), expectedBytes(o, 1) + 150_000, 1);
-  // (42 seconds were 51 MB in the window and 97 MB on the way)
-  near(uploadBytes(o, 42), expectedBytes(o, 42) + 45e6, 3e6);
+test('about how much goes to the site: the video, the smaller one and the preview', () => {
+  const o = shareOutput('16:9', DEFAULT_OUTPUT), small = (seconds: number): number => expectedBytes(smallOutput(o, seconds), seconds);
+  near(uploadBytes(o, 10), expectedBytes(o, 10) + small(10) + 900_000, 1);
+  near(uploadBytes(o, 1), expectedBytes(o, 1) + small(1) + 150_000, 1);
+  // (a clip of 24 seconds)
+  near(uploadBytes(o, 24), 30.6e6 + 12.1e6 + 0.9e6, 0.1e6);
   assert.ok(uploadBytes(o, 180) > 260e6 && uploadBytes(o, 180) < 280e6, `${uploadBytes(o, 180)}`);
 });
 
@@ -70,16 +70,26 @@ test('up to three minutes, also for the length that is shown', () => {
   for (const s of [180.5, 181, 200]) assert.equal(tooLong(s), true, `${s}`);
 });
 
+test('the smaller video has 720 lines and about 4 Mbit/s with its sound, also in the 4:3 View', () => {
+  const from: Output = { ...DEFAULT_OUTPUT, samples: 8, hud: 'feed' };
+  for (const seconds of [0.5, 2, 24, 60, 90]) {
+    const wide = smallOutput(shareOutput('16:9', from), seconds), classic = smallOutput(shareOutput('4:3', from), seconds);
+    assert.deepEqual([wide.width, wide.height, wide.fps, wide.samples, wide.hud], [1280, 720, 60, 8, 'feed']);
+    assert.deepEqual([classic.width, classic.height, classic.fps], [960, 720, 60]);
+    assert.deepEqual([rate(wide), rate(classic)], [3_850_000, 3_100_000], `${seconds} s`);
+  }
+});
+
 test('short and long clips: the video stays below the limit of the site, and the smaller one below its own', () => {
   for (const view of ['16:9', '4:3'] as const) {
     const main = shareOutput(view, DEFAULT_OUTPUT);
     for (const seconds of [2, 24, 37, 45, 60, 90, 114, 118, 150, 180.49]) {
       const what = `${view}, ${seconds} s`;
       assert.ok(expectedBytes(main, seconds) < 0.9 * VIDEO_MOST, what);
-      if (expectedBytes(main, seconds) <= SMALL_FROM) continue;
-      const small = smallOutput(main, seconds), bytes = expectedBytes(small, seconds);
+      const small = smallOutput(main, seconds), bytes = expectedBytes(small, seconds), most = view === '4:3' ? 3_100_000 : 3_850_000;
       assert.deepEqual([small.width, small.height], [view === '4:3' ? 960 : 1280, 720], what);
-      assert.ok(bytes < 46_000_000 && bytes > 45_000_000, `${what}: ${bytes}`);
+      // as good as it is for a short clip, or as fits
+      assert.ok(bytes < 0.96 * SMALL_FROM && (rate(small) === most || (rate(small) < most && bytes > 45_000_000)), `${what}: ${bytes}`);
       // 60 frames as long as that leaves 3 Mbit/s for the pictures
       const at60 = (8 * 46e6) / seconds - AAC_BITRATE;
       assert.equal(small.fps, at60 * 0.99 >= 3e6 ? 60 : 30, `${what}: ${at60}`);
@@ -102,10 +112,10 @@ test('the preview: six seconds with the kill of the picture in them, small, and 
 
 test('an encoder that gives more than it is asked for is asked for less', () => {
   const main = shareOutput('16:9', DEFAULT_OUTPUT);
-  const honest = smallOutput(main, 60), greedy = smallOutput(main, 60, 1.25);
-  near(1.25 * expectedBytes(greedy, 60), expectedBytes(honest, 60), 300_000);
-  // a short clip full of shooting can be large too: then the small one is no better than a normal export
-  assert.ok(smallOutput(main, 20).crf >= 18);
+  const honest = smallOutput(main, 150), greedy = smallOutput(main, 150, 1.25);
+  near(1.25 * expectedBytes(greedy, 150), expectedBytes(honest, 150), 300_000);
+  // (a short one is far from the limit, and keeps its quality)
+  assert.deepEqual(smallOutput(main, 20, 1.25), smallOutput(main, 20));
   const again = smallerOutput(main, 180, 1.3);
   assert.ok(1.3 * expectedBytes(again, 180) < 0.95 * VIDEO_MOST);
   assert.deepEqual([again.width, again.height, again.fps], [1920, 1080, 60]);

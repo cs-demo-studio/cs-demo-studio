@@ -160,7 +160,7 @@ This is the only way the program puts anything of yours on the internet, and not
 window **Share clip** or **Share movie**. Then this goes to [clips.pugstars.xyz](https://clips.pugstars.xyz):
 
 - the video of this clip as you see it, with the names and the chat in it; six seconds of it, small and without sound, for the
-  lists of the site; and a smaller copy for Discord and phones when it is large;
+  lists of the site; and a smaller copy of the whole video for phones and Discord;
 - one picture out of it, in two sizes;
 - the title that you see in the window, and whether the clip is shown on the home page;
 - the map, the name of the player in the clip, and what the program calls it ("4K", "1v1 clutch");

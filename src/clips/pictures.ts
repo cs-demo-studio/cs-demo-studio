@@ -13,6 +13,7 @@
 // is worth nothing any more either: a new one goes on, in the same file, with the first picture that does not
 // count yet.
 import type { FrameSource } from '../contract/modules.ts';
+import type { Beside } from './beside.ts';
 import { Card, CARD_GONE_MESSAGE, CardLost, NEWS_MS } from './card.ts';
 import { EncoderError, type H264Encoder } from './mp4/webcodecs.ts';
 import { pause, Patience, turn, untilAborted } from './wait.ts';
@@ -40,6 +41,8 @@ export interface PicturesOptions {
   room(): Promise<void>;
   signal?: AbortSignal;
   drawn?(canvas: HTMLCanvasElement, index: number): void;
+  /** A second video gets every picture too. What goes wrong with that one is no matter here. */
+  beside?: Pick<Beside, 'take' | 'flush' | 'lost' | 'restarted'> | null;
   progress(done: number): void;
   /** The graphics card is away and is waited for. */
   waiting(): void;
@@ -100,6 +103,7 @@ export async function encodePictures(o: PicturesOptions): Promise<number> {
         encoder.keep(waiting[0].out);
         const w = waiting.shift()!;
         handed++;
+        await o.beside?.take(w.frame, w.index, encoder.outputs > 0);
         await encoder.encode(w.frame, w.index);
       }
       // (what is done now goes to the encoder a turn later, if the card is still there then)
@@ -137,12 +141,14 @@ export async function encodePictures(o: PicturesOptions): Promise<number> {
         }
         await handOver(true);
         await encoder.flush();
+        await o.beside?.flush();
         // (there is no mark behind the last ones; one more would take a quarter of a second here)
         if (!(await card.answers())) throw new CardLost();
         encoder.keep(encoder.outputs);
         return before + encoder.kept;
       } catch (err) {
         if (o.signal?.aborted || !(await cardFailed(err))) throw err;
+        o.beside?.lost();
         const from = waiting[0]?.index ?? next;
         drop();
         if (from > best) { best = from; tries = 0; }
@@ -152,6 +158,7 @@ export async function encodePictures(o: PicturesOptions): Promise<number> {
         await card.back(o.signal);
         next = from;
         if (card.restarted || encoder.error) {
+          o.beside?.restarted();
           early = encoder.kept < EARLY ? early + 1 : 0;
           if (encoder.hardware && early > 1) throw new EncoderError('The video encoder failed: the graphics card restarted under it twice');
           if (!encoder.inOrder) throw new StartOver();
