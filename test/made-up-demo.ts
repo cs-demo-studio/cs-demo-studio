@@ -48,6 +48,10 @@ export interface MadeUpOptions {
   players?: string[];
   kills?: MadeUpKill[];
   plants?: MadeUpPlant[];
+  /** Somebody is hit and has so much health left (only a proxy is told that of everybody). */
+  hits?: { time: number; slot: number; health: number }[];
+  /** The server hides everybody's health from the proxy, as some do: it is only in the game's own message about a hit. */
+  hideHealth?: boolean;
 }
 
 export interface MadeUpRound {
@@ -182,6 +186,7 @@ function planMatch(o: MadeUpOptions) {
   const isDefault = !o.kills && names.length === NAMES.length;
   const kills = inTime(o.kills ?? (isDefault ? KILLS : [])).map((k) => ({ headshot: false, weapon: 'ak47', ...k }));
   const plants = inTime(o.plants ?? (isDefault ? PLANTS : [])).map((p) => ({ ...p, ...(p.defused === undefined ? {} : { defused: snap(p.defused) }) }));
+  const hits = inTime(o.hits ?? []), hideHealth = !!o.hideHealth;
   for (const k of kills) if (!players[k.victim - 1] || (k.killer && !players[k.killer - 1])) throw new Error(`no such player in the kill at ${k.time}`);
 
   const rounds: MadeUpRound[] = [];
@@ -273,7 +278,7 @@ function planMatch(o: MadeUpOptions) {
   ];
   return {
     hltv, recorder, map, server: 'Made-up server', models, fps, frames, timeOf, players, rounds, kills, teamOf, roundAt, isRestarted, gameStart, diedAt,
-    placeOf, yawOf, weaponOf, watchedAt, modelOf,
+    placeOf, yawOf, weaponOf, watchedAt, modelOf, hits, hideHealth,
   };
 }
 type Match = ReturnType<typeof planMatch>;
@@ -306,7 +311,7 @@ const short = fieldOf(DT_SHORT), angle = fieldOf(DT_ANGLE), stamp = fieldOf(DT_T
 /** The fields the program reads, with the sizes of the game's delta.lst. */
 const PLAYER = new DeltaDesc('entity_state_player_t', [
   stamp('animtime', 8), ufloat('frame', 8), float('origin[0]', 18, 32), angle('angles[0]', 16), angle('angles[1]', 16), float('origin[1]', 18, 32),
-  float('origin[2]', 18, 32), uint('gaitsequence', 8), uint('sequence', 8), uint('modelindex', 10), short('solid', 3), uint('weaponmodel', 10), float('framerate', 8, 16),
+  float('origin[2]', 18, 32), uint('gaitsequence', 8), uint('sequence', 8), uint('modelindex', 10), short('solid', 3), uint('weaponmodel', 10), float('framerate', 8, 16), uint('body', 8),
 ]);
 const ENTITY = new DeltaDesc('entity_state_t', [
   stamp('animtime', 8), float('origin[0]', 16, 8), angle('angles[1]', 16), float('origin[1]', 16, 8), float('origin[2]', 16, 8), uint('sequence', 8), uint('modelindex', 10),
@@ -429,7 +434,8 @@ function entitiesAt(match: Match, time: number): Entities {
       modelindex: fileNumber(models, `models/player/${model}/${model}.mdl`),
       ...(dead
         ? { animtime: stampOf(serverTime(died)), sequence: head ? DIE_HEAD : DIE }
-        : { animtime: stampOf(serverTime(time)), sequence: weapon.sequence, gaitsequence: frozen ? STAND : RUN, solid: 3, weaponmodel: fileNumber(models, `models/p_${weapon.file}.mdl`) }),
+        : { body: slot === round.plant?.slot && time < round.plant.time ? 1 : 0,   // the C4 on his back
+          animtime: stampOf(serverTime(time)), sequence: weapon.sequence, gaitsequence: frozen ? STAND : RUN, solid: 3, weaponmodel: fileNumber(models, `models/p_${weapon.file}.mdl`) }),
     }));
   }
   const bomb = round.plant;
@@ -483,7 +489,7 @@ function writeNews(w: MsgWriter, match: Match, frame: number, time: number): voi
     for (const side of ['CT', 'T'] as const) message(w, 'TeamScore', (b) => { text(b, side === 'T' ? 'TERRORIST' : 'CT'); b.u16(score[side]); });
   };
   const status = (slot: number, flags: number): void => message(w, 'ScoreAttrib', (b) => { b.u8(slot); b.u8(flags); });
-  const health = (slot: number, value: number): void => message(w, 'HealthInfo', (b) => { b.u8(slot); b.i32(value); });
+  const health = (slot: number, value: number): void => message(w, 'HealthInfo', (b) => { b.u8(slot); b.i32(match.hideHealth ? -1 : value); });
   const centre = (...lines: string[]): void => message(w, 'TextMsg', (b) => { b.u8(4); for (const line of lines) text(b, line); });
   const radio = (line: string): void => message(w, 'SendAudio', (b) => { b.u8(0); text(b, line); b.u16(100); });
   const roundTime = (seconds: number): void => message(w, 'RoundTime', (b) => b.u16(seconds));
@@ -501,7 +507,7 @@ function writeNews(w: MsgWriter, match: Match, frame: number, time: number): voi
     for (const { slot } of players) {
       // other clothes for the other side
       if (time && match.modelOf(slot, time) !== match.modelOf(slot, match.timeOf(frame - 1))) writePlayer(w, match, slot, time);
-      status(slot, slot === round.plant?.slot ? 2 : 0);   // 2 = has the bomb
+      status(slot, slot === round.plant?.slot && !hltv ? 2 : 0);   // 2 = has the bomb: a proxy is not told
       message(w, 'TeamInfo', (b) => { b.u8(slot); text(b, teamOf(slot, time) === 'T' ? 'TERRORIST' : 'CT'); });
       scoreInfo(slot, kills.filter((k) => k.time < time).length);
       if (hltv) health(slot, 100);
@@ -528,6 +534,9 @@ function writeNews(w: MsgWriter, match: Match, frame: number, time: number): voi
     w.u16(fileNumber(models, 'sprites/bloodspray.spr')); w.u16(fileNumber(models, 'sprites/blood.spr')); w.u8(247); w.u8(k.headshot ? 14 : 8);
     if (k.weapon === 'grenade') explosion(at);
   });
+
+  // (the top bit: it is health, and no field of view)
+  for (const h of match.hits) if (hltv && h.time === time) { health(h.slot, h.health); message(w, 'HLTV', (b) => { b.u8(h.slot); b.u8(0x80 | h.health); }); }
 
   if (round.plant && time === round.plant.time) {
     const { slot } = round.plant, [x, y] = placeOf(slot, time);

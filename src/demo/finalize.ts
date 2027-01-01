@@ -67,6 +67,8 @@ const TEAM_CODE: Record<Team, number> = { NONE: 0, T: 1, CT: 2, SPEC: 3 };
 const CODE_TEAM: Team[] = ['NONE', 'T', 'CT', 'SPEC'];
 /** Units a player entity moves between two demo frames only when the game teleports it (a spawn). */
 const SPAWN_JUMP = 64;
+/** A player this near to the C4 can be the one who plants or defuses it (the game lets him from 64 units). */
+const BOMB_REACH = 80;
 
 /** SteamID64 "7656119xxxxxxxxxx" -> "STEAM_0:Y:Z" (Y = low bit, Z = the rest of the account number). */
 function steamIdFrom64(sid: string | undefined): string | null {
@@ -866,16 +868,37 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     for (let s = 1; s < attribSeries.length; s++) { const a = attribSeries[s]; if (a && (seriesAt(a, t, 0) & 2)) return s; }
     return null;
   };
+  // Who it was: a demo says who carries the bomb only to some clients (never to an HLTV proxy), and of nobody that he
+  // defused it. When one player of the team is left it can only be him. Else it is the only one who carries it (body 1,
+  // see carries in src/hud/hud.ts) or the only one who stands at it, and nobody when that is not clear.
+  const atBomb = (team: 'T' | 'CT', t: number, origin: Vec3 | null): number | null => {
+    const left = [...knownSlots].filter((s) => teamAt(s, t) === team && isAlive(s, t)), f = bsearchLE(ft, t);
+    if (left.length < 2) return left[0] ?? null;
+    const only = (is: (tr: TrackData) => boolean): number | null => {
+      const they = left.filter((s) => { const tr = trackBySlot[s]; return f >= 0 && !!tr?.present[f] && is(tr); });
+      return they.length === 1 ? they[0] : null;
+    };
+    return (team === 'T' ? only((tr) => tr.body[f] === 1) : null)
+      ?? (origin ? only((tr) => Math.hypot(tr.ox[f] - origin[0], tr.oy[f] - origin[1], tr.oz[f] - origin[2]) < BOMB_REACH) : null);
+  };
+  // (a defuse begins with a sound, from the player or from the C4; the recorder gets a message as well)
+  for (const s of sounds) {
+    if (s.sample !== 'weapons/c4_disarm.wav' || s.stop) continue;
+    const slot = s.entity >= 1 && s.entity <= maxc ? s.entity : atBomb('CT', s.time, plantBefore(plants, s.time));
+    if (slot && slot !== rec) bombEvents.push({ time: s.time, type: 'begin_defuse', slot, origin: null });
+  }
+  // (the sound at its end comes from him)
+  const disarmedBy = (t: number): number | null => sounds.find((s) => s.sample === 'weapons/c4_disarmed.wav' && Math.abs(s.time - t) < 0.5 && s.entity >= 1 && s.entity <= maxc)?.entity ?? null;
   let lastPlant: Vec3 | null = null;
   for (const p of plants) {
     lastPlant = p.origin;
-    bombEvents.push({ time: p.t, type: 'planted', slot: carrierAt(p.t - 0.05), origin: p.origin });
+    bombEvents.push({ time: p.t, type: 'planted', slot: carrierAt(p.t - 0.05) ?? atBomb('T', p.t - 0.3, p.origin), origin: p.origin });
   }
   let bombDown = false;
   for (const m of msgs) {
     if (m.k === 'textmsg' && m.dest === 4) {
       const key = m.text[0];
-      if (key === '#Bomb_Defused') bombEvents.push({ time: m.t, type: 'defused', slot: null, origin: plantBefore(plants, m.t) });
+      if (key === '#Bomb_Defused') { const origin = plantBefore(plants, m.t); bombEvents.push({ time: m.t, type: 'defused', slot: disarmedBy(m.t) ?? atBomb('CT', m.t - 0.1, origin), origin }); }
       else if (key === '#Target_Bombed') bombEvents.push({ time: m.t, type: 'exploded', slot: null, origin: plantBefore(plants, m.t) ?? lastPlant });
       else if (key === '#Game_bomb_drop') { bombEvents.push({ time: m.t, type: 'dropped', slot: slotByName(m.text[1] ?? '', m.t), origin: null }); bombDown = true; }
       else if (key === '#Game_bomb_pickup') { bombEvents.push({ time: m.t, type: 'picked_up', slot: slotByName(m.text[1] ?? '', m.t), origin: null }); bombDown = false; }
@@ -908,13 +931,18 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     for (const [t, name, st] of h.icons) { let l = byIcon.get(name); if (!l) byIcon.set(name, (l = [])); l.push([t, st]); }
     for (const [name, l] of byIcon) hud.icons.push({ name, s: makeSeries(l) });
   }
-  // HealthInfo reports every change; the HLTV message only damage. A slot with HealthInfo uses it alone.
+  // HealthInfo reports every change; the HLTV message only damage. A slot with HealthInfo uses it alone, unless there is
+  // never a number in it: some servers hide everybody's from an HLTV proxy.
   const healthPairs: [number, number][][] = [], hltvHealth: [number, number][][] = [], moneyPairs: [number, number][][] = [];
   for (const m of msgs) {
     if (m.k === 'playerhealth') ((m.hltv ? hltvHealth : healthPairs)[m.slot] ??= []).push([m.t, m.health]);
     else if (m.k === 'playermoney') (moneyPairs[m.slot] ??= []).push([m.t, m.money]);
   }
-  for (let s = 1; s < hltvHealth.length; s++) if (hltvHealth[s] && !healthPairs[s]?.length) healthPairs[s] = hltvHealth[s];
+  const isTold = (pairs: [number, number][] | undefined): boolean => !!pairs?.some(([, h]) => h >= 0);
+  for (let s = 1; hltvHealth.length && s < Math.max(healthPairs.length, hltvHealth.length); s++) {
+    // (somebody who was never hit has no message of his own: he has what everybody begins with)
+    if (!isTold(healthPairs[s]) && (hltvHealth[s] || healthPairs[s]?.length)) healthPairs[s] = hltvHealth[s] ?? [[healthPairs[s][0][0], 100]];
+  }
   const perSlot = (pairs: [number, number][][]) => {
     const out: { slot: number; s: Series }[] = [];
     for (let s = 1; s < pairs.length; s++) if (pairs[s]?.length) out.push({ slot: s, s: makeSeries(pairs[s]) });
