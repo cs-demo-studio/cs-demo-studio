@@ -339,6 +339,14 @@ test('the parts are told apart by where they are, not by how fast they are', () 
   }
 });
 
+test('edits that went through an older version have lost the pauses, the cameras and the faces: what is left goes off, and then all of it can come back', () => {
+  for (const h of found) {
+    const all = fresh(h, BUILDUP_PARTS), left = structuredClone(all); for (const p of left) { delete p.speed?.holds; p.effects = p.effects.filter((e) => e.type !== 'alive' && !(e.type === 'camera' && e.mode === 'above')); }
+    const off = changeBuildup(tl, h, left, new Set()); assert.equal(firstDifference(off, rawOf(h)), null, `${h.id} off`);
+    assert.equal(firstDifference(changeBuildup(tl, h, off, new Set(BUILDUP_PARTS)), all), null, `${h.id} on again`);
+  }
+});
+
 test('in a demo that was made of a clip the rounds have other numbers', () => {
   const h = found.find((x) => x.kind === 'clutch')!, cut = match(); for (const r of cut.rounds) r.number += 19; for (const k of cut.kills) k.round += 19;
   assert.ok(buildupOf(cut, h)); assert.deepEqual(buildupOf(cut, h)!.parts, buildupOf(tl, h)!.parts); assert.equal(buildupOf(cut, { ...h, round: 0 }), null, 'one in no round stays so');

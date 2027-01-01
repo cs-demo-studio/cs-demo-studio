@@ -156,6 +156,8 @@ or how fast a wait goes by. **Take off** takes the whole buildup off, and the cl
 everything you had changed in it. **Copy buildup to...** gives the other clips of the movie the same parts. The button **Buildup** next to
 **Add camera** opens the box again.
 
+<img src="images/buildup-box.webp" width="420" alt="The box of a buildup: a tick and the button Change for Who is left, Map from above, Long waits fast, Players left and How it ended, and the button Take off">
+
 All of it is made of ordinary edits, so you can also move a pause or the map on the timeline and make them longer there. What you have done
 in the clip itself stays, whether you take parts off or put them on. What you put into the time before it, or into a wait that it leaves out,
 goes with that part. A wait does not go by fast where the clip has a speed of its own.
