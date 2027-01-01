@@ -10,11 +10,12 @@ const LETTER = 0.72;
 interface Written { text: string; x0: number; x1: number; y: number; size: number; color: string }
 interface Drawn { x0: number; x1: number; y0: number; y1: number; w: number }
 class Surface {
-  texts: Written[] = []; images: Drawn[] = [];
+  texts: Written[] = []; images: Drawn[] = []; rects: Drawn[] = [];
   font = '10px x'; textAlign = 'left'; fillStyle: unknown = ''; globalAlpha = 1;
   private k = 1;
   private get px(): number { return Number(/([\d.]+)px/.exec(this.font)![1]); }
-  save(): void {} restore(): void {} fillRect(): void {} beginPath(): void {} rect(): void {} clip(): void {} arc(): void {} moveTo(): void {} lineTo(): void {} closePath(): void {} fill(): void {} stroke(): void {} putImageData(): void {}
+  save(): void {} restore(): void {} fillRect(): void {} beginPath(): void {} clip(): void {} arc(): void {} moveTo(): void {} lineTo(): void {} closePath(): void {} fill(): void {} stroke(): void {} putImageData(): void {}
+  rect(x: number, y: number, w: number, h: number): void { this.rects.push({ x0: x, x1: x + w, y0: y, y1: y + h, w }); }
   scale(k: number): void { this.k = k; }
   getTransform(): { a: number } { return { a: this.k }; }
   getImageData(): { data: Uint8ClampedArray } { return { data: new Uint8ClampedArray(4) }; }
@@ -48,7 +49,7 @@ const SHAPES: [number, number][] = [[1920, 1080], [1440, 1080], [1080, 1920], [2
 test('the cards: everything inside the picture, no name on another one, one size on each side', () => {
   for (const [w, h] of SHAPES) for (let ours = 1; ours <= 5; ours++) for (let theirs = 1; theirs <= 5; theirs++) for (const long of [false, true]) for (const end of [false, true]) {
     const tl = match(ours, theirs, (slot) => (long ? LONG[slot % 5] : `p${slot}`)), g = new Surface(), what = `${ours}v${theirs} in ${w}x${h}${long ? ', long names' : ''}${end ? ', the end' : ''}`, W = w / (Math.min(w, h) / 1080);
-    story.pause(g as never, w, h, tl, end ? { time: 251, slot: 1, into: 2.5, seconds: 3, since: 230, from: 205 } : { time: 230, slot: 1, into: 2.5, seconds: 3 });
+    story.pause(g as never, w, h, tl, end ? { time: 251, slot: 1, into: 2.5, seconds: 3, since: 230, asked: true, shown: [{ start: 205, end: 251 }] } : { time: 230, slot: 1, into: 2.5, seconds: 3 });
     for (const t of g.texts) assert.ok(t.x0 >= -0.5 && t.x1 <= W + 0.5, `${what}: "${t.text}" goes from ${t.x0.toFixed(0)} to ${t.x1.toFixed(0)} of ${W}`);
     for (const i of g.images.filter((x) => x.y1 - x.y0 < 150)) assert.ok(i.x0 >= -1 && i.x1 <= W + 1, `${what}: a sign goes from ${i.x0.toFixed(0)} to ${i.x1.toFixed(0)} of ${W}`);
     // the names stand on one line for each side: under their players
@@ -75,4 +76,21 @@ test('a player who has fallen already is not in the number', () => {
   story.pause(new Surface() as never, 1920, 1080, tl, { time: 239.5, slot: 1, into: 2, seconds: 3 });
   delete (story as unknown as { digits?: unknown }).digits;
   assert.ok(digits.includes('0v3'), digits.join(' '));
+});
+
+test('the line of faces is in the way of nothing: upright it stands under the clock, the radar and the kill feed', () => {
+  const view = { x: 500, y: 0, wide: 4000, ground: 0, turned: 0, down: 0 } as never;
+  for (const [w, h] of SHAPES) {
+    const tl = match(5, 5, (slot) => `p${slot}`), g = new Surface(), only = new Surface(), what = `${w}x${h}`, W = w / (Math.min(w, h) / 1080);
+    story.above(g as never, w, h, tl, { time: 230, slot: 1, view, speed: 4, words: 1, clock: 0.5, since: 225 });
+    story.left(only as never, w, h, tl, { time: 230, slot: 1, since: 225 });
+    assert.equal(g.rects.length, 10, what); assert.deepEqual(only.rects, g.rects, `${what}: in the same place with and without the map`);
+    for (const f of g.rects) assert.ok(f.x0 >= 0 && f.x1 <= W, `${what}: a face goes from ${f.x0.toFixed(0)} to ${f.x1.toFixed(0)}`);
+    // the clock of the map: its digits are 50 high
+    const clock = g.images.filter((i) => Math.abs(i.y1 - i.y0 - 50) < 5 && i.y0 < 60);
+    assert.ok(clock.length >= 3, `${what}: the clock is there`);
+    for (const f of g.rects) for (const c of clock) assert.ok(f.x1 <= c.x0 || f.x0 >= c.x1 || f.y0 >= c.y1, `${what}: a face lies on the clock`);
+    // (the radar and the four lines of the kill feed go down to about 195 there)
+    if (h > w) assert.ok(g.rects.every((f) => f.y0 >= 200), `${what}: ${g.rects[0].y0}`);
+  }
 });

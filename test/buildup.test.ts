@@ -194,6 +194,33 @@ test('a transition between two parts of a clip, and "keep the length", stay', ()
   assert.equal(withBuildup(b, h, [{ id: 'it-1', start: h.start, end: h.end, effects: [], speed: line }])[0].speed!.keepLength, true);
 });
 
+test('the last one of the team fell in a wait that the clip leaves out: the picture stops all the same', () => {
+  for (const [last, stop, one] of [[222, 222.7, 228.7], [232, 247, 218]]) {
+    const { tl } = story([kill(215, 1, 10), ...alone(last, 3).slice(0, 4), kill(218, 2, 9), kill(260, 1, 6), kill(261, 1, 7)], { end: 300 }), h = detectHighlights(tl).find((x) => x.slot === 1 && x.kind === 'round')!, b = buildupOf(tl, h)!;
+    const parts = partsOf(h).map((x, i): DraftItem => ({ id: `it-${i}`, ...x, effects: [], ...(i ? { transitionIn: 'fade' } : {}) })), holds = (list: DraftItem[]) => list.flatMap((p) => p.speed?.holds ?? []).map((x) => [x.card!.kind, x.time]);
+    assert.deepEqual(parts.map((p) => [p.start, p.end]), [[212, 218], [247, 264], [297, 303]]); close(b.pause.time, last + BUILDUP.after);
+    const out = withBuildup(b, h, parts);
+    // (soon after the first part that one goes on, and there is the map too; else it is the beginning of the next part)
+    assert.deepEqual(holds(out), [['situation', stop], ['result', 302.999]]); assert.equal(out[0].end, one);
+    assert.equal(camera(out[0]).length, last === 222 ? 1 : 0); assert.deepEqual(out.map((p) => p.start), [212, 247, 297]);
+    assert.ok(out.every((p) => p.effects.some((e) => e.type === 'alive' && e.start === stop)));
+    // somebody has cut that part shorter: it stays as short
+    const cut = withBuildup(b, h, parts.map((p, i) => (i ? p : { ...p, end: 217.5 })));
+    assert.deepEqual([cut[0].end, holds(cut)[0]], [217.5, ['situation', 247]]);
+    // and a clip that ends before that moment: soon after it begins
+    const [early] = withBuildup(b, h, [parts[0]]);
+    assert.deepEqual([early.end, holds([early])], [218, [['situation', 212 + BUILDUP.opening], ['result', 217.999]]]);
+  }
+});
+
+test('split after the next round has begun: how it ended is told at the end of its round', () => {
+  const rounds = [round({ number: 1, endTime: 300 }), round({ number: 2, startTime: 305, endTime: 400 })], tl = fakeTimeline({ rounds, kills: [kill(290, 1, 6), kill(295, 1, 7), kill(298, 7, 2)] });
+  const h = { ...manualHighlight(tl, 1, 285, 311), round: 1 }, piece = (start: number, end: number): DraftItem => ({ id: `it-${start}`, start, end, effects: [] });
+  const [one, two] = withBuildup(buildupOf(tl, h)!, h, [piece(285, 307), piece(307, 311)]);
+  const last = one.speed!.holds!.at(-1)!; assert.equal(last.card!.kind, 'result'); close(last.time, 304.95, 0.002); assert.equal(two.speed, undefined);
+  const faces = [one, two].flatMap((p) => p.effects.filter((e) => e.type === 'alive')); assert.ok(faces.every((e) => e.end <= 305), 'the line of faces ends with the round');
+});
+
 test('a kill that is shown once more after the clip is no part of the story', () => {
   const { h, b } = story([...alone(240, 2), kill(252, 1, 6), kill(255, 1, 7)], { end: 255.1 });
   const again: DraftItem = { id: 'it-2', start: 253.5, end: 255.6, effects: [{ id: 'fx-9', type: 'camera', mode: 'victim', slot: 7, start: 253.5, end: 255.6 }] };

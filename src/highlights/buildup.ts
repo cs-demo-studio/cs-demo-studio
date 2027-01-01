@@ -216,15 +216,27 @@ export function withBuildup(b: Buildup, h: Highlight, pieces: readonly DraftItem
   if (b.parts[0].start < first.start) longer(first, { start: b.parts[0].start });
   // (an end that somebody has cut off stays off)
   if (story > last.end && sameTime(last.end, h.end)) longer(last, { end: story });
+  // The moment at which the picture stops can lie between two pieces. Soon after one that ends where the clip was found to leave a wait out
+  // that one goes on until then, and for the map. Else it stops at the beginning of the next piece.
+  const { time } = b.pause, map = b.above.find((x) => x.kind !== 'wait' && x.start > time && x.start < time + 0.01);
+  let stop = time;
+  if (!told.some((p) => time >= p.start && time < p.end)) {
+    const ahead = told.filter((p) => p.end <= time).sort((x, y) => y.end - x.end)[0], after = told.filter((p) => p.start > time).sort((x, y) => x.start - y.start)[0];
+    const until = round3((map?.end ?? time) + 0.5);
+    if (ahead && after && time - ahead.end <= 5 && until <= after.start && partsOf(h).some((x) => sameTime(x.end, ahead.end))) longer(ahead, { end: until });
+    else stop = after?.start ?? round3(first.start + Math.min(BUILDUP.opening, (first.end - first.start) / 2));
+  }
+  /** The piece that has the end of the story: the last one that begins before the next round. */
+  const closes = told.filter((p) => p.start < b.border - MIN_PIECE).reduce<DraftItem | null>((a, p) => (!a || p.end > a.end ? p : a), null) ?? last;
   for (const p of told) {
     const inside = b.above.filter((x) => x.start >= p.start && x.end <= p.end && !p.effects.some((e) => e.type === 'camera' && e.start < x.end && e.end > x.start));
     // (a clip with speeds of its own keeps them, and then its waits are not from above either)
     const own = hasSpeed(p.speed), use = inside.filter((x) => !own || x.kind === 'map');
     p.effects.push(...use.map((x): HighlightEffect => ({ id: newId('fx-'), type: 'camera', mode: 'above', slot, start: x.start, end: x.end, move: { flyIn: x.flyIn } })));
-    if (!p.effects.some((e) => e.type === 'alive')) p.effects.push({ id: newId('fx-'), type: 'alive', start: b.pause.time, end: Math.min(story, b.border) });
+    if (!p.effects.some((e) => e.type === 'alive')) p.effects.push({ id: newId('fx-'), type: 'alive', start: stop, end: Math.min(Math.max(story, closes.end), b.border) });
     const line: SpeedLine = { points: own ? p.speed!.points : speedOf(use), keepLength: !!p.speed?.keepLength, ...(p.speed?.holds ? { holds: p.speed.holds } : {}) };
-    if (b.pause.time >= p.start && b.pause.time < p.end) addHold(line, b.pause.time, p, { kind: 'situation' }, b.pause.seconds).hideHud = true;
-    if (p === last) {
+    if (stop >= p.start && stop < p.end) addHold(line, stop, p, { kind: 'situation' }, b.pause.seconds).hideHud = true;
+    if (p === closes) {
       const at = addHold(line, Math.min(p.end - 0.001, plain ? b.result.time : b.border), p, { kind: 'result' }, b.result.seconds);
       at.hideHud = true;
     }

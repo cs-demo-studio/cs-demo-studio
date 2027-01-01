@@ -81,7 +81,7 @@ test('from the end of the round on it is the score after it', () => {
 
 test('a server that counts from 0 again after half time: the score is added up from the rounds, for the teams as they are now', () => {
   // three rounds with the sides the other way round (the Terrorists win two), then this one with the scores back at 0
-  const before = [['T', 0], ['T', 1], ['CT', 2]].map(([winner, i]) => round({ number: i as number + 1, liveNumber: i as number + 1, startTime: 100 + (i as number) * 50, endTime: 140 + (i as number) * 50, winner: winner as 'T', scoreT: 1, scoreCT: 1 }));
+  const before = [['T', 0], ['T', 1], ['CT', 2]].map(([winner, i]) => round({ number: i as number + 1, liveNumber: i as number + 1, startTime: 100 + (i as number) * 50, endTime: 140 + (i as number) * 50, winner: winner as 'T', scoreT: [1, 2, 2][i as number], scoreCT: [0, 0, 1][i as number] }));
   const now = round({ number: 5, liveNumber: 4, startTime: 300, endTime: 400, winner: 'CT', scoreT: 0, scoreCT: 1 }), rest = round({ number: 4, liveNumber: 0, warmup: true, startTime: 260, endTime: 299, winner: null, scoreT: 0, scoreCT: 0 });
   const tl = fakeTimeline({ rounds: [...before, rest, now], kills: [kill(320, 6, 2)] }), side = tl.teamAt.bind(tl);
   tl.teamAt = (slot, t) => (t < 260 ? (side(slot, t) === 'T' ? 'CT' : 'T') : side(slot, t));
@@ -91,6 +91,27 @@ test('a server that counts from 0 again after half time: the score is added up f
   // nobody knows who was where: the number of the round does not stand beside a score that it does not belong to
   tl.teamAt = (slot, t) => (t < 260 ? 'NONE' as never : side(slot, t));
   assert.deepEqual([situationAt(tl, 1, 330)!.score, situationAt(tl, 1, 330)!.round], [{ T: 0, CT: 0 }, null]);
+});
+
+test('a drawn round has a number and no point', () => {
+  const r = (n: number, winner: 'T' | 'CT' | null, scoreT: number, scoreCT: number): RoundInfo => round({ number: n, liveNumber: n, startTime: n * 100, endTime: n * 100 + 60, winner, scoreT, scoreCT });
+  const plain = fakeTimeline({ rounds: [r(1, 'T', 1, 0), r(2, null, 1, 0), r(3, 'CT', 1, 1)], kills: [] });
+  assert.deepEqual([situationAt(plain, 1, 330)!.score, situationAt(plain, 1, 330)!.round], [{ T: 1, CT: 0 }, 3]);
+  assert.deepEqual(resultAt(plain, 1, 330, 361)!.score, { T: 1, CT: 1 });
+  // the same on a server that began at 0 again with the third round, the sides the other way round
+  const half = fakeTimeline({ rounds: [r(1, 'T', 1, 0), r(2, null, 1, 0), r(3, 'CT', 0, 1)], kills: [] }), side = half.teamAt.bind(half);
+  half.teamAt = (slot, t) => (t < 300 ? (side(slot, t) === 'T' ? 'CT' : 'T') : side(slot, t));
+  assert.deepEqual([situationAt(half, 1, 330)!.score, situationAt(half, 1, 330)!.round], [{ T: 0, CT: 1 }, 3]);
+});
+
+test('a demo that begins in the middle of a match: what the teams had by then counts', () => {
+  const r = (n: number, winner: 'T' | 'CT', scoreT: number, scoreCT: number): RoundInfo => round({ number: n - 13, liveNumber: n, startTime: n * 100, endTime: n * 100 + 60, winner, scoreT, scoreCT });
+  const tl = fakeTimeline({ rounds: [r(14, 'T', 8, 6), r(15, 'CT', 8, 7), r(16, 'T', 1, 0)], kills: [] }), at = (t: number) => { const s = situationAt(tl, 1, t)!; return [s.score, s.round]; };
+  assert.deepEqual(at(1430), [{ T: 7, CT: 6 }, 14]); assert.deepEqual(at(1530), [{ T: 8, CT: 6 }, 15]);
+  // the sides change, and the server begins at 0 again
+  const side = tl.teamAt.bind(tl);
+  tl.teamAt = (slot, t) => (t < 1600 ? (side(slot, t) === 'T' ? 'CT' : 'T') : side(slot, t));
+  assert.deepEqual(at(1630), [{ T: 7, CT: 8 }, 16]); assert.deepEqual(at(1661), [{ T: 8, CT: 8 }, 16]);
 });
 
 test('the player has fallen already: in none of the numbers, and how it happened', () => {
@@ -106,12 +127,34 @@ test('somebody who has left the match has not fallen', () => {
   assert.deepEqual(resultAt(tl, 1, 225, 255)!.fallen.get(9), { weapon: '', headshot: false, mine: false, left: true });
 });
 
-test('the kills count from the beginning of the clip, the fallen since the pause', () => {
-  const r = resultAt(match(), 1, 241, 262, 239)!;
+test('somebody who left has not fallen either when somebody plays in that slot again', () => {
+  const tl = match({ kills: [...KILLS.slice(0, 5), kill(235, 1, 8)] }), alive = tl.aliveAt.bind(tl);
+  const gone = (slot: number): void => { tl.players.find((p) => p.slot === slot)!.teams.push({ time: 240, team: 'NONE' }, { time: 245, team: 'CT' }); };
+  tl.aliveAt = (team, t) => alive(team, t).filter((x) => (x !== 9 && x !== 8) || t <= 240);
+  gone(9); gone(8);
+  const { fallen } = resultAt(tl, 1, 225, 255)!;
+  assert.deepEqual(fallen.get(9), { weapon: '', headshot: false, mine: false, left: true });
+  assert.deepEqual(fallen.get(8), { weapon: 'ak47', headshot: false, mine: true }, 'killed first, and then gone');
+});
+
+test('the clip runs on into the next round: the card tells of the one in which somebody asked who is left', () => {
+  const two = match({ rounds: [R, round({ number: 2, liveNumber: 8, startTime: 270, endTime: 380, winner: 'CT', scoreT: 5, scoreCT: 3 })], kills: [...KILLS, kill(300, 1, 7, { round: 2 })] }), shown = [{ start: 205, end: 310 }];
+  const r = resultAt(two, 1, 225, 309.999, shown, true)!;
+  assert.deepEqual([r.before.round, r.reason, r.score, r.kills, r.fallen.size], [7, '#Terrorists_Win', { T: 5, CT: 2 }, 4, 4]);
+  // without that question it is the round of the card
+  const own = resultAt(two, 1, 225, 309.999, shown)!;
+  assert.deepEqual([own.before.round, own.reason, own.kills], [8, null, 1]);
+});
+
+test('the kills that the clip has shown, and the fallen since the pause', () => {
+  const r = resultAt(match(), 1, 241, 262, [{ start: 239, end: 262 }])!;
   assert.equal(r.kills, 4); assert.deepEqual([...r.fallen.keys()], [6, 9, 7]);
   // a clip that began in the round before: this round counts
   const two = match({ rounds: [round({ number: 1, liveNumber: 6, startTime: 100, endTime: 190, scoreT: 4, scoreCT: 2 }), { ...R, number: 2 }], kills: [kill(150, 1, 7, { round: 1 }), ...KILLS.map((k) => ({ ...k, round: 2 }))] });
-  assert.equal(resultAt(two, 1, 120, 262, 120)!.kills, 4); assert.equal(resultAt(two, 1, 120, 262, 120)!.before.time, 200);
+  const whole = [{ start: 120, end: 262 }];
+  assert.equal(resultAt(two, 1, 120, 262, whole)!.kills, 4); assert.equal(resultAt(two, 1, 120, 262, whole)!.before.time, 200);
+  // a kill that was cut out of the clip is not counted
+  assert.equal(resultAt(match(), 1, 225, 262, [{ start: 225, end: 245 }, { start: 255, end: 262 }])!.kills, 3);
 });
 
 test('a spectator has no situation', () => {

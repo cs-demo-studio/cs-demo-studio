@@ -58,11 +58,32 @@ test('the card at the end counts from the pause before it, wherever that one is,
   const ask = (time: number): SpeedLine => ({ ...emptyLine(), holds: [{ id: 'q', time, seconds: 3, card: { kind: 'situation' } }] });
   const counts = (clips: RenderClip[]) => { const plan = planJob(job(clips)); return plan.at(plan.duration).layers.at(-1)!.hold!.counts; };
   const last = ending(120, 126);
-  assert.deepEqual(counts([clip('a1', 100, 110, ask(103)), clip('a2', 120, 126, last)]), { since: 103, from: 100 });
-  assert.deepEqual(counts([clip('a1', 100, 110, ask(105)), clip('a2', 120, 126, last)]), { since: 105, from: 100 }, 'it was moved');
-  assert.deepEqual(counts([clip('b1', 100, 110, ask(103)), clip('a2', 120, 126, last)]), { since: 120, from: 120 }, 'the one of another clip does not count');
+  assert.deepEqual(counts([clip('a1', 100, 110, ask(103)), clip('a2', 120, 126, last)]), { since: 103, asked: true, shown: [{ start: 100, end: 110 }, { start: 120, end: 126 }] });
+  assert.deepEqual(counts([clip('a1', 100, 110, ask(105)), clip('a2', 120, 126, last)]), { since: 105, asked: true, shown: [{ start: 100, end: 110 }, { start: 120, end: 126 }] }, 'it was moved');
+  assert.deepEqual(counts([clip('b1', 100, 110, ask(103)), clip('a2', 120, 126, last)]), { since: 120, asked: false, shown: [{ start: 120, end: 126 }] }, 'the one of another clip does not count');
   // in a demo that begins later the times are other ones: nothing in the edit has to know
   const moved = shiftSpeedLine(last, -50);
-  assert.deepEqual(counts([clip('a1', 50, 60, shiftSpeedLine(ask(103), -50)), clip('a2', 70, 76, moved)]), { since: 53, from: 50 });
+  assert.deepEqual(counts([clip('a1', 50, 60, shiftSpeedLine(ask(103), -50)), clip('a2', 70, 76, moved)]), { since: 53, asked: true, shown: [{ start: 50, end: 60 }, { start: 70, end: 76 }] });
   assert.deepEqual(moved.holds![0].card, { kind: 'result' });
+});
+
+test('what is on up to the last pause is on in it, whether it ends with the clip or with the last moment that is shown', () => {
+  const pose = (time: number, x: number) => ({ id: `k${time}`, time, origin: [x, 0, 0] as [number, number, number], angles: [0, 0, 0] as [number, number, number], fov: 90 });
+  for (const end of [106, 105.999]) {
+    const effects = [
+      { id: 'x', type: 'xray', start: 103, end, strength: 1, look: 'steady' }, { id: 'h', type: 'hud', start: 103, end, hud: false, killFeed: false, crosshair: false }, { id: 'b', type: 'blur', start: 103, end, shutter: 0.5 },
+      { id: 'z', type: 'fov', start: 103, end, keys: [{ id: 'z1', time: 103, fov: 90 }, { id: 'z2', time: end, fov: 40 }] }, { id: 'f', type: 'alive', start: 103, end },
+    ] as never as RenderClip['effects'], path = { id: 'c', type: 'camera', mode: 'path', slot: 1, start: 103, end, keys: [pose(103, 0), pose(end, 100)] } as never as RenderClip['effects'][number];
+    const of = (list: RenderClip['effects']) => planJob(job([{ ...clip('a', 100, 106, ending(100, 106)), effects: list }])), plan = of(effects), flown = of([path]);
+    // (an x-ray fades away in the last moment of every clip)
+    for (const t of [6, 7.5, plan.duration - 0.2]) {
+      const l = plan.at(t).layers[0], what = `ends at ${end}, ${t} s`;
+      assert.ok(l.hold && l.xray && l.aliveSince === 103 && !l.hud.status, `${what}: ${JSON.stringify([!!l.hold, l.xray, l.aliveSince, l.hud])}`);
+      near(l.fov, 40, 0.1, what); near(l.shutter, 0.5, 1e-9, what); assert.equal(flown.at(t).layers[0].camera.mode, 'free', what);
+    }
+    assert.equal(plan.at(2.9).layers[0].xray, false);
+  }
+  // one that ends a moment before stays off
+  const plan = planJob(job([{ ...clip('a', 100, 106, ending(100, 106)), effects: [{ id: 'x', type: 'xray', start: 103, end: 105.9, strength: 1, look: 'steady' }] }]));
+  assert.ok(plan.at(5).layers[0].xray && !plan.at(7).layers[0].xray);
 });

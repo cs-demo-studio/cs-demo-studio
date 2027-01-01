@@ -4,7 +4,8 @@ import { outputLength } from '../src/clips/speed.ts';
 const videoLength = (it: { speed?: never; start: number; end: number }) => outputLength(it.speed, it.start, it.end);
 import { clampHold } from '../src/highlights/holds.ts';
 import { makeSidecar, partFromSidecar, readSidecar, demoRangeOf } from '../src/highlights/demoexport.ts';
-import { workText } from '../src/highlights/record.ts';
+import { detectHighlights } from '../src/highlights/detect.ts';
+import { checkProject, readProject, workText } from '../src/highlights/record.ts';
 import { disk, open, timeline, wait } from './hold-stand.ts';
 
 const A = 'auto:1:1:multi:220.04';
@@ -120,6 +121,35 @@ test('the pause with how it ended closes the clip: it goes along when the end is
   // another pause is about its own moment: it stays there, out of the clip
   p.trimItem(i().id, 'end', 221.5); p.commit(); await wait(20);
   assert.equal(i().speed!.holds!.find((y) => y.card?.kind === 'situation')!.time, 222); near(last().time, 221.499, 1e-6);
+});
+
+test('the last pause stays the last picture when the demo ends a little before the clip did', async () => {
+  const x = await movie(), { p, it, name } = x, last = (i: { speed?: { holds?: { card?: { kind: string }; time: number }[] } }) => i.speed!.holds!.find((h) => h.card?.kind === 'result')!.time;
+  p.addHold({ kind: 'result' }, { item: it, demo: it.end }); await p.flush();
+  // the demo of this clip alone ends with its last recorded picture
+  p.exportClip(A);
+  const [part] = p.targetParts(), range = demoRangeOf(part.items), side = JSON.stringify(makeSidecar(part, 'match.dem', range, 200)), end = JSON.parse(side).items[0].end as number;
+  for (const less of [0, 0.0004, 0.001, 0.0144, 0.05]) {
+    const [back] = partFromSidecar(readSidecar(JSON.parse(side))!, 0, end - less).items;
+    near(last(back), back.end - 0.001, 1e-6, `${less} s shorter`); near(back.end, end - less, 6e-4); near(videoLength(back as never), back.end - back.start + 6, 2e-3);
+  }
+  // saved edits of a demo that is there only as far as that
+  const short = timeline({ name, end: it.end - 0.3 }), [saved] = readProject(checkProject(structuredClone([...disk.values()][0]))!, detectHighlights(short), short).state.movie.items;
+  near(saved.end, it.end - 0.3, 1e-3); near(last(saved), saved.end - 0.001, 1e-6);
+  assert.equal(saved.speed!.holds!.find((h) => h.card?.kind === 'situation')!.time, 222, 'another pause is about its own moment');
+});
+
+test('the faces go along with the end of the clip, and an effect marked within the last pause is on in it', async () => {
+  const x = await movie(), { p, it } = x, i = () => p.items()[0];
+  it.effects.push({ id: 'f', type: 'alive', start: 222, end: it.end }); p.addHold({ kind: 'result' }, { item: it, demo: it.end }); await wait(20);
+  const end = i().end;
+  p.trimItem(i().id, 'end', end + 1.5); p.commit(); await wait(20);
+  near(i().effects.find((e) => e.type === 'alive')!.end, end + 1.5, 1e-6);
+  const whole = p.movieLength();
+  p.range = { a: whole - 2, b: whole - 1 };
+  const [m] = p.marked(); near(m.end, i().end, 1e-6); near(m.end - m.start, 0.1, 1e-3);
+  assert.ok(p.addEffect('xray')); await wait(20);
+  const plan = p.moviePlan()!; assert.ok(plan.at(whole - 1.5).layers[0].xray && plan.at(whole - 2.9).layers[0].xray && !plan.at(whole - 3.5).layers[0].xray);
 });
 
 test('marked in the middle of a hold: an effect that is on while the demo stands still', async () => {

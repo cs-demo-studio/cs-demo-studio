@@ -1,6 +1,7 @@
 // Demo file export: which demo range a clip becomes, the .studio.json sidecar that goes next to an
 // exported demo, and turning a sidecar back into a clip when that demo is opened.
 // Plain functions (no DOM): used by the export dialog, the editor and the tests.
+import { keepAtEnd } from './holds.ts';
 import { draftOf, speedToLine, upgradeItem, type OldEdit } from './convert.ts';
 import { cloneEffect, partsOf, readEffect, readWaits, round3, shiftEffect } from './edit.ts';
 import { checkSpeedLine, cloneSpeedLine, hasSpeed, shiftSpeedLine } from './speedline.ts';
@@ -170,6 +171,7 @@ export function partFromSidecar(s: DemoSidecar, min: number, max: number): DemoP
     const a = clamp(p.start), b = clamp(p.end);
     if (!(b - a >= 0.05)) continue;
     const speed = checkSpeedLine(p.speed);
+    keepAtEnd(speed, p.end, b);
     const effects = (Array.isArray(p.effects) ? p.effects : []).map(readEffect).filter((e): e is HighlightEffect => !!e);
     items.push({ start: a, end: b, effects, ...(speed ? { speed } : {}) });
   }

@@ -90,14 +90,14 @@ export function situationAt(tl: DemoTimeline, slot: number, time: number): Situa
   const me = fighterAt(tl, slot, time);
   if (!me) return null;
   const other: Team = me.team === 'T' ? 'CT' : 'T', alive = tl.aliveAt(me.team, time).includes(slot), all = (slots: number[]): Fighter[] => slots.flatMap((s) => fighterAt(tl, s, time) ?? []);
-  const round = tl.roundAt(time), live = round && !round.warmup, score = live ? scoreAt(tl, slot, round, time) : null;
+  const round = tl.roundAt(time), live = round && !round.warmup, told = live ? scoreAt(tl, slot, round, time) : null;
   return {
     time, me, dead: alive ? null : howFell(tl, slot, round, time),
     mates: all(tl.aliveAt(me.team, time).filter((s) => s !== slot)),
     enemies: inOrder(all(tl.aliveAt(other, time)), tl, time),
     clock: clockAt(tl, time),
-    score: score?.score ?? null,
-    round: live && round.liveNumber > 0 && score?.fits ? round.liveNumber : null,
+    score: told?.score ?? null,
+    round: told?.number ?? null,
     map: tl.info.mapName,
   };
 }
@@ -109,33 +109,48 @@ export function inOrder<T extends { slot: number }>(list: readonly T[], tl: Demo
   return [...list].sort((a, b) => (at.get(a)! === at.get(b)! ? a.slot - b.slot : at.get(a)! - at.get(b)!));
 }
 
+/** The score before a round was decided: a round itself has the one after it. */
+const scoreBefore = (r: RoundInfo): Record<Side, number> => ({ T: Math.max(0, r.scoreT - (r.winner === 'T' ? 1 : 0)), CT: Math.max(0, r.scoreCT - (r.winner === 'CT' ? 1 : 0)) });
+
 /**
- * The score at a moment of a round (a round itself has the one after it), and whether it belongs to the number of the round.
- * Some servers begin with 0 : 0 again after half time and count the rounds on. There it is added up from the rounds that the two
- * teams have won since the match began: whose side won, and on which side most of the player's team were then.
+ * The score at a moment of a round, and the number of the round in the match, null when the two do not belong together. Some servers
+ * begin with 0 : 0 again after half time and count the rounds on. There it is added up: what the two teams had when the demo began,
+ * and the rounds that they have won since then, by the side on which most of the player's team were at the time.
  */
-function scoreAt(tl: DemoTimeline, slot: number, round: RoundInfo, time: number): { score: Record<Side, number>; fits: boolean } {
-  const over = time >= round.endTime, T = round.scoreT - (!over && round.winner === 'T' ? 1 : 0), CT = round.scoreCT - (!over && round.winner === 'CT' ? 1 : 0);
-  const told = { T: Math.max(0, T), CT: Math.max(0, CT) }, played = round.liveNumber - (over ? 0 : 1);
-  if (told.T + told.CT === played) return { score: told, fits: true };
-  const now = tl.teamAt(slot, time), team = tl.players.map((p) => p.slot).filter((x) => tl.teamAt(x, time) === now), score = { T: 0, CT: 0 };
-  const own: Side = now === 'T' ? 'T' : 'CT', other: Side = now === 'T' ? 'CT' : 'T';
-  let want = round.liveNumber;
-  for (let i = tl.rounds.indexOf(round); i >= 0 && want > 0; i--) {
+function scoreAt(tl: DemoTimeline, slot: number, round: RoundInfo, time: number): { score: Record<Side, number>; number: number | null } {
+  const over = time >= round.endTime, told = over ? { T: round.scoreT, CT: round.scoreCT } : scoreBefore(round);
+  /** The rounds of the match that are over by then, the last one first. */
+  const played: RoundInfo[] = [];
+  for (let i = tl.rounds.indexOf(round), want = round.liveNumber; i >= 0 && want > 0; i--) {
     const r = tl.rounds[i];
     if (r.liveNumber !== want) continue;
     want--;
-    if (r === round && !over) continue;
-    const at = r.endTime - 0.05, won = team.filter((x) => tl.teamAt(x, at) === r.winner).length, lost = team.filter((x) => tl.teamAt(x, at) === (r.winner === 'T' ? 'CT' : 'T')).length;
-    if (r.winner && won !== lost) score[won > lost ? own : other]++;
+    if (r !== round || over) played.push(r);
   }
-  return score.T + score.CT === played ? { score, fits: true } : { score: told, fits: false };
+  // (a drawn round has a number and no point)
+  const won = played.filter((r) => r.winner === 'T' || r.winner === 'CT'), first = played.at(-1), had = first ? scoreBefore(first) : told, sum = had.T + had.CT + won.length;
+  if (told.T + told.CT >= sum) return { score: told, number: told.T + told.CT <= sum + played.length - won.length && round.liveNumber > 0 ? round.liveNumber : null };
+  const now = tl.teamAt(slot, time), team = tl.players.map((p) => p.slot).filter((x) => tl.teamAt(x, time) === now), score = { T: 0, CT: 0 };
+  const own: Side = now === 'T' ? 'T' : 'CT', other: Side = now === 'T' ? 'CT' : 'T';
+  const add = (r: RoundInfo, side: Side, points: number): void => {
+    const on = (x: Side): number => team.filter((p) => tl.teamAt(p, r.endTime - 0.05) === x).length, here = on(side), there = on(side === 'T' ? 'CT' : 'T');
+    if (here !== there) score[here > there ? own : other] += points;
+  };
+  for (const r of won) add(r, r.winner as Side, 1);
+  if (first) { add(first, 'T', had.T); add(first, 'CT', had.CT); }
+  return score.T + score.CT === sum ? { score, number: round.liveNumber } : { score: told, number: null };
+}
+
+/** The player of a slot was out of the match for a moment since then: they have left, also when somebody plays in that slot again. */
+export function hasLeft(tl: DemoTimeline, slot: number, from: number, to: number): boolean {
+  const out = (team: Team): boolean => team !== 'T' && team !== 'CT';
+  return out(tl.teamAt(slot, to)) || !!tl.players.find((p) => p.slot === slot)?.teams?.some((x) => x.time > from && x.time <= to && out(x.team));
 }
 
 /** How somebody who is not there any more went: killed by what, or (weapon '') without a message of the demo. */
 function howFell(tl: DemoTimeline, slot: number, round: RoundInfo | null, time: number): Fallen {
-  const k = tl.kills.findLast((x) => x.victim === slot && x.time <= time && x.round === round?.number), team = tl.teamAt(slot, time);
-  return k ? { weapon: k.weapon, headshot: k.headshot, mine: false } : { weapon: '', headshot: false, mine: false, ...(team !== 'T' && team !== 'CT' ? { left: true as const } : {}) };
+  const k = tl.kills.findLast((x) => x.victim === slot && x.time <= time && x.round === round?.number);
+  return k ? { weapon: k.weapon, headshot: k.headshot, mine: false } : { weapon: '', headshot: false, mine: false, ...(hasLeft(tl, slot, round?.startTime ?? time, time) ? { left: true as const } : {}) };
 }
 
 /** `weapon` '': the demo has no message of it, because the bomb took them, or because they have `left` the match. */
@@ -157,10 +172,12 @@ export interface Result {
 /** Kills that follow each other this fast are worth a word. */
 const RUN_GAP = 4;
 
-/** How it ended at `time`: who has fallen `since` a moment, and the kills of the player `from` the beginning of the clip on. (Of a clip
- *  that began in an earlier round it is this round that counts.) */
-export function resultAt(tl: DemoTimeline, slot: number, since0: number, time: number, from0 = since0): Result | null {
-  const round = tl.roundAt(time), since = Math.max(since0, round?.startTime ?? since0), from = Math.max(from0, round?.startTime ?? from0);
+/** How it ended at a moment: who has fallen `since` another one, and the kills of the player in what the clip has `shown`. It is one
+ *  round that is told: the one in which somebody `asked` who is left, also when the clip runs on into the next one, else the one
+ *  of the card. */
+export function resultAt(tl: DemoTimeline, slot: number, since0: number, at: number, shown: readonly { start: number; end: number }[] = [{ start: since0, end: at }], asked = false): Result | null {
+  const first = asked ? tl.roundAt(since0) : null, next = first ? tl.rounds.find((r) => r.startTime > first.startTime) : undefined, time = next && at >= next.startTime ? next.startTime - 0.05 : at;
+  const round = tl.roundAt(time), since = Math.max(since0, round?.startTime ?? since0);
   // who is still there when the round is over has made it, also when the bomb goes off a little later. (When it is the bomb that ends the
   // round, it takes them in that moment)
   const seen = round && round.reason !== '#Target_Bombed' ? Math.max(since, Math.min(time, round.endTime + 0.05)) : time;
@@ -169,7 +186,7 @@ export function resultAt(tl: DemoTimeline, slot: number, since0: number, time: n
   const then = tl.kills.filter((k) => k.time > since && k.time <= time && k.round === round?.number), fallen = new Map<number, Fallen>();
   for (const k of then) if (!fallen.has(k.victim)) fallen.set(k.victim, { weapon: k.weapon, headshot: k.headshot, mine: k.killer === slot });
   for (const f of [me, ...before.mates, ...before.enemies]) if (!fallen.has(f.slot) && !tl.aliveAt(f.team, seen).includes(f.slot)) fallen.set(f.slot, howFell(tl, f.slot, round, seen));
-  const mine = tl.kills.filter((k) => k.killer === slot && k.victim !== slot && !k.teamKill && k.time >= from && k.time <= time && k.round === round?.number), over = !!round && round.endTime <= time;
+  const mine = tl.kills.filter((k) => k.killer === slot && k.victim !== slot && !k.teamKill && k.time <= time && k.round === round?.number && shown.some((x) => k.time >= x.start && k.time <= x.end)), over = !!round && round.endTime <= time;
   return {
     before, me, fallen, kills: mine.length, run: bestRun(mine),
     reason: over ? round.reason : null, score: round && !round.warmup ? scoreAt(tl, slot, round, time).score : before.score,

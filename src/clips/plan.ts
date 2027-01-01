@@ -158,6 +158,10 @@ export interface PlannedPiece {
   openingAt(local: number, demo: number): LayerSpec['opening'];
 }
 
+/** What a card that says how it ended counts: who has fallen `since` the pause with who is left (`asked`; without one since the
+ *  beginning of the clip), and the kills of the player that the clip has shown. */
+export interface CountsFrom { since: number; asked: boolean; shown: readonly { start: number; end: number }[] }
+
 export interface LayerSpec {
   piece: number;
   clipIndex: number;
@@ -170,8 +174,8 @@ export interface LayerSpec {
    *  to the next comes from it, and with another step the recorder's view would jump where the demo stops) */
   speed: number;
   /** the demo stands still: where, and for how long by now (output seconds). `counts`: what a card that says how it ended
-   *  counts from: the fallen `since` the pause with who is left, the player's kills `from` the beginning of the clip */
-  hold?: { at: Hold; into: number; counts?: { since: number; from: number } };
+   *  counts from */
+  hold?: { at: Hold; into: number; counts?: CountsFrom };
   /** CS fov at 4:3 the 3D picture is drawn with (RenderOptions.fov): the field of view effect's
    *  value in first person (the viewer multiplies it with a scope's), a path camera's own, else 90 */
   fov: number;
@@ -365,10 +369,12 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null,
   const focuses: FocusWindow[] = [];
   const alives: AliveWindow[] = [];
 
+  // (a clip that ends with a pause has no demo after it: what is on up to that moment is on in the pause)
+  const close = segments[segments.length - 1]?.hold?.time ?? Infinity;
   /** Demo span clipped to the clip; null if empty. */
   const demoSpan = (e: { start: number; end: number }): { a: number; b: number } | null => {
     if (!finite(e.start) || !finite(e.end)) return null;
-    const a = Math.max(clip.demoStart, e.start), b = Math.min(clip.demoEnd, e.end);
+    const a = Math.max(clip.demoStart, e.start), b = e.end >= close - 1e-6 ? clip.demoEnd : Math.min(clip.demoEnd, e.end);
     return b - a > 1e-9 ? { a, b } : null;
   };
   /** Output window of an effect's span inside the clip, with the whole span when the clip cuts
@@ -544,11 +550,11 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
   const duration = pieces.length ? pieces[pieces.length - 1].outEnd : 0;
 
   /** What a card at demo time t of a clip counts from: the pause with who is left before it in the same clip (in any of its
-   *  pieces), and the beginning of the clip. */
-  function countsFrom(clip: RenderClip, t: number): { since: number; from: number } {
-    const mine = job.clips.filter((c) => c.highlightId === clip.highlightId), from = Math.min(...mine.map((c) => c.demoStart));
+   *  pieces), or the beginning of the clip. */
+  function countsFrom(clip: RenderClip, t: number): CountsFrom {
+    const mine = job.clips.filter((c) => c.highlightId === clip.highlightId), shown = mine.map((c) => ({ start: c.demoStart, end: c.demoEnd }));
     const asked = mine.flatMap((c) => holdsIn(c.speed?.holds, c.demoStart, c.demoEnd)).filter((h) => h.card?.kind === 'situation' && h.time < t).map((h) => h.time);
-    return { since: asked.length ? Math.max(...asked) : from, from };
+    return { since: asked.length ? Math.max(...asked) : Math.min(...shown.map((x) => x.start)), asked: asked.length > 0, shown };
   }
 
   /** `notBefore`: the earliest demo time the layer may show (a sample of a blurred frame). */
