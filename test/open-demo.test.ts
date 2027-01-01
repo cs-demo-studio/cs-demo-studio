@@ -15,6 +15,7 @@ import { createTimeline, parseDemo } from '../src/demo/index.ts';
 import { DemoParser } from '../src/demo/parser.ts';
 import { trimDemo } from '../src/demo/writer.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
+import { carries } from '../src/hud/hud.ts';
 import { DEFAULT_SHOWS, makeDemo, type MadeUpDemo } from './made-up-demo.ts';
 import { tidy } from './tidy.ts';
 
@@ -165,7 +166,7 @@ for (const [kind, demo, tl] of BOTH) {
     assert.deepEqual(tl.bombEvents.map((b) => [b.time, b.type, b.slot]), [[70, 'planted', 2], [84, 'exploded', null]]);
     for (const b of tl.bombEvents) near(distance(b.origin!, [at[0], at[1], 0]), 0, 0.2, `where it was ${b.type}`);
     assert.deepEqual([69, 71, 83, 85].map((t) => tl.sample(t).entities.map((e) => `${e.index} ${e.kind} ${e.model}`)), [[], ['40 studio models/w_c4.mdl'], ['40 studio models/w_c4.mdl'], []]);
-    assert.deepEqual([tl.playerAt(2, 65)!.hasBomb, tl.playerAt(2, 71)!.hasBomb], [true, false]);
+    assert.deepEqual([65, 71].map((t) => carries(tl.playerAt(2, t)).bomb), [true, false]);
     assert.ok(tl.effects.some((e) => e.type === 'bomb_explosion' && e.time === 84));
 
     const shots = tl.kills.filter((k) => k.weapon !== 'grenade');

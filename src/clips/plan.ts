@@ -45,6 +45,7 @@
 // frame. A focus on a player is looked up in the demo through the same MoveWorld as the moves.
 import type { CameraSpec } from '../contract/modules.ts';
 import type { HighlightEffect, Hold, RenderClip, RenderJob, StitchTransition, XrayLook, EffectOf } from '../highlights/types.ts';
+import { abovePose, aboveTurned, aboveWay, type AboveSpec, type AboveView, type AboveWorld } from './above.ts';
 import { clampShutter } from './blur.ts';
 import { FOV_NORMAL, makeFovCurve, makePath, type CameraPath, type FovCurve } from './campath.ts';
 import { makeFocusCurve, resolveFocus, type FocusCurve, type FocusSpec } from './focus.ts';
@@ -91,13 +92,15 @@ export interface XrayWindow extends EffectWindow {
 
 /** A hud, camera or field of view effect as a demo span (inside the clip). */
 export interface HudWindow { demoStart: number; demoEnd: number; hud: HudParts }
-/** `camera` is whose eyes; a path camera has `path` instead and an orbit or follow camera `move`:
- *  those are worked out per demo time. */
-export interface CameraWindow { demoStart: number; demoEnd: number; camera: CameraSpec | null; path?: CameraPath; move?: MoveSpec }
+/** `camera` is whose eyes; a path camera has `path` instead, an orbit or follow camera `move` and the
+ *  map from above `above`: those are worked out per demo time. */
+export interface CameraWindow { demoStart: number; demoEnd: number; camera: CameraSpec | null; path?: CameraPath; move?: MoveSpec; above?: AboveSpec }
 export interface FovWindow { demoStart: number; demoEnd: number; curve: FovCurve }
 /** A motion blur effect: the share of the frame time the shutter is open. */
 export interface BlurWindow { demoStart: number; demoEnd: number; shutter: number }
 export interface FocusWindow { demoStart: number; demoEnd: number; curve: FocusCurve }
+/** The line of faces; `since` is where its effect begins, also when the clip cuts it. */
+export interface AliveWindow { demoStart: number; demoEnd: number; since: number }
 
 export interface PlannedPiece {
   /** Index in plan.pieces. */
@@ -123,6 +126,7 @@ export interface PlannedPiece {
   fovs: FovWindow[];
   blurs: BlurWindow[];
   focuses: FocusWindow[];
+  alives: AliveWindow[];
   /** Map local output seconds -> demo time. */
   demoAt(local: number): number;
   /** The same with how long that demo time has been on the screen: while the demo stands still many output times
@@ -150,6 +154,8 @@ export interface PlannedPiece {
    *  start, or where a camera effect last took over or let go. The samples of a blurred frame do
    *  not reach back past it, so a switch of camera inside a clip stays a clean cut. */
   cameraSince(demo: number): number;
+  /** The circle in which the player's view opens out of the map from above, while it does (LayerSpec.opening). */
+  openingAt(local: number, demo: number): LayerSpec['opening'];
 }
 
 export interface LayerSpec {
@@ -186,6 +192,11 @@ export interface LayerSpec {
   shutter: number;
   /** depth of field for this frame, null = everything sharp */
   focus: FocusSpec | null;
+  /** The map from above has just come down to the player: its last picture is still there, and his own view opens in it
+   *  as a circle. */
+  opening?: { view: AboveView; demoTime: number; /** 0..1 */ progress: number };
+  /** The line of faces is on: it shows who was alive at this demo time, and who has fallen since. */
+  aliveSince?: number;
 }
 
 export interface TransitionSpec {
@@ -234,6 +245,8 @@ export const PLAN_DEFAULTS = {
   maxTransitionShare: 0.45,
   /** Steady x-ray: fade in / out (output seconds, at most a third of the window). */
   xrayRamp: 0.12,
+  /** The circle in which the player's own view opens where the map from above has come down to him (output seconds). */
+  circle: 0.34,
   /** X-ray flash: rise to full (output seconds, at most 15% of the window), full until this share
    *  of the window, then fading out to nothing at its end; white glow over the first glow seconds
    *  (at most 40% of the window). */
@@ -321,6 +334,12 @@ function cameraOf(e: EffectOf<'camera'>): CameraSpec | null {
   return { mode: 'pov', slot: e.slot };
 }
 
+/** The map from above of a camera effect; null when it cannot be used. */
+function aboveOf(e: EffectOf<'camera'>): AboveSpec | null {
+  if (e.mode !== 'above' || !finite(e.slot) || e.slot <= 0) return null;
+  return { slot: e.slot, start: e.start, end: e.end, flyIn: finite(e.move?.flyIn) ? Math.max(0, e.move.flyIn) : 0 };
+}
+
 /**
  * The demo span of an effect with keys: first key to last with two or more keys, the effect's own
  * span with one (which then holds for all of it).
@@ -329,7 +348,8 @@ function keyedSpan(e: HighlightEffect, curve: { start: number; end: number }, ke
   return keys >= 2 ? { start: curve.start, end: curve.end } : { start: e.start, end: e.end };
 }
 
-function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null): Omit<PlannedPiece, 'index' | 'outStart' | 'outEnd' | 'transitionIn'> {
+/** `aboves`: every map from above of this highlight in the job: in all of them it is the same way round. */
+function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null, aspect: number, aboves: readonly AboveSpec[]): Omit<PlannedPiece, 'index' | 'outStart' | 'outEnd' | 'transitionIn'> {
   const segments = buildSegments(clip);
   const duration = segments.length ? segments[segments.length - 1].outEnd : 0;
   const killDemo = (clip.killTimes ?? []).filter((k) => k >= clip.demoStart && k <= clip.demoEnd).sort((a, b) => a - b);
@@ -340,6 +360,7 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
   const fovs: FovWindow[] = [];
   const blurs: BlurWindow[] = [];
   const focuses: FocusWindow[] = [];
+  const alives: AliveWindow[] = [];
 
   /** Demo span clipped to the clip; null if empty. */
   const demoSpan = (e: { start: number; end: number }): { a: number; b: number } | null => {
@@ -380,6 +401,9 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
       const curve = makeFocusCurve(e.keys);
       const s = curve ? demoSpan(e) : null;
       if (s && curve) focuses.push({ demoStart: s.a, demoEnd: s.b, curve });
+    } else if (e.type === 'alive') {
+      const s = demoSpan(e);
+      if (s) alives.push({ demoStart: s.a, demoEnd: s.b, since: e.start });
     } else if (e.type === 'camera' && e.mode === 'path') {
       const path = makePath(e.keys);
       const s = path ? demoSpan(keyedSpan(e, path, path.keys.length)) : null;
@@ -389,6 +413,10 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
       const s = demoSpan(e);
       const move = s ? moveSpec(e) : null;
       if (s && move) cameras.push({ demoStart: s.a, demoEnd: s.b, camera: null, move });
+    } else if (e.type === 'camera' && e.mode === 'above') {
+      // (the whole span, as for the moves: cut by the clip, the camera is where it would be without the cut)
+      const s = demoSpan(e), above = aboveOf(e);
+      if (s && above) cameras.push({ demoStart: s.a, demoEnd: s.b, camera: null, above });
     } else if (e.type === 'camera') {
       const s = demoSpan(e);
       const camera = s ? cameraOf(e) : null;
@@ -397,12 +425,25 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
   }
 
   const baseCamera: CameraSpec = { mode: 'pov', slot: clip.slot };
+  // the way of a camera above the map is worked out once, and again for another demo or map
+  const ways = new Map<AboveSpec, { of: AboveWorld; way: ReturnType<typeof aboveWay> }>();
+  const aboveView = (spec: AboveSpec, d: number): AboveView | null => {
+    const of = world?.above?.() ?? null;
+    if (!of) return null;
+    let k = ways.get(spec);
+    if (!k || k.of !== of) ways.set(spec, k = { of, way: aboveWay(of, { ...spec, turned: aboveTurned(of, aboves, aspect) }, aspect) });
+    return k.way?.(d) ?? null;
+  };
   const cameraAt = (d: number): CameraSpec => {
     const w = lastCovering(cameras, d);
     if (!w) return baseCamera;
     if (w.path) {
       const pose = w.path.at(d);
       return { mode: 'free', origin: pose.origin, angles: pose.angles, fov: pose.fov };
+    }
+    if (w.above) {
+      const view = aboveView(w.above, d);
+      return view ? { mode: 'free', ...abovePose(view), above: view } : baseCamera;
     }
     if (w.move) {
       // without the demo, or when it knows nothing of the player: the clip's first person
@@ -423,6 +464,18 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
     }
     return since;
   };
+  /** The map from above that has just ended at the player whose view is on at d, and when. */
+  const openingAt = (local: number, d: number): LayerSpec['opening'] => {
+    const camera = lastCovering(cameras, d);
+    for (const w of cameras) {
+      if (!w.above || !(w.above.flyIn > 0) || w.demoEnd !== w.above.end || d < w.demoEnd || (camera && camera.camera?.mode !== 'pov')) continue;
+      const progress = (local - outAtSegs(segments, w.demoEnd)) / PLAN_DEFAULTS.circle;
+      if (progress < 0 || progress >= 1 || (camera?.camera?.mode === 'pov' ? camera.camera.slot : clip.slot) !== w.above.slot) continue;
+      const view = aboveView(w.above, w.demoEnd);
+      if (view) return { view, demoTime: w.demoEnd, progress };
+    }
+    return undefined;
+  };
   const focusAt = (d: number): FocusSpec | null => {
     const w = lastCovering(focuses, d);
     const state = w?.curve.at(d);
@@ -430,7 +483,7 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
     return resolveFocus(state, (slot) => world?.headAt(slot, d) ?? null);
   };
   return {
-    clipIndex, clip, duration, segments, killDemo, killOut, xray, huds, cameras, fovs, blurs, focuses,
+    clipIndex, clip, duration, segments, killDemo, killOut, xray, huds, cameras, fovs, blurs, focuses, alives,
     demoAt: (local) => demoAtSegs(segments, local, clip.demoStart),
     momentAt: (local) => momentAtSegments(segments, local, clip.demoStart),
     outAt: (demo, into) => outAtSegs(segments, demo, into),
@@ -445,6 +498,7 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
     shutterAt: (d) => lastCovering(blurs, d)?.shutter ?? 0,
     focusAt,
     cameraSince,
+    openingAt,
   };
 }
 
@@ -459,11 +513,12 @@ function lastCovering<W extends { demoStart: number; demoEnd: number }>(list: W[
 /** `world` is what the orbit and follow cameras of the job are worked out from (see the top of
  *  this file); layouts that never ask for a camera can leave it out. */
 export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan {
-  const D = PLAN_DEFAULTS;
+  const D = PLAN_DEFAULTS, { width, height } = job.output, aspect = width > 0 && height > 0 ? width / height : 16 / 9;
   const pieces: PlannedPiece[] = [];
   job.clips.forEach((clip, clipIndex) => {
     if (!finite(clip.demoStart) || !finite(clip.demoEnd) || !(clip.demoEnd > clip.demoStart)) return;
-    const draft = makePiece(clip, clipIndex, world);
+    const aboves = job.clips.filter((c) => c.highlightId === clip.highlightId).flatMap((c) => c.effects.flatMap((e) => (e.type === 'camera' && e.end > c.demoStart && e.start < c.demoEnd ? aboveOf(e) ?? [] : [])));
+    const draft = makePiece(clip, clipIndex, world, aspect, aboves);
     if (!(draft.duration > 0)) return;
     const prev = pieces[pieces.length - 1] ?? null;
     let type: StitchTransition = prev ? clip.transitionIn?.type ?? 'cut' : 'cut';
@@ -502,8 +557,11 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
     const camera = p.cameraAt(demoTime);
     const firstPerson = camera.mode === 'pov';
     const fov = firstPerson ? p.fovAt(demoTime) : camera.mode === 'free' && finite(camera.fov) ? camera.fov : FOV_NORMAL;
-    // the HUD rule of the whole export goes on top of the clip's own HUD effects
-    const hud = hudForMode(still?.hold?.hideHud ? NO_HUD : p.hudAt(demoTime), job.output.hud);
+    // the HUD rule of the whole export goes on top of the clip's own HUD effects. (The map from above is nobody's screen: it
+    // has its own line on top)
+    const above = camera.mode === 'free' && !!camera.above, opening = above ? undefined : p.openingAt(local, demoTime);
+    const alive = lastCovering(p.alives, demoTime);
+    const hud = hudForMode(still?.hold?.hideHud || above ? NO_HUD : p.hudAt(demoTime), job.output.hud);
     return {
       piece: p.index,
       clipIndex: p.clipIndex,
@@ -520,8 +578,10 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
       firstPerson,
       hudSlot: p.clip.slot,
       hud: { status: hud.status, killFeed: hud.killFeed, crosshair: hud.crosshair && firstPerson },
-      shutter: p.shutterAt(demoTime),
-      focus: p.focusAt(demoTime),
+      shutter: above ? 0 : p.shutterAt(demoTime),
+      focus: above ? null : p.focusAt(demoTime),
+      ...(opening ? { opening } : {}),
+      ...(alive ? { aliveSince: alive.since } : {}),
     };
   }
 

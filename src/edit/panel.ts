@@ -16,10 +16,11 @@
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
 import { el, fmtLength, vgButton } from '../clips/dom.ts';
+import { BUILDUP_TITLE } from '../highlights/buildup.ts';
 import { roundText } from '../highlights/edit.ts';
 import type { Project } from '../highlights/project.ts';
 import type { Thumbs } from '../highlights/thumbs.ts';
-import { TRANSITION_LABEL, TRANSITION_ORDER, type Highlight, type HighlightKill, type MovieItem } from '../highlights/types.ts';
+import { TRANSITION_LABEL, TRANSITION_ORDER, type Highlight, type HighlightKill, type Hold, type MovieItem } from '../highlights/types.ts';
 import { focusByKeys } from '../ui/ownkeys.ts';
 import { nameOfSlot } from '../ui/players.ts';
 import { addCamera, cameraNow, canAddCamera, canRemoveCamera, copyCamera, flyCamera, killOf, nudgeCamera, putCamera, removeCamera, type CameraNow } from './cameras.ts';
@@ -199,7 +200,7 @@ export class EditPanel {
 
   /** The playhead, at demo time t of the item, is not at the effect any more that is picked. */
   private hasLeft(item: MovieItem, t: number): boolean {
-    const p = this.project, e = p.selectedEffect()?.effect, point = p.selectedSpeedPoint()?.point.time ?? this.stretch?.at;
+    const p = this.project, e = p.selectedEffect()?.effect, point = p.selectedSpeedPoint()?.point.time ?? p.selectedHold()?.hold.time ?? this.stretch?.at;
     if (e?.type === 'camera') return t < e.start - 0.02 || t > e.end + 0.02;
     const part: Span | null = e ?? (point === undefined ? null : partsOf('speed', item).find((x) => point >= x.start - 1e-6 && point <= x.end + 1e-6) ?? { start: point, end: point });
     if (!part || (t >= part.start - NEAR && t <= part.end + NEAR)) return false;
@@ -216,6 +217,7 @@ export class EditPanel {
     this.join = this.stretch = null;
     if (s?.kind === 'effect' || s?.kind === 'key') this.open = p.selectedEffect()?.effect.type ?? this.open;
     else if (s?.kind === 'speed') this.open = 'speed';
+    else if (s?.kind === 'hold') this.open = 'pause';
   }
 
   /** A control changed its effect and shows it: everything but the controls stays as it is. */
@@ -261,6 +263,7 @@ export class EditPanel {
   /** What an effect line has picked of its own: the effect that is picked, or the one a picked key or speed point is of. */
   private pickedPart(row: LineId, item: MovieItem): Part | null {
     const p = this.project, parts = partsOf(row, item), sel = p.selectedEffect(), point = p.selectedSpeedPoint();
+    if (row === 'pause') { const own = p.selectedHold(); return own?.item === item ? parts.find((x) => x.hold === own.hold) ?? null : null; }
     if (row !== 'speed') return sel?.item === item && sel.effect.type === row ? parts.find((x) => x.effect === sel.effect) ?? null : null;
     const at = point?.item === item ? point.point.time : this.stretch?.item === item.id ? this.stretch.at : null;
     return at === null ? null : parts.find((x) => at >= x.start - 1e-6 && at <= x.end + 1e-6) ?? null;
@@ -502,7 +505,9 @@ export class EditPanel {
     const what = again ? `kill ${killNumber(clip, again)} again` : clip.liveRound ? `round ${clip.liveRound}` : '';
     const out = p.itemOutLength(item), length = Math.abs(out - (item.end - item.start)) > 0.05 ? `${fmtLength(out)} (${fmtLength(item.end - item.start)} of the demo)` : fmtLength(out);
     const all = [clip.playerName, what, clip.badges.join(', '), `${kills.length} kill${kills.length === 1 ? '' : 's'}`, length].filter(Boolean).join(', ');
-    return el('div.ep-title', null, el('div.ep-who', { title: all }, el('b', null, clip.playerName), el('span', null, what)), el('div.ep-acts', null, add, play));
+    const build = vgButton('Add buildup', () => { this.app.pause(); p.addBuildup(clip.id); }, { title: p.hasBuildup(clip.id) ? 'This clip has its buildup. Undo or "Reset clip" takes it out again' : BUILDUP_TITLE, disabled: !p.canBuildUp(clip.id) });
+    build.dataset.k = 'buildup';
+    return el('div.ep-title', null, el('div.ep-who', { title: all }, el('b', null, clip.playerName), el('span', null, what)), el('div.ep-acts', null, build, add, play));
   }
 
   private cameras(item: MovieItem, clip: Highlight): HTMLElement {
@@ -564,7 +569,7 @@ export class EditPanel {
   // ------------------------------------------------------------ the board
 
   /** When something is on, as the clock over the timeline has it: "0:46.1 to 0:48.2". */
-  private clock(item: MovieItem, s: Span): string { const p = this.project; return `${clockText(p.outOf(item.id, s.start))} to ${clockText(p.outOf(item.id, s.end))}`; }
+  private clock(item: MovieItem, s: Span & { hold?: Hold }): string { const p = this.project; return `${clockText(p.outOf(item.id, s.start))} to ${clockText(s.hold ? p.outOf(item.id, s.start, s.hold.seconds) : p.outOf(item.id, s.end))}`; }
 
   /** What a line has away from the kills, not on the whole clip. */
   private away(row: LineId, item: MovieItem, kills: readonly HighlightKill[]): Part[] {
@@ -673,10 +678,11 @@ export class EditPanel {
   /** Pick what a square shows. The playhead goes to it, unless it is in it already. */
   private pickPart(row: LineId, item: MovieItem, part: Part, s: Scope, kill: HighlightKill | null): void {
     const p = this.project, t = p.timeIn(item.id), away = s === 'range' && !p.marked().some((x) => x.item === item);
-    if (t === null || t < part.start || t > part.end) { this.app.pause(); p.seekItem(item.id, kill ? kill.time : (part.start + part.end) / 2); }
+    if (part.hold) { this.app.pause(); p.seekItem(item.id, part.start, part.hold.seconds / 2); }
+    else if (t === null || t < part.start || t > part.end) { this.app.pause(); p.seekItem(item.id, kill ? kill.time : (part.start + part.end) / 2); }
     this.scope = away ? null : s;
-    this.choose(part.effect ? { kind: 'effect', item: item.id, id: part.effect.id, by: 'panel' } : { kind: 'item', id: item.id, by: 'panel' },
-      { stretch: part.effect ? null : { item: item.id, at: (part.start + part.end) / 2 } });
+    this.choose(part.effect ? { kind: 'effect', item: item.id, id: part.effect.id, by: 'panel' } : part.hold ? { kind: 'hold', item: item.id, id: part.hold.id } : { kind: 'item', id: item.id, by: 'panel' },
+      { stretch: part.effect || part.hold ? null : { item: item.id, at: (part.start + part.end) / 2 } });
     this.open = row;
     p.emit();
   }

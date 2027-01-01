@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { colorGlsl, colorUniforms } from '../lighting.ts';
 import { DLIGHT_GLSL, lightUniforms } from '../dlights.ts';
+import { CUT_GLSL, cutUniforms } from '../above.ts';
 
 /** Shared per-map uniforms (one object per map, referenced by every material). */
 export interface SharedUniforms {
@@ -46,9 +47,10 @@ varying vec2 vLm;
 varying vec3 vWorld;
 ${colorGlsl()}
 ${DLIGHT_GLSL}
+${CUT_GLSL}
 void main() {
   vec4 tex = texture2D(map, vUv);
-  if (tex.a < uAlphaRef) discard;
+  if (tex.a < uAlphaRef || cutAway(vWorld)) discard;
   vec3 lm = uUseLightmap > 0.5 ? texture2D(lightmap, vLm).rgb : vec3(1.0);
   if (uDlightCount > 0 && uUseLightmap > 0.5) {
     // Dynamic lights (an explosion) add to the raw light of the face, before the light curve.
@@ -75,7 +77,10 @@ uniform float uTime;
 uniform float uAlpha;
 uniform int uDebug;
 varying vec2 vUv;
+varying vec3 vWorld;
+${CUT_GLSL}
 void main() {
+  if (cutAway(vWorld)) discard;
   vec2 st = vUv * uTexSize;
   vec2 w = vec2(st.x + 8.0 * sin(st.y * 0.125 + uTime), st.y + 8.0 * sin(st.x * 0.125 + uTime));
   vec4 tex = texture2D(map, w / uTexSize);
@@ -89,6 +94,7 @@ export const SKY_LAYER_SUFFIXES = ['rt', 'bk', 'lf', 'ft', 'up', 'dn'] as const;
 // Sky: direction -> one of the six box pictures, Quake 2 / GoldSrc R_DrawSkyBox layout
 // (rt = +X, bk = +Y, lf = -X, ft = -Y, up = +Z, dn = -Z).
 const skyFragmentBody = /* glsl */ `
+uniform float uCut;
 uniform sampler2DArray skyTex;
 uniform float uHalfTexel;
 vec4 skyColor(vec3 d) {
@@ -131,6 +137,8 @@ const skyFragment = /* glsl */ `
 varying vec3 vDir;
 ${skyFragmentBody}
 void main() {
+  // (from above the sky lies over the map like a lid)
+  if (uCut > 0.0) discard;
   gl_FragColor = vec4(skyColor(vDir).rgb, 1.0);
 }
 `;
@@ -161,6 +169,7 @@ export function createSurfaceMaterial(shared: SharedUniforms, p: SurfaceMaterial
       uDlightCount: lightUniforms.uDlightCount,
       uDlightPos: lightUniforms.uDlightPos,
       uDlightColor: lightUniforms.uDlightColor,
+      ...cutUniforms,
     },
     side: THREE.FrontSide,
   });
@@ -177,6 +186,7 @@ export function createWaterMaterial(shared: SharedUniforms, map: { value: THREE.
       uTime: shared.uTime,
       uAlpha: { value: 1 },
       uDebug: shared.uDebug,
+      ...cutUniforms,
     },
     side: THREE.FrontSide,
   });
@@ -188,7 +198,7 @@ export function createSkyFaceMaterial(sky: THREE.DataArrayTexture, size: number)
     name: 'bsp-sky-face',
     vertexShader: skyFaceVertex,
     fragmentShader: skyFragment,
-    uniforms: { skyTex: { value: sky }, uHalfTexel: { value: 0.5 / size } },
+    uniforms: { skyTex: { value: sky }, uHalfTexel: { value: 0.5 / size }, uCut: cutUniforms.uCut },
     side: THREE.FrontSide,
   });
 }
@@ -199,7 +209,7 @@ export function createSkyBoxMaterial(sky: THREE.DataArrayTexture, size: number):
     name: 'bsp-sky-box',
     vertexShader: skyBoxVertex,
     fragmentShader: skyFragment,
-    uniforms: { skyTex: { value: sky }, uHalfTexel: { value: 0.5 / size } },
+    uniforms: { skyTex: { value: sky }, uHalfTexel: { value: 0.5 / size }, uCut: cutUniforms.uCut },
     side: THREE.BackSide,
     depthTest: false,
     depthWrite: false,

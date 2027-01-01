@@ -94,7 +94,9 @@ export function buildAudioPlan(job: RenderJob, plan: JobPlan, tl: DemoTimeline |
         demoAt,
         listenerAt: (out: number) => {
           const d = demoAt(out);
-          return atStep(tl, piece.speedAt(out - piece.outStart) / fps, () => listenerFor(tl, piece.cameraAt(d), d));
+          const camera = piece.cameraAt(d);
+          // (over the map from above one hears what the player hears)
+          return atStep(tl, piece.speedAt(out - piece.outStart) / fps, () => listenerFor(tl, camera.mode === 'free' && camera.above ? { mode: 'pov', slot: piece.clip.slot } : camera, d));
         },
         gain: span.gain,
       });

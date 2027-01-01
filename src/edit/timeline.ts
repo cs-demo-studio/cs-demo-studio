@@ -4,8 +4,8 @@
 // gaps, and everything after a change closes up by itself because every position comes from the
 // movie's plan. Rows from the top: the ruler, the clips with the marks of their moments (kills,
 // deaths, the bomb, the user's markers) and the joins where a clip comes in with a transition,
-// then a lane for the camera, one for each effect type and the speed lane, and over it all the
-// picked range and the playhead. The lanes have the order, the names and the colours of the side
+// then a lane for the camera, one for each effect type, the speed lane and the one of the pauses, and
+// over it all the picked range and the playhead. The lanes have the order, the names and the colours of the side
 // panel (rows.ts), and the one whose settings are open there is lit.
 //
 // Mouse: ruler = scrub; a clip: click = pick it and go there, drag an edge = trim, drag the body
@@ -21,29 +21,31 @@
 // neighbours, and on a neighbour the two are a hard change), drag the line between two points up
 // and down to change both, double click to add a point. The picked point has a round handle on
 // each side: drag it away from the point for a longer ease.
+// In the lane under it a pause is a bar as long as the picture stands still: drag it to another moment
+// (on a kill it snaps), or its right end to make it longer. A double click puts one there.
 // Keys (Edit screen only): J / K / L shuttle, I / O range in / out, Q / W trim to the playhead,
 // S split, M marker, Delete removes what is picked, arrows step a frame, shift + arrows jump to
 // the next mark, up / down to the next clip edge, Home / End, Escape clears the picks. N gives the
-// clip a new camera from the playhead on, 1 to 5 pick the camera that is on screen (first person,
-// the victim's eyes, follow, orbit, path). F turns the fly camera on and off, C puts a camera key at
+// clip a new camera from the playhead on, 1 to 6 pick the camera that is on screen (first person,
+// the victim's eyes, follow, orbit, path, from above). F turns the fly camera on and off, C puts a camera key at
 // the playhead (fly camera on, movie paused), V a zoom key (fly camera off), G a focus key, R a
-// speed point. While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split
+// speed point, P a pause. While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split
 // until it is off again. A control that is worked with the keyboard keeps its own keys (ownkeys.ts).
 import './timeline.css';
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
 import { el, vgButton } from '../clips/dom.ts';
 import type { PlannedPiece } from '../clips/plan.ts';
-import { outputLength, SPEED_MAX, SPEED_MIN } from '../clips/speed.ts';
+import { demoAtSegments, outputLength, SPEED_MAX, SPEED_MIN, speedSegments } from '../clips/speed.ts';
 import { paintAgain } from '../core/canvas.ts';
 import { fmtSpeed, focusAimText, isKeyed, keysOf, moveEffect, resizeEffect, roundText } from '../highlights/edit.ts';
 import type { Project, SpeedEdit, TimelineMark } from '../highlights/project.ts';
 import { addPoint, cloneSpeedLine, easeRoom, movePoint, roundSpeed, scalePoints, setPointEase, setPointSpeed } from '../highlights/speedline.ts';
-import { TRANSITION_LABEL, type HighlightEffect, type MovieItem } from '../highlights/types.ts';
+import { TRANSITION_LABEL, type HighlightEffect, type Hold, type MovieItem } from '../highlights/types.ts';
 import { ownsKey } from '../ui/ownkeys.ts';
 import { addCamera, CAMERAS, setCamera } from './cameras.ts';
 import { clockText as fmt } from './controls.ts';
-import { ROW_COLOR, ROW_LABEL, ROWS, valueText, zoomText, type RowId } from './rows.ts';
+import { pauseText, ROW_COLOR, ROW_LABEL, ROWS, valueText, zoomText, type RowId } from './rows.ts';
 import { againKill, isAgain, killNumber } from './shots.ts';
 import { shotName } from './shotstrip.ts';
 
@@ -60,7 +62,7 @@ const SPEED_H = 36;
 /** Room above the fastest and under the slowest speed of the speed lane. */
 const SPEED_PAD = 5;
 
-/** The lanes under the clips, from the top: one per effect type, and the speed line. */
+/** The lanes under the clips, from the top: one per effect type, the speed line and the pauses. */
 type Lane = RowId;
 const LANES = ROWS;
 const laneHeight = (lane: Lane): number => (lane === 'speed' ? SPEED_H : LANE_H);
@@ -92,6 +94,8 @@ const SPEED_PX = 6;
 const HANDLE_GAP = 9;
 /** A dragged speed snaps to normal speed this close to it (pixels). */
 const SNAP_PX = 3;
+/** A dragged pause goes onto a kill this close to it (pixels). */
+const KILL_PX = 5;
 /** Dragging a speed point one way lets go of the other direction after this many pixels. */
 const AXIS_PX = 8;
 
@@ -132,6 +136,9 @@ interface Bar {
   keys: { id: string; t: number; n: number }[];
 }
 
+/** A pause inside its clip, in movie time: from where the picture stops to where it goes on. */
+interface Still { item: MovieItem; hold: Hold; a: number; b: number }
+
 /** Everything the canvas shows, worked out once per change of the project. */
 interface Layout {
   version: number;
@@ -140,6 +147,7 @@ interface Layout {
   cells: Cell[];
   byItem: Map<string, Cell>;
   bars: Bar[];
+  stills: Still[];
   marks: TimelineMark[];
 }
 
@@ -159,6 +167,8 @@ type Drag =
   | { kind: 'sline'; item: string; ids: string[]; fresh: string; edit: SpeedEdit; x0: number; y0: number; speed0: number; moved: boolean }
   /** A handle of the picked speed point. */
   | { kind: 'sease'; item: string; point: string; side: 'in' | 'out'; edit: SpeedEdit; x0: number; y0: number; moved: boolean }
+  /** A pause: `grab` is how far right of its start (or its end) the press was, in movie seconds. */
+  | { kind: 'still'; item: string; id: string; mode: 'move' | 'end'; grab: number; x0: number; moved: boolean }
   | { kind: 'range'; from: number; x0: number; moved: boolean };
 
 export class MovieTimeline {
@@ -276,7 +286,7 @@ export class MovieTimeline {
     const items = new Map(project.items().map((it) => [it.id, it]));
     const cells: Cell[] = [];
     const byItem = new Map<string, Cell>();
-    const bars: Bar[] = [];
+    const bars: Bar[] = [], stills: Still[] = [];
     for (const piece of plan?.pieces ?? []) {
       const item = items.get(piece.clip.id);
       if (!item) continue;
@@ -299,6 +309,7 @@ export class MovieTimeline {
       for (const sp of points) sp.t = Math.min(piece.outEnd, piece.outStart + piece.outAt(sp.time));
       cells.push(cell);
       byItem.set(item.id, cell);
+      for (const seg of piece.segments) if (seg.hold) stills.push({ item, hold: seg.hold, a: piece.outStart + seg.outStart, b: piece.outStart + seg.outEnd });
       for (const effect of item.effects) {
         const from = Math.max(effect.start, item.start), to = Math.min(effect.end, item.end);
         if (!(to > from)) continue;
@@ -309,7 +320,7 @@ export class MovieTimeline {
         bars.push({ item, effect, a: project.outOf(item.id, from), b: project.outOf(item.id, to), keys });
       }
     }
-    this.cache = { version: this.version, len: cells.length ? plan!.duration : 0, cells, byItem, bars, marks: cells.length ? project.timelineMarks() : [] };
+    this.cache = { version: this.version, len: cells.length ? plan!.duration : 0, cells, byItem, bars, stills, marks: cells.length ? project.timelineMarks() : [] };
     return this.cache;
   }
 
@@ -352,6 +363,8 @@ export class MovieTimeline {
     const top = this.laneY('speed');
     return y >= top && y <= top + SPEED_H;
   }
+
+  private inLane(lane: Lane, y: number): boolean { const top = this.laneY(lane); return y >= top && y <= top + laneHeight(lane); }
 
   /** Keep the view on the movie: all of it while it fits, else the zoomed part inside it. */
   private fitView(len: number): void {
@@ -422,6 +435,9 @@ export class MovieTimeline {
     } else if (sel?.kind === 'speed') {
       const hit = p.selectedSpeedPoint();
       if (hit) return `${this.speedPointText(hit.item, hit.point.id)} · clip ${p.itemOutLength(hit.item).toFixed(2)} s${this.speedNoteText(hit.item)}`;
+    } else if (sel?.kind === 'hold') {
+      const hit = p.selectedHold();
+      if (hit) return this.pauseSays(hit.hold);
     } else if (sel?.kind === 'marker') {
       const m = L.marks.find((x) => x.id === sel.id);
       if (m) return `Marker at ${fmt(m.t)}`;
@@ -455,6 +471,9 @@ export class MovieTimeline {
     }
     return e.type === 'fov' ? `Zoom ${which}: ${zoomText([k])}` : `Camera ${which}`;
   }
+
+  /** "Pause: 3.2 s, who is left" */
+  private pauseSays(h: Hold): string { return `${ROW_LABEL.pause}: ${valueText('pause', { start: h.time, end: h.time, effect: null, speed: 1, hold: h }, String, 0)}`; }
 
   /** "Speed point 2 of 4: 0.25x" */
   private speedPointText(item: MovieItem, pointId: string): string {
@@ -530,6 +549,14 @@ export class MovieTimeline {
         this.app.pause();
         this.project.seekOut(clamp(this.tOf(x), 0, L.len));
         this.project.addFocusKey();
+        ev.preventDefault();
+        return;
+      }
+      if (this.inLane('pause', y)) {
+        if (this.stillAt(L, x, y) || !this.cellAt(L, x)) return;
+        this.app.pause();
+        this.project.seekOut(clamp(this.tOf(x), 0, L.len));
+        this.project.addHold();
         ev.preventDefault();
         return;
       }
@@ -660,6 +687,17 @@ export class MovieTimeline {
     return null;
   }
 
+  /** The pause under the mouse, and whether its body or its right end. */
+  private stillAt(L: Layout, x: number, y: number): { still: Still; mode: 'move' | 'end' } | null {
+    if (!this.inLane('pause', y)) return null;
+    for (const still of L.stills) {
+      const x0 = this.xOf(still.a), x1 = Math.max(x0 + 2, this.xOf(still.b)), reach = Math.min(5, Math.max(2, (x1 - x0) / 3));
+      if (x < x0 - 2 || x > x1 + reach) continue;
+      return { still, mode: Math.abs(x - x1) <= reach ? 'end' : 'move' };
+    }
+    return null;
+  }
+
   /** The key diamond under the mouse (the nearest), with its bar. */
   private keyAt(L: Layout, x: number, y: number): { bar: Bar; id: string } | null {
     let best: { bar: Bar; id: string } | null = null, bd = KEY_PX + 0.5;
@@ -768,9 +806,13 @@ export class MovieTimeline {
           title = `${fmtSpeed(roundSpeed(line.speed))}. Drag up or down to change the speed here. Double click adds a point.`;
         }
       } else {
-        const key = this.keyAt(L, x, y);
+        const key = this.keyAt(L, x, y), still = this.stillAt(L, x, y);
         const hit = key ? null : this.barAt(L, x, y);
-        if (key) {
+        if (still) {
+          cursor = still.mode === 'move' ? 'grab' : 'col-resize';
+          title = `${this.pauseSays(still.still.hold)}. Drag it to another moment, or its right end to make it longer.`;
+        } else if (this.inLane('pause', y) && this.cellAt(L, x)) title = 'Double click puts a pause here';
+        else if (key) {
           cursor = 'ew-resize';
           title = this.keyText(key.bar.effect, key.id);
         } else if (hit) {
@@ -836,6 +878,12 @@ export class MovieTimeline {
         } : null;
       }
       return { kind: 'range', from: this.tOf(x), x0: x, moved: false };
+    }
+    const on = this.stillAt(L, x, y);
+    if (on) {
+      const { item, hold, a, b } = on.still;
+      p.selectHold(item.id, hold.id);
+      return { kind: 'still', item: item.id, id: hold.id, mode: on.mode, grab: this.tOf(x) - (on.mode === 'end' ? b : a), x0: x, moved: false };
     }
     const key = this.keyAt(L, x, y);
     if (key) {
@@ -907,6 +955,7 @@ export class MovieTimeline {
       p.emit();
       return;
     }
+    if (d.kind === 'still') { this.pauseDragTo(d, x); return; }
     if (d.kind === 'key') {
       const demo = this.demoAt(d.item, x);
       if (demo === null || !p.moveKeyTime(d.item, d.effect, d.key, demo)) return;
@@ -926,10 +975,27 @@ export class MovieTimeline {
     p.seekItem(item.id, d.mode === 'end' ? e.end - 0.02 : e.start);
   }
 
+  /** A pause is dragged to another moment, or longer. */
+  private pauseDragTo(d: Extract<Drag, { kind: 'still' }>, x: number): void {
+    const p = this.project, item = p.item(d.item), line = item?.speed, hold = line?.holds?.find((h) => h.id === d.id), piece = p.pieceOf(d.item);
+    if (!item || !line || !hold || !piece) return;
+    const t = this.tOf(x) - d.grab;
+    let to: Partial<Hold>;
+    if (d.mode === 'end') to = { seconds: t - p.outOf(d.item, hold.time) };
+    else {
+      // (where the demo would be at that moment of the movie if this pause were not there)
+      const rest = speedSegments({ ...line, holds: line.holds!.filter((h) => h !== hold) }, item.start, item.end), pps = this.plotWidth() / (this.view.b - this.view.a);
+      const demo = demoAtSegments(rest, t - piece.outStart, item.start), kill = p.clipOf(item)?.kills.find((k) => Math.abs(outputLength({ ...line, holds: [] }, Math.min(demo, k.time), Math.max(demo, k.time))) * pps < KILL_PX);
+      to = { time: kill ? kill.time + 0.01 : demo };
+    }
+    if (!p.changeHold(d.item, d.id, to)) return;
+    p.seekItem(d.item, hold.time, hold.seconds / 2);
+  }
+
   private dragEnd(d: Drag, x: number, cancelled: boolean): void {
     const p = this.project;
     const there = clamp(this.tOf(x), 0, this.layout().len);
-    if (d.kind === 'trim' || d.kind === 'effect' || d.kind === 'key') {
+    if (d.kind === 'trim' || d.kind === 'effect' || d.kind === 'key' || d.kind === 'still') {
       if (d.moved) p.commit();
       else if (d.kind === 'trim' && !cancelled) p.seekOut(there);
       else if (d.kind === 'effect' && !cancelled) {
@@ -1076,8 +1142,8 @@ export class MovieTimeline {
         g.beginPath();
         g.moveTo(x0, normal);
         for (const s of segs) {
-          g.lineTo(this.xOf(cell.a + s.outStart), this.speedY(s.speed));
-          g.lineTo(this.xOf(cell.a + s.outEnd), this.speedY(s.speedEnd));
+          g.lineTo(this.xOf(cell.a + s.outStart), s.hold ? normal : this.speedY(s.speed));
+          g.lineTo(this.xOf(cell.a + s.outEnd), s.hold ? normal : this.speedY(s.speedEnd));
         }
         g.lineTo(x1, normal);
         g.closePath();
@@ -1086,8 +1152,10 @@ export class MovieTimeline {
       }
       g.beginPath();
       segs.forEach((s, i) => {
+        // (where the demo stands still there is no speed: a gap)
+        if (s.hold) return;
         const sx = this.xOf(cell.a + s.outStart), sy = this.speedY(s.speed);
-        if (i === 0) g.moveTo(sx, sy); else g.lineTo(sx, sy);
+        if (i === 0 || segs[i - 1].hold) g.moveTo(sx, sy); else g.lineTo(sx, sy);
         g.lineTo(this.xOf(cell.a + s.outEnd), this.speedY(s.speedEnd));
       });
       g.strokeStyle = edited ? C.speed : C.tick;
@@ -1098,7 +1166,7 @@ export class MovieTimeline {
       // the speed of every flat stretch that has room for it
       g.fillStyle = C.text;
       for (const s of segs) {
-        if (s.speed !== s.speedEnd) continue;
+        if (s.hold || s.speed !== s.speedEnd) continue;
         const a = Math.max(LABEL_W, this.xOf(cell.a + s.outStart)), b = Math.min(right, this.xOf(cell.a + s.outEnd));
         const text = fmtSpeed(roundSpeed(s.speed));
         const tw = g.measureText(text).width;
@@ -1191,7 +1259,7 @@ export class MovieTimeline {
     // the fly camera is on: W A S D Q E move it (the camera control listens for them)
     if (p.fly && k.length === 1 && 'wasdqe'.includes(k)) return false;
     // a held key repeats: only the frame steps and the jumps go on, the rest act once
-    if (ev.repeat && k.length === 1 && k !== ',' && k !== '.') return 'jkliowqmsfcvgrn12345'.includes(k);
+    if (ev.repeat && k.length === 1 && k !== ',' && k !== '.') return 'jkliowqmsfcvgrnp123456'.includes(k);
     switch (k) {
       case 'f': p.setFly(!p.fly); return true;
       case 'c': p.addCameraKey(); return true;
@@ -1199,7 +1267,8 @@ export class MovieTimeline {
       case 'g': p.addFocusKey(); return true;
       case 'r': p.addSpeedPoint(); return true;
       case 'n': addCamera(p); return true;
-      case '1': case '2': case '3': case '4': case '5': setCamera(p, app.timeline, CAMERAS[Number(k) - 1]); return true;
+      case 'p': p.addHold(); return true;
+      case '1': case '2': case '3': case '4': case '5': case '6': setCamera(p, app.timeline, CAMERAS[Number(k) - 1]); return true;
       case 'j': app.shuttle(-1); return true;
       case 'k': app.shuttle(0); return true;
       case 'l': app.shuttle(1); return true;
@@ -1295,6 +1364,7 @@ export class MovieTimeline {
     this.drawClips(g, L, right, moving?.id ?? null);
     this.drawMarks(g, L, right);
     this.drawBars(g, L, right);
+    this.drawStills(g, L, right);
     this.drawSpeed(g, L, right);
     this.drawRange(g, right);
     this.drawDragLabel(g, right);
@@ -1494,6 +1564,24 @@ export class MovieTimeline {
         g.fillStyle = C.itemText;
         g.fillText(name, lx, y + LANE_H / 2 + 0.5);
       }
+    }
+  }
+
+  /** The pauses in their lane, each as long as the picture stands still; over the clip the time is shaded. */
+  private drawStills(g: CanvasRenderingContext2D, L: Layout, right: number): void {
+    const sel = this.project.sel, y = this.laneY('pause');
+    for (const { hold, a, b } of L.stills) {
+      const x0 = this.xOf(a), x1 = Math.max(x0 + 2, this.xOf(b));
+      if (x1 < LABEL_W || x0 > right) continue;
+      g.fillStyle = 'rgba(31,31,31,0.28)';
+      g.fillRect(x0, TRACK_Y + 1, x1 - x0, TRACK_H - 2);
+      g.fillStyle = ROW_COLOR.pause;
+      g.fillRect(x0, y, x1 - x0, LANE_H);
+      if (sel?.kind === 'hold' && sel.id === hold.id) { g.strokeStyle = C.line; g.strokeRect(x0 + 0.5, y + 0.5, x1 - x0 - 1, LANE_H - 1); }
+      if (x1 - x0 >= 8) { g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillRect(x1 - 2, y, 2, LANE_H); }
+      const lx = Math.max(x0, LABEL_W) + 4, room = Math.min(x1, right) - lx - 4;
+      const text = [this.pauseSays(hold).replace(/^[^:]*: /, ''), pauseText(hold)].find((t) => g.measureText(t).width <= room);
+      if (text) { g.fillStyle = C.itemText; g.fillText(text, lx, y + LANE_H / 2 + 0.5); }
     }
   }
 

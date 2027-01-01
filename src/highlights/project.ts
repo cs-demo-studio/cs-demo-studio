@@ -17,6 +17,7 @@ import { angleVectors } from '../core/goldsrc.ts';
 import { shotIndexAt, shotsOf } from '../edit/shots.ts';
 import { formatDate } from '../ui/dom.ts';
 import { MIN_SHOWN_COVERAGE } from './config.ts';
+import { buildupOf, isPlain, withBuildup } from './buildup.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
 import {
@@ -171,7 +172,7 @@ export class Project {
   /** What is picked on the movie timeline. */
   sel: EditSelection = null;
   /** The row of the side panel that is open: its lane is lit on the movie timeline. */
-  openRow: EffectType | 'speed' | null = null;
+  openRow: EffectType | 'speed' | 'pause' | null = null;
   /** The kill the side panel puts effects on: its mark stands out on the movie timeline. */
   openKill: { item: string; time: number } | null = null;
   /** What the side panel of the Edit screen does for Delete (an EditSelection by 'panel'): is something on where it
@@ -1212,6 +1213,42 @@ export class Project {
     return true;
   }
 
+  /** The clip has its buildup, or a pause with who is left that somebody put there. */
+  hasBuildup(clipId: string): boolean { return itemsOfClip(this.movie(), clipId).some((it) => it.speed?.holds?.some((x) => x.card?.kind === 'situation')); }
+
+  /** The clip can get a buildup: it is in a round, and has none yet. */
+  canBuildUp(clipId: string): boolean {
+    const h = this.byId(clipId), tl = this.app.timeline;
+    return !!h && !!tl && !this.exporting && tl.rounds.some((r) => r.number === h.round) && !this.hasBuildup(clipId);
+  }
+
+  /** Lays its buildup on a clip (./buildup.ts) and goes to the pause with who is left. A clip that is not in the movie goes
+   *  into it. One step to undo. */
+  addBuildup(clipId: string): boolean {
+    const d = this.demo, tl = this.app.timeline, h = this.byId(clipId), b = d && tl && h && this.canBuildUp(clipId) ? buildupOf(tl, h) : null;
+    if (!d || !h || !b) return false;
+    d.discarded = d.discarded.filter((x) => x !== clipId);
+    if (!inMovie(d.movie, clipId)) this.putOnTimeline(d, h);
+    const on = itemsOfClip(d.movie, clipId), at = d.movie.items.indexOf(on[0]), was = piecesOf(d.movie, clipId);
+    // (pieces that were moved apart are an edit of the movie)
+    const plain = isPlain(was, h) && on.every((it, i) => d.movie.items[at + i] === it), pieces = withBuildup(b, h, was, plain);
+    if (plain) {
+      removeClip(d.movie, clipId);
+      for (const it of on) d.edges.delete(it.id);
+      addClip(d.movie, h, pieces, at);
+    } else on.forEach((it, i) => { const { start, end, effects, speed } = pieces[i]; Object.assign(it, { start, end, effects }, speed ? { speed } : {}); });
+    this.range = { a: null, b: null };
+    this.speedNote = null;
+    const item = itemsOfClip(d.movie, clipId).find((it) => it.speed?.holds?.some((x) => x.card?.kind === 'situation')), hold = item?.speed?.holds?.find((x) => x.card?.kind === 'situation');
+    this.openRow = 'pause';
+    this.sel = item && hold ? { kind: 'hold', item: item.id, id: hold.id } : null;
+    this.fixPicks();
+    this.touch();
+    this.commit();
+    if (item && hold) this.seekItem(item.id, hold.time, hold.seconds / 2);
+    return true;
+  }
+
   /** There is something that Delete takes away. */
   canDelete(): boolean {
     const s = this.sel;
@@ -1839,9 +1876,10 @@ export class Project {
 
   /** The demo stands still at the playhead, or at demo time t of an item (a hold that is there is picked). "Keep the
    *  clip's length" is about the speeds: a hold makes the clip longer. */
-  addHold(card?: HoldCard, where: { item: MovieItem; demo: number } | null = this.here()): Hold | null {
+  addHold(card?: HoldCard, where: { item: MovieItem; demo: number } | null = this.here(), more: { seconds?: number; hideHud?: true } = {}): Hold | null {
     if (!this.demo || !where || this.exporting) return null;
-    const { item } = where, line = item.speed ?? emptyLine(), h = addHold(line, where.demo, item, card);
+    const { item } = where, line = item.speed ?? emptyLine(), h = addHold(line, where.demo, item, card, more.seconds);
+    if (more.hideHud) h.hideHud = true;
     item.speed = line;
     this.sel = { kind: 'hold', item: item.id, id: h.id };
     this.touch();
@@ -1849,6 +1887,30 @@ export class Project {
     // (to where its graphic can be seen)
     this.seekItem(item.id, h.time, h.seconds / 2);
     return h;
+  }
+
+  /** The same pause at another moment of an item, in place of one that is there (the caller commits). */
+  putHold(item: MovieItem, demo: number, like: Hold): void {
+    const line = item.speed ?? emptyLine(), { id: _, time: __, ...rest } = like, h = addHold(line, demo, item);
+    changeHold(line, h.id, { card: undefined, hideHud: undefined, ...structuredClone(rest) }, item);
+    item.speed = line;
+  }
+
+  /** Pick a pause and go to where its graphic can be seen. */
+  selectHold(itemId: string, id: string): void {
+    const h = this.item(itemId)?.speed?.holds?.find((x) => x.id === id);
+    if (!h) return;
+    this.app.pause();
+    this.sel = { kind: 'hold', item: itemId, id };
+    this.seekItem(itemId, h.time, h.seconds / 2);
+    this.emit();
+  }
+
+  /** What a pause that says how it ended counts from: the pause with who is left before it in the clip, else the
+   *  clip's start. */
+  sinceOf(item: MovieItem, time: number): number {
+    const mine = this.items().filter((it) => it.clipId === item.clipId), before = mine.flatMap((it) => it.speed?.holds ?? []).filter((h) => h.card?.kind === 'situation' && h.time < time);
+    return before.length ? Math.max(...before.map((h) => h.time)) : Math.min(time, ...mine.map((it) => it.start));
   }
 
   /** Another time, length or graphic for a hold (a drag, a slider: the caller commits when it ends). */
@@ -1864,6 +1926,18 @@ export class Project {
     if (!it?.speed || this.exporting || !removeHold(it.speed, id)) return false;
     this.setSpeedLine(it, it.speed);
     if (this.sel?.kind === 'hold' && this.sel.id === id) this.sel = { kind: 'item', id: itemId, by: 'panel' };
+    this.touch();
+    this.commit();
+    return true;
+  }
+
+  /** Every pause of an item goes. */
+  removeHolds(itemId: string): boolean {
+    const it = this.item(itemId), ids = (it?.speed?.holds ?? []).map((h) => h.id);
+    if (!it?.speed || !ids.length || this.exporting) return false;
+    for (const id of ids) removeHold(it.speed, id);
+    this.setSpeedLine(it, it.speed);
+    if (this.sel?.kind === 'hold' && this.sel.item === itemId) this.sel = { kind: 'item', id: itemId, by: 'panel' };
     this.touch();
     this.commit();
     return true;

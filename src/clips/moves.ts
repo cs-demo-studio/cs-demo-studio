@@ -27,6 +27,7 @@
 import type { Vec3 } from '../contract/types.ts';
 import { angleVectors } from '../core/goldsrc.ts';
 import type { CameraMode, CameraMove } from '../highlights/types.ts';
+import type { AboveWorld } from './above.ts';
 import { combineFov, FOV_NORMAL, turnAngles, type PathKey, type PathPose } from './campath.ts';
 
 /** What a move asks about the demo and the map, for any demo time and in any order. */
@@ -42,6 +43,9 @@ export interface MoveWorld {
   fovAt?(slot: number, time: number): number;
   /** How much of the line from `from` to `to` is free before it hits the map: 1 = all of it. */
   trace(from: Vec3, to: Vec3): number;
+  /** What the map from above asks. Another object when the demo or the map is another one: a way that was worked out is
+   *  kept with it. Missing or null: there is no demo. */
+  above?(): AboveWorld | null;
 }
 
 export type MoveMode = 'orbit' | 'follow';

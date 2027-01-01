@@ -42,6 +42,7 @@ import { paintAgain } from '../core/canvas.ts';
 import { angleVectors, deadRecorder, verticalFov } from '../core/goldsrc.ts';
 import { moveWorld } from '../render/camera.ts';
 import { zoomFovAt } from '../render/zoom.ts';
+import { abovePose } from './above.ts';
 import { buildAudioPlan } from './audioplan.ts';
 import { blurSamples, clampSamples, motionSamples, sampleTime } from './blur.ts';
 import { combineFov, FOV_NORMAL } from './campath.ts';
@@ -86,8 +87,6 @@ export interface JobSourceOptions {
   lookFrom?(): LookFrom | null;
   /** Asked every frame; missing = off. */
   blend?(): BlendMode;
-  /** (prototype: where the graphic of a hold is drawn; the real one is src/clips/situation.ts) */
-  drawCard?(g: CanvasRenderingContext2D, layer: LayerSpec, w: number, h: number): void;
 }
 
 /** Milliseconds one draw of the paused preview spends on adding samples. */
@@ -147,6 +146,9 @@ function easeInCubic(x: number): number {
   return v * v * v;
 }
 
+/** The writing over the map from above goes while the camera comes down: it is gone when the picture is this wide (units). */
+const WORDS_GONE = 900;
+
 function easeInOutQuint(x: number): number {
   const v = clamp01(x);
   return v < 0.5 ? 16 * v ** 5 : 1 - Math.pow(-2 * v + 2, 5) / 2;
@@ -183,6 +185,7 @@ export function appMoveWorld(app: Pick<AppContext, 'timeline' | 'map'>): MoveWor
     viewAt: (slot, time) => now()?.viewAt(slot, time) ?? null,
     fovAt: (slot, time) => now()?.fovAt?.(slot, time) ?? 90,
     trace: (from, to) => now()?.trace(from, to) ?? 1,
+    above: () => now()?.above?.() ?? null,
   };
 }
 
@@ -202,10 +205,13 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
   let moment: { tl: AppContext['timeline']; time: number; step: number; snap: Snapshot } | null = null;
   const held = [makeCanvas(), makeCanvas()];
   const heldCtx = held.map(ctx2d);
-  const work = [...layerCtx, sceneCtx, tmpCtx, tmp2Ctx, ...heldCtx];
+  /** The last picture of the map from above, while the player's view opens in it. */
+  const lastAbove = { canvas: makeCanvas(), key: '' }, aboveCtx = ctx2d(lastAbove.canvas);
+  const work = [...layerCtx, sceneCtx, tmpCtx, tmp2Ctx, ...heldCtx, aboveCtx];
   const refine = [0, 1].map(() => ({ key: '', done: 0, count: 0, epoch: -1, begun: false }));
   // the graphics card restarted and took the picture: from the start
   held.forEach((c, i) => paintAgain(c, () => { refine[i].key = ''; }));
+  paintAgain(lastAbove.canvas, () => { lastAbove.key = ''; });
   let lastSpec: FrameSpec | null = null;
   let lastCamera: CameraResult | null = null;
   /** The frame drawn last has a layer of the paused preview that still gets samples. */
@@ -225,6 +231,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     fit(scene, w, h);
     fit(tmp, w, h);
     fit(tmp2, w, h);
+    if (lastAbove.canvas.width !== w || lastAbove.canvas.height !== h) { fit(lastAbove.canvas, w, h); lastAbove.key = ''; }
   }
 
   /** Keep the viewer at the output size (someone else may have resized it in between). */
@@ -440,8 +447,60 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       refine[i].key = still;
     }
     drawHud(g, layer, w, h);
-    // (on the clip's own picture, so a transition takes it along)
-    if (layer.hold?.at.card) options.drawCard?.(g, layer, w, h);
+    drawStory(i, g, layer, w, h);
+  }
+
+  /** The graphics over a clip. They are drawn on the clip's own picture, so a transition takes them along. */
+  function drawStory(i: number, g: CanvasRenderingContext2D, layer: LayerSpec, w: number, h: number) {
+    const tl = app.timeline, story = app.hud?.story, { hold, opening, demoTime: time } = layer, slot = layer.clip.slot;
+    if (!tl || !story) return;
+    const above = layer.camera.mode === 'free' ? layer.camera.above : undefined, draw = (what: () => void): void => {
+      g.save();
+      try { what(); } catch (err) { if (!warned) { console.warn('[clips] drawing a graphic failed', err); warned = true; } }
+      g.restore();
+      reset(g);
+    };
+    const since = layer.aliveSince;
+    if (above) draw(() => story.above(g, w, h, tl, { time, slot, view: above, speed: layer.speed, words: clamp01((above.wide - WORDS_GONE) / WORDS_GONE), since }));
+    else if (since !== undefined && !hold?.at.card) draw(() => story.left(g, w, h, tl, { time, slot, since }));
+    if (hold?.at.card) {
+      const { card, seconds } = hold.at;
+      draw(() => story.pause(g, w, h, tl, { time, slot, into: hold.into, seconds, ...(card.kind === 'result' ? { since: card.since } : {}) }));
+    }
+    if (opening) openCircle(i, g, layer, opening, w, h);
+  }
+
+  /** The map from above has come down to the player: its last picture stays, darker, and his own view (which is on `g`
+   *  already) opens in it as a circle. */
+  function openCircle(i: number, g: CanvasRenderingContext2D, layer: LayerSpec, { view, demoTime, progress }: NonNullable<LayerSpec['opening']>, w: number, h: number) {
+    const key = ['above', layer.piece, demoTime, w, h, app.viewer.contents ?? 0].join('|');
+    reset(tmpCtx);
+    tmpCtx.drawImage(layerCanvas[i], 0, 0, w, h);
+    if (lastAbove.key !== key) {
+      const was: LayerSpec = { ...layer, demoTime, camera: { mode: 'free', ...abovePose(view), above: view }, firstPerson: false, hold: undefined, opening: undefined };
+      renderView(was, w, h, undefined, true);
+      reset(aboveCtx);
+      aboveCtx.drawImage(app.viewer.canvas, 0, 0, w, h);
+      const tl = app.timeline;
+      if (tl) { aboveCtx.save(); app.hud?.story?.above(aboveCtx, w, h, tl, { time: demoTime, slot: layer.clip.slot, view, speed: 1, words: 0, since: undefined }); aboveCtx.restore(); }
+      lastAbove.key = key;
+    }
+    const k = Math.min(w, h) / 1080, r = (22 + (Math.hypot(w, h) / 2 / k + 20 - 22) * clamp01(progress) ** 2.1) * k;
+    g.drawImage(lastAbove.canvas, 0, 0, w, h);
+    g.fillStyle = `rgba(0,0,0,${0.65 * clamp01(progress * 2)})`;
+    g.fillRect(0, 0, w, h);
+    g.save();
+    g.beginPath();
+    g.arc(w / 2, h / 2, r, 0, 2 * Math.PI);
+    g.clip();
+    g.drawImage(tmp, 0, 0, w, h);
+    g.restore();
+    g.strokeStyle = '#fff';
+    g.lineWidth = 7 * k;
+    g.beginPath();
+    g.arc(w / 2, h / 2, r, 0, 2 * Math.PI);
+    g.stroke();
+    reset(g);
   }
 
   /** The clip under the playhead seen from another camera: no HUD, no transition, and whatever
@@ -657,7 +716,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     },
     draw,
     dispose() {
-      for (const c of [...layerCanvas, ...held, scene, tmp, tmp2]) { c.width = 1; c.height = 1; }
+      for (const c of [...layerCanvas, ...held, scene, tmp, tmp2, lastAbove.canvas]) { c.width = 1; c.height = 1; }
     },
   };
 }

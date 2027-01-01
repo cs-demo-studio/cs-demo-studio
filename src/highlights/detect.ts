@@ -336,7 +336,7 @@ function enemyOf(team: Team): Team | null {
 interface Clutch { slot: number; moment: number; enemies: number }
 
 /** What a player does with the bomb while everybody waits for it. */
-const BOMB_WORK: ReadonlySet<BombEvent['type']> = new Set(['begin_plant', 'planted', 'begin_defuse', 'defused'] as const);
+export const BOMB_WORK: ReadonlySet<BombEvent['type']> = new Set(['begin_plant', 'planted', 'begin_defuse', 'defused'] as const);
 
 /** Clutches of a won round: the moment a teammate's death left one player alone on the winning team
  *  against CLUTCH_MIN_ENEMIES or more, and he did not die before the round was decided. */
@@ -378,7 +378,7 @@ const HIT_BEFORE_DEATH = 0.5;
 
 /** The moments of a player's fights, in time order: his shots, his deaths and, in his own recording, the
  *  hits he took. */
-function fightsOf(tl: DemoTimeline, slot: number): number[] {
+export function fightsOf(tl: DemoTimeline, slot: number): number[] {
   const c = cacheOf(tl);
   let l = c.fights.get(slot);
   if (!l) {
@@ -395,7 +395,7 @@ function fightsOf(tl: DemoTimeline, slot: number): number[] {
  * moment with `inside` seconds of calm on the clip's side and CALM_OUTSIDE on the other, or the calmest
  * one when there is none.
  */
-function calmEdge(fights: readonly number[], near: number, far: number, inside: number): number {
+export function calmEdge(fights: readonly number[], near: number, far: number, inside: number): number {
   const out = far < near ? -1 : 1;
   const lo = Math.min(near, far), hi = Math.max(near, far);
   const around = fights.filter((t) => t > lo - inside - 1 && t < hi + inside + 1);

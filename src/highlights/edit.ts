@@ -541,7 +541,7 @@ export function removeMarker(movie: Movie, id: string): boolean {
 
 // ---------------------------------------------------------------- effects
 
-export const EFFECT_ORDER: EffectType[] = ['camera', 'fov', 'blur', 'focus', 'xray', 'hud'];
+export const EFFECT_ORDER: EffectType[] = ['camera', 'fov', 'blur', 'focus', 'xray', 'hud', 'alive'];
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 const vec3 = (v: unknown): v is Vec3 => Array.isArray(v) && v.length === 3 && v.every(num);
@@ -569,7 +569,7 @@ export function validEffect(e: HighlightEffect): boolean {
     if (e.keys !== undefined && !(Array.isArray(e.keys) && e.keys.every(validCameraKey))) return false;
     if (e.mode === 'path') return !!e.keys?.length;
     // an orbit or a follow camera: its settings are read through moveSettings, which mends them
-    if (isMoveMode(e.mode)) return num(e.slot) && (e.move === undefined || (!!e.move && typeof e.move === 'object' && !Array.isArray(e.move)));
+    if (isMoveMode(e.mode) || e.mode === 'above') return num(e.slot) && (e.move === undefined || (!!e.move && typeof e.move === 'object' && !Array.isArray(e.move)));
     return e.mode === 'pov' || e.mode === 'victim';
   }
   return true;
@@ -701,6 +701,7 @@ export function makeEffect(type: EffectType, h: Highlight, start: number, end: n
     }
     case 'hud': return { ...base, type, hud: false, killFeed: false, crosshair: false };
     case 'blur': return { ...base, type, shutter: SHUTTER_DEFAULT };
+    case 'alive': return { ...base, type };
     case 'focus': {
       // on the player killed first in the range, else on the last one killed before it; without
       // a kill at a fixed distance
