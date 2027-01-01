@@ -327,7 +327,7 @@ function amountOf(record: SavedRecord): Amount {
   const { movie, manual, trims, drafts, discarded } = record, cutOf = cutsIn(record);
   const items = list(of(movie, 'items')), waiting = waitingIn(drafts).map(([, x]) => x);
   const done = (x: unknown): number => (
-    list(of(x, 'effects')).reduce<number>((n, e) => n + 1 + list(of(e, 'keys')).length, 0) + list(of(of(x, 'speed'), 'points')).length
+    list(of(x, 'effects')).reduce<number>((n, e) => n + 1 + list(of(e, 'keys')).length, 0) + list(of(of(x, 'speed'), 'points')).length + list(of(of(x, 'speed'), 'holds')).length
     + (of(x, 'transitionIn') && of(x, 'transitionIn') !== 'cut' ? 1 : 0) + list(of(x, 'markers')).length);
   const once = new Set<unknown>(), clips = new Set<unknown>([...list(manual).map((h) => of(h, 'id')), ...keys(trims), ...keys(drafts)]);
   for (const it of items) {
@@ -383,6 +383,7 @@ function stateOf(record: SavedRecord): State {
     }
     for (const p of list(of(of(x, 'speed'), 'points'))) put('speed', clip, bare(p));
     if (of(of(x, 'speed'), 'keepLength')) put('length', clip);
+    for (const h of list(of(of(x, 'speed'), 'holds'))) put('hold', clip, bare(h));
     if (of(x, 'transitionIn') && of(x, 'transitionIn') !== 'cut') put('into', clip, of(x, 'transitionIn'));
     for (const m of list(of(x, 'markers'))) put('marker', clip, of(m, 'time'));
     const cut = cutOf(clip, x) ?? `${of(x, 'start')}-${of(x, 'end')}`;

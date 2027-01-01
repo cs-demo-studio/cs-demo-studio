@@ -26,7 +26,7 @@ import {
   SOUND_NOMINAL_CLIP_DIST, type PlannedSound,
 } from './catalog.ts';
 import { commandSounds, radioSounds, viewModelNames, viewModelSounds, weaponMenuSounds, type AnimSequence } from './ownsounds.ts';
-import { CUT_FADE, MAX_LOOP, outAtDemo, PRE_ROLL, SOFT_START, soundRuns, START_FRAME, tooFast, TOP_SPEED, type SoundRun } from './runs.ts';
+import { CUT_FADE, MAX_LOOP, outAtDemo, SOFT_START, soundRuns, START_FRAME, tooFast, TOP_SPEED, type SoundRun } from './runs.ts';
 import { readCvars } from '../hud/formats.ts';
 import { parseMdl } from '../formats/mdl.ts';
 import { decodeWav } from './wav.ts';
@@ -802,8 +802,8 @@ export class GameAudio implements GameAudioApi {
       const d0 = s.demoAt(s.outStart), d1 = s.demoAt(s.outEnd);
       const first = s === run.segments[0];
       // the map's looping sounds that began before the run are joined where they are by then
-      if (first) for (const l of this.loops) if (l.ev.time < d0 - PRE_ROLL && l.until > d0) plan(l.ev, s, d0);
-      let i = lowerBound(this.times, first ? d0 - PRE_ROLL : d0);
+      if (first) for (const l of this.loops) if (l.ev.time < d0 - run.preRoll && l.until > d0) plan(l.ev, s, d0);
+      let i = lowerBound(this.times, first ? d0 - run.preRoll : d0);
       for (; i < this.events.length && this.times[i] < d1; i++) plan(this.events[i], s, d0);
     }
     // a cut to another clip: what still rings fades out instead of running over the next clip

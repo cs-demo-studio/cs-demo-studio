@@ -23,7 +23,7 @@ import {
 import { planJob } from '../clips/plan.ts';
 import { againKill, isAgain, killNumber } from '../edit/shots.ts';
 import { demoRangeOf, type DemoPart } from '../highlights/demoexport.ts';
-import { highlightName, itemLength, roundText } from '../highlights/edit.ts';
+import { highlightName, roundText } from '../highlights/edit.ts';
 import { runDemoExport, runExport } from '../highlights/exportdialog.ts';
 import type { ExportFormat, Project } from '../highlights/project.ts';
 import type { Highlight, HudMode, VerticalView } from '../highlights/types.ts';
@@ -392,7 +392,7 @@ export class ExportPanel {
       return parts.map((part) => {
         const r = demoRangeOf(part.items);
         // a demo plays from its first moment to its last; a video only what the items keep
-        return row(part.clip, dem ? Math.max(0, Math.min(r.end, recorded) - r.start) : part.items.reduce((sum, it) => sum + itemLength(it), 0));
+        return row(part.clip, dem ? Math.max(0, Math.min(r.end, recorded) - r.start) : part.items.reduce((sum, it) => sum + p.itemOutLength(it), 0));
       });
     }
     // (as long as each is in the movie, slow motion and all; a kill that is shown once more says so)

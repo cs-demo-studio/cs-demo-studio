@@ -242,9 +242,9 @@ export class ShotStrip {
     if (!b) return;
     const box = b.box!.getBoundingClientRect(), s = b.shot, piece = p.pieceOf(b.item.id);
     const k = Math.min(1, Math.max(0, (x - box.left) / Math.max(1, box.width)));
-    const t = piece ? piece.demoAt(b.a + (b.b - b.a) * k) : s.start + (s.end - s.start) * k;
+    const at = piece ? piece.momentAt(b.a + (b.b - b.a) * k) : { demo: s.start + (s.end - s.start) * k, into: 0 };
     this.choose(b);
-    p.seekItem(b.item.id, Math.min(s.end - 0.005, Math.max(s.start, t)));
+    p.seekItem(b.item.id, Math.min(s.end - 0.005, Math.max(s.start, at.demo)), at.into);
     p.emit();
   }
 
@@ -255,7 +255,8 @@ export class ShotStrip {
     const at = this.at(), box = at?.b.box;
     line.hidden = !box;
     if (!at || !box) return;
-    const { b, t } = at;
-    line.style.left = `${box.offsetLeft + box.offsetWidth * Math.min(1, Math.max(0, (this.out(b.item, t) - b.a) / Math.max(1e-6, b.b - b.a)))}px`;
+    // (by the clock of the movie: where the demo stands still the needle goes on)
+    const { b, t } = at, piece = this.project.pieceOf(b.item.id), out = piece ? this.project.outTime() - piece.outStart : this.out(b.item, t);
+    line.style.left = `${box.offsetLeft + box.offsetWidth * Math.min(1, Math.max(0, (out - b.a) / Math.max(1e-6, b.b - b.a)))}px`;
   }
 }

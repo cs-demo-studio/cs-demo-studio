@@ -3,6 +3,7 @@
 // The line itself (the speed at a demo time, the two clocks) is src/clips/speed.ts.
 // Pure functions (no DOM), so the tests run them in Node.
 import { clampSpeed, outputLength, SPEED_MAX, SPEED_MIN, speedAt, usablePoints } from '../clips/speed.ts';
+import { checkHolds, withHolds } from './holds.ts';
 import type { SpeedLine, SpeedPoint } from './types.ts';
 
 /** A playhead this close to a point (demo seconds) is on it. */
@@ -34,12 +35,12 @@ export function emptyLine(): SpeedLine {
 
 /** A copy of a line that shares nothing with it. */
 export function cloneSpeedLine(line: SpeedLine): SpeedLine {
-  return { points: line.points.map((p) => ({ ...p })), keepLength: !!line.keepLength };
+  return { points: line.points.map((p) => ({ ...p })), keepLength: !!line.keepLength, ...withHolds(line.holds) };
 }
 
 /**
  * A line read from saved data: the points that can be used, in time order. Undefined when there
- * is nothing worth keeping (no points and the length is not kept).
+ * is nothing worth keeping (no points, no holds and the length is not kept).
  */
 export function checkSpeedLine(raw: unknown): SpeedLine | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
@@ -51,9 +52,12 @@ export function checkSpeedLine(raw: unknown): SpeedLine | undefined {
       seen.add(p.id);
       return true;
     });
-  const keep = v.keepLength === true;
-  return points.length || keep ? { points, keepLength: keep } : undefined;
+  const keep = v.keepLength === true, line = { points, keepLength: keep, ...withHolds(checkHolds(v.holds)) };
+  return hasMore(line) ? line : undefined;
 }
+
+/** The line is worth keeping: it has a point or a hold, or the length is kept. */
+export function hasMore(line: SpeedLine): boolean { return line.points.length > 0 || line.keepLength || !!line.holds?.length; }
 
 /** The line has something to say: a point away from normal speed. */
 export function hasSpeed(line: SpeedLine | null | undefined): boolean {
@@ -62,7 +66,10 @@ export function hasSpeed(line: SpeedLine | null | undefined): boolean {
 
 /** A copy of a line moved in time by `by` seconds. */
 export function shiftSpeedLine(line: SpeedLine, by: number): SpeedLine {
-  return { points: line.points.map((p) => ({ ...p, time: round3(p.time + by) })), keepLength: !!line.keepLength };
+  return {
+    points: line.points.map((p) => ({ ...p, time: round3(p.time + by) })), keepLength: !!line.keepLength,
+    ...withHolds(line.holds?.map((h) => ({ ...h, time: round3(h.time + by) }))),
+  };
 }
 
 /** The point of a line at demo time t (within POINT_REACH), the nearest when two are that close. */
@@ -182,7 +189,8 @@ export function slowStretch(line: SpeedLine, start: number, end: number, factor 
  * Divide a line at demo time `at` (an item is split there): the first half keeps the points
  * before the cut and the first one at or after it, the second half the last one at or before it
  * and the points after. The point across the cut is what shapes the stretch that is cut, so each
- * half plays its part exactly as the whole line did. The second half's points get new ids.
+ * half plays its part exactly as the whole line did. The second half's points get new ids. A hold
+ * plays once: it goes with the half its time is in, one at the cut with the second.
  */
 export function splitSpeedLine(line: SpeedLine, at: number): [SpeedLine, SpeedLine] {
   const pts = line.points;
@@ -192,7 +200,8 @@ export function splitSpeedLine(line: SpeedLine, at: number): [SpeedLine, SpeedLi
   while (m > 0 && pts[m - 1].time > at) m--;
   const first = pts.slice(0, Math.min(pts.length, n + 1)).map((p) => ({ ...p }));
   const second = pts.slice(Math.max(0, m - 1)).map((p) => ({ ...p, id: pointId() }));
-  return [{ points: first, keepLength: !!line.keepLength }, { points: second, keepLength: !!line.keepLength }];
+  const holds = (ours: (t: number) => boolean) => withHolds(line.holds?.filter((h) => ours(h.time)));
+  return [{ points: first, keepLength: !!line.keepLength, ...holds((t) => t < at) }, { points: second, keepLength: !!line.keepLength, ...holds((t) => t >= at) }];
 }
 
 /**

@@ -16,7 +16,7 @@
 // backwards. The planner (./plan.ts), the preview and the export all use these same pieces.
 //
 // Pure functions of the line (no clock, no state, no DOM): the tests run them in Node.
-import type { SpeedLine, SpeedPoint } from '../highlights/types.ts';
+import type { Hold, SpeedLine, SpeedPoint } from '../highlights/types.ts';
 
 export const SPEED_MIN = 0.1;
 export const SPEED_MAX = 4;
@@ -146,6 +146,9 @@ export interface SpeedSegment {
   speed: number;
   /** and at demoEnd */
   speedEnd: number;
+  /** The demo stands still on this stretch: demoStart and demoEnd are one moment. Its speed is the one the demo
+   *  was played at just before it, never 0. */
+  hold?: Hold;
 }
 
 /** Seconds of video a stretch of `len` demo seconds takes while the speed goes straight from v0 to v1. */
@@ -180,11 +183,48 @@ export function segmentSpeedAt(s: SpeedSegment, o: number): number {
   return Math.min(Math.max(s.speed, s.speedEnd), Math.max(Math.min(s.speed, s.speedEnd), v));
 }
 
+/** The holds that play in the range [start, end), in order (two of one moment as they are in the list). */
+export function holdsIn(holds: readonly Hold[] | null | undefined, start: number, end: number): Hold[] {
+  return (Array.isArray(holds) ? holds as Hold[] : []).filter((h) => h && finite(h.time) && finite(h.seconds) && h.seconds > 0 && h.time >= start && h.time < end)
+    .sort((a, b) => a.time - b.time);
+}
+
+/** The stretches with the holds between them: a stretch is cut where the demo stands still, and what follows is that much
+ *  later in the video. */
+function withHolds(segs: readonly SpeedSegment[], holds: readonly Hold[]): SpeedSegment[] {
+  const out: SpeedSegment[] = [];
+  let still = 0, n = 0;
+  for (const s of segs) {
+    let rest = s;
+    for (; n < holds.length && holds[n].time < s.demoEnd; n++) {
+      const { time, seconds } = holds[n];
+      if (time - rest.demoStart > 1e-9) {
+        // (on one stretch the speed is straight in demo time)
+        const at = rest.outStart + segmentOutAt(rest, time);
+        const speed = rest.speed + ((rest.speedEnd - rest.speed) * (time - rest.demoStart)) / (rest.demoEnd - rest.demoStart);
+        out.push({ ...rest, outStart: rest.outStart + still, outEnd: at + still, demoEnd: time, speedEnd: speed });
+        rest = { ...rest, outStart: at, demoStart: time, speed };
+      }
+      const outStart = rest.outStart + still, speed = out.length ? out[out.length - 1].speedEnd : rest.speed;
+      out.push({ outStart, outEnd: outStart + seconds, demoStart: time, demoEnd: time, speed, speedEnd: speed, hold: holds[n] });
+      still += seconds;
+    }
+    out.push({ ...rest, outStart: rest.outStart + still, outEnd: rest.outEnd + still });
+  }
+  return out;
+}
+
 /**
  * The stretches of the demo range [start, end] played with `line`, in order and without gaps;
- * out times start at 0. Neighbouring flat stretches of one speed are one stretch.
+ * out times start at 0. Neighbouring flat stretches of one speed are one stretch, and where the demo
+ * stands still is one of its own.
  */
 export function speedSegments(line: SpeedLine | null | undefined, start: number, end: number): SpeedSegment[] {
+  const still = finite(start) && finite(end) ? holdsIn(line?.holds, start, end) : [];
+  return still.length ? withHolds(playedSegments(line, start, end), still) : playedSegments(line, start, end);
+}
+
+function playedSegments(line: SpeedLine | null | undefined, start: number, end: number): SpeedSegment[] {
   if (!finite(start) || !finite(end) || !(end > start)) return [];
   const knots = speedKnots(line);
   // the corners inside the range, with the speed on both sides of each
@@ -255,17 +295,34 @@ export function demoAtSegments(segs: SpeedSegment[], local: number, fallback: nu
   return segmentDemoAt(s, local - s.outStart);
 }
 
-/** Demo time -> seconds of video (clamped to the segments). */
-export function outAtSegments(segs: SpeedSegment[], demo: number): number {
+/** Demo time -> seconds of video (clamped to the segments). A moment the demo stands still at is on the screen for a
+ *  while: this is when it comes on, and `into` seconds later, for as long as it stays. */
+export function outAtSegments(segs: SpeedSegment[], demo: number, into = 0): number {
   if (segs.length === 0) return 0;
   const last = segs[segs.length - 1];
-  if (demo <= segs[0].demoStart) return 0;
+  if (demo < segs[0].demoStart) return 0;
   if (demo >= last.demoEnd) return last.outEnd;
-  const s = segmentAtDemo(segs, demo);
-  return s.outStart + segmentOutAt(s, demo);
+  // (a demo time that went through another clock can be a hair beside the moment that is meant, and that hair would be
+  // all the seconds of the hold)
+  let i = segs.indexOf(segmentAtDemo(segs, demo + SAME_MOMENT));
+  const after = segs[i].outStart;
+  while (i > 0 && segs[i - 1].hold && segs[i - 1].demoStart >= demo - SAME_MOMENT) i--;
+  return segs[i].hold ? Math.min(after, segs[i].outStart + Math.max(0, into)) : after + segmentOutAt(segs[i], demo);
 }
 
-/** Seconds of video the demo range [start, end] takes with `line`. */
+const SAME_MOMENT = 1e-9;
+
+/** A moment of the video: the demo time, and for how long it has been on the screen (0 while the demo plays). */
+export interface Moment { demo: number; into: number }
+
+export function momentAtSegments(segs: SpeedSegment[], local: number, fallback: number): Moment {
+  const demo = demoAtSegments(segs, local, fallback), end = segs.length ? segs[segs.length - 1].outEnd : 0;
+  // (also right where it plays on: that is still the same moment of the demo)
+  const into = Math.min(end, local) - outAtSegments(segs, demo);
+  return { demo, into: into > 1e-9 ? into : 0 };
+}
+
+/** Seconds of video the demo range [start, end] takes with `line`, its holds included. */
 export function outputLength(line: SpeedLine | null | undefined, start: number, end: number): number {
   const segs = speedSegments(line, start, end);
   return segs.length ? segs[segs.length - 1].outEnd : 0;

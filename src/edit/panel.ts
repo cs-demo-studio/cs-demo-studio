@@ -473,7 +473,8 @@ export class EditPanel {
     if (!before || !piece) return;
     const from = Math.max(before.outStart, piece.outStart - AROUND_JOIN), stop = piece.outStart + piece.transitionIn.duration + AROUND_JOIN;
     this.app.pause();
-    p.seekItem(before.clip.id, before.demoAt(from - before.outStart));
+    const at = before.momentAt(from - before.outStart);
+    p.seekItem(before.clip.id, at.demo, at.into);
     // (the picture is made anew first, and the seek waits for it)
     setTimeout(() => {
       if (this.join !== id || this.app.state.screen !== 'edit' || this.app.state.playing || p.exporting) return;

@@ -12,7 +12,7 @@
 // interrupted again and again, so dragging the playhead or a handle is silent and does not stutter.
 import type { AudioRenderPlan, Listener } from '../contract/modules.ts';
 import { CHAN_AUTO, CHAN_STATIC, loopPhase, silences, type PlannedSound } from './catalog.ts';
-import { CUT_FADE, MAX_LOOP, PRE_ROLL, SOFT_START, SoundRun, soundRuns, START_FRAME, tooFast, TOP_SPEED } from './runs.ts';
+import { CUT_FADE, MAX_LOOP, SOFT_START, SoundRun, soundRuns, START_FRAME, tooFast, TOP_SPEED } from './runs.ts';
 
 /** Sounds are started this far ahead (seconds of real time). */
 const LOOKAHEAD = 0.15;
@@ -208,9 +208,9 @@ export class VideoSound {
     const ringing: { ev: PlannedSound; at: number; into: number }[] = [];
     // the map's looping sounds that began long before the run
     for (const l of loops) {
-      if (l.ev.time < run.demoStart - PRE_ROLL && l.until > run.demoStart) ringing.push({ ev: l.ev, at: run.start, into: (run.demoStart - l.ev.time) * (l.ev.pitch / 100) });
+      if (l.ev.time < run.demoStart - run.preRoll && l.until > run.demoStart) ringing.push({ ev: l.ev, at: run.start, into: (run.demoStart - l.ev.time) * (l.ev.pitch / 100) });
     }
-    for (let i = lowerBound(times, run.demoStart - PRE_ROLL); i < events.length && times[i] < until; i++) {
+    for (let i = lowerBound(times, run.demoStart - run.preRoll); i < events.length && times[i] < until; i++) {
       const ev = events[i];
       if (ev.stop || (ev.channel !== CHAN_AUTO && ev.channel !== CHAN_STATIC)) {
         for (let k = ringing.length - 1; k >= 0; k--) if (silences(ev, ringing[k].ev)) ringing.splice(k, 1);

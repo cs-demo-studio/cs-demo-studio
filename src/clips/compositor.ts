@@ -86,6 +86,8 @@ export interface JobSourceOptions {
   lookFrom?(): LookFrom | null;
   /** Asked every frame; missing = off. */
   blend?(): BlendMode;
+  /** (prototype: where the graphic of a hold is drawn; the real one is src/clips/situation.ts) */
+  drawCard?(g: CanvasRenderingContext2D, layer: LayerSpec, w: number, h: number): void;
 }
 
 /** Milliseconds one draw of the paused preview spends on adding samples. */
@@ -264,14 +266,16 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     // the game's view trails by a step that depends on how often it draws (one video frame here)
     tl.viewStep = layer.speed / fps;
     const snap = tl.sample(layer.demoTime);
-    lastCamera = app.viewer.render(snap, from ?? layer.camera, { ...viewOptions(layer, from), ...(alone ? { frameTime: layer.speed / fps } : {}) });
+    lastCamera = app.viewer.render(snap, from ?? layer.camera, { ...viewOptions(layer, from), ...(alone || layer.hold ? { frameTime: layer.speed / fps } : {}) });
     return true;
   }
 
   // ------------------------------------------------------------ motion blur and depth of field
 
   /** The layer is averaged from samples: it has motion blur or depth of field. */
-  const blurred = (layer: LayerSpec): boolean => layer.shutter > 0 || (!!layer.focus && layer.focus.strength > 0);
+  const blurred = (layer: LayerSpec): boolean => moves(layer) || (!!layer.focus && layer.focus.strength > 0);
+  /** ... and its samples are not all of one moment: the shutter was open while the demo still played. */
+  const moves = (layer: LayerSpec): boolean => layer.shutter > 0 && !(layer.hold && layer.hold.into >= layer.shutter / fps);
 
   /** Where a layer's camera is and the way it looks, near enough to count its motion; null when
    *  the demo knows nothing of the player. */
@@ -414,7 +418,12 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     g.fillRect(0, 0, w, h);
     const blend = mode !== 'off' && blurred(layer) ? app.viewer.blend ?? null : null;
     if (!app.timeline) { noDemo(g, w, h); return; }
-    if (!blend) {
+    // the demo stands still: in an export its picture is drawn once. (Drawn anew when the graphics card was away: what was
+    // kept meanwhile can be black)
+    const still = mode === 'full' && layer.hold && !moves(layer)
+      ? ['still', layer.piece, layer.hold.at.id, w, h, widen, layer.xrayStrength, layer.xrayGlow, app.viewer.contents ?? 0].join('|') : '';
+    if (still && refine[i].key === still) g.drawImage(held[i], 0, 0, w, h);
+    else if (!blend) {
       refine[i].key = '';
       renderView(layer, w, h, undefined, mode === 'full');
       g.drawImage(app.viewer.canvas, 0, 0, w, h);
@@ -425,7 +434,14 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       refineBlurred(blend, i, layer, w, h);
       g.drawImage(held[i], 0, 0, w, h);
     }
+    if (still && refine[i].key !== still) {
+      reset(heldCtx[i]);
+      heldCtx[i].drawImage(app.viewer.canvas, 0, 0, w, h);
+      refine[i].key = still;
+    }
     drawHud(g, layer, w, h);
+    // (on the clip's own picture, so a transition takes it along)
+    if (layer.hold?.at.card) options.drawCard?.(g, layer, w, h);
   }
 
   /** The clip under the playhead seen from another camera: no HUD, no transition, and whatever
