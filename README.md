@@ -81,7 +81,7 @@ You need an account only for sharing. It is free, and you make it on the site, w
 
 <picture>
   <source media="(max-width: 600px)" srcset="docs/images/share-small.webp">
-  <img src="docs/images/share.webp" width="640" alt="The page of a shared clip: the video with a mark for each kill below it, and the buttons Copy link and Download">
+  <img src="docs/images/share.webp" width="640" alt="The page of a shared clip: the video with a mark for each kill below it, the button 1080p, and the buttons Copy link and Download clip">
 </picture>
 
 ## What you need

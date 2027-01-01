@@ -130,8 +130,8 @@ requests, and no others:
 - **The web address that a demo's server gave its players**, and any address it forwards to, when you open a demo and you do not
   have its map, or other files of that server.
 - **clips.pugstars.xyz**, the clip site, when you [share a clip](#sharing-a-clip) and press **Upload**, and when you press **Sign
-  out** in the program. If you cancelled a clip while that site could not be reached, the program asks it again until the clip is deleted:
-  after a minute and then less and less often while it is open, and at its next start.
+  out** in the program. If you cancelled a clip while that site could not be reached, the program asks it again until the clip is
+  deleted, for 30 days at most: after a minute and then less and less often while it is open, and at its next start.
 
 When the program starts, it only contacts GitHub, and the clip site if there is still a clip like that to delete. As with every web
 page, whoever runs these places sees your internet address (IP).
@@ -160,7 +160,7 @@ This is the only way the program puts anything of yours on the internet, and not
 window **Share clip** or **Share movie**. Then this goes to [clips.pugstars.xyz](https://clips.pugstars.xyz):
 
 - the video of this clip as you see it, with the names and the chat in it; six seconds of it, small and without sound, for the
-  lists of the site; and a smaller copy of the whole video for phones and Discord;
+  lists of the site; and a smaller copy of the whole video for slow connections;
 - one picture out of it, in two sizes;
 - the title that you see in the window, and whether the clip is shown on the home page;
 - the map, the name of the player in the clip, and what the program calls it ("4K", "1v1 clutch");

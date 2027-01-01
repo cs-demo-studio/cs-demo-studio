@@ -1,7 +1,7 @@
 {
   "name": "cs-demo-studio",
   "private": true,
-  "version": "3.6.0",
+  "version": "3.7.0",
   "description": "Watch Counter-Strike 1.6 demos in 3D and cut raw clips from them, with optional editing tools",
   "license": "MIT",
   "author": "CS Demo Studio",

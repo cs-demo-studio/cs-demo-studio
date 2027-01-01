@@ -17,9 +17,9 @@ About 110 MB, for Windows 10 and 11. There is also a [portable zip](https://gith
 
 ## Windows shows a warning
 
-"Windows protected your PC" appears for programs that few people have used so far. This one also has no certificate with a name on it: that costs money every year, and the program is free. [Check the file before you start it](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#check-the-file): that page shows how to have it scanned for viruses, and how to see that GitHub built it from the public source code. If both are fine, click **More info** and then **Run anyway**. If Windows 11 blocks it without that choice, that is [Smart App Control](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#why-does-windows-warn-me).
+"Windows protected your PC" appears for programs that few people have used so far. This one also has no certificate with a name on it: that costs money every year, and the program is free. [Check the file before you start it](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#check-the-file): that page shows how to have it scanned for viruses, and how to see that GitHub built it from the public source code. If both are fine, click **More info** and then **Run anyway**. If Windows 11 blocks it and shows no **Run anyway**, [Smart App Control](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md#why-does-windows-warn-me) is switched on there, and the program cannot start.
 
-The program never starts your game, and it does not send your name, your demos or your videos anywhere by itself: only a clip that you share yourself goes to clips.pugstars.xyz. More about VAC, viruses and the network: [Is it safe?](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md)
+The program never starts your game, and it does not send your name, your demos or your videos anywhere by itself: only a clip that you share yourself goes to its clip site, clips.pugstars.xyz. More about VAC, viruses and the network: [Is it safe?](https://github.com/cs-demo-studio/cs-demo-studio/blob/main/docs/SAFETY.md)
 
 ## What is new in 0.0.0
 

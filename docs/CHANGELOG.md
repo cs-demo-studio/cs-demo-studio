@@ -3,17 +3,22 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [3.7.0] - 2027-01-01
 
 ### Changed
 
-- A shared clip stops much less on a phone with a slow connection: it needs about 4 Mbit/s there, where it was 10. Every clip
-  gets a smaller copy for that, 1280x720 or 960x720, and phones and Discord play it. Until now only videos above 48 MB had one.
-  On a computer the page of the clip plays the large video, in a narrow window the smaller one. The download is always the large
-  one. Clips that you have shared before stay as they are.
+- A shared clip gets through a slow connection much better. Every clip has a smaller copy for that, 1280x720, or 960x720 with the
+  4:3 view, which needs about 4 Mbit/s, and the large video 10. Its page begins with 1080p, goes on with the smaller copy at the
+  same place when the connection is too slow, and has a button for both. Until now only videos of more than about 40 seconds had
+  a smaller copy. The download is always the large one. Clips that you have shared before stay as they are.
 - The smaller copy is made together with the video. So a short clip takes hardly longer to make, and a movie of more than about
   40 seconds is ready sooner than before. A clip of up to about 40 seconds is more to upload: about 42 MB for 24 seconds, where
   it was 30 MB. A movie of 40 to 90 seconds is less: about 103 MB for a minute, where it was 118 MB.
+
+### Fixed
+
+- When the driver of the graphics card crashed in the middle of an export, at the same place each time, there was no video, and
+  the 3D view was gone until the program was started again. Now the processor makes the video after the second crash.
 
 ## [3.6.0] - 2026-12-31
 
@@ -867,6 +872,7 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
+[3.7.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.7.0
 [3.6.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.6.0
 [3.5.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.5.0
 [3.4.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.4.0

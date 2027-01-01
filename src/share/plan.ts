@@ -2,9 +2,10 @@
 // which of its frames becomes its picture. No DOM: runs in Node for the tests.
 //
 // The video is made for the web and not for an editing program: 1920 x 1080 (1440 x 1080 when the View is 4:3) with 60
-// frames a second and about 10 Mbit/s. A smaller one of 720 lines goes along for phones and Discord: about 4 Mbit/s, which
-// plays without a stop on most connections, and under SMALL_FROM in all, because Discord may refuse a larger one. And a preview:
-// the seconds around the picture, without sound. The lists of the site play it, so nobody has to fetch a video for a look.
+// frames a second and about 10 Mbit/s. A smaller one of 720 lines goes along for slow connections: about 4 Mbit/s, which plays
+// without a stop on most of them, and under SMALL_FROM in all, because Discord gets it of long clips and may refuse a larger one.
+// And a preview: the seconds around the picture, without sound. The lists of the site play it, so nobody has to fetch a video
+// for a look.
 import { AAC_BITRATE, crfFor, videoBitrate } from '../clips/mp4/codec.ts';
 import { estimateMoovBytes } from '../clips/mp4/mux.ts';
 import { expectedBytes } from '../clips/output.ts';
