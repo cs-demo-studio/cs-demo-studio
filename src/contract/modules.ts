@@ -1,7 +1,9 @@
 // Interfaces between modules. Each module's real class/functions must satisfy these.
 // Only the orchestrator edits this file; ask for changes in your final report.
 import type * as THREE from 'three';
+import type { AboveView } from '../clips/above.ts';
 import type { FocusSpec } from '../clips/focus.ts';
+import type { AboveOptions, PauseOptions } from '../hud/story.ts';
 import type { GameFS } from '../core/gamefs.ts';
 import type { ShareVideo } from './share.ts';
 import type { DemoTimeline, Snapshot, SolidMap, Team, Vec3 } from './types.ts';
@@ -101,7 +103,7 @@ export interface Sprite {
 export type CameraSpec =
   | { mode: 'pov'; slot: number }                     // first person of a player (exact demo camera for the recorder)
   | { mode: 'chase'; slot: number; distance?: number; yaw?: number; pitch?: number } // third person orbit around a player
-  | { mode: 'free'; origin: Vec3; angles: Vec3; fov?: number; inside?: number }; // free camera; fov = its CS fov at 4:3 (RenderOptions.fov without); inside = the player whose head it is in (that body is not drawn)
+  | { mode: 'free'; origin: Vec3; angles: Vec3; fov?: number; inside?: number; above?: AboveView }; // free camera; fov = its CS fov at 4:3 (RenderOptions.fov without); inside = the player whose head it is in (that body is not drawn)
 
 export interface RenderOptions {
   time: number;             // demo time (animation, effects). Rendering must depend only on inputs, never the wall clock.
@@ -231,6 +233,12 @@ export interface CsHud {
   killIcon(weapon: string, headshot?: boolean): HTMLCanvasElement | null;
   /** A length of time in the HUD's digits, as the round clock shows it; for the program's panels. */
   clock?(seconds: number): HTMLCanvasElement | null;
+  /** The graphics over a clip (src/hud/story.ts). They go over the picture that is on the canvas. */
+  readonly story?: {
+    pause(ctx: CanvasRenderingContext2D, width: number, height: number, tl: DemoTimeline, o: PauseOptions): void;
+    above(ctx: CanvasRenderingContext2D, width: number, height: number, tl: DemoTimeline, o: AboveOptions): void;
+    left(ctx: CanvasRenderingContext2D, width: number, height: number, tl: DemoTimeline, o: { time: number; slot: number; since: number }): void;
+  };
 }
 
 // ================================================================ audio module (src/audio/)

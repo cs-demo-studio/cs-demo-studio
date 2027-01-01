@@ -7,6 +7,7 @@ import { whenDemoOpens } from '../app/loaddemo.ts';
 import { askChoice, clearEl, el, fmtLength, vgButton, vgCheck, vgGroup } from '../clips/dom.ts';
 import type { Sharing } from '../share/sharing.ts';
 import { nameOfSlot } from '../ui/players.ts';
+import { BUILDUP_TITLE } from './buildup.ts';
 import { clipLength, isTrimmed, roundText, waitingIn } from './edit.ts';
 import { factsOf } from './facts.ts';
 import type { Project } from './project.ts';
@@ -141,7 +142,7 @@ export class ClipsPanel {
     const kept = new Set(p.items().map((it) => it.clipId)).size;
     const key = JSON.stringify([
       !!this.app.timeline, p.ready, p.exporting, kept, p.items().length, p.notes, !!p.sidecarOffer, p.hasOlder(), !!this.sharing?.open,
-      h ? [h.id, h.start, h.end, !!h.whole, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id)] : null,
+      h ? [h.id, h.start, h.end, !!h.whole, p.kept(h.id), p.isDiscarded(h.id), p.clipEdited(h.id), p.canBuildUp(h.id)] : null,
     ]);
     if (key === this.toolsKey) return;
     this.toolsKey = key;
@@ -192,6 +193,9 @@ export class ClipsPanel {
     const share = this.sharing?.open ? vgButton('Share this clip...', () => this.sharing!.start({ kind: 'clip', id: h.id }), {
       disabled: p.exporting || thrown, title: this.sharing.hint('clip'),
     }) : null;
+    const build = vgButton('Add buildup...', () => { this.app.set({ screen: 'edit' }); p.addBuildup(h.id); }, {
+      disabled: thrown || !p.canBuildUp(h.id), title: p.hasBuildup(h.id) ? 'This clip has its buildup: it is on the Edit screen' : `Go to the Edit screen with this clip and what led to it. ${BUILDUP_TITLE}`,
+    });
     // (once a clip is kept, the way on is the movie: next())
     if (!thrown && !p.items().length) send.classList.add('is-next-step');
     const edited = p.clipEdited(h.id), wait = waitingIn(h);
@@ -203,7 +207,7 @@ export class ClipsPanel {
       el('div.vg-label-dim.hl-note', null, `${h.badges.join(', ')} · ${fmtLength(clipLength(h))} · ${factsOf(h)}${edited ? ' · edited' : ''}`),
       el('div.hl-row', { style: 'margin-top:4px' }, keepBox.label),
       waitBox ? el('div.hl-row', { style: 'margin-top:2px' }, waitBox.label) : null,
-      el('div.hl-row', { style: 'margin-top:6px' }, toss, reset, remove),
+      el('div.hl-row', { style: 'margin-top:6px' }, toss, reset, remove, build),
       el('div.hl-row', { style: 'margin-top:6px' }, send, share),
     );
   }

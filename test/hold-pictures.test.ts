@@ -21,7 +21,9 @@ async function exportOf(j: RenderJob) {
   const v = s.viewer as unknown as { pictures: { time: number; opts: { frameTime?: number } }[]; blend: unknown; contents: number };
   v.contents = 1;
   v.blend = { epoch: 0, begin() {}, add(_s: number, snap: never, cam: never, o: never) { samples++; return s.viewer.render(snap, cam, o); }, count: () => 0, show() {} };
-  const src = createJobSource(j, s.app as never, { blend: () => 'full', drawCard: (_g, l) => { cards.push(l.hold!.into); } });
+  const draw = (): void => { /* nothing to see here */ };
+  (s.app as unknown as { hud: unknown }).hud = { draw, story: { above: draw, left: draw, pause: (_g: unknown, _w: number, _h: number, _tl: unknown, o: { into: number }) => { cards.push(o.into); } } };
+  const src = createJobSource(j, s.app as never, { blend: () => 'full' });
   const ctx = new StandCanvas().getContext() as never, frames = Math.round(src.duration * j.output.fps);
   s.viewer.pictures.length = 0; steps.length = 0;
   const at: number[] = [];

@@ -1,5 +1,5 @@
 // What can be done to the cameras of a clip, for the side panel's pictures and buttons and for the keys
-// (N, 1 to 5): every way to do it ends here. How a clip's cameras are stored is in shots.ts.
+// (N, 1 to 6): every way to do it ends here. How a clip's cameras are stored is in shots.ts.
 import { isMoveMode } from '../clips/moves.ts';
 import { cameraKey, cloneEffect, newId, newMove, newPath } from '../highlights/edit.ts';
 import type { Project } from '../highlights/project.ts';
@@ -8,8 +8,11 @@ import type { DemoTimeline } from '../contract/types.ts';
 import { cameraBehind, copyToKill, killsIn } from './rows.ts';
 import { canCut, changeShot, cutOff, cutShot, flights, isEyes, joinShot, layShot, moveCut, shotIndexAt, shotsOf, type CameraEffect, type Shot } from './shots.ts';
 
-/** The cameras to choose from, in the order of the pictures and of the keys 1 to 5. */
-export const CAMERAS: readonly CameraMode[] = ['pov', 'victim', 'follow', 'orbit', 'path'];
+/** The cameras to choose from, in the order of the pictures and of the keys 1 to 6. */
+export const CAMERAS: readonly CameraMode[] = ['pov', 'victim', 'follow', 'orbit', 'path', 'above'];
+
+/** Seconds of video in which the map from above comes down to the player at its end. */
+export const DOWN_SECONDS = 0.9;
 
 /** A clip on the timeline, the playhead in it, its cameras, and the one that is on there. */
 export interface CameraNow { item: MovieItem; clip: Highlight; t: number; shots: Shot[]; i: number; shot: Shot }
@@ -80,6 +83,18 @@ export function addCamera(p: Project, done = true): boolean {
   return true;
 }
 
+/** The demo seconds the way down takes at the end of a camera from above, as fast as the clip plays there. */
+export function wayDown(p: Project, item: MovieItem, end: number): number {
+  const piece = p.pieceOf(item.id), from = piece ? piece.demoAt(Math.max(0, piece.outAt(Math.min(end, item.end)) - DOWN_SECONDS)) : end - DOWN_SECONDS;
+  return Math.max(0.1, Math.round((end - from) * 100) / 100);
+}
+
+/** What comes after a camera is the first person of this player: the map from above can come down into their eyes. */
+export function eyesAfter(c: Pick<CameraNow, 'shots' | 'i' | 'clip'>, slot: number): boolean {
+  const next = c.shots[c.i + 1];
+  return isEyes(next, slot) && (slot === c.clip.slot || !!next?.effect);
+}
+
 /** Give the camera on screen another mode, or another player to look through or at. */
 export function setCamera(p: Project, tl: DemoTimeline | null, mode: CameraMode, o: { item?: MovieItem | null; slot?: number; when?: number } = {}): boolean {
   const c = cameraNow(p, o.item, o.when);
@@ -98,6 +113,9 @@ export function setCamera(p: Project, tl: DemoTimeline | null, mode: CameraMode,
     const slot = o.slot ?? old?.slot ?? killOf(clip, shot, c.t)?.victim;
     if (!slot) { p.emit(); return false; }
     made = { id: newId('fx-'), type: 'camera', mode, slot, start, end };
+  } else if (mode === 'above') {
+    const slot = o.slot ?? old?.slot ?? clip.slot, down = eyesAfter(c, slot) && (now !== mode || !!e?.move?.flyIn);
+    made = { id: newId('fx-'), type: 'camera', mode, slot, start, end, ...(down ? { move: { flyIn: Math.min(wayDown(p, item, end), (end - start) / 2) } } : {}) };
   } else if (isMoveMode(mode)) {
     // from one to the other the player stays, and so does a flight
     const move = e && isMoveMode(e.mode) ? e : null;

@@ -16,6 +16,7 @@
 import type { CameraResult, CameraSpec, MapModel, RenderOptions } from '../contract/modules.ts';
 import type { DemoTimeline, PlayerState, Snapshot, Vec3 } from '../contract/types.ts';
 import { combineFov } from '../clips/campath.ts';
+import type { AboveWorld } from '../clips/above.ts';
 import type { MoveWorld } from '../clips/moves.ts';
 import { angleVectors, eyeOrigin, verticalFov } from '../core/goldsrc.ts';
 import { zoomFovAt } from './zoom.ts';
@@ -308,6 +309,11 @@ const DEATH_SINK = 0.5;
  * from the timeline at the asked time: a pure function of demo time.
  */
 export function moveWorld(tl: DemoTimeline, map: MapModel | null): MoveWorld {
+  const above: AboveWorld = {
+    livingAt: (time) => tl.sample(time).players.filter((p) => p.present && p.alive && (p.team === 'T' || p.team === 'CT')).map((p) => ({ slot: p.slot, at: p.origin })),
+    bombAt: (time) => tl.sample(time).entities.find((e) => /(^|\/)w_c4\.mdl$/i.test(e.model))?.origin ?? null,
+    trace: (from, to) => (map ? map.traceLine(from, to).fraction : 1),
+  };
   return {
     headAt(slot, time) {
       const p = tl.playerAt(slot, time);
@@ -338,6 +344,7 @@ export function moveWorld(tl: DemoTimeline, map: MapModel | null): MoveWorld {
     trace(from, to) {
       return map ? map.traceLine(from, to).fraction : 1;
     },
+    above: () => above,
   };
 }
 

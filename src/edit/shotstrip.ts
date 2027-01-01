@@ -46,6 +46,7 @@ export function shotName(s: Shot, own: number, name: (slot: number) => string): 
     case 'pov':
     case 'victim': return `${name(e.slot)}'s eyes`;
     case 'path': return (e.keys?.length ?? 0) > 1 ? 'Path' : 'Still camera';
+    case 'above': return 'From above';
     // (somebody else from outside: who it is says more than how)
     default: return e.slot !== own ? `On ${name(e.slot)}` : flights(s).in ? 'Fly in' : flights(s).out ? 'Fly out' : e.mode === 'orbit' ? 'Orbit' : 'Follow';
   }

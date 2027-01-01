@@ -47,6 +47,8 @@
 import * as THREE from 'three';
 import type { CameraResult, CameraSpec, MapModel, RenderOptions, ViewerApi, ViewerBlend } from '../contract/modules.ts';
 import type { DemoTimeline, Snapshot, Vec3 } from '../contract/types.ts';
+import type { AboveView } from '../clips/above.ts';
+import { FOV_NORMAL } from '../clips/campath.ts';
 import { focusDepth, lensRadius, lensRoom, lensShift, LENS_WALL_GAP } from '../clips/focus.ts';
 import { noticeFiles, type GameFS } from '../core/gamefs.ts';
 import { angleVectors, orientCamera } from '../core/goldsrc.ts';
@@ -60,6 +62,7 @@ import { EntityRenderer } from './entities.ts';
 import { EffectsRenderer, oneFrameTime } from './effects.ts';
 import { screenFadeAt } from './screenfade.ts';
 import { ViewModelRenderer } from './viewmodel.ts';
+import { AboveRenderer } from './above.ts';
 import { ModelLighting } from './light.ts';
 import { setColorSettings } from './lighting.ts';
 import { LostView } from './lostview.ts';
@@ -98,6 +101,7 @@ export class Viewer implements ViewerApi {
   private effects: EffectsRenderer;
   private viewModel: ViewModelRenderer;
   private lighting = new ModelLighting(null);
+  private above = new AboveRenderer();
   private worldRoot = new THREE.Group();
   private farReset: THREE.Mesh;
   private fadeScene = new THREE.Scene();
@@ -326,6 +330,7 @@ export class Viewer implements ViewerApi {
     // although the view draws. Setting the size, also to what it is, makes it take a new one.
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
     this.dropBlend();
+    this.above.drop();
     this.filled = null;
     this.renewed();
   }
@@ -452,6 +457,7 @@ export class Viewer implements ViewerApi {
     this.changes++;
     const time = opts.time;
     this.syncColor();
+    if (spec.mode === 'free' && spec.above) return this.renderAbove(snap, spec.above, opts);
     const plan = this.cameras.compute(snap, spec, opts, this.tl, this.map);
     const aspect = this.cssWidth / this.cssHeight;
     // the scene may show a wider angle than the game's; the weapon in hand never does
@@ -518,6 +524,29 @@ export class Viewer implements ViewerApi {
     this.lastViewProj.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     this.lastValid = true;
     return { origin: plan.origin, angles: plan.angles, fovY, slot: plan.slot, present: plan.present, dead: plan.dead ?? false };
+  }
+
+  /** The map from above: no sky, no weapon, no glow of players behind walls. */
+  private renderAbove(snap: Snapshot, view: AboveView, opts: RenderOptions): CameraResult {
+    const at = this.above.aim(view, this.cssWidth / this.cssHeight), cam = this.above.camera;
+    const spec: CameraSpec = { mode: 'free', origin: at.origin, angles: at.angles, fov: FOV_NORMAL }, was = this.camera;
+    const plan = this.cameras.compute(snap, spec, opts, this.tl, this.map);
+    orientCamera(cam, at.origin, at.angles);
+    cam.updateMatrixWorld(true);
+    frameUniforms.viewOrigin.value.set(...at.origin);
+    frameUniforms.viewRight.value.setFromMatrixColumn(cam.matrixWorld, 0);
+    frameUniforms.xrayStrength.value = 0;
+    this.renderer.info.reset();
+    this.camera = cam;
+    try {
+      this.fillScene(snap, spec, { ...opts, showViewModel: false, xray: false }, plan, at.origin);
+      // (filled for this camera only)
+      this.filled = null;
+      this.above.draw(this.renderer, this.scene, view.ground);
+    } finally { this.camera = was; }
+    this.lastViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+    this.lastValid = true;
+    return { ...at, slot: null, present: true, dead: false };
   }
 
   /** The screen fade of a player through whose eyes the camera looks: the recorded one when that is the recorder's screen
@@ -606,6 +635,7 @@ export class Viewer implements ViewerApi {
     this.entities.clear();
     this.viewModel.clear();
     this.effects.dispose();
+    this.above.dispose();
     this.dropBlend();
     this.blendAdd.dispose();
     this.blendShow.dispose();

@@ -1,34 +1,35 @@
-// The seven things the Edit screen can put on a clip, as the side panel and the timeline show them:
+// The things the Edit screen can put on a clip, as the side panel and the timeline show them:
 // one order, one name and one colour for each, where a new one goes (a kill, the whole clip, the
 // marked range) and what is on at such a place now.
 // Pure functions (no DOM), so the tests run them in Node.
 import { FOV_NORMAL, makeFovCurve } from '../clips/campath.ts';
 import { PUSH_IN, pushInKeys } from '../clips/moves.ts';
-import { speedAt } from '../clips/speed.ts';
+import { holdsIn, speedAt } from '../clips/speed.ts';
 import { cameraBehind, cloneEffect, fitKeys, fmtSpeed, focusAimText, focusKey, focusValuesAt, fovKey, makeEffect, MIN_KEY_GAP, MIN_PIECE, NEW_FOV, newFov, newId, round3, VICTIM_VIEW, WHOLE_SLACK } from '../highlights/edit.ts';
 import { SLOW_FACTOR } from '../highlights/speedline.ts';
 import type { DemoTimeline } from '../contract/types.ts';
-import type { EffectOf, EffectType, FocusKey, FovKey, Highlight, HighlightEffect, HighlightKill, MovieItem, SpeedLine } from '../highlights/types.ts';
+import type { EffectOf, EffectType, FocusKey, FovKey, Highlight, HighlightEffect, HighlightKill, Hold, MovieItem, SpeedLine } from '../highlights/types.ts';
 
-export type RowId = EffectType | 'speed';
+export type RowId = EffectType | 'speed' | 'pause';
 
-export const ROWS: readonly RowId[] = ['camera', 'fov', 'focus', 'speed', 'xray', 'hud', 'blur'];
+export const ROWS: readonly RowId[] = ['camera', 'fov', 'focus', 'speed', 'pause', 'xray', 'hud', 'blur', 'alive'];
 
 /** The lines of the side panel's board: all but the camera, which has the strip of pictures above it. */
 export type LineId = Exclude<RowId, 'camera'>;
-/** The lines that are effects; speed is a line of points. */
-export type EffectLine = Exclude<LineId, 'speed'>;
+/** The lines that are effects; speed is a line of points, and a pause is a moment of that line at which the demo stands
+ *  still (a hold). */
+export type EffectLine = Exclude<LineId, 'speed' | 'pause'>;
 export const LINES = ROWS.filter((r): r is LineId => r !== 'camera');
 
 export const ROW_LABEL: Record<RowId, string> = {
-  camera: 'Camera', fov: 'Zoom', focus: 'Focus', speed: 'Speed', xray: 'X-ray', hud: 'Hide HUD', blur: 'Motion blur',
+  camera: 'Camera', fov: 'Zoom', focus: 'Focus', speed: 'Speed', pause: 'Pause', xray: 'X-ray', hud: 'Hide HUD', blur: 'Motion blur', alive: 'Players left',
 };
 
 /** As quiet as the rest of the menu, and still light enough for black text on them (5 to 1 and more)
  *  and to stand out from the dark lanes. */
 export const ROW_COLOR: Record<RowId, string> = {
   camera: 'rgb(192,120,104)', fov: 'rgb(190,150,76)', focus: 'rgb(88,168,152)', speed: 'rgb(164,146,194)',
-  xray: 'rgb(108,156,190)', hud: 'rgb(124,168,106)', blur: 'rgb(172,166,144)',
+  pause: 'rgb(198,142,168)', xray: 'rgb(108,156,190)', hud: 'rgb(124,168,106)', blur: 'rgb(172,166,144)', alive: 'rgb(182,178,92)',
 };
 
 export const ROW_TITLE: Record<RowId, string> = {
@@ -39,6 +40,8 @@ export const ROW_TITLE: Record<RowId, string> = {
   xray: 'See players through walls',
   hud: 'Hide the HUD, the kill feed or the crosshair',
   blur: 'Motion blur as a camera makes it',
+  pause: 'The picture stands still for some seconds, with who is left or how it ended over it',
+  alive: 'A line of faces at the top: who is still alive on both sides',
 };
 
 // ---------------------------------------------------------------- places
@@ -57,11 +60,15 @@ const AROUND_KILL: Record<LineId, { lead: number; tail: number }> = {
   xray: { lead: 1, tail: 0.3 },
   hud: { lead: 1.5, tail: 1 },
   blur: { lead: 1, tail: 0.6 },
+  // (right after the kill: it is on the picture)
+  pause: { lead: -0.01, tail: 0.01 },
+  alive: { lead: 1.5, tail: 1 },
 };
 
 /** When an effect that is put on a kill begins and ends. */
 export function whenOnKill(row: LineId): string {
   const { lead, tail } = AROUND_KILL[row];
+  if (row === 'pause') return 'when it happens';
   return `from ${lead.toFixed(1)} s before it to ${tail.toFixed(1)} s after it`;
 }
 
@@ -80,6 +87,11 @@ export function spanAt(row: LineId, place: Place, item: Span): Span {
   else { a = place.kill.time - AROUND_KILL[row].lead; b = place.kill.time + AROUND_KILL[row].tail; }
   const start = Math.max(item.start, Math.min(a, item.end - MIN_PIECE));
   return { start: round3(start), end: round3(Math.min(item.end, Math.max(b, start + MIN_PIECE))) };
+}
+
+/** Where a pause goes that is put on a place: on the kill, at the start of the clip, where the range begins. */
+export function pauseAt(place: Place, item: Span): number {
+  return place.kind === 'clip' ? item.start : spanAt('pause', place, item).start;
 }
 
 /** A new effect for a line at a place, with the settings it starts with. */
@@ -109,8 +121,10 @@ export function victimSpan(kill: HighlightKill, item: Span): Span {
 
 // ---------------------------------------------------------------- what is on
 
-/** An effect, or a stretch of the speed line that is not normal speed, as a part of its clip. */
-export interface Part extends Span { effect: HighlightEffect | null; speed: number }
+/** An effect, a stretch of the speed line that is not normal speed, or a pause (which begins and ends at one moment of the
+ *  demo), as a part of its clip. */
+export interface Part extends Span { effect: HighlightEffect | null; speed: number; hold?: Hold }
+type Has = Span & { hold?: Hold };
 
 /** The stretches of a speed line inside an item that are not at normal speed. */
 export function speedParts(line: SpeedLine | undefined, item: Span): Part[] {
@@ -143,12 +157,15 @@ export function wholeStretch(line: SpeedLine | undefined, part: Span): Span {
 /** Everything a row has on an item, in time order. */
 export function partsOf(row: RowId, item: MovieItem): Part[] {
   if (row === 'speed') return speedParts(item.speed, item);
+  if (row === 'pause') return holdsIn(item.speed?.holds, item.start, item.end).map((h) => ({ start: h.time, end: h.time, effect: null, speed: 1, hold: h }));
   return item.effects.filter((e) => e.type === row && e.end > item.start && e.start < item.end)
     .map((e) => ({ start: Math.max(item.start, e.start), end: Math.min(item.end, e.end), effect: e, speed: 1 }))
     .sort((a, b) => a.start - b.start);
 }
 
-export function isWhole(p: Span, item: Span): boolean {
+/** On the whole clip; of a pause: at its start. */
+export function isWhole(p: Has, item: Span): boolean {
+  if (p.hold) return p.start <= item.start + WHOLE_SLACK;
   return p.start <= item.start + WHOLE_SLACK && p.end >= item.end - WHOLE_SLACK;
 }
 
@@ -156,7 +173,7 @@ export function isWhole(p: Span, item: Span): boolean {
 function covers(p: Span, t: number): boolean { return t >= p.start - 0.02 && t <= p.end + 0.02; }
 
 /** The part begins and ends where the span does: it was put on that range. */
-export function isOn(p: Span, s: Span): boolean { return Math.abs(p.start - s.start) < 0.03 && Math.abs(p.end - s.end) < 0.03; }
+export function isOn(p: Has, s: Span): boolean { return Math.abs(p.start - s.start) < 0.03 && (!!p.hold || Math.abs(p.end - s.end) < 0.03); }
 
 /** What a row has at a place: on a kill what covers it, on a range what was put on it or else what reaches
  *  into it, for the whole clip what covers all of it. The later effect wins where two cover the same
@@ -169,7 +186,7 @@ export function partAt(row: RowId, item: MovieItem, place: Place): Part | null {
   const hit = place.kind === 'kill'
     ? all.filter((p) => covers(p, place.kill.time))
     : all.filter((p) => p.end > place.start + 0.02 && p.start < place.end - 0.02);
-  if (row === 'speed' || hit.length < 2) return hit[0] ?? null;
+  if (row === 'speed' || row === 'pause' || hit.length < 2) return hit[0] ?? null;
   return hit.reduce((a, b) => (item.effects.indexOf(b.effect!) > item.effects.indexOf(a.effect!) ? b : a));
 }
 
@@ -177,7 +194,8 @@ export function partAt(row: RowId, item: MovieItem, place: Place): Part | null {
  *  `parts` is. `before`: how many kills of the clip come before this piece of it. */
 export function whereAll(parts: readonly Part[], item: Span, kills: readonly HighlightKill[], before = 0): string {
   if (!parts.length) return '';
-  if (parts.some((p) => isWhole(p, item))) return 'Whole clip';
+  const whole = parts.find((p) => isWhole(p, item));
+  if (whole) return whole.hold ? 'Start of the clip' : 'Whole clip';
   const on: number[] = [];
   let other: Part | null = null;
   for (const p of parts) {
@@ -204,11 +222,13 @@ export function zoomText(keys: readonly { fov: number }[]): string {
 export function valueText(row: RowId, p: Part | null, name: (slot: number) => string, own: number): string {
   if (!p) return row === 'camera' ? 'First person' : 'Off';
   if (row === 'speed') return fmtSpeed(Math.round(p.speed * 100) / 100);
+  if (p.hold) return `${pauseText(p.hold)}${p.hold.card ? `, ${CARD_TEXT[p.hold.card.kind].toLowerCase()}` : ''}`;
   const e = p.effect!;
   switch (e.type) {
     case 'camera':
       if (e.mode === 'pov') return e.slot === own ? 'First person' : `Eyes of ${name(e.slot)}`;
       if (e.mode === 'path') return (e.keys?.length ?? 0) > 1 ? `Path, ${e.keys!.length} keyframes` : 'Still camera';
+      if (e.mode === 'above') return 'From above';
       if (e.mode !== 'victim' && (e.move?.flyIn || e.move?.flyOut)) return e.move.flyIn ? 'Fly in' : 'Fly out';
       return e.mode === 'victim' ? 'Victim' : e.mode === 'orbit' ? 'Orbit' : 'Follow';
     case 'fov': {
@@ -221,15 +241,21 @@ export function valueText(row: RowId, p: Part | null, name: (slot: number) => st
       return off.length === 3 ? 'All of it' : off.length ? off.join(', ').replace(/^k/, 'K').replace(/^c/, 'C') : 'Nothing';
     }
     case 'blur': return `${Math.round(e.shutter * 100)}%`;
+    case 'alive': return 'On';
   }
 }
+
+/** What a pause can show, in words. */
+export const CARD_TEXT = { situation: 'Who is left', result: 'How it ended' } as const;
+export const pauseText = (h: Hold): string => `${Math.round(h.seconds * 10) / 10} s`;
 
 /** The same in the few letters that fit a square of the board. */
 export function shortValue(row: RowId, p: Part): string {
   if (row === 'speed') return fmtSpeed(Math.round(p.speed * 100) / 100);
+  if (p.hold) return pauseText(p.hold).replace(' ', '');
   const e = p.effect!;
   switch (e.type) {
-    case 'camera': return { pov: 'Eyes', victim: 'Victim', path: 'Path', orbit: 'Orbit', follow: 'Follow' }[e.mode];
+    case 'camera': return { pov: 'Eyes', victim: 'Victim', path: 'Path', orbit: 'Orbit', follow: 'Follow', above: 'Above' }[e.mode];
     case 'fov': {
       return zoomText(e.keys);
     }
@@ -237,6 +263,7 @@ export function shortValue(row: RowId, p: Part): string {
     case 'xray': return e.look === 'flash' ? 'Flash' : `${Math.round(e.strength * 100)}%`;
     case 'hud': return e.hud || e.killFeed || e.crosshair ? 'Part' : 'All';
     case 'blur': return `${Math.round(e.shutter * 100)}%`;
+    case 'alive': return 'On';
   }
 }
 

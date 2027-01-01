@@ -79,18 +79,20 @@ test('the screen opens with the first clip picked, one box for settings and one 
 test('every line: put on the picked kill, shown in the one box, taken off, and put on again as it was', async () => {
   for (const row of LINES) {
     const x = await editing([A]), name = ROW_LABEL[row];
-    const on = (): boolean => (row === 'speed' ? (x.p.items()[0].speed?.points.length ?? 0) > 0 : x.of(row).length > 0);
+    // (speed is points of the speed line, a pause is a hold in it, the rest are effects)
+    const what = (): unknown[] => (row === 'speed' ? x.p.items()[0].speed?.points.map((k) => [k.time, k.speed]) ?? [] : row === 'pause' ? x.p.items()[0].speed?.holds?.map((h) => [h.time, h.seconds]) ?? [] : x.of(row).map(({ start, end }) => [start, end]));
+    const on = (): boolean => what().length > 0;
     await x.press(`${name} on kill 2`);
     assert.equal(x.p.openRow, row, 'its lane lights up on the timeline');
     assert.ok(on(), `${name} is on`);
     assert.equal(x.settings().length, 1);
     assert.match(x.title(), new RegExp(`^${name}kill 2`));
-    const kept = JSON.stringify(row === 'speed' ? x.p.items()[0].speed!.points.map((k) => [k.time, k.speed]) : x.of(row).map(({ start, end }) => [start, end]));
+    const kept = JSON.stringify(what());
     await x.press('Take off');
     assert.ok(!on(), `${name} is off`);
     assert.equal(x.p.items().length, 1, 'the clip stays');
     await x.press('Put on');
-    assert.equal(JSON.stringify(row === 'speed' ? x.p.items()[0].speed!.points.map((k) => [k.time, k.speed]) : x.of(row).map(({ start, end }) => [start, end])), kept);
+    assert.equal(JSON.stringify(what()), kept);
     x.p.undo();
     await wait();
     assert.ok(!on(), 'putting it on is one step to undo');
@@ -102,10 +104,12 @@ test('every line on the whole clip and on a marked range', async () => {
     const x = await editing([A]), it = x.p.items()[0], name = ROW_LABEL[row];
     await x.press(`${name} on the whole clip`);
     const span = (y = x.p.items()[0]): [number, number] => {
+      if (row === 'pause') return [y.speed!.holds![0].time, y.speed!.holds!.at(-1)!.time];
       const e = row === 'speed' ? null : y.effects.find((z) => z.type === row)!;
       return e ? [e.start, e.end] : [y.speed!.points[0].time, y.speed!.points.at(-1)!.time];
     };
     if (row === 'speed') assert.deepEqual(x.p.items()[0].speed!.points.map((k) => k.speed), [0.5]);
+    else if (row === 'pause') assert.deepEqual(x.p.items()[0].speed!.holds!.map((h) => [h.time, h.card?.kind, h.hideHud]), [[it.start, 'situation', true]]);
     else assert.deepEqual(span(), [it.start, it.end], name);
     await x.press('Take off');
     x.p.range = { a: 2, b: 4 };
@@ -113,7 +117,8 @@ test('every line on the whole clip and on a marked range', async () => {
     await wait();
     await x.press(`${name} on the marked range`);
     const [a, b] = span(), want = x.p.marked()[0] ?? { start: 0, end: 0 };
-    if (row !== 'speed') assert.ok(Math.abs(a - want.start) < 0.01 && Math.abs(b - want.end) < 0.01, `${name}: ${a} to ${b}`);
+    if (row === 'pause') assert.ok(Math.abs(a - want.start) < 0.01 && a === b, `${name}: ${a} to ${b}`);
+    else if (row !== 'speed') assert.ok(Math.abs(a - want.start) < 0.01 && Math.abs(b - want.end) < 0.01, `${name}: ${a} to ${b}`);
     else assert.ok(a >= it.start + 1.5 && b <= it.start + 4.5);
     // it is in the square that was clicked, and a second click there picks it: nothing is put on twice
     const square = x.el.querySelectorAll('.ep-on');
@@ -121,7 +126,7 @@ test('every line on the whole clip and on a marked range', async () => {
     assert.match(square[0].style.gridArea as string, / \/ 5 \/ /, `${name} is in the column of the range`);
     square[0].click();
     await wait();
-    assert.equal(row === 'speed' ? 1 : x.of(row).length, 1);
+    assert.equal(row === 'speed' ? 1 : row === 'pause' ? x.p.items()[0].speed!.holds!.length : x.of(row).length, 1);
     assert.ok(x.button('Take off'));
   }
 });
@@ -655,6 +660,31 @@ test('the settings of a transition close when a clip is picked on the timeline',
   assert.doesNotMatch(x.title(), /^Transition/);
 });
 
+// ---------------------------------------------------------------- the buildup
+
+test('Add buildup: one click, one step to undo, and every part of it is there to be changed', async () => {
+  const x = await editing([A]), was = JSON.stringify(x.p.items()), raw = { ...x.p.items()[0] };
+  await x.press('Add buildup');
+  const it = x.p.items()[0], cards = (): (string | undefined)[] => x.p.items().flatMap((y) => y.speed?.holds?.map((h) => h.card?.kind) ?? []);
+  assert.deepEqual(cards(), ['situation', 'result']);
+  assert.ok(it.start < raw.start, 'it begins earlier');
+  assert.ok(it.effects.some((e) => e.type === 'camera' && e.mode === 'above') && it.effects.some((e) => e.type === 'alive'));
+  assert.equal(x.p.openRow, 'pause'); assert.match(x.title(), /^Pause/);
+  assert.equal(x.button('Add buildup')!.disabled, true, 'there is one already');
+  // the pause that is picked can be changed, and goes with Delete
+  await x.press('Picture');
+  assert.deepEqual(cards(), [undefined, 'result']);
+  await x.press('Who is left');
+  assert.deepEqual(cards(), ['situation', 'result']);
+  await x.del();
+  assert.deepEqual(cards(), ['result']);
+  x.p.undo(); await wait();
+  assert.deepEqual(cards(), ['situation', 'result']);
+  for (let i = 0; i < 3; i++) { x.p.undo(); await wait(); }
+  assert.equal(JSON.stringify(x.p.items()), was, 'the clip as it was');
+  assert.equal(x.button('Add buildup')!.disabled, false);
+});
+
 // ---------------------------------------------------------------- kills in quick succession, trims, playing
 
 const QUICK: DemoSpec = { kills: [220, 220.5, 221, 221.5, 222].map((t, i) => ({ t, by: 1, dies: 6 + i })) };
@@ -663,14 +693,15 @@ test('copied to kills in quick succession nothing gets lost: every kill has it, 
   for (const row of LINES) {
     const x = await editing([], QUICK), name = ROW_LABEL[row], it = x.p.items()[0];
     await x.press(`${name} on kill 1`);
-    const first = row === 'speed' ? it.speed!.points.map((k) => [k.time, k.speed]) : [x.of(row)[0].start, x.of(row)[0].end];
+    const edges = (): [number, number] => { const e = partsOf(row, it)[0]; return [e.start, e.end]; };
+    const first = row === 'speed' ? it.speed!.points.map((k) => [k.time, k.speed]) : edges();
     await x.press(`Copy ${name} to...`);
     await x.press('The other kills of this clip');
     const parts = partsOf(row, it), clip = x.p.clipOf(it)!;
     for (const k of clip.kills) assert.ok(parts.some((p) => k.time >= p.start - 0.02 && k.time <= p.end + 0.02), `${name} on the kill at ${k.time}`);
     if (row === 'speed') { assert.deepEqual(it.speed!.points.slice(0, 4).map((k) => [k.time, k.speed]), first); assert.ok(parts.every((p) => p.speed === 0.5), 'not slower and slower'); }
     else {
-      assert.deepEqual([x.of(row)[0].start, x.of(row)[0].end], first);
+      assert.deepEqual(edges(), first);
       for (let i = 1; i < parts.length; i++) assert.ok(parts[i].start >= parts[i - 1].end - 0.002, `${name}: one after the other`);
     }
     // the board has a square for every one of them, and none is empty

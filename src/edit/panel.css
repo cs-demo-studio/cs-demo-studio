@@ -92,7 +92,7 @@
 /* ------------------------------------------------------------------ the board: a line for each effect, a square for each kill */
 /* (from the ninth kill on it scrolls, and the names stay) */
 .ep-boardbox { overflow-x: auto; background: var(--black); border: 1px solid; border-color: var(--sunken); }
-.ep-board { display: grid; grid-template-rows: 47px repeat(6, 23px); gap: 1px; padding: 1px; }
+.ep-board { display: grid; grid-template-rows: 47px repeat(8, 23px); gap: 1px; padding: 1px; }
 .ep-board button { font-size: 11px; }
 .ep-bname, .ep-bl { position: sticky; left: 1px; z-index: 2; }
 .ep-bname { padding: 5px 8px 0 0; background: var(--black); text-align: right; color: var(--DimBaseText); font-size: 11px; line-height: 13px; }
@@ -158,7 +158,7 @@
 .ep-navs .is-lit { color: var(--lit); }
 .ep-navtext { padding-left: 8px; color: var(--DimBaseText); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ep-navtext svg { width: 10px; height: 10px; vertical-align: -1px; }
-.ep-tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin-bottom: 3px; }
+.ep-tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; margin-bottom: 3px; }
 .ep-tile { display: flex; flex-direction: column; align-items: stretch; gap: 2px; min-width: 0; padding: 2px 2px 1px; background: var(--dark); border: 1px solid; border-color: var(--raised); outline: none; color: var(--DimBaseText); font-size: 11px; line-height: 14px; text-align: center; }
 .ep-tile > span:last-child { white-space: nowrap; overflow: hidden; }
 .ep-tile:hover:not(:disabled) { color: var(--BrightBaseText); }
@@ -190,6 +190,12 @@
 .ep-menu .vg-menu-item:hover:not(:disabled), .ep-menu .vg-menu-item:focus { background: var(--NextStepBG); color: var(--BrightBaseText); }
 .ep-menu .vg-menu-item:disabled { background: none; color: rgb(160 170 149); }
 
+/* the usual window of a laptop (1366 x 768): every line of settings fits without scrolling */
+@media (max-height: 800px) {
+  .ep { gap: 5px; }
+  .ep-board { grid-template-rows: 45px repeat(8, 20px); }
+  .ep-group { gap: 1px; }
+}
 /* a low window (down to 1100 x 680): the same lines, closer together */
 @media (max-height: 740px) {
   .ep { gap: 6px; }
@@ -198,7 +204,7 @@
   .ep-clipi { top: 20px; }
   .ep-join { margin-top: 7px; }
   .ep-shots { height: 44px; }
-  .ep-board { grid-template-rows: 46px repeat(6, 20px); }
+  .ep-board { grid-template-rows: 44px repeat(8, 18px); }
   .ep-group { gap: 1px; padding: 12px 8px 6px; }
   .ep .is-next-step { height: 30px; }
 }

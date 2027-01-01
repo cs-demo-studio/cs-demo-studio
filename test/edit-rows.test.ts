@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
-  canCopy, copyToClip, copyToKill, cutTo, effectAt, fovOf, isWhole, killsIn, LINES, partAt, partsOf, ROW_COLOR, ROW_LABEL, ROW_TITLE, ROWS, shortValue, spanAt, speedParts, valueText, whereAll, wholeStretch, zoomOf, zoomText, type Place, type RowId,
+  canCopy, copyToClip, copyToKill, cutTo, effectAt, fovOf, isWhole, killsIn, LINES, partAt, partsOf, pauseAt, ROW_COLOR, ROW_LABEL, ROW_TITLE, ROWS, shortValue, spanAt, speedParts, valueText, whereAll, wholeStretch, zoomOf, zoomText, type Place, type RowId,
 } from '../src/edit/rows.ts';
 import { makeFovCurve } from '../src/clips/campath.ts';
 import { newMove, validEffect } from '../src/highlights/edit.ts';
@@ -20,11 +20,11 @@ const item = (effects: HighlightEffect[] = []): MovieItem => ({ id: 'i', clipId:
 const on = (n: number): Place => ({ kind: 'kill', n, kill: KILLS[n] });
 const WHOLE: Place = { kind: 'clip' };
 const name = (slot: number): string => `p${slot}`;
-const effects = LINES.filter((r) => r !== 'speed');
+const effects = LINES.filter((r) => r !== 'speed' && r !== 'pause');
 
-test('the seven rows each have a name, a colour of their own and a title', () => {
-  assert.deepEqual(ROWS.map((r) => ROW_LABEL[r]), ['Camera', 'Zoom', 'Focus', 'Speed', 'X-ray', 'Hide HUD', 'Motion blur']);
-  assert.equal(new Set(ROWS.map((r) => ROW_COLOR[r])).size, 7);
+test('the nine rows each have a name, a colour of their own and a title', () => {
+  assert.deepEqual(ROWS.map((r) => ROW_LABEL[r]), ['Camera', 'Zoom', 'Focus', 'Speed', 'Pause', 'X-ray', 'Hide HUD', 'Motion blur', 'Players left']);
+  assert.equal(new Set(ROWS.map((r) => ROW_COLOR[r])).size, 9);
   for (const r of ROWS) assert.ok(ROW_TITLE[r]);
 });
 
@@ -41,7 +41,7 @@ test('black text on every colour is at least 5 to 1, and every colour stands out
 });
 
 test('a new effect covers the whole clip, the marked range, or a stretch around the kill inside the clip', () => {
-  for (const r of LINES) {
+  for (const r of LINES.filter((x) => x !== 'pause')) {
     assert.deepEqual(spanAt(r, WHOLE, item()), { start: 100, end: 117 });
     assert.deepEqual(spanAt(r, { kind: 'range', start: 104, end: 106 }, item()), { start: 104, end: 106 });
     KILLS.forEach((k, n) => {
@@ -65,6 +65,23 @@ test('every row makes an effect that can be saved, and finds it again at its pla
       assert.equal(partAt(r, item(), place), null);
     }
   }
+});
+
+test('a pause is found at the kill, at the start of the clip and where a range begins', () => {
+  const range = { kind: 'range', start: 107, end: 108 } as const, it = item();
+  const holds = [WHOLE, on(3), range].map((place, i) => ({ id: `h${i}`, time: pauseAt(place, it), seconds: 2 + i }));
+  assert.equal(holds[0].time, 100);
+  assert.ok(holds[1].time > KILLS[3].time && holds[1].time < KILLS[3].time + 0.02, 'right after the kill: it is on the picture');
+  it.speed = { points: [], keepLength: false, holds: holds.map((h, i) => ({ ...h, ...(i ? {} : { card: { kind: 'situation' as const } }) })) };
+  assert.deepEqual([WHOLE, on(3), range].map((place) => partAt('pause', it, place)?.hold?.id), ['h0', 'h1', 'h2']);
+  assert.equal(partAt('pause', it, on(0)), null);
+  const parts = partsOf('pause', it);
+  assert.deepEqual(parts.map((p) => p.hold!.id), ['h0', 'h2', 'h1']);
+  assert.deepEqual(parts.map((p) => valueText('pause', p, name, 2)), ['2 s, who is left', '4 s', '3 s']);
+  assert.equal(shortValue('pause', parts[0]), '2s');
+  assert.deepEqual([parts[0], parts[2]].map((p) => whereAll([p], it, KILLS)), ['Start of the clip', 'Kill 4']);
+  // (one at the very end of a clip that was split belongs to the next piece)
+  assert.equal(partsOf('pause', { ...it, end: holds[1].time }).length, 2);
 });
 
 test('on a kill an x-ray flashes and a zoom goes in and out again', () => {

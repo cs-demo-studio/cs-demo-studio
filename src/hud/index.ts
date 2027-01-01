@@ -6,6 +6,7 @@ import { HudSprites, type RGB } from './sprites.ts';
 import { readCvars, readLocalization } from './formats.ts';
 import { decodeTga } from '../formats/tga.ts';
 import { keptCanvas } from '../core/canvas.ts';
+import { CLASS_PICTURES } from './story.ts';
 
 export type { HudConfig } from './hud.ts';
 export { CsHudImpl } from './hud.ts';
@@ -78,7 +79,26 @@ async function loadHudImages(fs: GameFS): Promise<HudImages> {
   } catch (e) {
     console.warn(`[hud] gfx/vgui/timer.tga unreadable: ${(e as Error).message}`);
   }
-  return { timer };
+  // the pictures of the team menu, for the graphics over a clip; one that is missing is not drawn
+  const classes = new Map<string, HTMLCanvasElement>();
+  await Promise.all(CLASS_PICTURES.map(async (name) => {
+    try {
+      const bytes = await fs.read(`gfx/vgui/${name}.tga`), picture = bytes && tgaCanvas(bytes);
+      if (picture) classes.set(name, trimmed(picture));
+    } catch (e) { console.warn(`[hud] gfx/vgui/${name}.tga unreadable: ${(e as Error).message}`); }
+  }));
+  return { timer, classes };
+}
+
+/** A picture without its empty columns at the sides. */
+function trimmed(c: HTMLCanvasElement): HTMLCanvasElement {
+  const d = c.getContext('2d')?.getImageData(0, 0, c.width, c.height).data;
+  if (!d) return c;
+  const full = (x: number): boolean => { for (let y = 0; y < c.height; y++) if (d[(y * c.width + x) * 4 + 3] > 8) return true; return false; };
+  let a = 0, b = c.width - 1;
+  while (a < b && !full(a)) a++;
+  while (b > a && !full(b)) b--;
+  return keptCanvas(b - a + 1, c.height, (g) => g.drawImage(c, -a, 0)) ?? c;
 }
 
 /** Load the HUD sprites, strings and the user's crosshair settings from the game files. */

@@ -64,7 +64,7 @@ export interface Highlight {
 
 export type EffectType = HighlightEffect['type'];
 export type XrayLook = 'flash' | 'steady';
-export type CameraMode = 'pov' | 'victim' | 'path' | 'orbit' | 'follow';
+export type CameraMode = 'pov' | 'victim' | 'path' | 'orbit' | 'follow' | 'above';
 
 /**
  * The settings of an orbit or a follow camera (src/clips/moves.ts). A setting that is missing has
@@ -149,7 +149,8 @@ export type HighlightEffect = { id: string; start: number; end: number } & (
   /** Camera during the span. pov: first person of `slot`; victim: first person of `slot`, a player
    *  the clip's player killed; path: a camera that flies through `keys` (see src/clips/campath.ts),
    *  a still camera when there is one key; orbit: a camera that circles `slot`; follow: a camera
-   *  behind `slot` (both set by `move`, see src/clips/moves.ts). */
+   *  behind `slot` (both set by `move`, see src/clips/moves.ts); above: the map from above with
+   *  everybody who is alive, which comes down to `slot` at its end (`move.flyIn`, src/clips/above.ts). */
   | { type: 'camera'; mode: CameraMode; slot: number; keys?: CameraKey[]; move?: CameraMove }
   /** Motion blur: every frame of the video is the average of moments of the demo spread over the
    *  time the shutter is open. shutter 0..1 is the share of the frame time it is open (0.5 = the
@@ -159,6 +160,9 @@ export type HighlightEffect = { id: string; start: number; end: number } & (
    *  lens. The focus is eased from key to key (see src/clips/focus.ts), on the first key before
    *  it and on the last after it; the weapon in hand stays sharp. */
   | { type: 'focus'; keys: FocusKey[] }
+  /** A line of faces on top of the picture: everybody who was alive when it began, with a skull on
+   *  who has fallen since (src/hud/story.ts). */
+  | { type: 'alive' }
 );
 
 /** An effect that has keys. */
@@ -185,8 +189,9 @@ export interface SpeedPoint {
   easeOut: number;
 }
 
-/** What the graphic of a hold shows. */
-export interface HoldCard { kind: 'situation' }
+/** What the graphic of a hold shows, worked out from the demo when it is drawn (src/hud/situation.ts): who is left on both
+ *  sides and with what, or how that ended since a demo time. */
+export type HoldCard = { kind: 'situation' } | { kind: 'result'; since: number };
 
 /** The demo stands still at a moment while the video goes on, with a graphic over the picture. */
 export interface Hold {

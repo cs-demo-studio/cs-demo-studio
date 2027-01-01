@@ -30,6 +30,11 @@ export function withHolds(holds: readonly Hold[] | undefined): { holds?: Hold[] 
   return holds?.length ? { holds: holds.map((h) => ({ ...h, ...(h.card ? { card: { ...h.card } } : {}) })).sort((a, b) => a.time - b.time) } : {};
 }
 
+function withCard(card: unknown): { card?: HoldCard } {
+  const c = card as Partial<{ kind: string; since: number }> | undefined;
+  return c?.kind === 'situation' ? { card: { kind: 'situation' } } : c?.kind === 'result' && finite(c.since) ? { card: { kind: 'result', since: round3(c.since) } } : {};
+}
+
 /** Holds read from saved data: the ones that can be used. */
 export function checkHolds(raw: unknown): Hold[] {
   const out: Hold[] = [];
@@ -37,7 +42,7 @@ export function checkHolds(raw: unknown): Hold[] {
     if (!h || typeof h !== 'object' || typeof h.id !== 'string' || !h.id || out.some((x) => x.id === h.id) || !finite(h.time) || !finite(h.seconds) || !(h.seconds > 0)) continue;
     out.push({
       id: h.id, time: round3(h.time), seconds: clampHold(h.seconds),
-      ...((h.card as HoldCard | undefined)?.kind === 'situation' ? { card: { kind: 'situation' as const } } : {}), ...(h.hideHud === true ? { hideHud: true as const } : {}),
+      ...withCard(h.card), ...(h.hideHud === true ? { hideHud: true as const } : {}),
     });
   }
   return out;

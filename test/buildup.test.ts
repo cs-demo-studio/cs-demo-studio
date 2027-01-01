@@ -1,0 +1,151 @@
+// The buildup of a clip (src/highlights/buildup.ts): where the story begins, where the picture stops, which part of a wait is
+// shown and how fast, and that the work somebody has done in a clip stays.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { BombEvent, KillEvent, ShotEvent } from '../src/contract/types.ts';
+import { outputLength, speedAt } from '../src/clips/speed.ts';
+import { BUILDUP, buildupOf, leftAlone, withBuildup, type Buildup } from '../src/highlights/buildup.ts';
+import { detectHighlights } from '../src/highlights/detect.ts';
+import type { DraftItem, EffectOf, Highlight } from '../src/highlights/types.ts';
+import { fakeTimeline, kill, round } from './fake-match.ts';
+
+const close = (a: number, b: number, eps = 0.01, what = ''): void => assert.ok(Math.abs(a - b) <= eps, `${what} ${a} is not ${b}`);
+const shot = (time: number, slot = 1): ShotEvent => ({ time, slot, weapon: 'ak47', origin: [0, 0, 0], angles: [0, 0, 0] });
+const bomb = (time: number, type: BombEvent['type'], slot = 1): BombEvent => ({ time, type, slot, origin: [0, 0, 0] });
+/** Round 1 goes from 200 to 320 (the players can move from 205 on); player 1 is a Terrorist like 2 to 5. */
+const R = round({ number: 1 });
+/** The team of player 1 falls one after the other, the last one at `last`; of the others `left` are still there. */
+const alone = (last: number, left: number): KillEvent[] => [
+  ...[2, 3, 4, 5].map((victim, i) => kill(last - [14, 12, 3, 0][i], 6, victim)), ...[10, 9, 8, 7].slice(0, 5 - left).map((victim, i) => kill(last - 14.5 + i * 0.1, 2, victim)),
+];
+/** The clip of player 1 that has everything, and its buildup. */
+function story(kills: KillEvent[], more: { shots?: ShotEvent[]; bomb?: BombEvent[]; end?: number; rounds?: ReturnType<typeof round>[] } = {}): { tl: ReturnType<typeof fakeTimeline>; h: Highlight; b: Buildup } {
+  const r = { ...R, endTime: more.end ?? 320 }, tl = fakeTimeline({ rounds: more.rounds ?? [r], kills: [...kills].sort((a, b) => a.time - b.time), shots: more.shots, bomb: more.bomb });
+  const own = detectHighlights(tl).filter((x) => x.slot === 1), h = own.reduce((a, x) => (x.kills.length > a.kills.length || (x.kills.length === a.kills.length && x.kind === 'clutch') ? x : a));
+  return { tl, h, b: buildupOf(tl, h)! };
+}
+const shown = (b: Buildup, t: number): boolean => b.parts.some((p) => t >= p.start && t < p.end);
+const fast = (b: Buildup, t: number): boolean => b.above.some((x) => x.kind !== 'slow' && t >= x.start && t < x.end);
+
+test('a player is left alone when the last one of the team falls', () => {
+  const { tl } = story([...alone(240, 2), kill(252, 1, 6), kill(255, 1, 7)]);
+  assert.deepEqual(leftAlone(tl, 1, R), { time: 240, enemies: 2 });
+  assert.equal(leftAlone(tl, 6, R), null, 'one who has somebody left');
+  assert.equal(leftAlone(tl, 2, R), null, 'one who falls before that');
+});
+
+test('a clutch: it begins before the last ones fall, and stops right after', () => {
+  const { h, b } = story([...alone(240, 2), kill(252, 1, 6), kill(255, 1, 7)], { end: 255.1 });
+  assert.equal(h.badges[0], '1v2 clutch');
+  // 237 and 240 are close to each other: both are seen
+  close(b.parts[0].start, 234.5, 0.01, 'start');
+  close(b.pause.time, 240 + BUILDUP.after, 0.01, 'pause');
+  close(b.pause.seconds, BUILDUP.pause + 2 * BUILDUP.perEnemy);
+  assert.deepEqual(b.above.map((x) => x.kind), ['map']);
+  const [map] = b.above;
+  assert.ok(map.start > b.pause.time && map.start < b.pause.time + 0.1 && map.flyIn > 0);
+  close(map.end - map.start, BUILDUP.map, 0.06, 'map');
+  assert.equal(b.parts.length, 1);
+  close(b.result.time, b.parts[0].end, 0.06, 'result');
+  assert.ok(b.parts[0].end >= 257, 'the end of the round is seen');
+});
+
+test('a long wait: only its end, fast and from above; the kills in the eyes of the player', () => {
+  const { b } = story([...alone(220, 3), kill(285, 1, 6), kill(286, 1, 7), kill(310, 1, 8)], { end: 310.1 }), waits = b.above.filter((x) => x.kind === 'wait');
+  assert.equal(waits.length, 2);
+  close(waits[0].end - waits[0].start, BUILDUP.waitMost[0], 0.01, 'the first one');
+  close(waits[0].end, 285 - BUILDUP.beside, 0.01);
+  assert.equal(waits[0].speed, BUILDUP.fastest);
+  assert.equal(b.parts.length, 2, 'the rest of it is cut out');
+  close(b.parts[1].start, waits[0].start);
+  close(waits[1].start, 286 + BUILDUP.beside); close(waits[1].end, 310 - BUILDUP.beside);
+  for (const t of [285, 286, 310]) { assert.ok(shown(b, t) && !fast(b, t) && !fast(b, t - 2.5), `the kill at ${t}`); }
+});
+
+test('the shots that lead to a kill belong to it, others do not stop a wait', () => {
+  const kills = [...alone(220, 3), kill(260, 1, 6)], end = 260.1, plain = story(kills, { end }).b.above.at(-1)!, lone = story(kills, { end, shots: [shot(245)] }).b.above.at(-1)!, fight = story(kills, { end, shots: [257, 258, 259].map((t) => shot(t)) }).b.above.at(-1)!;
+  close(plain.end, 257); close(lone.end, 257); close(fight.end, 254);
+});
+
+test('no clutch: it stops soon after the clip begins, and there is time in the eyes before the first fight', () => {
+  const { h, b } = story([kill(250, 1, 6), kill(252, 1, 7), kill(253, 1, 8)], { shots: [shot(249)] });
+  assert.equal(h.badges[0], '3K');
+  close(b.pause.time - b.parts[0].start, BUILDUP.opening);
+  assert.deepEqual(b.above.map((x) => x.kind), ['map']);
+  close(b.above[0].end, 249 - BUILDUP.eyes);
+  assert.ok(b.parts[0].start < h.start && b.parts[0].end === h.end);
+});
+
+test('the fight goes on at once: time all but stands still over the map', () => {
+  const { b } = story([...alone(240, 2), kill(242, 1, 6), kill(243, 1, 7)], { end: 243.1, shots: [shot(241.9)] });
+  assert.deepEqual(b.above.map((x) => x.kind), ['slow']);
+  const [x] = b.above;
+  close(x.end - x.start, BUILDUP.slow); assert.ok(b.pause.time > 240 && x.end < 241.9, `${b.pause.time} ${x.end}`);
+  const [p] = withBuildup(b, { kills: [], slot: 1 } as unknown as Highlight, []);
+  close(speedAt(p.speed, x.start + 0.1), 0.1, 1e-9); close(speedAt(p.speed, x.end + 0.01), 1, 1e-9);
+  close(outputLength({ ...p.speed!, holds: [] }, x.start, x.end), 3, 0.01);
+});
+
+test('not in the freeze time, and not into the next round', () => {
+  const early = story([kill(207, 1, 6), kill(208, 1, 7)]).b;
+  assert.ok(early.parts[0].start >= 204 && early.pause.time > early.parts[0].start);
+  const rounds = [round({ number: 1, endTime: 300 }), round({ number: 2, startTime: 301 })], late = story([kill(299, 1, 6), kill(300, 1, 7)], { rounds }).b;
+  assert.ok(late.parts.at(-1)!.end < 301 && late.result.time < 301);
+});
+
+test('the work with the bomb counts like a kill', () => {
+  const { b } = story([...[7, 8, 9, 10].map((v, i) => kill(215 + i, 6, v, { teamKill: false })), ...[2, 3, 4].map((v, i) => kill(212 + i, 6, v)), kill(221, 6, 5), kill(250, 1, 6)], { bomb: [bomb(270, 'begin_plant'), bomb(273, 'planted')], end: 313 });
+  for (const t of [250, 270, 272, 273]) assert.ok(shown(b, t) && !fast(b, t), String(t));
+  assert.ok(b.above.some((x) => x.kind === 'wait' && x.start > 273 && x.end < 313), 'the wait for the explosion goes fast');
+});
+
+test('somebody fell between that moment and the clip: it is another situation by then', () => {
+  const kills = [...alone(220, 3), kill(223, 1, 6), kill(270, 1, 7, { headshot: true })], tl = fakeTimeline({ rounds: [{ ...R, endTime: 318 }], kills }), h = detectHighlights(tl).find((x) => x.kind === 'special' && x.kills[0].time === 270) ?? { ...detectHighlights(tl)[0], kills: [{ time: 270, victim: 7, weapon: 'ak47', headshot: true, tags: [] }], start: 267, end: 273 };
+  const b = buildupOf(tl, h as Highlight)!;
+  assert.ok(b.pause.time > 255, `${b.pause.time}: not at 220`);
+});
+
+test('in no round there is nothing to tell', () => {
+  const { tl, h } = story([kill(250, 1, 6), kill(252, 1, 7)]);
+  assert.equal(buildupOf(tl, { ...h, round: 0 }), null);
+});
+
+// ---------------------------------------------------------------- laid on a clip
+
+const camera = (p: DraftItem): EffectOf<'camera'>[] => p.effects.filter((e): e is EffectOf<'camera'> => e.type === 'camera');
+
+test('a clip that nobody has touched gets the parts, the pauses, the cameras, the speeds and the line of faces', () => {
+  const { h, b } = story([...alone(220, 3), kill(285, 1, 6), kill(286, 1, 7), kill(310, 1, 8)], { end: 310.1 });
+  const was: DraftItem[] = [{ id: 'it-1', start: h.start, end: h.end, effects: [], transitionIn: 'whip', markers: [{ id: 'mk-1', time: 285 }] }], [one, two] = withBuildup(b, { ...h, waits: undefined }, was);
+  assert.equal(one.id, 'it-1'); assert.equal(one.transitionIn, 'whip'); assert.equal(two.id, undefined);
+  assert.deepEqual([one.markers, two.markers], [undefined, [{ id: 'mk-1', time: 285 }]]);
+  assert.deepEqual([one, two].map((p) => [p.start, p.end]), b.parts.map((p) => [p.start, p.end]));
+  assert.deepEqual(one.speed!.holds!.map((x) => [x.time, x.card, x.hideHud]), [[b.pause.time, { kind: 'situation' }, true]]);
+  assert.deepEqual(two.speed!.holds!.map((x) => x.card), [{ kind: 'result', since: b.pause.time }]);
+  assert.ok(camera(one).every((e) => e.mode === 'above' && e.slot === 1 && e.move!.flyIn! > 0) && camera(one).length === 1 && camera(two).length === 2);
+  // both pieces count from the same moment
+  assert.deepEqual([one, two].map((p) => p.effects.filter((e) => e.type === 'alive').map((e) => e.start)), [[b.pause.time], [b.pause.time]]);
+  close(speedAt(two.speed, (b.above[1].start + b.above[1].end) / 2), 4, 1e-9); close(speedAt(two.speed, 285), 1, 1e-9); close(speedAt(one.speed, 219), 1, 1e-9);
+});
+
+test('what somebody has done in a clip stays as it is', () => {
+  const { h, b } = story([...alone(220, 3), kill(250, 1, 6), kill(251, 1, 7), kill(252, 1, 8)], { end: 252.1 }), wait = b.above.find((x) => x.kind === 'wait')!, map = b.above[0];
+  const own: DraftItem = { id: 'it-1', start: h.start, end: h.end, effects: [{ id: 'fx-1', type: 'xray', start: 249, end: 251, strength: 1, look: 'flash' }, { id: 'fx-2', type: 'camera', mode: 'orbit', slot: 1, start: wait.start + 1, end: wait.start + 3 }] };
+  const before = structuredClone(own), [p] = withBuildup(b, h, [own]);
+  assert.deepEqual(own, before, 'the clip itself is left alone');
+  assert.ok(p.start <= b.parts[0].start && p.end >= h.end, 'it begins earlier');
+  assert.deepEqual(p.effects.slice(0, 2), before.effects);
+  assert.deepEqual(camera(p).filter((e) => e.mode === 'above').map((e) => e.start), [map.start], 'not over the camera that is there');
+  // a speed of its own: nothing goes fast any more, and the map after the pause comes at the speed it has
+  const slow: DraftItem = { ...before, effects: [], speed: { points: [{ id: 'sp-1', time: 249, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: true } }, [q] = withBuildup(b, h, [slow]);
+  assert.deepEqual(q.speed!.points, slow.speed!.points); assert.equal(q.speed!.holds!.length, 2);
+  assert.ok(camera(q).every((e) => e.end <= wait.start));
+});
+
+test('a kill that is shown once more after the clip is no part of the story', () => {
+  const { h, b } = story([...alone(240, 2), kill(252, 1, 6), kill(255, 1, 7)], { end: 255.1 });
+  const again: DraftItem = { id: 'it-2', start: 253.5, end: 255.6, effects: [{ id: 'fx-9', type: 'camera', mode: 'victim', slot: 7, start: 253.5, end: 255.6 }] };
+  const [one, two] = withBuildup(b, h, [{ id: 'it-1', start: h.start, end: h.end, effects: [] }, again]);
+  assert.deepEqual(two, again);
+  assert.deepEqual(one.speed!.holds!.map((x) => x.card?.kind), ['situation', 'result']);
+});

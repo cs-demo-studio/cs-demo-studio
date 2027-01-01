@@ -1,4 +1,4 @@
-// The settings of the camera and of the six effects, for the clip and the place that are picked. An
+// The settings of the camera and of the other lines, for the clip and the place that are picked. An
 // effect that is off shows the settings it would start with (the ones it had there, when it was taken
 // off before): the first change turns it on.
 import type { StudioApp } from '../app/app.ts';
@@ -10,12 +10,13 @@ import { SPEED_MAX, SPEED_MIN, speedAt } from '../clips/speed.ts';
 import { cloneEffect, fmtFov, isKeyed, keysOf, newId, victimsOf } from '../highlights/edit.ts';
 import type { Project, SpeedEdit } from '../highlights/project.ts';
 import { addPoint, easeRoom, roundSpeed, scalePoints, setPointEase, slowStretch } from '../highlights/speedline.ts';
-import type { CameraMode, EffectKey, EffectOf, FocusKey, Highlight, HighlightEffect, KeyedEffect, MovieItem, SpeedLine, SpeedPoint } from '../highlights/types.ts';
+import { HOLD_MAX, HOLD_MIN, HOLD_SECONDS } from '../highlights/holds.ts';
+import type { CameraMode, EffectKey, EffectOf, FocusKey, Highlight, HighlightEffect, Hold, HoldCard, KeyedEffect, MovieItem, SpeedLine, SpeedPoint } from '../highlights/types.ts';
 import { nameOfSlot } from '../ui/players.ts';
-import { CAMERAS, killOf, setCamera, type CameraNow } from './cameras.ts';
+import { CAMERAS, eyesAfter, killOf, setCamera, wayDown, type CameraNow } from './cameras.ts';
 import { choice, clockText, line, navLine, ROUND, sliderLine } from './controls.ts';
 import type { CameraPics } from './pics.ts';
-import { copyToClip, copyToKill, cutTo, effectAt, fovOf, isWhole, killsIn, partAt, partsOf, SLOW_START, spanAt, wholeStretch, zoomOf, type EffectLine, type LineId, type Part, type Place, type RowId } from './rows.ts';
+import { CARD_TEXT, copyToClip, copyToKill, cutTo, effectAt, fovOf, isWhole, killsIn, partAt, partsOf, pauseAt, SLOW_START, spanAt, wholeStretch, zoomOf, type EffectLine, type LineId, type Part, type Place, type RowId } from './rows.ts';
 import { flights, isEyes, ownEffect, type Shot } from './shots.ts';
 
 const PAUSED_NOTE = 'Shows while the movie is paused and in the exported video.';
@@ -23,9 +24,10 @@ const ENDS_NOTE = 'To make it longer or shorter, drag the ends of its bar on the
 /** The cameras as their pictures name them. */
 const CAMERA_TEXT: Record<CameraMode, readonly [string, string]> = {
   pov: ['First person', 'Through the eyes of a player'],
-  victim: ['Victim\'s eyes', 'Through the eyes of the player who is killed'],
+  victim: ['Victim', 'Through the eyes of the player who is killed'],
   follow: ['Follow', 'Behind and above the player, looking where they look'],
   orbit: ['Orbit', 'Circles the player and keeps looking at them'],
+  above: ['From above', 'The map from high up, with everybody who is alive and the bomb'],
   path: ['Path', 'A camera you fly yourself, from keyframe to keyframe. Picked on an orbit or a follow camera it takes over their flight'],
 };
 const percent = (v: number): string => `${Math.round(v * 100)}%`;
@@ -53,8 +55,8 @@ export interface SettingsHost {
   rebuild: () => void;
 }
 
-/** What was taken off a place: the effect as it was, or the points of a slow stretch. */
-type Taken = { effect: HighlightEffect } | { points: SpeedPoint[] };
+/** What was taken off a place: the effect as it was, the points of a slow stretch, or the pause. */
+type Taken = { effect: HighlightEffect } | { points: SpeedPoint[] } | { hold: Hold };
 
 export class RowSettings {
   private app: StudioApp;
@@ -91,6 +93,8 @@ export class RowSettings {
       case 'xray': return this.xray(c);
       case 'hud': return this.hud(c);
       case 'blur': return this.blur(c);
+      case 'pause': return this.pause(c);
+      case 'alive': return [el('div.ep-hint', null, 'Everybody who is alive where it begins. Who falls after that gets a skull.'), note(ENDS_NOTE)];
     }
   }
 
@@ -114,8 +118,16 @@ export class RowSettings {
    *  get their part. */
   turnOn(row: LineId, c: Pick<RowContext, 'item' | 'clip' | 'place'>): void {
     const p = this.project;
-    if (c.place.kind === 'range' && p.marked().length > 1) { if (row === 'speed') p.slowDown(); else p.addEffect(row); return; }
+    if (c.place.kind === 'range' && p.marked().length > 1 && row !== 'pause') { if (row === 'speed') p.slowDown(); else p.addEffect(row); return; }
     const key = this.placeKey(row, c.item, c.place), old = this.taken.get(key);
+    if (row === 'pause') {
+      const was = old && 'hold' in old ? old.hold : null;
+      // (on a kill the picture alone stands still; at the start of something the question is who is left)
+      const card = was ? was.card : c.place.kind === 'kill' ? undefined : { kind: 'situation' } as const;
+      p.addHold(card, { item: c.item, demo: pauseAt(c.place, c.item) }, { seconds: was?.seconds, hideHud: was ? was.hideHud : card ? true : undefined });
+      this.taken.delete(key);
+      return;
+    }
     if (row === 'speed') {
       if (!old || !('points' in old) || !this.putPoints(c.item, old.points)) this.slow(c, null);
       p.commit();
@@ -154,6 +166,10 @@ export class RowSettings {
       p.emit();
       return;
     }
+    if (row === 'pause') {
+      if (c.part.hold) { this.taken.set(key, { hold: { ...c.part.hold } }); p.removeHold(c.item.id, c.part.hold.id); }
+      return;
+    }
     if (c.part.effect) this.taken.set(key, { effect: cloneEffect(c.part.effect) });
     this.without(c.item, [c.part.effect]);
   }
@@ -162,6 +178,7 @@ export class RowSettings {
   turnOffAll(row: LineId, item: MovieItem): void {
     const key = this.placeKey(row, item, { kind: 'clip' }), effects = partsOf(row, item).flatMap((x) => x.effect ?? []);
     if (row === 'speed') { this.project.sel = { kind: 'item', id: item.id, by: 'panel' }; this.project.resetSpeed(item.id); return; }
+    if (row === 'pause') { this.project.removeHolds(item.id); return; }
     this.taken.delete(key);
     this.without(item, effects);
   }
@@ -184,6 +201,13 @@ export class RowSettings {
   copyToKills(row: LineId, item: MovieItem, clip: Highlight, place: Place, part: Part, on: readonly MovieItem[]): void {
     const p = this.project;
     if (place.kind !== 'kill') return;
+    if (part.hold) {
+      const by = part.hold.time - place.kill.time;
+      for (const it of on) for (const kill of killsIn(p.clipOf(it), it)) if (kill !== place.kill) p.putHold(it, kill.time + by, part.hold);
+      p.changed();
+      p.commit();
+      return;
+    }
     const from = { kill: place.kill, clip }, covers = (s: { start: number; end: number }, t: number): boolean => t >= s.start - 0.02 && t <= s.end + 0.02;
     const points = row === 'speed' ? this.stretchOf(item, part) : [];
     for (const it of on) {
@@ -249,7 +273,8 @@ export class RowSettings {
       if (row === 'speed') {
         const edit = p.speedEditStart(it.id);
         if (edit) p.speedEditStep(edit, (l) => { l.points = []; return [addPoint(l, it.start, part.speed).id]; });
-      } else if (part.effect) {
+      } else if (part.hold) p.putHold(it, it.start, part.hold);
+      else if (part.effect) {
         it.effects = [...it.effects.filter((e) => e.type !== row), copyToClip(part.effect, { ...item, slot: clip.slot }, { ...it, slot: h.slot })];
       }
     }
@@ -311,7 +336,7 @@ export class RowSettings {
 
   // ------------------------------------------------------------ the rows
 
-  /** The five cameras as pictures of the moment, and the settings of the one that is on. */
+  /** The cameras as pictures of the moment, and the settings of the one that is on. */
   camera(c: CameraNow): HTMLElement[] {
     const tl = this.app.timeline!, p = this.project, { item, clip, shot } = c;
     const e = shot.effect, mode: CameraMode = e?.mode ?? 'pov', victims = victimsOf(clip), about = killOf(clip, shot, c.t);
@@ -336,6 +361,7 @@ export class RowSettings {
     if (mode === 'pov') who('Player', [clip.slot, ...playing], e?.slot ?? clip.slot, 'The player whose eyes these are');
     else if (mode === 'victim' && e) who('Victim', victims, e.slot, 'The player whose eyes these are');
     else if (e && isMoveMode(mode)) this.move(c, e, mode, who, out);
+    else if (e && mode === 'above') this.above(c, e, who, out);
     else if (e) this.path(c, e, out);
     return out;
   }
@@ -376,6 +402,21 @@ export class RowSettings {
       this.slider(nothing, 'Starts at', -180, 180, 5, Math.round(now.startAngle), side, (v) => set((m) => { m.startAngle = v; }),
         { normal: 0, title: 'Where on the circle the camera starts: 0 is behind the player, 90 at their right, 180 in front, -90 at their left' }),
       line('Direction', choice([['cw', 'Clockwise', 'Seen from above'], ['ccw', 'Counter-clockwise', 'Seen from above']] as const, clockwise ? 'cw' : 'ccw', (v) => { clockwise = v === 'cw'; turn(); this.host.rebuild(); })));
+  }
+
+  /** The map from above: who it is about, and whether it comes down to them. */
+  private above(c: CameraNow, e: EffectOf<'camera'>, who: (label: string, slots: number[], slot: number, title: string) => void, out: HTMLElement[]): void {
+    const can = eyesAfter(c, e.slot), { shot, item } = c, title = 'At its end the camera comes down to the player, and their own view opens there. What comes after it has to be in first person';
+    const b = vgCheck('Into the eyes', can && !!flights(shot).in, (v) => {
+      // (at the very end of the effect: that can lie under the camera beside it)
+      const own = v ? ownEffect(item, shot, this.project.world) ?? e : e;
+      if (v) own.move = { ...own.move, flyIn: Math.min(wayDown(this.project, item, own.end), (own.end - own.start) / 2) }; else delete own.move?.flyIn;
+      this.host.rebuild();
+    }, can ? title : `${title}. It is not here`);
+    b.input.disabled = !can;
+    b.input.dataset.k = 'set:flyIn';
+    who('Player', [c.clip.slot, ...victimsOf(c.clip)], e.slot, 'The player with the white ring, whose floor is shown where one lies over another');
+    out.push(line('At its end', el('div.ep-checks', null, b.label)), note('Names, health and the bomb are on it as far as the demo knows them.'));
   }
 
   /** A camera path: the fly camera, the path's keys and their field of view. */
@@ -521,6 +562,39 @@ export class RowSettings {
     else if (short) out.push(el('div.ep-note', null, `The length could not be kept: ${short.got.toFixed(2)} s now, it was ${short.wanted.toFixed(2)} s. The rest of the clip can only go from 0.1x to 4x.`));
     else if (part && c.place.kind !== 'clip') out.push(note('To make it longer or shorter, drag its points on the timeline.'));
     return out;
+  }
+
+  /** The moments at which the picture stands still, the length of one, and what is over it meanwhile. */
+  private pause(c: RowContext): HTMLElement[] {
+    const p = this.project, { item, part } = c, id = item.id, t = p.timeIn(id), all = partsOf('pause', item).flatMap((x) => x.hold ?? []);
+    const here = t === null ? null : all.find((h) => Math.abs(h.time - t) < 0.02) ?? null, now = part?.hold ?? null, n = now ? all.indexOf(now) + 1 : 0;
+    const go = (h: Hold | undefined): (() => void) | null => (h ? () => p.selectHold(id, h.id) : null);
+    const nav = navLine({
+      label: 'Pauses', what: 'pause', hint: !n, lit: !!here, key: 'P', why: 'The playhead is not in this clip',
+      text: n ? `Pause ${n} of ${all.length}, at ${this.clock(item, now!.time)}` : all.length ? `${all.length} pause${all.length === 1 ? '' : 's'}` : 'No pauses',
+      prev: t === null ? null : go([...all].reverse().find((h) => h.time < t - 0.012)), next: t === null ? null : go(all.find((h) => h.time > t + 0.012)),
+      toggle: here ? () => { p.removeHold(id, here.id); } : t !== null ? () => { p.addHold(); } : null,
+    });
+    let hold = now;
+    const card: HoldCard | undefined = now ? now.card : c.place.kind === 'kill' ? undefined : { kind: 'situation' };
+    /** A control is used: where there is no pause yet there is one now. */
+    const on = (): Hold | null => {
+      if (!hold) { this.born = true; this.host.quietly(() => { hold = p.addHold(card, { item, demo: pauseAt(c.place, item) }, card ? { hideHud: true } : {}); }); }
+      return hold;
+    };
+    const set = (to: Partial<Omit<Hold, 'id'>>): void => { const h = on(); if (h) this.host.quietly(() => { p.changeHold(id, h.id, to); }); };
+    const length = sliderLine({
+      label: 'Length', min: HOLD_MIN, max: HOLD_MAX, step: 0.1, value: now?.seconds ?? HOLD_SECONDS, normal: HOLD_SECONDS, text: (v) => `${v.toFixed(1)} s`, title: 'How long the picture stands still',
+      set: (v) => { set({ seconds: v }); this.host.edited(); }, done: () => this.done(),
+    });
+    const shows = choice([['none', 'Picture', 'The picture alone'], ['situation', CARD_TEXT.situation, 'Everybody who is alive on both sides, with health, weapon and bomb, the score and the time'],
+      ['result', CARD_TEXT.result, 'The same after the fight: who has fallen and by what, the kills, and how the round ended']] as const, card?.kind ?? 'none', (v) => {
+      set({ card: v === 'none' ? undefined : v === 'situation' ? { kind: v } : { kind: v, since: p.sinceOf(item, now?.time ?? pauseAt(c.place, item)) }, hideHud: v === 'none' ? undefined : true });
+      this.host.rebuild();
+    });
+    const box = vgCheck('Hide the HUD meanwhile', now ? !!now.hideHud : !!card, (v) => { set({ hideHud: v ? true : undefined }); this.host.rebuild(); });
+    box.input.dataset.k = 'set:hidehud';
+    return [nav, length, line('Shows', shows), line('', box.label), ...(now ? [note('Drag its bar on the timeline to another moment, or its right end to make it longer.')] : [])];
   }
 
   private xray(c: RowContext): HTMLElement[] {

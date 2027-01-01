@@ -23,6 +23,7 @@ import type {
 } from '../contract/types.ts';
 import { HUD_RGB, TEAM_RGB } from '../core/goldsrc.ts';
 import { canonicalWeapon, type HudSprites, type RGB } from './sprites.ts';
+import { StoryGraphics } from './story.ts';
 import { zoomFovAt } from '../render/zoom.ts';
 import { TimelineStats } from '../app/stats.ts';
 import {
@@ -53,6 +54,8 @@ export interface ScopeArcs { nw: HTMLCanvasElement; ne: HTMLCanvasElement; sw: H
 export interface HudImages {
   /** gfx/vgui/timer.tga: the stopwatch next to the round clock in the spectator panel. */
   timer: HTMLCanvasElement | null;
+  /** gfx/vgui/terror.tga ...: the pictures of the team menu by name (src/hud/story.ts). */
+  classes?: ReadonlyMap<string, HTMLCanvasElement>;
 }
 
 const MIN_ALPHA = 100;
@@ -286,6 +289,8 @@ export class CsHudImpl implements CsHud {
   private cfg: HudConfig;
   private scope: ScopeArcs | null;
   private images: HudImages;
+  /** The graphics over a clip: the pause with the situation, the names on the map from above, who is left. */
+  readonly story: StoryGraphics;
   /** The chat lines of a timeline laid out for one font / width / colour (key), with what was on
    *  screen after every change. */
   private chatCache = new WeakMap<DemoTimeline, { key: string; lines: ChatRun[][]; states: ChatState[]; times: number[] }>();
@@ -296,6 +301,7 @@ export class CsHudImpl implements CsHud {
     this.cfg = cfg;
     this.scope = scope;
     this.images = images;
+    this.story = new StoryGraphics(sprites, images.classes ?? new Map(), (t) => this.localize(t));
   }
 
   get config(): Readonly<HudConfig> { return this.cfg; }
