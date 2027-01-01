@@ -358,7 +358,8 @@ function clutchesOf(tl: DemoTimeline, round: RoundInfo, deaths: KillEvent[]): Cl
     if (mates.length > 1) continue;
     if (mates.length === 0) return [];
     const enemies = tl.aliveAt(enemy, at).filter((s) => !dead.has(s)).length;
-    if (enemies < CLUTCH_MIN_ENEMIES) return [];
+    // (nobody can fight yet: the server has killed them, or they have left)
+    if (enemies < CLUTCH_MIN_ENEMIES || k.time < round.freezeEndTime) return [];
     const slot = mates[0];
     const diedLater = deaths.some((d) => d.victim === slot && d.time > k.time && d.time <= round.endTime);
     return diedLater ? [] : [{ slot, moment: k.time, enemies }];
