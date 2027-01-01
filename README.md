@@ -48,6 +48,23 @@ This is how the movie at the top was made: one play, four cameras.
   <img src="docs/images/edit.webp" width="838" alt="The Edit screen while the movie from the top of this page plays: the view, the timeline with the cameras and the speed line, and the panel with the four cameras and the effects">
 </picture>
 
+## Shows who is still alive, and where
+
+Somebody who was not in the match does not know how many are still alive, or where. Click a clip and then **Add buildup...**: the
+picture stops and shows everybody who is alive, with their health and weapons, and the map from above shows where they are. Long
+waits go by fast, and at the end you see how the round went.
+
+In a demo of your own the program does not know the health of the enemies, nor where most of them are. It leaves both out.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/buildup.jpg">
+  <source media="(max-width: 600px)" type="image/avif" srcset="docs/images/buildup-small.avif">
+  <source type="image/avif" srcset="docs/images/buildup.avif">
+  <img src="docs/images/buildup.webp" width="838" alt="A clutch on de_inferno: the picture stops and shows 1 v 3 with everybody's health and weapons, the map from above shows the four players and the planted bomb, then the last Terrorist shoots all three, and the last picture says: Terrorists Win! 3 kills in 1.9 seconds">
+</picture>
+
+<p align="center"><sub>From an HLTV demo, made with that one click. It has no long wait in it, and its start and end are cut shorter here.</sub></p>
+
 ## Looks like the game
 
 Left of the line is the real game, right of it is this program. Same demo, same moment. Your own crosshair, brightness and models
@@ -62,7 +79,7 @@ are in the video, too.
 ## Saves a video
 
 The kills you keep become one movie, or each a video of its own: an MP4 with the game's sound, 16:9, 4:3 or vertical, up to 4K
-and 240 frames a second. The program cannot add music or titles. For that, open the MP4 in any video editor.
+and 240 frames a second. The program cannot add music or text of your own. For that, open the MP4 in any video editor.
 
 You can also save a kill as a small `.dem` and send it to a friend, who watches it in the game.
 

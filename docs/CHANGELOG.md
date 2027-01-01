@@ -3,26 +3,31 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [3.8.0] - 2027-01-01
 
 ### Added
 
-- "Add buildup" on the Clips and the Edit screen shows what led to a clip, in one click. The clip begins earlier, the picture stops
-  and shows who is left on both sides, and the map from above shows where everybody is. Long waits go by fast, and at the end the
-  picture stops once more and says how it ended. All of these are ordinary edits that can be moved, changed or taken off, and together
-  they are one step to undo.
-- A camera from above. It shows the map from high up with everybody who is alive, their health and the bomb, and can come down into
-  the player's eyes at its end. It is the sixth picture of the cameras, and the key 6.
-- Pauses. The picture stands still for up to 10 seconds: alone, with who is left on both sides, or with how it ended. They have a
-  line of their own in the Edit panel and on the timeline, and the key P.
-- "Players left", a line of faces at the top of the picture: who was alive when it began, with a skull on everybody who has fallen
-  since.
+- "Add buildup" on the Clips and the Edit screen shows with one click who is still alive, where they are and how the round ended. The
+  clip begins earlier, the picture stops and shows everybody who is still alive in both teams, and the map from above shows where they
+  are. Long waits go by fast, and at the end the picture stops once more and shows how the round went. All of these are ordinary edits
+  that can be moved, changed or removed, and together they are one step to undo.
+- A camera from above. It shows the map from high up with everybody who is alive, their health and the bomb. At its end it can go down
+  to the player, until one sees through their eyes. Its key on the Edit screen is 6.
+- Pauses. The picture stands still, without sound, for up to 10 seconds. It can also show who is still alive in both teams, or how the
+  round ended. Pauses have a row of their own in the Edit panel and on the timeline, and the key P.
+- "Players left", a row of faces at the top of the picture: everybody who was alive when the effect began, with a skull on those who
+  have died since.
+
+In a demo that a player recorded the program does not know the health of the enemies, nor where most of them are. It leaves both out.
+
+Older versions of the program open such edits, too, but without the pauses, the camera from above and the row of faces. The rest is as
+it was.
 
 ### Fixed
 
-- In HLTV demos the program did not know who plants and who defuses the bomb, and in some nobody's health. Now it does: the clips
-  of a clutch show the work with the bomb, and the list of players has the health of everybody.
-- A round in which somebody was alone before the players could move is no clutch any more.
+- In HLTV demos the program did not know who plants and who defuses the bomb, and in some of them it did not know anybody's health.
+  Now it does: the clip of a clutch shows the player planting or defusing, and the list of players has the health of everybody.
+- A player who is the last one of their team already before anybody can move, in the freeze time, gets no clutch for that round any more.
 
 ## [3.7.0] - 2027-01-01
 
@@ -895,6 +900,7 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
+[3.8.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.8.0
 [3.7.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.7.0
 [3.6.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.6.0
 [3.5.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.5.0

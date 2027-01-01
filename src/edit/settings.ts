@@ -96,7 +96,7 @@ export class RowSettings {
       case 'hud': return this.hud(c);
       case 'blur': return this.blur(c);
       case 'pause': return this.pause(c);
-      case 'alive': return [el('div.ep-hint', null, 'Everybody who is alive where it begins. Who falls after that gets a skull.'), note(ENDS_NOTE)];
+      case 'alive': return [el('div.ep-hint', null, 'Everybody who is alive where it begins. Who dies after that gets a skull.'), note(ENDS_NOTE)];
     }
   }
 
@@ -589,8 +589,8 @@ export class RowSettings {
       label: 'Length', min: HOLD_MIN, max: HOLD_MAX, step: 0.1, value: now?.seconds ?? HOLD_SECONDS, normal: HOLD_SECONDS, text: (v) => `${v.toFixed(1)} s`, title: 'How long the picture stands still',
       set: (v) => { set({ seconds: v }); this.host.edited(); }, done: () => this.done(),
     });
-    const shows = choice([['none', 'Picture', 'The picture alone'], ['situation', CARD_TEXT.situation, 'Everybody who is alive on both sides, with health, weapon and bomb, the score and the time'],
-      ['result', CARD_TEXT.result, 'The same after the fight: who has fallen and by what, the kills, and how the round ended']] as const, card?.kind ?? 'none', (v) => {
+    const shows = choice([['none', 'Picture', 'The picture alone'], ['situation', CARD_TEXT.situation, 'Everybody who is still alive in both teams, with health, weapon and bomb, the score and the time'],
+      ['result', CARD_TEXT.result, 'The same after the fight: who died and by what, the kills, and how the round ended']] as const, card?.kind ?? 'none', (v) => {
       set({ card: v === 'none' ? undefined : { kind: v }, hideHud: v === 'none' ? undefined : true });
       this.host.rebuild();
     });

@@ -18,7 +18,7 @@ import { hasMore, hasSpeed } from './speedline.ts';
 import type { DraftItem, Highlight, HighlightEffect, HoldCard, SpeedLine, SpeedPoint, Stretch } from './types.ts';
 
 /** What its button says. */
-export const BUILDUP_TITLE = 'The clip begins earlier, stops to show who is left on both sides, and goes on with the map from above. Long waits go by fast, and it ends on how the round turned out. Everything of it can be changed afterwards';
+export const BUILDUP_TITLE = 'The clip begins earlier, stops to show who is still alive in both teams, and goes on with the map from above. Long waits go by fast, and it ends with how the round went. You can change all of it afterwards';
 
 export const NO_BUILDUP_TITLE = 'There is nothing to tell about this clip. It lies in no round or has kills in two, it is shorter than a second, or its player has nobody to fight where it begins';
 

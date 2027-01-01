@@ -99,6 +99,8 @@ your sight are hidden. Tick **Show ... outside view** above the pictures to see 
 - Tick a clip to keep it for the movie, or throw it away.
 - To add your own clip, go back to the demo, move to the moment, press **I** (mark in) and **O** (mark out), then
   click **Add clip**.
+- **Add buildup...** keeps the clip for the movie, opens it on the Edit screen and shows in it who is still alive, where they are and
+  how the round ended: see [Add buildup](#add-buildup).
 - **Export this clip...** sends one clip straight to Export.
 - **Share this clip...** opens the window that uploads it and gives you a link: see [Share a clip](#share-a-clip).
 
@@ -120,42 +122,52 @@ The panel on the right is about the clip under the playhead:
   player's eyes before it, look at the enemy, see it through the enemy's eyes, or show it once more after the clip in
   slow motion. Drag the border between two cameras to move it. With **A camera that you fly yourself** you fly
   somewhere (W A S D and the mouse) and press **C**; go on in time, fly on, and press **C** again. **From above** shows the map from
-  high up with everybody who is alive, and can come down into the player's eyes at its end.
+  high up with everybody who is alive. At its end the camera can go down to the player, until you see through their eyes.
 - **The board has a line for each effect and a square for each kill.** Click a square to put the effect on that kill,
   or use **Whole clip**. For any other part, drag over it on an empty line of the timeline, or set **Mark in** and
   **Mark out**. How long an effect lasts you change on the timeline too: drag the ends of its bar, for a zoom its
-  keyframes, and for slow motion its points.
+  keyframes, and for slow motion its points. In a pause at the end of a clip an effect is on all the time or not at all: it is on
+  when you drag its end past the middle of the pause.
 - **Below are the settings of what you clicked.** **Copy ... to** puts the same on the other kills or on every clip,
   **Reset clip** makes the clip raw again, and **Hold to see raw clip** shows it without its effects.
 
-### What led to it: Add buildup
+### Add buildup
 
-A clip begins shortly before its first kill. Somebody who was not in the match does not know what is at stake. **Add buildup**, at the
-picked clip on the Clips screen and at the top of the clip on the Edit screen, adds that in one click:
+A clip begins shortly before its first kill. Somebody who was not in the match does not know how many are still alive, or where they
+are. On the Clips screen click **Add buildup...** in the box of the picked clip, or on the Edit screen **Add buildup** next to
+**Add camera**. One click adds all of this:
 
-- The clip begins earlier. In a clutch that is when the last ones of the team fall.
-- The picture stops and shows who is left on both sides, with health, weapon and bomb, the score and the time.
-- The map from above shows where everybody is, and comes down into the player's eyes.
+![Four pictures of one clip: 1 v 3 with the health and the weapons of everybody, the map from above with the four players and the planted bomb, the fight with the row of faces at the top, and "Terrorists Win! 3 kills in 1.9 seconds" with the three who died in grey](images/buildup-moments.webp)
+
+- The clip begins earlier: in a clutch when the last teammate dies, otherwise a few seconds before the first fight.
+- The picture stops and shows who is still alive in both teams, with health, weapon, bomb and defuse kit, the score and the time.
+- The map from above shows where everybody is. Then the camera goes down to the player, and you see through their eyes again. When
+  the fight goes on at once, time nearly stands still meanwhile.
 - A long wait goes by fast, seen from above. Of a very long one only the end is shown.
-- A line of faces at the top says who is still alive, with a skull on everybody who has fallen.
-- At the end the picture stops once more and says how it ended.
+- A row of faces at the top shows who is still alive, with a skull on everybody who has died.
+- At the end, in a clutch when the round is over, the picture stops once more and shows who died and how the round went.
 
-All of these are ordinary edits. You can move, change or take off each of them, **Undo** takes everything out again in one step, and
-what you have done in the clip before stays. In a demo that a player recorded, and not an HLTV, the health of the enemies and the
-places of most of them are not known. They are left out.
+All of these are ordinary edits. You can move, change or remove each of them, and **Undo** removes all of them in one step. Edits
+that you made in the clip before are kept when you add the buildup.
 
-The effects:
+In a demo that a player recorded (not an HLTV demo) the program does not know the health of the enemies, nor where most of them are.
+It leaves both out.
+
+The button is grey when the clip has its buildup already, and when there is nothing to show: the clip is not in a round, has kills in
+two rounds or is shorter than a second, or its player is dead already or has no enemy left.
+
+### The effects
 
 | Effect | What it does |
 |---|---|
 | Zoom | Closer on a kill, eased in and out |
 | Focus | Depth of field: one player or one distance is sharp, the rest blurs as through a lens |
 | Speed | Slow motion or faster, with a speed line you can bend |
-| Pause | The picture stands still for up to 10 seconds: alone, with who is left on both sides, or with how it ended |
+| Pause | The picture stands still, without sound, for up to 10 seconds. It can also show who is still alive in both teams, or how the round ended |
 | X-ray | The players through walls, steady or as a flash |
 | Hide HUD | Without health, money and ammo, the kill feed or the crosshair, as you like |
 | Motion blur | Every picture of the video is averaged from many moments of the demo, as a camera does it |
-| Players left | A line of faces at the top: who was alive when it began, with a skull on everybody who has fallen since |
+| Players left | A row of faces at the top: everybody who was alive when the effect began, with a skull on those who have died since |
 
 Edits are saved for each demo, can be undone, and are only rendered when you export. They belong to the demo itself,
 so you can move or rename it. While you work, an earlier version is kept every ten minutes, one from before you began,
@@ -325,7 +337,7 @@ a second, and about 20 seconds at 1280x720 and 30. The Export screen says about 
 On the Clips screen click a clip, then **Export this clip...** and **Add to queue**. Do that for each clip. **Render all** then
 makes all the videos.
 
-**Can I put music or titles on the video?**
+**Can I put music or text of my own on the video?**
 Not here. Export the video and add them in a video editor.
 
 **Can one movie have clips from several demos?**
