@@ -40,6 +40,13 @@ test('how it ended: who fell by what, the kills in a row, the reason and the sco
   assert.equal(early.reason, null, 'the round is not over'); assert.deepEqual(early.score, { T: 8, CT: 4 }); assert.equal(early.kills, 3);
 });
 
+test('gone without a kill: the bomb took them', () => {
+  const tl = match(), alive = tl.aliveAt.bind(tl);
+  tl.aliveAt = (team, t) => alive(team, t).filter((s) => s !== 1 || t < 261);
+  assert.deepEqual(resultAt(tl, 1, 225, 262)!.fallen.get(1), { weapon: '', headshot: false, mine: false });
+  assert.equal(resultAt(match(), 1, 225, 262)!.fallen.has(1), false);
+});
+
 test('the kills in words', () => {
   assert.equal(killsText(0, null), '');
   assert.equal(killsText(1, null), '1 kill');

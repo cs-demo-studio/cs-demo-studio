@@ -112,6 +112,7 @@ function scoreBefore(T: number, CT: number, winner: Team | null): Record<Side, n
   return { T: Math.max(0, T - (winner === 'T' ? 1 : 0)), CT: Math.max(0, CT - (winner === 'CT' ? 1 : 0)) };
 }
 
+/** `weapon` '': the demo has no message of it (the bomb took them, or they left). */
 export interface Fallen { weapon: string; headshot: boolean; /** The player of the clip did it. */ mine: boolean }
 
 export interface Result {
@@ -135,6 +136,7 @@ export function resultAt(tl: DemoTimeline, slot: number, since: number, time: nu
   if (!before || !me) return null;
   const then = tl.kills.filter((k) => k.time > since && k.time <= time && k.round === round?.number), fallen = new Map<number, Fallen>();
   for (const k of then) if (!fallen.has(k.victim)) fallen.set(k.victim, { weapon: k.weapon, headshot: k.headshot, mine: k.killer === slot });
+  for (const f of [me, ...before.mates, ...before.enemies]) if (!fallen.has(f.slot) && !tl.aliveAt(f.team, time).includes(f.slot)) fallen.set(f.slot, { weapon: '', headshot: false, mine: false });
   const mine = then.filter((k) => k.killer === slot && before.enemies.some((e) => e.slot === k.victim)), over = !!round && round.endTime <= time;
   return {
     before, me, fallen, kills: mine.length, run: bestRun(mine),

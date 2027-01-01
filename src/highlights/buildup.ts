@@ -125,11 +125,11 @@ export function buildupOf(tl: DemoTimeline, h: Pick<Highlight, 'slot' | 'round' 
   let at = pause, beside = B.eyes;
   const mapEnd = Math.min(pause + B.map, (later[0] ?? end) - B.eyes);
   if (mapEnd - pause >= B.mapLeast) {
-    const length = mapEnd - pause - 0.05;
-    above.push({ start: round3(pause + 0.05), end: round3(mapEnd), flyIn: B.down, speed: nice(clamp(length / (B.map / B.mapSpeed), 1, B.mapSpeed)), kind: 'map' });
+    const length = mapEnd - pause;
+    above.push({ start: round3(pause + 0.001), end: round3(mapEnd), flyIn: B.down, speed: nice(clamp(length / (B.map / B.mapSpeed), 1, B.mapSpeed)), kind: 'map' });
     at = mapEnd;
     beside = B.afterMap;
-  } else if ((later[0] ?? end) - pause > B.slow + 0.1) above.push({ start: round3(pause + 0.05), end: round3(pause + 0.05 + B.slow), flyIn: B.slowDown, speed: B.slowSpeed, kind: 'slow' });
+  } else if ((later[0] ?? end) - pause > B.slow + 0.1) above.push({ start: round3(pause + 0.001), end: round3(pause + B.slow), flyIn: B.slowDown, speed: B.slowSpeed, kind: 'slow' });
   const told = acts.filter((t) => t > pause + 0.05).sort((a, b) => a - b).map((t): Stretch => {
     if (!h.kills.some((k) => k.time === t)) return { start: t, end: t };
     let from = t;

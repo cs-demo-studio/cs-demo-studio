@@ -274,6 +274,8 @@ export function smoothstep(x: number): number {
 }
 
 const finite = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x);
+/** So soon after a pause (demo seconds) a camera is the one that comes after it. */
+const AT_ONCE = 0.0015;
 
 // ---------------------------------------------------------------- speed line
 
@@ -554,7 +556,9 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
       xrayGlow = lv.glow;
       break;
     }
-    const camera = p.cameraAt(demoTime);
+    // (right after a pause a camera that begins a thousandth later is on at once: no picture of the one before flashes up)
+    const fresh = still && !still.hold && demoTime - still.demoStart < AT_ONCE && p.segments[p.segments.indexOf(still) - 1]?.hold;
+    const camera = p.cameraAt(fresh ? still.demoStart + AT_ONCE : demoTime);
     const firstPerson = camera.mode === 'pov';
     const fov = firstPerson ? p.fovAt(demoTime) : camera.mode === 'free' && finite(camera.fov) ? camera.fov : FOV_NORMAL;
     // the HUD rule of the whole export goes on top of the clip's own HUD effects. (The map from above is nobody's screen: it

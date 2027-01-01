@@ -191,7 +191,9 @@ electron/       installed program
   preload.cjs, splash/    what the pages get of the program; the start screen
   vite.config.ts, build/  how main.ts is built; the icon and the installer's own steps
 src/hud/, src/audio/    CS 1.6 HUD and game sound
+  situation.ts, story.ts  what the graphics over a clip say, and how they are drawn
 src/highlights/ highlight detection, the project (clips, movie, undo, saving), the Clips screen
+  buildup.ts, holds.ts    what led to a clip, laid on it as edits; the pauses of a speed line
 src/edit/       the Edit screen
   panel.ts, controls.ts, pics.ts    the side panel, its controls and its small pictures
   rows.ts, settings.ts    the lines of its board (names, colours, places) and their settings
@@ -201,6 +203,7 @@ src/export/     the Export screen
 src/clips/      render and export engine
   src/clips/campath.ts    camera paths and field of view keys: the camera at a demo time
   src/clips/moves.ts      the orbit and follow cameras at a demo time
+  src/clips/above.ts      the map from above: its camera, and the floors of a map that are played on
   src/clips/speed.ts      the speed line: the speed at a demo time, demo time <-> video time
   src/clips/blur.ts       motion blur and depth of field: the pictures a frame is averaged from
   src/clips/focus.ts      depth of field: the focus at a demo time, the lens
@@ -486,7 +489,7 @@ the cameras of the picked clip, the board, the settings, and the buttons that ne
   takes off what is on there (`Project.panelPick`). When something else is on at the same place, nothing is
   picked after that, so a second Delete does not take it as well.
 - A slider that is held stays the same element until it is let go (`hold`), whatever else changes.
-- `ROWS` in `rows.ts` is the only list of the seven things a clip can have: their order, names and
+- `ROWS` in `rows.ts` is the only list of the nine things a clip can have: their order, names and
   colours in the panel and on the timeline. `Project.openRow` is the one whose settings are open; the
   timeline lights its lane.
 - A `Place` is where an effect goes: a kill, the whole clip or the marked range. On a kill it covers a
@@ -648,6 +651,50 @@ same time on screen as the steps did (counted inside the item when the item cuts
 item comes out as long as it was to within a millisecond. Where the old plan cannot be told that
 way (the ramps of two overlapping effects crossing each other) the line repeats the old steps one
 by one, with many points but exactly the old speed at every moment.
+
+### Pauses
+
+A speed line can have `holds` (`Hold`: a demo time and seconds of video). There the demo stands still while the video goes on.
+In the clock a hold is a stretch whose demo start and end are one moment (`withHolds`), so one demo time can have many video times:
+`momentAt` gives the demo time and how long it has been on the screen, and `outAt(demo, into)` finds the one that is meant. The
+speed of such a stretch is the one before it and never 0, because the step from one picture to the next comes from it. An export
+draws the 3D picture of a hold once. The sound is silent in it, and goes on as if the pause were not there.
+
+A hold can carry a card (`HoldCard`): who is left, or how it ended since a demo time. What is on it is not stored, it comes from the
+demo when it is drawn. Versions before 3.8 drop the holds of saved edits and keep the rest.
+
+## The buildup
+
+"Add buildup" (`Project.addBuildup`) lays what led to a clip on it: a pause with who is left, the map from above, long waits fast,
+a line of faces, and a pause with how it ended. `buildupOf` in `src/highlights/buildup.ts` works it out from the demo, and
+`withBuildup` turns it into ordinary edits, so nothing in the saved data says that a clip has one. `BUILDUP` has the numbers.
+
+- The moment that counts is when the last one of the team falls (`leftAlone`), as long as nobody else falls between that and the
+  clip. The clip then begins before the last ones fall. Without such a moment the picture stops soon after the clip has begun, early
+  enough for the map and 2.5 seconds in the player's eyes before the first fight.
+- The map comes right after the pause. When the fight goes on at once there is no time for it: then 0.3 seconds of the demo play at
+  a tenth of the speed, which are three seconds of video.
+- A wait is what lies between two things the clip is about (a kill with the shots that lead to it, the work with the bomb, the end of
+  the round). One of 8 seconds or more is shown from above at up to 4x. Of one longer than 24 seconds only the end is shown, and of
+  less when the clip gets longer than a minute.
+- In a clip that somebody has worked on everything stays: a camera that is there keeps its place, and a clip with speeds of its own
+  gets no fast waits.
+
+On 2,892 clips of 32 demos no kill is seen from above or cut out, there are at least 2.4 seconds in the player's eyes before each,
+and no clip gets longer than 66 seconds.
+
+**The map from above** (`src/clips/above.ts`, `src/render/above.ts`) is a camera 24,000 units up that looks straight down, so the map
+looks flat. Its way over a span is worked out once: everybody alive is in the picture, the map is turned by a quarter when that fits
+better, in all pictures of a clip alike. Seen from there a map is all roofs. So `playedGround` walks from where the players stand over
+everything they could walk, jump or fall to, and remembers the height of the floor in squares of 32 units. The surfaces of the map
+leave out what is more than 76 units above the floor of its square, and everything where nobody can be (`CUT_GLSL`). Where one floor
+lies over another, the one of the clip's player is shown. A second pass fills the holes, which are the walls, with one colour and
+draws a line round every floor.
+
+**The graphics** (`src/hud/story.ts`) are drawn on the clip's own picture, after the HUD, so a transition takes them along. They use
+what the person's game has: the digits and icons of the HUD and the pictures of the team menu (`gfx/vgui/*.tga`). What is missing
+there is left out, and so is what the demo does not know (`src/hud/situation.ts`): in a player's own recording that is the health of
+the enemies, and where most of them are.
 
 ## Motion blur and depth of field
 
@@ -1847,8 +1894,8 @@ Up/Down previous/next clip edge, Home/End, I / O range for new effects, Q / W tr
 the clip under the playhead to the playhead, S split, M marker, Delete or Backspace takes off what is
 picked (clip, effect, key, speed point, marker, camera, transition), Escape clears the picks and the
 range, F fly camera on / off, C camera key at the playhead (fly camera on), V field of view key at the
-playhead (fly camera off), G focus key and R speed point at the playhead, N new camera at the playhead
-or on the range, 1 to 5 the camera at the playhead (first person, victim's eyes, follow, orbit, path).
+playhead (fly camera off), G focus key, R speed point and P pause at the playhead, N new camera at the playhead
+or on the range, 1 to 6 the camera at the playhead (first person, victim's eyes, follow, orbit, path, from above).
 While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split.
 
 ## Testing

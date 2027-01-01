@@ -309,11 +309,6 @@ const DEATH_SINK = 0.5;
  * from the timeline at the asked time: a pure function of demo time.
  */
 export function moveWorld(tl: DemoTimeline, map: MapModel | null): MoveWorld {
-  const above: AboveWorld = {
-    livingAt: (time) => tl.sample(time).players.filter((p) => p.present && p.alive && (p.team === 'T' || p.team === 'CT')).map((p) => ({ slot: p.slot, at: p.origin })),
-    bombAt: (time) => tl.sample(time).entities.find((e) => /(^|\/)w_c4\.mdl$/i.test(e.model))?.origin ?? null,
-    trace: (from, to) => (map ? map.traceLine(from, to).fraction : 1),
-  };
   return {
     headAt(slot, time) {
       const p = tl.playerAt(slot, time);
@@ -344,8 +339,23 @@ export function moveWorld(tl: DemoTimeline, map: MapModel | null): MoveWorld {
     trace(from, to) {
       return map ? map.traceLine(from, to).fraction : 1;
     },
-    above: () => above,
+    above: () => aboveWorld(tl, map),
   };
+}
+
+/** What the camera from above asks: one and the same for a demo and its map, because the floors that are worked out for it are kept
+ *  with it (every edit makes a plan of its own). */
+const aboves = new WeakMap<DemoTimeline, { map: MapModel | null; world: AboveWorld }>();
+function aboveWorld(tl: DemoTimeline, map: MapModel | null): AboveWorld {
+  const known = aboves.get(tl);
+  if (known && known.map === map) return known.world;
+  const world: AboveWorld = {
+    livingAt: (time) => tl.sample(time).players.filter((p) => p.present && p.alive && (p.team === 'T' || p.team === 'CT')).map((p) => ({ slot: p.slot, at: p.origin })),
+    bombAt: (time) => tl.sample(time).entities.find((e) => /(^|\/)w_c4\.mdl$/i.test(e.model))?.origin ?? null,
+    trace: (from, to) => (map ? map.traceLine(from, to).fraction : 1),
+  };
+  aboves.set(tl, { map, world });
+  return world;
 }
 
 export class CameraController {
