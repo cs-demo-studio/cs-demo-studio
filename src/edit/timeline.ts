@@ -317,7 +317,7 @@ export class MovieTimeline {
           .map((k, i) => ({ id: k.id, time: k.time, n: i + 1 }))
           .filter((k) => k.time >= item.start && k.time <= item.end)
           .map((k) => ({ id: k.id, t: project.outOf(item.id, k.time), n: k.n }));
-        bars.push({ item, effect, a: project.outOf(item.id, from), b: project.outOf(item.id, to), keys });
+        bars.push({ item, effect, a: project.outOf(item.id, from), b: project.outOfEnd(item.id, to), keys });
       }
     }
     this.cache = { version: this.version, len: cells.length ? plan!.duration : 0, cells, byItem, bars, stills, marks: cells.length ? project.timelineMarks() : [] };
@@ -778,6 +778,14 @@ export class MovieTimeline {
     return piece.demoAt(t - piece.outStart);
   }
 
+  /** The same for the end of an effect. The pause that ends a clip has no demo after it: from its middle on it is the end of the clip,
+   *  before that the moment in front of the pause. */
+  private endAt(itemId: string, x: number): number | null {
+    const demo = this.demoAt(itemId, x), piece = this.project.pieceOf(itemId), last = piece?.segments.at(-1);
+    if (demo === null || !piece || !last?.hold || demo < last.hold.time - 1e-6) return demo;
+    return this.tOf(x) - piece.outStart > (last.outStart + last.outEnd) / 2 ? piece.clip.demoEnd : last.hold.time - 0.001;
+  }
+
   /** The cursor and the tooltip for the place under the mouse. */
   private hover(x: number, y: number): void {
     const c = this.canvas;
@@ -965,7 +973,7 @@ export class MovieTimeline {
     }
     const item = p.item(d.item);
     const e = item?.effects.find((f) => f.id === d.id);
-    const demo = this.demoAt(d.item, x);
+    const demo = d.mode === 'end' ? this.endAt(d.item, x) : this.demoAt(d.item, x);
     if (!item || !e || demo === null) return;
     const a = e.start, b = e.end;
     if (d.mode === 'move') moveEffect(e, demo - d.grab, item.start, item.end);

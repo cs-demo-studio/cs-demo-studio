@@ -32,7 +32,10 @@ export function shotsOf(item: Pick<MovieItem, 'start' | 'end' | 'effects'>): Sho
     const last = out[out.length - 1];
     if (last && last.effect === effect) last.end = end; else out.push({ start, end, effect });
   }
-  return out.length ? out : [{ start: item.start, end: item.end, effect: null }];
+  const last = out[out.length - 1];
+  if (!last) return [{ start: item.start, end: item.end, effect: null }];
+  if (item.end - last.end < SAME) last.end = item.end;
+  return out;
 }
 
 export function shotIndexAt(shots: readonly Shot[], t: number): number {

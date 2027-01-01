@@ -152,3 +152,22 @@ test('a key that was dragged can be taken again where it is now, and not where i
   assert.equal(p.picked(), first.id);
   p.mouse('pointercancel', now[1], now[2]);
 });
+
+test('the end of an effect is dragged into the pause that ends the clip: on in it from its middle on, and the bar says so', async () => {
+  const { s, app, project } = await studio('edit'), part = new MovieTimeline(app, project), canvas = el(part.el).querySelector('canvas')!;
+  body().append(el(part.el));
+  const [item] = project.items(); project.addHold({ kind: 'result' }, { item, demo: item.end }, { seconds: 4 });
+  item.effects.push({ id: 'x', type: 'xray', start: item.start + 1, end: item.start + 3, strength: 1, look: 'steady' }); project.changed(); project.commit(); s.run(2);
+  const t = part as unknown as { layout(): { bars: { effect: { type: string }; a: number; b: number }[] }; xOf(t: number): number; laneY(lane: string): number }, bar = () => t.layout().bars.find((b) => b.effect.type === 'xray')!;
+  const pause = project.outOf(item.id, item.end - 0.001), end = project.outOf(item.id, item.end), xray = () => project.items()[0].effects.find((e) => e.type === 'xray')!;
+  const drag = (to: number): void => {
+    const y = t.laneY('xray') + 5, mouse = (type: string, x: number) => canvas.dispatchEvent(new SmallEvent(type, { button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y, offsetX: x, offsetY: y }));
+    const from = t.xOf(bar().b); mouse('pointerdown', from); mouse('pointermove', (from + t.xOf(to)) / 2); mouse('pointermove', t.xOf(to)); mouse('pointerup', t.xOf(to)); s.run(2);
+  };
+  assert.ok(Math.abs(end - pause - 4) < 1e-6);
+  const on = (at: number): boolean => project.moviePlan()!.at(at).layers[0].xray;
+  drag(pause + 3); assert.deepEqual([xray().end, bar().b, on(pause + 2)], [item.end, end, true]);
+  drag(pause + 1); assert.ok(Math.abs(xray().end - (item.end - 0.002)) < 1e-6 && Math.abs(bar().b - pause) < 0.01 && !on(pause + 2), `${xray().end} ${bar().b}`);
+  drag(pause - 2); assert.ok(Math.abs(xray().end - (item.end - 2)) < 0.05, `${xray().end}`);
+  el(part.el).remove();
+});

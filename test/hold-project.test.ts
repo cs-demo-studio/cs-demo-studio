@@ -4,6 +4,7 @@ import { outputLength } from '../src/clips/speed.ts';
 const videoLength = (it: { speed?: never; start: number; end: number }) => outputLength(it.speed, it.start, it.end);
 import { clampHold } from '../src/highlights/holds.ts';
 import { makeSidecar, partFromSidecar, readSidecar, demoRangeOf } from '../src/highlights/demoexport.ts';
+import { shotsOf } from '../src/edit/shots.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { checkProject, readProject, workText } from '../src/highlights/record.ts';
 import { disk, open, timeline, wait } from './hold-stand.ts';
@@ -146,6 +147,12 @@ test('the faces go along with the end of the clip, and an effect marked within t
   p.trimItem(i().id, 'end', end + 1.5); p.commit(); await wait(20);
   near(i().effects.find((e) => e.type === 'alive')!.end, end + 1.5, 1e-6);
   const whole = p.movieLength();
+  // a camera that goes up to the last moment that is shown is the last one of the clip
+  const cameras = shotsOf({ start: 100, end: 106, effects: [{ id: 'c', type: 'camera', mode: 'orbit', slot: 1, start: 103, end: 105.999 }] });
+  assert.deepEqual(cameras.map((c) => [c.start, c.end, c.effect?.id]), [[100, 103, undefined], [103, 106, 'c']]);
+  // a range up to the end of the movie, and one up to where the last pause begins: that is another thing
+  p.range = { a: whole - 5, b: whole }; near(p.marked()[0].end, i().end, 1e-6);
+  p.range = { a: whole - 5, b: whole - 3 }; near(p.marked()[0].end, i().end - 0.002, 1e-6);
   p.range = { a: whole - 2, b: whole - 1 };
   const [m] = p.marked(); near(m.end, i().end, 1e-6); near(m.end - m.start, 0.1, 1e-3);
   assert.ok(p.addEffect('xray')); await wait(20);

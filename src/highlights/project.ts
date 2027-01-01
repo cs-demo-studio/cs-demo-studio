@@ -1073,6 +1073,13 @@ export class Project {
     return Math.min(p.outEnd, p.outStart + p.outAt(d, into));
   }
 
+  /** Where something ends in the movie that is on up to demo time `demo` of an item. The pause that ends a clip has no demo after it:
+   *  what is on up to that moment is on in the pause. */
+  outOfEnd(itemId: string, demo: number): number {
+    const p = this.pieceOf(itemId), last = p?.segments.at(-1)?.hold;
+    return p && last && demo >= last.time - 1e-6 ? p.outEnd : this.outOf(itemId, demo);
+  }
+
   /** The item on screen at movie time t and its demo time there. */
   itemAt(t: number): ({ item: MovieItem } & DemoMoment) | null {
     const plan = this.moviePlan(), job = this.planCache?.job;
@@ -1378,6 +1385,10 @@ export class Project {
       if (!item || to - from < 0.02) continue;
       const last = p.momentAt(to - p.outStart);
       let start = p.demoAt(from - p.outStart), end = last.demo;
+      // (the pause that ends a clip has no demo after it: a range that reaches into it goes to the end of the clip, one that ends where
+      // it begins stays in front of it)
+      const closes = p.segments.at(-1)?.hold?.time ?? Infinity;
+      if (end >= closes - 1e-6) end = last.into > 0.02 ? item.end : round3(closes - 0.001);
       // (marked while the demo stands still: the shortest stretch that is on meanwhile. At the end of the clip it begins before the pause)
       if (last.into > 0 && end - start < MIN_PIECE) { end = Math.min(item.end, end + MIN_PIECE); start = Math.max(item.start, Math.min(start, round3(end - MIN_PIECE))); }
       if (end - start >= MIN_PIECE / 2) spans.push({ item, start, end });
