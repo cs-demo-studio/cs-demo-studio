@@ -476,7 +476,7 @@ export class EditPanel {
     const seconds = (kind: 'situation' | 'result'): string => { const h = p.items().filter((x) => x.clipId === clip.id).flatMap((x) => x.speed?.holds ?? []).find((x) => x.card?.kind === kind); return h ? `, ${h.seconds.toFixed(1)} s` : ''; };
     const TEXT: Record<BuildupPart, [string, string]> = {
       asked: ['Who is left', `The picture stops${seconds('situation')}`], map: ['Map from above', 'Where everybody is'], waits: ['Long waits fast', 'From above, up to 4x'],
-      faces: ['Players left', 'The row of faces at the top'], ended: ['How it ended', `The picture stops${seconds('result')}`],
+      faces: ['Players left', 'The faces at the top'], ended: ['How it ended', `The picture stops${seconds('result')}`],
     };
     const lines = BUILDUP_PARTS.map((part) => {
       const [label, text] = TEXT[part], no = on.has(part) ? null : why[part], c = vgCheck(label, on.has(part), (v) => { this.app.pause(); p.setBuildupPart(clip.id, part, v); }, no ?? `${text}. ${on.has(part) ? 'Take the tick away to leave it out' : 'Tick it to have it in the clip'}`);

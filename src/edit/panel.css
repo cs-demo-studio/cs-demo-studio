@@ -220,5 +220,7 @@
   .ep-tile > span:last-child { font-size: 0; }
   .ep-tile > span:last-child::after { content: attr(data-short); font-size: 11px; }
   .ep .ep-acts .vg-button { padding: 0 5px; }
+  .ep-part { grid-template-columns: 104px minmax(0, 1fr) auto; }
+  .ep .ep-part > .vg-button { width: 56px; }
   .ep .ep-three .vg-button { font-size: 11px; }
 }

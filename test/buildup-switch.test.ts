@@ -136,15 +136,20 @@ test('the other clips of the movie get the same parts in one step', async () => 
 
 test('a clip that is trimmed on the Clips screen while it has a buildup has that trim without it', async () => {
   for (const kind of ['clutch', 'round']) {
-    kept.clear();
-    const x = await studio(), { p } = x, h = p.all().find((y) => y.slot === 1 && y.kind === kind)!, shown = (): number[][] => x.of(h.id).map((it) => [it.start, it.end]);
-    p.removeItem(x.of()[0].id); p.keep(h.id, true); await wait(20);
-    // (trimmed on the Edit screen before that, so that this is not the clip as it was found)
-    p.trimItem(x.of(h.id)[0].id, 'start', h.start + 1); p.commit(); p.addBuildup(h.id); await wait(20);
-    p.trimClip(h, h.start + 5, h.end - 1); p.commit(); await wait(20);
-    const ends = [h.start, h.end]; p.takeOffBuildup(h.id); await wait(20);
-    assert.equal(x.on(h.id), ''); assert.deepEqual([shown()[0][0], shown().at(-1)![1]], ends, `${kind}: ${JSON.stringify(shown())}`);
-    assert.equal(shown().length, kind === 'round' ? 2 : 1);
+    // as it was found, and with an edge that somebody has dragged on the Edit screen before: the same as without a buildup in between
+    for (const [edge, by] of [[null, 0], ['start', 1], ['start', -2], ['end', -1.5]] as const) {
+      const shown: number[][][] = [];
+      for (const buildup of [false, true]) {
+        kept.clear();
+        const x = await studio(), { p } = x, h = p.all().find((y) => y.slot === 1 && y.kind === kind)!; p.removeItem(x.of()[0].id); p.keep(h.id, true); await wait(20);
+        if (edge) { const it = edge === 'start' ? x.of(h.id)[0] : x.of(h.id).at(-1)!; p.trimItem(it.id, edge, it[edge] + by); p.commit(); }
+        if (buildup) p.addBuildup(h.id);
+        p.trimClip(h, h.start + 5, h.end - 1); p.commit(); p.trimClip(h, h.start - 2, h.end); p.commit(); await wait(20);
+        if (buildup) { assert.ok(x.on(h.id).startsWith('asked')); p.takeOffBuildup(h.id); await wait(20); assert.equal(x.on(h.id), ''); }
+        shown.push(x.of(h.id).map((it) => [it.start, it.end]));
+      }
+      assert.deepEqual(shown[1], shown[0], `${kind}, ${edge} by ${by}`);
+    }
   }
   // the first kill is cut off on the Clips screen: the clip has the buildup of what is left of it, and everything that it had before when the
   // trim is dragged back
@@ -337,6 +342,27 @@ test('the parts are told apart by where they are, not by how fast they are', () 
 test('in a demo that was made of a clip the rounds have other numbers', () => {
   const h = found.find((x) => x.kind === 'clutch')!, cut = match(); for (const r of cut.rounds) r.number += 19; for (const k of cut.kills) k.round += 19;
   assert.ok(buildupOf(cut, h)); assert.deepEqual(buildupOf(cut, h)!.parts, buildupOf(tl, h)!.parts); assert.equal(buildupOf(cut, { ...h, round: 0 }), null, 'one in no round stays so');
+});
+
+test('work at the first moment of the clip, and in a stretch that somebody had pulled out before, stays', () => {
+  for (const h of found) for (const pull of [0, 3]) for (const off of [[], ['faces'], ['asked', 'map'], ['map'], ['waits'], ['ended'], ['ended', 'asked', 'map']] as BuildupPart[][]) {
+    const before = rawOf(h), [p] = before; p.start -= pull;
+    p.effects.push({ id: 'own', type: 'xray', start: p.start + 0.7, end: p.start + 1.3, strength: 1, look: 'steady' }); p.markers = [{ id: 'mark', time: p.start }];
+    p.speed = { points: [[0.9, 1], [1, 0.5], [1.5, 0.5], [1.6, 1]].map(([t, speed], i) => ({ id: `s${i}`, time: Math.round((p.start + t) * 1000) / 1000, speed, easeIn: 0, easeOut: 0 })), keepLength: false, holds: [{ id: 'own-pause', time: p.start, seconds: 2 }] };
+    const was = structuredClone(before); let now = changeBuildup(tl, h, before, new Set(BUILDUP_PARTS), true, { before }); const on = partsIn(now, buildupsOf(tl, h).flatMap((b) => b.above));
+    for (const part of off) { on.delete(part); now = changeBuildup(tl, h, now, on, true, { before }); }
+    assert.equal(firstDifference(changeBuildup(tl, h, now, new Set(), true, { before }), was), null, `${h.id}, pulled out by ${pull} s, -${off}`);
+  }
+});
+
+test('pieces that stand apart are not joined over the clip between them', async () => {
+  for (const off of [null, 'faces', 'waits', 'ended'] as const) {
+    kept.clear(); const x = await studio(), { p, multi } = x, h = p.all().find((y) => y.slot === 1 && y.kind === 'round')!; p.removeItem(x.of()[0].id); p.keep(h.id, true); p.keep(multi, true); await wait(20);
+    const [one, two] = x.of(h.id), other = x.of(multi)[0], order = (): string => p.items().map((it) => (it.clipId === multi ? 'other' : `${it.start}-${it.end}`)).join(' ');
+    p.movie().items.sort((a, b) => [one.id, other.id, two.id].indexOf(a.id) - [one.id, other.id, two.id].indexOf(b.id)); p.changed(); p.commit(); await wait(20); assert.equal(order(), '272-289 other 307-313.1');
+    p.addBuildup(h.id); await wait(20); assert.match(order(), /^.*-289 other 307-313\.1$/); if (off) { p.setBuildupPart(h.id, off, false); await wait(20); }
+    p.takeOffBuildup(h.id); await wait(20); assert.equal(order(), '272-289 other 307-313.1', `${off}`);
+  }
 });
 
 test('what only the buildup shows goes with it, and in the clip itself an edge that somebody has moved stays', () => {

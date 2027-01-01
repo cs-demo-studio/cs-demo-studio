@@ -1410,10 +1410,12 @@ export class Project {
     return this.past(h.id).find((x) => x.cut === cut && x.left === now && x.side === side && BUILDUP_PARTS.every((p) => x.parts.has(p) === want.has(p)));
   }
 
-  /** What the changes say of a clip: its pieces before it got its buildup, and what the buildup has given it. */
+  /** What the changes say of a clip: its pieces before it got its buildup (trimmed as it was on the Clips screen since then), and what the
+   *  buildup has given it. */
   private rememberedOf(h: Highlight): Remembered {
-    const mine = this.past(h.id), cut = cutOf(h);
-    return { before: mine.find((x) => x.cut === cut && !x.parts.size)?.pieces, starts: mine.flatMap((x) => x.starts), ends: mine.flatMap((x) => x.ends), holds: mine.flatMap((x) => x.holds) };
+    const tl = this.app.timeline, mine = this.past(h.id), first = mine.find((x) => !x.parts.size), cut = first && JSON.parse(first.cut) as [number, number, boolean];
+    const before = first && first.cut !== cutOf(h) && cut && tl ? changeBuildup(tl, h, first.pieces, new Set(), true, {}, { ...h, start: cut[0], end: cut[1], whole: cut[2] || undefined }) : first?.pieces;
+    return { before, starts: mine.flatMap((x) => x.starts), ends: mine.flatMap((x) => x.ends), holds: mine.flatMap((x) => x.holds) };
   }
 
   /** Opens the settings of a clip's buildup, and goes to where a part of it can be seen (null: the first that there is, 'none': the
