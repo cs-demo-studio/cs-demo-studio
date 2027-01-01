@@ -31,6 +31,13 @@ const partOfCard = (card: HoldCard): BuildupPart => (card.kind === 'situation' ?
 /** The points of this stretch are in the line, as the buildup has laid them. */
 const hasIts = (line: SpeedLine | undefined, x: FromAbove): boolean => x.speed !== 1 && speedOf([x]).every((y) => line?.points.some((q) => sameTime(q.time, y.time) && q.speed === y.speed));
 
+/** The same, when somebody has changed how fast it goes or has dragged one of its points. (A map that lies over a speed of somebody's own has
+ *  none.) */
+function hasPointsOf(line: SpeedLine, x: FromAbove): boolean {
+  const times = x.speed === 1 ? [] : [...new Set(speedOf([x]).map((y) => y.time))], there = times.filter((t) => line.points.some((q) => sameTime(q.time, t)));
+  return there.length >= Math.max(1, times.length - 1);
+}
+
 /** Which part of a buildup an effect is, if it is one. `above`: every stretch that the clip can show from above. A camera that is just where
  *  the buildup has put one is that one, whatever it looks at now. One from above that only meets such a stretch is that as well (over a wait
  *  when it goes by fast there), and any other is somebody's own. Without `above` the speed tells: a wait goes faster than the map ever does. */
@@ -167,16 +174,33 @@ interface Way { shows: readonly Stretch[]; own: readonly Stretch[]; clip: readon
 /** A piece without what somebody has put into a stretch that only the buildup has shown. (`clip`: what the clip itself shows. What lies hidden
  *  there stays, as it does after a trim.) */
 function withoutLost(p: DraftItem, gap: Stretch, clip: readonly Stretch[]): DraftItem {
-  const lost = (x: Stretch): boolean => x.start >= gap.start - TINY && x.end <= gap.end + TINY && !clip.some((y) => x.end > y.start && x.start < y.end), at = (t: number): Stretch => ({ start: t, end: t });
-  const out: DraftItem = { ...p, effects: p.effects.filter((e) => !lost(e)) }, markers = p.markers?.filter((m) => !lost(at(m.time)));
+  const lost = (x: Stretch): boolean => x.start >= gap.start - TINY && x.end <= gap.end + TINY && !clip.some((y) => x.end > y.start && x.start < y.end);
+  // (a marker or a pause can be at the first moment of the clip, or at the last one)
+  const lostAt = (t: number): boolean => t >= gap.start && t < gap.end - TINY && !clip.some((y) => t >= y.start - TINY && t <= y.end + TINY);
+  const out: DraftItem = { ...p, effects: p.effects.filter((e) => !lost(e)) }, markers = p.markers?.filter((m) => !lostAt(m.time));
   if (markers?.length) out.markers = markers; else delete out.markers;
   if (!p.speed) return out;
-  const line = cloneSpeedLine(p.speed), rest = { ...line, points: line.points.filter((q) => !lost(at(q.time))) };
-  line.holds = line.holds?.filter((x) => !lost(at(x.time)));
+  const line = cloneSpeedLine(p.speed), rest = { ...line, points: line.points.filter((q) => !lostAt(q.time)) };
+  line.holds = line.holds?.filter((x) => !lostAt(x.time));
   if (!line.holds?.length) delete line.holds;
   // (a point goes when the speed in the piece is the same without it)
   if ([p.start, p.end].every((t) => Math.abs(speedAt(rest, t) - speedAt(line, t)) < 1e-6)) line.points = rest.points;
   if (hasMore(line)) out.speed = line; else delete out.speed;
+  return out;
+}
+
+/** A stretch in the parts of it that the clip shows itself (`mine`) and the ones that it does not. */
+function dividedBy(own: readonly Stretch[], x: Stretch): (Stretch & { mine: boolean })[] {
+  const out: (Stretch & { mine: boolean })[] = [];
+  let at = x.start;
+  for (const y of [...own].sort((a, b) => a.start - b.start)) {
+    const start = Math.max(y.start, at), end = Math.min(y.end, x.end);
+    if (end - start <= TINY) continue;
+    if (start - at > TINY) out.push({ start: at, end: start, mine: false });
+    out.push({ start, end, mine: true });
+    at = end;
+  }
+  if (x.end - at > TINY) out.push({ start: at, end: x.end, mine: false });
   return out;
 }
 
@@ -186,8 +210,8 @@ function withoutLost(p: DraftItem, gap: Stretch, clip: readonly Stretch[]): Draf
 function leaveOut(frame: readonly Stretch[], known: Known, pieces: DraftItem[], { shows, own, clip, all, trim }: Way): DraftItem[] {
   const gaps = [{ start: -Infinity, end: frame[0].start }, ...frame.slice(1).map((p, i) => ({ start: frame[i].end, end: p.start })), { start: frame[frame.length - 1].end, end: Infinity }];
   let out = pieces;
-  for (const gap of gaps) {
-    const meets = (x: Stretch): boolean => shared(x, gap) > TINY, told = toldOnce(out).filter(meets), laid = shows.some(meets), mine = own.some(meets);
+  for (const gap of gaps.flatMap((x) => dividedBy(own, x))) {
+    const { mine } = gap, meets = (x: Stretch): boolean => shared(x, gap) > TINY, told = toldOnce(out).filter(meets), laid = shows.some(meets);
     // (what the clip has not shown with its parts is there because somebody has put it there, or has taken a part off by hand)
     if (!told.length || (!laid && !all) || (mine && told.some((p) => hasOwn(p, gap)))) continue;
     // (a piece that was split in there goes on where the other one ends)
@@ -244,7 +268,8 @@ function bringIn(b: Buildup, known: Known, pieces: DraftItem[], now: PartSet, at
   // between two pieces, where the clip left a wait out with the parts that it had
   const told = byTime(toldOnce(out));
   for (const gap of told.slice(1).map((q, i) => ({ start: told[i].end, end: q.start }))) {
-    if (gap.end - gap.start < 2 * TINY || !isIn(known.ends, gap.start) || !isIn(known.starts, gap.end) || shows.some((x) => x.start <= gap.start + TINY && x.end >= gap.end - TINY)) continue;
+    // (pieces that were moved apart stay two, and the wait between them stays out)
+    if (!together || gap.end - gap.start < 2 * TINY || !isIn(known.ends, gap.start) || !isIn(known.starts, gap.end) || shows.some((x) => x.start <= gap.start + TINY && x.end >= gap.end - TINY)) continue;
     const i = out.findIndex((p, n) => sameTime(p.end, gap.start) && !!out[n + 1] && sameTime(out[n + 1].start, gap.end) && isCut(out[n + 1]));
     if (i < 0) continue;
     const p = out[i], q = out[i + 1], on = frame.find((x) => x.start < gap.start + TINY && x.end > gap.start + TINY), up = frame.find((x) => x.start < gap.end - TINY && x.end > gap.end - TINY);
@@ -266,7 +291,9 @@ function bringIn(b: Buildup, known: Known, pieces: DraftItem[], now: PartSet, at
  *  both sides, that is the speed in between as well. (A point of it that somebody has dragged out of it goes too: as far as it is faster than
  *  normal beside it.) */
 function normalAgain(line: SpeedLine, e: Stretch, above: readonly FromAbove[]): void {
-  const x = above.find((y) => shared(y, e) > 0) ?? e, at = (t: number): number => { const v = speedAt(line, t); return Math.abs(v - 1) < 0.02 ? 1 : v; };
+  const x = above.find((y) => same(y, e)) ?? above.filter((y) => shared(y, e) > 0).sort((y, z) => shared(z, e) - shared(y, e))[0];
+  if (!x || !hasPointsOf(line, x)) return;
+  const at = (t: number): number => { const v = speedAt(line, t); return Math.abs(v - 1) < 0.02 ? 1 : v; };
   const past = (from: number, side: 1 | -1): number => {
     let edge = from;
     for (const q of side > 0 ? line.points : [...line.points].reverse()) if ((q.time - edge) * side > TINY) { if (at(edge + side * 2 * TINY) <= 1 || q.speed < 0.98) break; edge = q.time; }
@@ -291,10 +318,10 @@ function takeOut(was: Buildup | null, b: Buildup | null, known: Known, pieces: r
     p.effects = p.effects.filter((e) => !gone.includes(e));
     if (was && b) for (const e of p.effects) if (e.type === 'alive' && isIn([was.pause.time, sinceOf(was)], e.start)) e.start = b.pause.time;
     if (!line) continue;
-    for (const e of gone) if (e.type === 'camera') normalAgain(line, e, was?.above ?? []);
+    for (const e of gone) if (e.type === 'camera') normalAgain(line, e, was?.above ?? known.above);
     // (and the speed of one whose camera somebody has taken off)
     const bare = known.above.filter((x) => !to.has(partOfWay(x)) && (!to.size || now.has(partOfWay(x))) && hasIts(line, x));
-    for (const x of bare) normalAgain(line, x, []);
+    for (const x of bare) normalAgain(line, x, [x]);
     if (gone.length + bare.length && !hasSpeed(line)) { line.points = []; line.keepLength = false; }
     line.holds = line.holds?.filter((x) => {
       // (one that shows the picture alone since somebody has changed it)
@@ -398,7 +425,7 @@ export function withBuildup(b: Buildup, h: Highlight, pieces: readonly DraftItem
 export function changeBuildup(tl: DemoTimeline, h: Highlight, pieces: readonly DraftItem[], want: PartSet, together = true, more: Remembered = {}, was = h): DraftItem[] {
   const trim = was !== h, all = [...buildupsOf(tl, was), ...(trim ? buildupsOf(tl, h) : [])], above = all.flatMap((b) => b.above);
   const now = partsIn(pieces, above), can = partsFor(tl, h, want), to = new Set([...want].filter((x) => can.has(x) || now.has(x)));
-  const from = now.size ? made(tl, was, now) : null, before = more.before ?? [], had = trim || to.size || isPlain(before, h) ? [] : byTime(toldOnce(before)).map(({ start, end }) => ({ start, end }));
+  const from = now.size ? made(tl, was, now) : null, before = more.before ?? [], found = trim || isPlain(before, h) ? [] : byTime(toldOnce(before)).map(({ start, end }) => ({ start, end })), had = to.size ? [] : found;
   // (an end that somebody had cut off or pulled out, and has dragged again since then: the buildup itself leaves such an end alone)
   const last = had[had.length - 1], end = Math.max(...toldOnce(pieces).map((p) => p.end));
   if (last && !sameTime(last.end, partsOf(h).pop()!.end) && end > last.start + MIN_PIECE) last.end = end;
@@ -409,7 +436,7 @@ export function changeBuildup(tl: DemoTimeline, h: Highlight, pieces: readonly D
   // (a marker keeps the part that it is in)
   const marked = pieces.every((p) => p.markers?.every((m) => b.parts.some((x) => m.time >= x.start && m.time <= x.end)) ?? true);
   if (together && marked && (isPlain(pieces, was) || (from && sameWork(pieces, laidOut(from, was, []))))) return laidOut(b, h, pieces);
-  const out = changed(from, b, h, known, pieces, now, more, { shows: from?.parts ?? partsOf(was), own, clip: [...own, ...partsOf(h)], all: !b.of.size && !trim, trim, together });
+  const out = changed(from, b, h, known, pieces, now, more, { shows: from?.parts ?? partsOf(was), own: had.length ? had : [...found, ...partsOf(h)], clip: [...found, ...partsOf(h)], all: !b.of.size && !trim, trim, together });
   // there was no room for one of them: then the clip is as it is without that one
   const has = partsIn(out, above), lack = [...b.of].filter((x) => !now.has(x) && !has.has(x));
   return lack.length ? changeBuildup(tl, h, pieces, new Set([...to].filter((x) => !lack.includes(x))), together, more, was) : out;

@@ -723,7 +723,7 @@ function ticks(x: Awaited<ReturnType<typeof editing>>) {
 test('the box of a buildup has a tick for each part, and says why one cannot be there', async () => {
   const x = await editing([A]), raw = plain(x.p.items());
   await x.press('Add buildup');
-  assert.deepEqual(ticks(x).say, ['x Who is leftThe picture stops, 3.2 sChange', 'x Map from aboveWhere everybody isChange', '- Long waits fastThere is none in this clip', 'x Players leftThe row of faces at the topChange', 'x How it endedThe picture stops, 3.2 sChange']
+  assert.deepEqual(ticks(x).say, ['x Who is leftThe picture stops, 3.2 sChange', 'x Map from aboveWhere everybody isChange', '- Long waits fastThere is none in this clip', 'x Players leftThe faces at the topChange', 'x How it endedThe picture stops, 3.2 sChange']
     .map((t, i) => t.replace(/[\d.]+ s/, ticks(x).say[i].match(/[\d.]+ s/)?.[0] ?? '')));
   const whole = plain(x.p.items()), all = [...x.p.buildupOn(A)].sort();
   // one part off and on again: one step each, the box stays, and nothing else changes
