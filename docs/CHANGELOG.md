@@ -3,6 +3,27 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- "Add buildup" on the Clips and the Edit screen shows what led to a clip, in one click. The clip begins earlier, the picture stops
+  and shows who is left on both sides, and the map from above shows where everybody is. Long waits go by fast, and at the end the
+  picture stops once more and says how it ended. All of it are ordinary edits that can be moved, changed or taken off, and one step
+  to undo.
+- A camera from above. It shows the map from high up with everybody who is alive, their health and the bomb, and can come down into
+  the player's eyes at its end. It is the sixth picture of the cameras, and the key 6.
+- Pauses. The picture stands still for up to 10 seconds: alone, with who is left on both sides, or with how it ended. They have a
+  line of their own in the Edit panel and on the timeline, and the key P.
+- "Players left", a line of faces at the top of the picture: who was alive when it began, with a skull on everybody who has fallen
+  since.
+
+### Fixed
+
+- In HLTV demos the program did not know who plants and who defuses the bomb, and in some nobody's health. Now it does: the clips
+  of a clutch show the work with the bomb, and the list of players has the health of everybody.
+- A round in which somebody was alone before the players could move is no clutch any more.
+
 ## [3.7.0] - 2027-01-01
 
 ### Changed

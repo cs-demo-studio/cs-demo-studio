@@ -119,13 +119,30 @@ The panel on the right is about the clip under the playhead:
 - **The strip of pictures shows its cameras.** **Add camera** has ready-made ones for the picked kill: fly into the
   player's eyes before it, look at the enemy, see it through the enemy's eyes, or show it once more after the clip in
   slow motion. Drag the border between two cameras to move it. With **A camera that you fly yourself** you fly
-  somewhere (W A S D and the mouse) and press **C**; go on in time, fly on, and press **C** again.
+  somewhere (W A S D and the mouse) and press **C**; go on in time, fly on, and press **C** again. **From above** shows the map from
+  high up with everybody who is alive, and can come down into the player's eyes at its end.
 - **The board has a line for each effect and a square for each kill.** Click a square to put the effect on that kill,
   or use **Whole clip**. For any other part, drag over it on an empty line of the timeline, or set **Mark in** and
   **Mark out**. How long an effect lasts you change on the timeline too: drag the ends of its bar, for a zoom its
   keyframes, and for slow motion its points.
 - **Below are the settings of what you clicked.** **Copy ... to** puts the same on the other kills or on every clip,
   **Reset clip** makes the clip raw again, and **Hold to see raw clip** shows it without its effects.
+
+### What led to it: Add buildup
+
+A clip begins shortly before its first kill. Somebody who was not in the match does not know what is at stake. **Add buildup**, at the
+picked clip on the Clips screen and at the top of the clip on the Edit screen, adds that in one click:
+
+- The clip begins earlier. In a clutch that is when the last ones of the team fall.
+- The picture stops and shows who is left on both sides, with health, weapon and bomb, the score and the time.
+- The map from above shows where everybody is, and comes down into the player's eyes.
+- A long wait goes by fast, seen from above. Of a very long one only the end is shown.
+- A line of faces at the top says who is still alive, with a skull on everybody who has fallen.
+- At the end the picture stops once more and says how it ended.
+
+All of that are ordinary edits. You can move, change or take off each of them, **Undo** takes everything out again in one step, and
+what you have done in the clip before stays. In a demo that a player recorded, and not an HLTV, the health of the enemies and the
+places of most of them are not known. They are left out.
 
 The effects:
 
@@ -134,9 +151,11 @@ The effects:
 | Zoom | Closer on a kill, eased in and out |
 | Focus | Depth of field: one player or one distance is sharp, the rest blurs as through a lens |
 | Speed | Slow motion or faster, with a speed line you can bend |
+| Pause | The picture stands still for up to 10 seconds: alone, with who is left on both sides, or with how it ended |
 | X-ray | The players through walls, steady or as a flash |
 | Hide HUD | Without health, money and ammo, the kill feed or the crosshair, as you like |
 | Motion blur | Every picture of the video is averaged from many moments of the demo, as a camera does it |
+| Players left | A line of faces at the top: who was alive when it began, with a skull on everybody who has fallen since |
 
 Edits are saved for each demo, can be undone, and are only rendered when you export. They belong to the demo itself,
 so you can move or rename it. While you work, an earlier version is kept every ten minutes, one from before you began,
@@ -239,8 +258,9 @@ On the Edit screen:
 | C | Camera keyframe at the playhead, where the fly camera is (on a keyframe: move it there) |
 | V | Zoom keyframe at the playhead (fly camera off) |
 | G | Focus keyframe at the playhead |
+| P | Pause at the playhead |
 | N | New camera at the playhead, or on the marked range |
-| 1 ... 5 | The camera at the playhead: first person, victim's eyes, follow, orbit, path |
+| 1 ... 6 | The camera at the playhead: first person, victim's eyes, follow, orbit, path, from above |
 | Delete or Backspace | Take off what is picked: an effect, a keyframe, a speed point, a marker, a camera, a transition, or a clip that you clicked |
 | Esc | Clear the picks and the range |
 

@@ -205,13 +205,15 @@ export class StoryGraphics {
     const open = out3(t / 0.28);
     g.fillStyle = 'rgba(0,0,0,.62)';
     g.fillRect(0, band.y + (band.h / 2) * (1 - open), W, band.h * open);
-    const size = upright ? 300 : 430, me = end?.me ?? s.me;
+    const even = !upright && ours.length > 2, size = upright ? 300 : even ? 380 : 430, me = end?.me ?? s.me;
     const first = upright ? band.y + 372 : band.y + band.h, second = upright ? band.y + band.h : first;
     const wide = (n: number, most: number): number => (n > 1 ? Math.min(most / (n - 1), 230) : 0);
-    // from the middle of the picture outwards: whoever is nearest to the others stands in front
-    const spotsOurs = ours.map((_, i) => (upright ? W * 0.3 : Math.max(170, W * 0.168)) + (ours.length > 1 ? (ours.length - 1) * wide(ours.length, W * (upright ? 0.5 : 0.2)) * 0.5 : 0) - i * wide(ours.length, W * (upright ? 0.5 : 0.2)));
-    const reach = wide(theirs.length, W * (upright ? 0.66 : 0.34)), middle = W * (upright ? 0.54 : 0.752);
-    const spotsTheirs = theirs.map((_, i) => middle + (i - (theirs.length - 1) / 2) * reach);
+    // from the middle of the picture outwards: whoever is nearest to the others stands in front. (With many of his own the number
+    // stands in the middle of the picture, and each side has the same room)
+    const gap = wide(ours.length, W * (upright ? 0.36 : even ? 0.29 : 0.13));
+    const spotsOurs = ours.map((_, i) => (even ? W * 0.355 : upright ? W * (ours.length > 2 ? 0.42 : 0.3) : Math.max(170, W * 0.168) + (ours.length - 1) * gap * 0.5) - i * gap);
+    const reach = wide(theirs.length, W * (upright ? 0.66 : even ? 0.29 : 0.34)), middle = W * (upright ? 0.54 : 0.752);
+    const spotsTheirs = theirs.map((_, i) => (even ? W * 0.645 + i * reach : middle + (i - (theirs.length - 1) / 2) * reach));
     const stand = (f: Fighter, x: number, feet: number, from: number, at: number, fallen: Fallen | null, dies: number): void => {
       const p = this.picture(f);
       if (!p) return;
@@ -223,38 +225,46 @@ export class StoryGraphics {
     for (let i = ours.length - 1; i >= 0; i--) stand(ours[i], spotsOurs[i], first, -W * 0.4, 0.1 + i * 0.07, end?.fallen.get(ours[i].slot) ?? null, 0.7);
     for (let i = theirs.length - 1; i >= 0; i--) stand(theirs[i], spotsTheirs[i], second, W * 0.4, 0.3 + i * 0.09, end?.fallen.get(theirs[i].slot) ?? null, dies(i));
     // so many against so many
-    const pop = out3((t - 0.42) / 0.22), big = (upright ? 190 : 196) * mix(1.35, 1, pop), number = `${ours.length}v${theirs.length}`;
+    const pop = out3((t - 0.42) / 0.22), big = (upright ? 190 : (even ? 116 : 196) * Math.min(1, Math.max(0.7, W / 1920))) * mix(1.35, 1, pop), number = `${ours.length}v${theirs.length}`;
     g.save();
     g.globalAlpha *= clamp01((t - 0.42) * 7);
     if (upright) this.digits(g, number, W * 0.74, band.y + 190 - big / 2, big * 0.8, AMBER, 0.5, 0.12, 6);
-    else this.digits(g, number, W * (ours.length > 2 ? 0.44 : 0.38), band.y + band.h / 2 - 30 - big / 2, big, AMBER, 0.5, 0.14, 6);
+    else this.digits(g, number, W * (even ? 0.5 : ours.length > 1 ? 0.42 : 0.38), band.y + band.h / 2 - 30 - big / 2, big, AMBER, 0.5, 0.14, 6);
     g.restore();
     // who it is, and with what
     g.save();
     g.globalAlpha *= clamp01((t - 0.75) * 5);
-    const column = (n: number, gap: number): number => (n > 1 ? Math.max(120, gap - 14) : 420);
-    const label = (f: Fighter, x: number, y: number, room: number, fallen: Fallen | null): void => {
-      const name = this.fitted(g, f.name, f.slot === s.me.slot ? 40 : 34, room);
+    const column = (n: number, gap: number): number => (n > 1 ? gap - 10 : 420);
+    /** What stands under a name: the health and the gun, beside each other when that fits for everybody on that side, else one
+     *  under the other. */
+    const under1 = (f: Fighter) => { const gun = this.weapon(f.weapon), icon = gun ? this.icon(gun, AMBER) : null, hp = f.health === null ? '' : String(f.health); return { icon, iw: icon ? (icon.width * 32) / icon.height : 0, hp, nw: hp ? 40 + hp.length * 27 : 0 }; };
+    const stacked = (side: readonly Fighter[], room: number): boolean => side.some((f) => { const { iw, nw } = under1(f); return !!iw && !!nw && nw + 18 + iw > room + 8; });
+    const label = (f: Fighter, x: number, y: number, room: number, fallen: Fallen | null, two: boolean, size = 34): void => {
+      const name = this.fitted(g, f.name, size, room);
       this.text(g, name.text, x, y, name.size, fallen ? GREY : COLOR[f.team], 'center');
       if (fallen) {
-        const icon = this.icon(this.weapon(fallen.weapon) ?? 'd_skull', AMBER), hs = fallen.headshot ? this.icon('d_headshot', AMBER) : null, iw = icon ? (icon.width * 32) / icon.height : 0, hw = hs ? (hs.width * 32) / hs.height + 8 : 0;
-        this.put(g, icon, x - (iw + hw) / 2, y + 20, 32);
-        this.put(g, hs, x - (iw + hw) / 2 + iw + 8, y + 20, 32);
+        const icon = this.icon(this.weapon(fallen.weapon) ?? 'd_skull', AMBER), hs = fallen.headshot ? this.icon('d_headshot', AMBER) : null;
+        const share = (i: Image_ | null): number => (i ? i.width / i.height : 0), h = Math.min(32, (room - 8) / Math.max(0.1, share(icon) + share(hs))), iw = share(icon) * h, hw = hs ? share(hs) * h + 8 : 0;
+        this.put(g, icon, x - (iw + hw) / 2, y + 36 - h / 2, h);
+        this.put(g, hs, x - (iw + hw) / 2 + iw + 8, y + 36 - h / 2, h);
         return;
       }
-      const gun = this.weapon(f.weapon), icon = gun ? this.icon(gun, AMBER) : null, iw = icon ? (icon.width * 32) / icon.height : 0, hp = f.health === null ? '' : String(f.health);
-      // (without the room for both the weapon says more)
-      const nw = hp ? 40 + hp.length * 27 : 0, both = nw && iw ? nw + 18 + iw : nw || iw, showHp = nw > 0 && both <= room + 60;
-      let X = x - (showHp ? both : iw) / 2;
-      if (showHp) { this.put(g, this.icon('cross', AMBER), X, y + 20, 32); this.digits(g, hp, X + 40, y + 20, 30, AMBER, 0, 0.1, 2); X += nw + 18; }
-      this.put(g, icon, X, y + 20, 32);
+      const { icon, iw, hp, nw } = under1(f), both = nw && iw && !two ? nw + 18 + iw : nw || iw, k = Math.min(1, (room - 4) / Math.max(1, nw)), one = two || !iw ? k : 1;
+      let X = x - (both * one) / 2, Y = y + 20;
+      if (nw) { this.put(g, this.icon('cross', AMBER), X, Y, 32 * one); this.digits(g, hp, X + 40 * one, Y, 30 * one, AMBER, 0, 0.1, 2); if (two && iw) { X = x - iw / 2; Y += 42; } else X += nw + 18; }
+      this.put(g, icon, X, Y, 32);
       const carried = f.bomb ? this.icon('c4', GREEN) : f.kit ? this.icon('defuser', GREEN) : null;
-      this.put(g, carried, x, y + 64, 50, 0.5);
+      this.put(g, carried, x, Y + 44, 50, 0.5);
     };
     const under = (feet: number): number => feet + 52;
-    label(me, spotsOurs[0], under(first), column(ours.length, wide(ours.length, W * 0.2)), end?.fallen.get(me.slot) ?? null);
-    if (!upright) ours.slice(1).forEach((f, i) => label(f, spotsOurs[i + 1], under(first), column(ours.length, wide(ours.length, W * 0.2)), end?.fallen.get(f.slot) ?? null));
-    theirs.forEach((f, i) => label(f, spotsTheirs[i], under(second), column(theirs.length, reach), end && t > dies(i) ? end.fallen.get(f.slot) ?? null : null));
+    const room = column(upright ? 1 : ours.length, gap), other = column(theirs.length, reach), two = stacked(upright || room <= 116 ? [me] : [me, ...ours.slice(1)], room), two2 = stacked(theirs, other);
+    /** Names that have to get smaller do so together: on one side they are all of one size. */
+    const sizeOf = (side: readonly Fighter[], most: number): number => Math.min(34, ...side.map((f) => this.fitted(g, f.name, 34, most).size));
+    label(me, spotsOurs[0], under(first), ours.length > 1 && !upright ? Math.max(room, 150) : room, end?.fallen.get(me.slot) ?? null, two, 40);
+    // (the others of his side stand there without their names when those have no room)
+    const small = sizeOf(ours.slice(1), room), theirSize = sizeOf(theirs, other);
+    if (!upright && room > 116) ours.slice(1).forEach((f, i) => label(f, spotsOurs[i + 1], under(first), room, end?.fallen.get(f.slot) ?? null, two, small));
+    theirs.forEach((f, i) => label(f, spotsTheirs[i], under(second), other, end && t > dies(i) ? end.fallen.get(f.slot) ?? null : null, two2, theirSize));
     g.restore();
     this.head(g, W, s.map, s.round, end ? end.score : s.score, end ? null : s.clock, clamp01((t - 0.3) * 5), upright);
     if (end) {
@@ -389,13 +399,14 @@ export class StoryGraphics {
     const team = tl.teamAt(slot, time), round = tl.roundAt(time);
     if ((team !== 'T' && team !== 'CT') || !round) return;
     const start = Math.max(since ?? beginOf(tl, slot, time), round.startTime), side = (t: Side): Fighter[] => tl.aliveAt(t, start).flatMap((s) => fighterAt(tl, s, start, false) ?? []);
-    const fell = new Map(tl.kills.filter((k) => k.time > start && k.time <= time && k.round === round.number).map((k) => [k.victim, k.time]));
+    const alive = new Set([...tl.aliveAt('T', time), ...tl.aliveAt('CT', time)]), fell = new Map(tl.kills.filter((k) => k.time > start && k.time <= time && k.round === round.number).map((k) => [k.victim, k.time]));
     // (his side with him next to the others)
     const ours = side(team).sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot) || a.slot - b.slot), theirs = inOrder(side(team === 'T' ? 'CT' : 'T'), tl, start);
     const size = 74, gap = 10, total = (ours.length + theirs.length) * (size + gap) - 2 * gap + 70;
     let x = W / 2 - total / 2;
     const y = 22, one = (f: Fighter): void => {
-      const p = this.picture(f), at = fell.get(f.slot), [fx, fy] = FACE[p?.name ?? ''] ?? [0.5, 0.13], image = p && (at === undefined ? p.image : this.grey(p.name));
+      // (somebody the bomb took is gone without a kill)
+      const p = this.picture(f), at = fell.get(f.slot) ?? (alive.has(f.slot) ? undefined : time - 1), [fx, fy] = FACE[p?.name ?? ''] ?? [0.5, 0.13], image = p && (at === undefined ? p.image : this.grey(p.name));
       g.save();
       g.beginPath(); g.rect(x, y, size, size); g.clip();
       g.fillStyle = 'rgba(0,0,0,.6)';
