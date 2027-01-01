@@ -244,6 +244,8 @@ export interface AudioSegment {
   demoAt(outTime: number): number;          // output time -> demo time (slow motion = slower)
   listenerAt(outTime: number): Listener;
   gain: number;                             // 0..1 (fades)
+  /** The demo has stood still right before it: what rang then goes on, however long ago it began. */
+  resumes?: true;
 }
 
 export interface AudioRenderPlan {

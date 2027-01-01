@@ -9,7 +9,7 @@ import { clampFov, FOV_NORMAL } from '../clips/campath.ts';
 import { appMoveWorld, createJobSource, type JobSource, type LookFrom } from '../clips/compositor.ts';
 import type { MoveWorld } from '../clips/moves.ts';
 import { readOutput } from '../clips/output.ts';
-import { planJob, type JobPlan, type LayerSpec, type PlannedPiece } from '../clips/plan.ts';
+import { planJob, type JobPlan, type LayerSpec, type Moment as DemoMoment, type PlannedPiece } from '../clips/plan.ts';
 import { outputLength } from '../clips/speed.ts';
 import { desktop } from '../app/desktop.ts';
 import { nameKey, textChecksum, type DemoId } from '../core/demoid.ts';
@@ -26,17 +26,18 @@ import {
   removeMarker, resetClip, round3, splitItem, standIn, stateText, takeOff, trimClip, trimItem, type CameraPose, type ClipState, type Cut, 
 } from './edit.ts';
 import type { OlderVersion } from './editsapi.ts';
+import { addHold, changeHold, removeHold } from './holds.ts';
 import {
   checkProject, dropRest, emptyState, importClip, isImported, projectIsEmpty, readProject, recordVersion, RECORD_VERSION, relistTwins,
   sortHighlights, workSum, writeProject, type ProjectState, type SavedDemo, type SavedProject,
 } from './record.ts';
 import {
-  addPoint, cloneSpeedLine, emptyLine, keepLength, pointAt, removePoint, scalePoints, slowStretch, SLOW_FACTOR,
+  addPoint, cloneSpeedLine, emptyLine, hasMore, keepLength, pointAt, removePoint, scalePoints, slowStretch, SLOW_FACTOR,
 } from './speedline.ts';
 import { EditsStore, onFlushProjectSaves, type Loaded, type SaveOptions } from './store.ts';
 import {
   DEFAULT_OUTPUT,
-  type CameraKey, type DraftItem, type EffectKey, type EffectOf, type EffectType, type FocusKey, type FovKey, type Highlight, type HighlightEffect,
+  type CameraKey, type DraftItem, type EffectKey, type EffectOf, type EffectType, type FocusKey, type FovKey, type Highlight, type HighlightEffect, type Hold, type HoldCard,
   type KeyedEffect, type Movie, type MovieItem, type MovieMarker, type RenderJob, type SpeedLine, type SpeedPoint, type StitchTransition,
 } from './types.ts';
 
@@ -58,8 +59,11 @@ export type ExportTarget = { kind: 'movie' } | { kind: 'clip'; id: string };
 
 /** A marked range of the movie, in movie seconds. */
 export interface Range { a: number | null; b: number | null }
-/** A moment of the demo in one item of the movie. */
-interface Moment { item: string; demo: number }
+/** A moment of the demo in one item of the movie (DemoMoment: and how long it has been on the screen where the demo
+ *  stands still). */
+interface Moment extends DemoMoment { item: string }
+/** The same, for where the playhead should be. */
+type Place = { id: string } & DemoMoment;
 
 /**
  * What is picked on the Edit screen. `by` says when it was not the clip or the effect itself that was
@@ -73,6 +77,8 @@ export type EditSelection =
   | { kind: 'key'; item: string; effect: string; key: string }
   /** One point of an item's speed line. */
   | { kind: 'speed'; item: string; point: string }
+  /** A hold of an item's speed line. */
+  | { kind: 'hold'; item: string; id: string }
   | { kind: 'marker'; id: string }
   | null;
 
@@ -183,6 +189,8 @@ export class Project {
   speedNote: SpeedNote | null = null;
   /** The Edit screen shows the movie raw just now (showRaw). */
   private raw = false;
+  /** Where the movie was when that began. */
+  private rawFrom: Place | null = null;
   /** Draws over the fly camera's picture (the camera paths; set by the Edit screen's path view). */
   flyOverlay: LookFrom['over'] | null = null;
   /** The camera the Clips screen had before the fly camera took its place. */
@@ -216,7 +224,7 @@ export class Project {
   /** The movie's job and plan; dropped on every change. */
   private planCache: { plan: JobPlan | null; job: RenderJob | null } | null = null;
   /** Where the playhead should be once the preview is rebuilt: an item ('': whichever has it) and its demo time. */
-  private pendingSeek: { id: string; demo: number } | null = null;
+  private pendingSeek: Place | null = null;
   /** The demo whose list started with the clips of the one who recorded it. */
   private ownFirst: DemoState | null = null;
   /** For every state of a clip that a trim has made: the one it started from (cutTo). */
@@ -717,6 +725,7 @@ export class Project {
     if (this.sel?.kind === 'effect' && !this.item(this.sel.item)?.effects.some((e) => e.id === (this.sel as { id: string }).id)) this.sel = null;
     if (this.sel?.kind === 'key' && !this.selectedKey()) this.sel = null;
     if (this.sel?.kind === 'speed' && !this.selectedSpeedPoint()) this.sel = null;
+    if (this.sel?.kind === 'hold' && !this.selectedHold()) this.sel = null;
     if (this.sel?.kind === 'marker' && !this.movie().markers.some((m) => m.id === (this.sel as { id: string }).id)) this.sel = null;
     this.speedNote = null;
     if (this.target.kind === 'clip' && !this.byId(this.target.id)) this.target = { kind: 'movie' };
@@ -1054,35 +1063,39 @@ export class Project {
     return this.moviePlan()?.pieces.find((p) => p.clip.id === itemId) ?? null;
   }
 
-  /** Movie time of demo time `demo` of an item (clamped to the item). */
-  outOf(itemId: string, demo: number): number {
+  /** Movie time of demo time `demo` of an item (clamped to the item). Where the demo stands still that is when it comes
+   *  on the screen, or `into` seconds after it. */
+  outOf(itemId: string, demo: number, into = 0): number {
     const p = this.pieceOf(itemId);
     if (!p) return 0;
     const d = Math.min(p.clip.demoEnd, Math.max(p.clip.demoStart, demo));
-    return Math.min(p.outEnd, p.outStart + p.outAt(d));
+    return Math.min(p.outEnd, p.outStart + p.outAt(d, into));
   }
 
   /** The item on screen at movie time t and its demo time there. */
-  itemAt(t: number): { item: MovieItem; demo: number } | null {
+  itemAt(t: number): ({ item: MovieItem } & DemoMoment) | null {
     const plan = this.moviePlan(), job = this.planCache?.job;
     const at = plan?.demoAt(t);
     const item = at && job ? this.item(job.clips[at.clip]?.id ?? null) : null;
-    return at && item ? { item, demo: at.demo } : null;
+    return at && item ? { item, demo: at.demo, into: at.into } : null;
   }
 
   /** Demo time of the playhead in an item; null when it is not in it. While one clip goes over into the
    *  next the playhead is in both. */
-  timeIn(itemId: string): number | null {
+  timeIn(itemId: string): number | null { return this.momentIn(itemId)?.demo ?? null; }
+
+  /** The same with how long that moment has been on the screen. */
+  private momentIn(itemId: string): DemoMoment | null {
     const p = this.pieceOf(itemId), t = this.outTime();
     if (!p || !this.previewing() || t < p.outStart - 1e-6) return null;
     const last = p.outEnd >= this.movieLength() - 1e-6;
-    return t < p.outEnd - 1e-6 || (last && t <= p.outEnd + 1e-6) ? p.demoAt(Math.max(0, t - p.outStart)) : null;
+    return t < p.outEnd - 1e-6 || (last && t <= p.outEnd + 1e-6) ? p.momentAt(Math.max(0, t - p.outStart)) : null;
   }
 
   /** What the keys work on: the picked item while the playhead is in it, else the item on screen. */
-  here(): { item: MovieItem; demo: number } | null {
-    const picked = this.selectedItem(), demo = picked ? this.timeIn(picked.id) : null;
-    return picked && demo !== null ? { item: picked, demo } : this.itemAt(this.outTime());
+  here(): ({ item: MovieItem } & DemoMoment) | null {
+    const picked = this.selectedItem(), at = picked ? this.momentIn(picked.id) : null;
+    return picked && at ? { item: picked, ...at } : this.itemAt(this.outTime());
   }
 
   /** The movie's length in movie seconds. */
@@ -1093,14 +1106,23 @@ export class Project {
     const src = this.previewing();
     if (!src || !this.raw) return src ? this.app.frameTime : 0;
     // shown raw the movie runs by another clock: where this moment is in the movie as it is edited
-    const at = src.plan.demoAt(this.app.frameTime), clip = at ? src.job.clips[at.clip] : null;
-    return at && clip ? this.outOf(clip.id, at.demo) : 0;
+    const at = this.rawNow();
+    return at ? this.outOf(at.id, at.demo, at.into) : 0;
+  }
+
+  /** Where the raw movie is, as a moment of the edited one. (It does not stand still anywhere: in a hold it stays where
+   *  it was left.) */
+  private rawNow(): Place | null {
+    const src = this.previewing(), at = src?.plan.demoAt(this.app.frameTime), id = at && src?.job.clips[at.clip].id, from = this.rawFrom;
+    return at && id ? { id, demo: at.demo, into: from?.id === id && Math.abs(from.demo - at.demo) < 1e-6 ? from.into : 0 } : null;
   }
 
   /** Show the movie on the Edit screen without effects and speed changes, at the moment it is at (a
    *  button that is held), and back. Nothing of the edit changes. */
   showRaw(on: boolean): void {
     if (on === this.raw || (on && this.screen !== 'edit')) return;
+    const at = on ? this.itemAt(this.outTime()) : null;
+    if (on) this.rawFrom = at && { id: at.item.id, demo: at.demo, into: at.into }; else this.pendingSeek = this.rawNow();
     this.raw = on;
     this.syncPreview();
   }
@@ -1111,9 +1133,9 @@ export class Project {
   }
 
   /** Show demo time `demo` of an item (after the preview is rebuilt, when a change is waiting). */
-  seekItem(itemId: string, demo: number): void {
-    if (this.rebuildQueued) { this.pendingSeek = { id: itemId, demo }; return; }
-    this.seekOut(this.outOf(itemId, demo));
+  seekItem(itemId: string, demo: number, into = 0): void {
+    if (this.rebuildQueued) { this.pendingSeek = { id: itemId, demo, into }; return; }
+    this.seekOut(this.outOf(itemId, demo, into));
   }
 
   /** An item or effect was changed in place (a slider, a drag): save, undo step, redraw. */
@@ -1215,6 +1237,7 @@ export class Project {
     if (s.kind === 'effect') return this.removeEffect(s.item, s.id);
     if (s.kind === 'key') return this.removeKey(s.item, s.effect, s.key);
     if (s.kind === 'speed') return this.removeSpeedPoint(s.item, s.point);
+    if (s.kind === 'hold') return this.removeHold(s.item, s.id);
     return this.removeMarker(s.id);
   }
 
@@ -1233,7 +1256,8 @@ export class Project {
     const at = this.here();
     if (!at) return false;
     const before = edge === 'start' ? at.item.start : at.item.end;
-    this.trimItem(at.item.id, edge, at.demo);
+    // (on a still picture: the clip ends with it, so the demo plays on for a moment that is shorter than a frame)
+    this.trimItem(at.item.id, edge, edge === 'end' && at.into > 0 ? at.demo + 0.001 : at.demo);
     this.commit();
     if (edge === 'start') this.seekOut(this.outOf(at.item.id, at.item.start));
     return (edge === 'start' ? at.item.start : at.item.end) !== before;
@@ -1265,7 +1289,7 @@ export class Project {
   get range(): Range {
     const { a, b, plan } = this.rangeOn, now = this.rangeNow, next = a || b ? this.moviePlan() : plan;
     if (next === plan) return now;
-    const at = (m: Moment | null): number | null => (m && this.item(m.item) && this.pieceOf(m.item) ? this.outOf(m.item, m.demo) : null);
+    const at = (m: Moment | null): number | null => (m && this.item(m.item) && this.pieceOf(m.item) ? this.outOf(m.item, m.demo, m.into) : null);
     const x = at(a), y = at(b);
     // (a clip is gone, or the two ends changed places: there is no such range any more)
     const gone = (a && x === null) || (b && y === null) || (x !== null && y !== null && (y - x) * ((now.b ?? 0) - (now.a ?? 0)) < 0);
@@ -1280,7 +1304,7 @@ export class Project {
       if (t === null || !plan) return null;
       const near = Math.min(plan.duration - 1e-6, Math.max(0, t + (first ? 1e-4 : -1e-4)));
       const p = this.pieceOf(this.itemAt(near)?.item.id ?? '');
-      return p ? { item: p.clip.id, demo: p.demoAt(Math.min(p.outEnd, Math.max(p.outStart, t)) - p.outStart) } : null;
+      return p ? { item: p.clip.id, ...p.momentAt(Math.min(p.outEnd, Math.max(p.outStart, t)) - p.outStart) } : null;
     };
     this.rangeNow = { a: r.a, b: r.b };
     this.rangeOn = { a: moment(r.a, !swap), b: moment(r.b, swap), plan };
@@ -1295,7 +1319,9 @@ export class Project {
       const from = Math.max(lo, p.outStart), to = Math.min(hi, p.outEnd);
       const item = this.item(p.clip.id);
       if (!item || to - from < 0.02) continue;
-      const start = p.demoAt(from - p.outStart), end = p.demoAt(to - p.outStart);
+      const start = p.demoAt(from - p.outStart), last = p.momentAt(to - p.outStart);
+      // (marked while the demo stands still: the shortest stretch that is on meanwhile)
+      const end = last.into > 0 && last.demo - start < MIN_PIECE ? Math.min(item.end, last.demo + MIN_PIECE) : last.demo;
       if (end - start >= MIN_PIECE / 2) spans.push({ item, start, end });
     }
     return spans;
@@ -1631,7 +1657,7 @@ export class Project {
     return item && point ? { item, point } : null;
   }
 
-  /** Seconds of video an item takes by itself, at the speeds of its line. */
+  /** Seconds of video an item takes by itself, at the speeds of its line and with its holds. */
   itemOutLength(it: Pick<MovieItem, 'start' | 'end' | 'speed'>): number {
     return outputLength(it.speed, it.start, it.end);
   }
@@ -1686,7 +1712,7 @@ export class Project {
 
   /** Put a line on an item; a line with nothing to say is taken off. */
   private setSpeedLine(it: MovieItem, line: SpeedLine): void {
-    if (line.points.length || line.keepLength) it.speed = line;
+    if (hasMore(line)) it.speed = line;
     else delete it.speed;
   }
 
@@ -1740,7 +1766,7 @@ export class Project {
   resetSpeed(itemId: string): boolean {
     const it = this.item(itemId);
     if (!it?.speed?.points.length || this.exporting) return false;
-    this.setSpeedLine(it, { points: [], keepLength: it.speed.keepLength });
+    this.setSpeedLine(it, { ...it.speed, points: [] });
     this.speedNote = null;
     if (this.sel?.kind === 'speed' && this.sel.item === itemId) this.sel = { kind: 'item', id: itemId, by: 'panel' };
     this.touch();
@@ -1752,7 +1778,7 @@ export class Project {
   setKeepLength(itemId: string, on: boolean): void {
     const it = this.item(itemId);
     if (!it || this.exporting || !!it.speed?.keepLength === on) return;
-    this.setSpeedLine(it, { points: it.speed?.points ?? [], keepLength: on });
+    this.setSpeedLine(it, { ...it.speed ?? emptyLine(), keepLength: on });
     this.speedNote = null;
     this.touch();
     this.commit();
@@ -1800,6 +1826,46 @@ export class Project {
     this.sel = { kind: 'speed', ...first };
     this.commit();
     this.emit();
+    return true;
+  }
+
+  // ------------------------------------------------------------ holds
+
+  /** The hold picked on the timeline. */
+  selectedHold(): { item: MovieItem; hold: Hold } | null {
+    const s = this.sel, item = s?.kind === 'hold' ? this.item(s.item) : null, hold = item?.speed?.holds?.find((h) => s?.kind === 'hold' && h.id === s.id);
+    return item && hold ? { item, hold } : null;
+  }
+
+  /** The demo stands still at the playhead, or at demo time t of an item (a hold that is there is picked). "Keep the
+   *  clip's length" is about the speeds: a hold makes the clip longer. */
+  addHold(card?: HoldCard, where: { item: MovieItem; demo: number } | null = this.here()): Hold | null {
+    if (!this.demo || !where || this.exporting) return null;
+    const { item } = where, line = item.speed ?? emptyLine(), h = addHold(line, where.demo, item, card);
+    item.speed = line;
+    this.sel = { kind: 'hold', item: item.id, id: h.id };
+    this.touch();
+    this.commit();
+    // (to where its graphic can be seen)
+    this.seekItem(item.id, h.time, h.seconds / 2);
+    return h;
+  }
+
+  /** Another time, length or graphic for a hold (a drag, a slider: the caller commits when it ends). */
+  changeHold(itemId: string, id: string, to: Partial<Omit<Hold, 'id'>>): boolean {
+    const it = this.item(itemId);
+    if (!it?.speed || this.exporting || !changeHold(it.speed, id, to, it)) return false;
+    this.touch();
+    return true;
+  }
+
+  removeHold(itemId: string, id: string): boolean {
+    const it = this.item(itemId);
+    if (!it?.speed || this.exporting || !removeHold(it.speed, id)) return false;
+    this.setSpeedLine(it, it.speed);
+    if (this.sel?.kind === 'hold' && this.sel.id === id) this.sel = { kind: 'item', id: itemId, by: 'panel' };
+    this.touch();
+    this.commit();
     return true;
   }
 
@@ -1874,7 +1940,7 @@ export class Project {
   private fixPicks(): void {
     const s = this.sel;
     if (s?.kind === 'item' && !this.item(s.id)) this.sel = null;
-    else if ((s?.kind === 'effect' || s?.kind === 'key' || s?.kind === 'speed') && !this.item(s.item)) this.sel = null;
+    else if ((s?.kind === 'effect' || s?.kind === 'key' || s?.kind === 'speed' || s?.kind === 'hold') && !this.item(s.item)) this.sel = null;
     else if (s?.kind === 'marker' && !this.movie().markers.some((m) => m.id === s.id)) this.sel = null;
   }
 
@@ -1994,17 +2060,17 @@ export class Project {
     if (old && key === this.sourceKey && this.app.frameSource === old) {
       const i = wanted ? partOf(job, wanted) : -1;
       if (from !== undefined) this.app.seek(from);
-      else if (wanted && i >= 0) this.app.seek(old.plan.outAt(i, wanted.demo));
+      else if (wanted && i >= 0) this.app.seek(old.plan.outAt(i, wanted.demo, wanted.into));
       return;
     }
     // where the playhead is, by item and demo time
-    let at: { id: string; demo: number } | null = wanted;
+    let at: Place | null = wanted;
     const playing = this.app.state.playing && this.app.frameSource === old && from === undefined;
     if (!at && old && this.app.frameSource === old && from === undefined) {
       const hit = old.plan.demoAt(this.app.frameTime);
       const clip = hit ? old.job.clips[hit.clip] : null;
       // (a clip on the Clips screen can have more or fewer parts now)
-      if (hit && clip) at = { id: this.screen === 'clips' ? '' : clip.id, demo: hit.demo };
+      if (hit && clip) at = { id: this.screen === 'clips' ? '' : clip.id, demo: hit.demo, into: hit.into };
     }
     // only the Edit screen can look at its movie from the fly camera
     // playing, frames are drawn once each; paused, a frame with motion blur or depth of field is
@@ -2014,7 +2080,7 @@ export class Project {
     let start = from ?? 0;
     if (at) {
       const i = partOf(job, at);
-      start = i >= 0 ? src.plan.outAt(i, at.demo) : Math.min(this.app.frameTime, Math.max(0, src.duration - 1e-3));
+      start = i >= 0 ? src.plan.outAt(i, at.demo, at.into) : Math.min(this.app.frameTime, Math.max(0, src.duration - 1e-3));
     }
     this.source = src;
     this.sourceKey = key;
@@ -2058,7 +2124,7 @@ export class Project {
     const src = this.previewing();
     if (src && this.screen === 'clips') {
       // a trim is waiting to be drawn: go there once the clip is rebuilt
-      if (this.rebuildQueued) this.pendingSeek = { id: '', demo: t };
+      if (this.rebuildQueued) this.pendingSeek = { id: '', demo: t, into: 0 };
       else this.app.seek(src.plan.outAt(partOf(src.job, { id: '', demo: t }), t));
       return;
     }

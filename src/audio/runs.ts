@@ -10,6 +10,9 @@ import type { AudioRenderPlan, AudioSegment, Listener } from '../contract/module
 
 /** Sounds that began this long before a run starts are joined in progress. */
 export const PRE_ROLL = 0.6;
+/** The same where the demo goes on after it stood still: what rang then is still there. (The longest sounds of the
+ *  game that do not loop have some seconds.) */
+export const RESUME_ROLL = 8;
 /** They come up over this time: a sound that starts in the middle of a wave at its full level ticks. */
 export const SOFT_START = 0.008;
 /** At the end of a run, sounds still ringing fade out over this time. */
@@ -31,6 +34,8 @@ export class SoundRun {
   /** Video seconds. */
   readonly start: number;
   readonly end: number;
+  /** Sounds that began this long before it are joined in progress. */
+  readonly preRoll: number;
   /** The demo's time at the start and the end. */
   readonly demoStart: number;
   readonly demoEnd: number;
@@ -40,6 +45,7 @@ export class SoundRun {
     const first = segments[0], last = segments[segments.length - 1];
     this.start = first.outStart;
     this.end = last.outEnd;
+    this.preRoll = first.resumes ? RESUME_ROLL : PRE_ROLL;
     this.demoStart = first.demoAt(first.outStart);
     this.demoEnd = last.demoAt(last.outEnd);
   }

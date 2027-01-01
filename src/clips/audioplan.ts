@@ -38,7 +38,26 @@ export function listenerFor(tl: DemoTimeline | null, camera: CameraSpec, demoTim
 /** Gain of each clip while two clips overlap in a transition (equal power: 2 x 0.71^2 = 1). */
 export const CROSSFADE_GAIN = Math.SQRT1_2;
 
-interface GainSpan { a: number; b: number; gain: number }
+interface GainSpan { a: number; b: number; gain: number; resumes?: boolean }
+const SHORTEST_REST = 0.05;
+
+/** What is left of a span without the time in which the demo stands still: then there is no sound. What rings fades out
+ *  as at the end of a clip, and after it goes on where it was (`resumes`). */
+function withoutHolds(span: GainSpan, piece: PlannedPiece): GainSpan[] {
+  const out: GainSpan[] = [];
+  let a = span.a, resumes = false;
+  for (const s of piece.segments) {
+    if (!s.hold) continue;
+    const from = piece.outStart + s.outStart, to = piece.outStart + s.outEnd;
+    if (to <= a || from >= span.b) continue;
+    if (from > a) out.push({ ...span, a, b: from, resumes });
+    a = to;
+    resumes = true;
+  }
+  if (span.b > a) out.push({ ...span, a, b: span.b, resumes });
+  // (a clip that ends with a hold: what rang before it does not come back for its last moment)
+  return out.filter((x) => x.b - x.a > (x.resumes ? SHORTEST_REST : 1e-6));
+}
 
 /** Gain spans (output time) of one piece: shared transition in, full, shared transition out. */
 export function gainSpans(piece: PlannedPiece, next: PlannedPiece | null): GainSpan[] {
@@ -67,8 +86,9 @@ export function buildAudioPlan(job: RenderJob, plan: JobPlan, tl: DemoTimeline |
   plan.pieces.forEach((piece, i) => {
     const next = plan.pieces[i + 1] ?? null;
     const demoAt = (out: number) => piece.demoAt(out - piece.outStart);
-    for (const span of gainSpans(piece, next)) {
+    for (const span of gainSpans(piece, next).flatMap((s) => withoutHolds(s, piece))) {
       segments.push({
+        ...(span.resumes ? { resumes: true as const } : {}),
         outStart: span.a,
         outEnd: span.b,
         demoAt,

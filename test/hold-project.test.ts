@@ -1,0 +1,113 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { outputLength } from '../src/clips/speed.ts';
+const videoLength = (it: { speed?: never; start: number; end: number }) => outputLength(it.speed, it.start, it.end);
+import { clampHold } from '../src/highlights/holds.ts';
+import { makeSidecar, partFromSidecar, readSidecar, demoRangeOf } from '../src/highlights/demoexport.ts';
+import { workText } from '../src/highlights/record.ts';
+import { disk, open, timeline, wait } from './hold-stand.ts';
+
+const A = 'auto:1:1:multi:220.04';
+const near = (a: number, b: number, eps = 1e-3, m = '') => assert.ok(Math.abs(a - b) <= eps, `${m} expected ${b}, got ${a}`);
+let demos = 0;
+async function movie() {
+  const name = `m${++demos}.dem`, x = await open(timeline({ name })), { p, app } = x;
+  disk.clear();
+  p.keep(A, true);
+  app.set({ screen: 'edit' }); app.pause(); await wait();
+  const it = p.items()[0];
+  p.seekItem(it.id, 222);
+  const h = p.addHold({ kind: 'situation' })!;
+  await wait();
+  return { ...x, name, it: p.items()[0], h };
+}
+const at = (x: { p: Awaited<ReturnType<typeof movie>>['p'] }) => { const t = x.p.outTime(), m = x.p.itemAt(t)!; return [Math.round(t * 1000) / 1000, m.demo, Math.round(m.into * 1000) / 1000]; };
+
+test('the playhead stays in the middle of a hold while things are edited', async () => {
+  const x = await movie(), { p, it, h, app } = x;
+  const start = p.outOf(it.id, 222);
+  near(p.movieLength(), it.end - it.start + 3);
+  near(p.outTime(), start + 1.5, 1e-3, 'on its graphic');
+  // an effect, a slider, a longer hold
+  it.effects.push({ id: 'x', type: 'xray', start: 222, end: 224, strength: 1, look: 'steady' }); p.changed(); p.commit(); await wait(20);
+  assert.deepEqual(at(x), [Math.round((start + 1.5) * 1000) / 1000, 222, 1.5]);
+  p.changeHold(it.id, h.id, { seconds: 5 }); await wait(20); near(p.outTime(), start + 1.5); near(p.movieLength(), it.end - it.start + 5);
+  p.changeHold(it.id, h.id, { seconds: 1 }); await wait(20); near(p.outTime(), start + 1, 1e-3, 'at its end when it got shorter than that');
+  p.changeHold(it.id, h.id, { seconds: 3 }); p.commit(); await wait(20); near(p.outTime(), start + 1);
+  // a clip that gets longer before it
+  p.trimItem(it.id, 'start', it.start - 2); p.commit(); await wait(20); near(p.outTime(), start + 2 + 1);
+  p.undo(); await wait(20); near(p.outTime(), start + 1, 1e-3, 'undo');
+  // raw while a button is held, and back
+  p.seekItem(it.id, 222, 2); near(p.outTime(), start + 2);
+  p.showRaw(true); await wait(20); near(app.frameSource!.duration, p.items()[0].end - p.items()[0].start); near(p.outTime(), start + 2);
+  p.showRaw(false); await wait(20); near(p.outTime(), start + 2);
+});
+
+test('split, trim and delete in and around a hold, and undo', async () => {
+  const x = await movie(), { p, it, h } = x, start = p.outOf(it.id, 222), whole = p.movieLength(), from = { a: it.start, b: it.end };
+  // S in the middle of it: the hold stays whole, at the start of the second half
+  assert.ok(p.splitAtPlayhead()); await wait(20);
+  const [a, b] = p.items();
+  assert.deepEqual([a.end, b.start, a.speed, b.speed!.holds!.map((y) => y.time)], [222, 222, undefined, [222]]);
+  near(p.movieLength(), whole); near(p.outTime(), start, 1e-3, 'at the cut');
+  p.undo(); await wait(20); assert.equal(p.items().length, 1); assert.equal(p.items()[0].speed!.holds!.length, 1); near(p.movieLength(), whole);
+  const i = () => p.items()[0];
+  // Q in it: the clip begins with it
+  p.seekItem(i().id, 222, 1); assert.ok(p.trimToPlayhead('start')); await wait(20);
+  assert.equal(i().start, 222); near(p.movieLength(), from.b - 222 + 3); near(p.outTime(), 0); assert.equal(p.itemAt(1)!.demo, 222);
+  p.undo(); await wait(20);
+  // W in it: the clip ends with it
+  p.seekItem(i().id, 222, 1); assert.ok(p.trimToPlayhead('end')); await wait(20);
+  assert.equal(i().end, 222.001); near(p.movieLength(), 222.001 - from.a + 3); near(p.outTime(), start + 1);
+  assert.equal(p.targetJob()!.clips.length, 1);
+  // pulled in further it is out of the clip, and back when the clip is pulled out again
+  p.trimItem(i().id, 'end', 221); p.commit(); await wait(20); near(p.movieLength(), 221 - from.a); assert.equal(i().speed!.holds!.length, 1);
+  p.trimItem(i().id, 'end', 226); p.commit(); await wait(20); near(p.movieLength(), 226 - from.a + 3);
+  p.undo(); p.undo(); p.undo(); await wait(20); near(p.movieLength(), whole);
+  // moved and deleted
+  assert.ok(p.changeHold(i().id, h.id, { time: 221 })); p.commit(); await wait(20); near(p.outOf(i().id, 223), 223 - from.a + 3);
+  assert.ok(!p.changeHold(i().id, h.id, { time: 221 }));
+  p.sel = { kind: 'hold', item: i().id, id: h.id }; assert.ok(p.deleteSelection()); await wait(20); assert.equal(i().speed, undefined); near(p.movieLength(), whole - 3);
+  p.undo(); await wait(20); assert.equal(i().speed!.holds![0].time, 221);
+});
+
+test('a second hold at the same place is the first one; the speed line and "keep the clip\'s length" leave it alone', async () => {
+  const x = await movie(), { p, it, h } = x;
+  assert.equal(p.addHold()!.id, h.id); assert.equal(p.items()[0].speed!.holds!.length, 1);
+  const before = p.movieLength();
+  p.setKeepLength(it.id, true);
+  const s = p.addSpeedPointAt(it.id, 220)!, t = p.addSpeedPointAt(it.id, 224)!;
+  const edit = p.speedEditStart(it.id)!;
+  p.speedEditStep(edit, (l) => { l.points.find((y) => y.id === s.id)!.speed = 0.5; return [s.id]; }); p.commit(); await wait(20);
+  near(p.movieLength(), before, 2e-3, 'as long as it was'); near(p.itemOutLength(p.items()[0]), before, 2e-3); near(videoLength(p.items()[0] as never), before, 2e-3);
+  assert.equal(p.items()[0].speed!.holds![0].seconds, 3); void t;
+});
+
+test('a clip that is taken off and ticked again, the next day, and the file next to an exported demo', async () => {
+  const x = await movie(), { p, h, name } = x;
+  assert.ok(p.clipEdited(A));
+  p.keep(A, false); assert.ok(p.clipEdited(A), 'its edit waits'); p.keep(A, true); await wait(20);
+  assert.deepEqual(p.items()[0].speed!.holds!.map(({ time, seconds, card }) => [time, seconds, card]), [[222, 3, { kind: 'situation' }]]);
+  await p.flush();
+  const rec = structuredClone([...disk.values()][0]) as never as Parameters<typeof workText>[0];
+  assert.equal(rec.version, 7);
+  const y = await open(timeline({ name })); assert.deepEqual(y.p.items()[0].speed, p.items()[0].speed);
+  // the text that tells whether two records hold the same work
+  const bare = structuredClone(rec); delete bare.movie.items[0].speed;
+  assert.notEqual(workText(rec, []), workText(bare, []));
+  p.exportClip(A);
+  const [part] = p.targetParts(), range = demoRangeOf(part.items), side = JSON.parse(JSON.stringify(makeSidecar(part, 'match.dem', range, 200)));
+  assert.equal(side.version, 6); assert.deepEqual(side.effectsList, ['hold']); assert.equal(side.items[0].speed.holds[0].time, 22);
+  const back = partFromSidecar(readSidecar(side)!, 0, 50); assert.equal(back.items[0].speed!.holds![0].time, 22); near(videoLength(back.items[0] as never), range.end - range.start + 3);
+  near(p.targetJob()!.clips[0].speed!.holds![0].seconds, 3); void h;
+});
+
+test('marked in the middle of a hold: an effect that is on while the demo stands still', async () => {
+  const x = await movie(), { p, it } = x, start = p.outOf(it.id, 222);
+  p.range = { a: start + 0.5, b: start + 2.5 };
+  assert.deepEqual(p.marked().map((m) => [m.start, m.end]), [[222, 222.1]]);
+  const e = p.addEffect('xray')!; await wait(20);
+  near(p.range.a!, start + 0.5); near(p.range.b!, start + 2.5);
+  const plan = p.moviePlan()!; assert.ok(plan.at(start + 1).layers[0].xray && plan.at(start + 2.5).layers[0].xray && !plan.at(start - 0.1).layers[0].xray && !plan.at(start + 3.2).layers[0].xray, `${e.start} ${e.end}`);
+  assert.equal(clampHold(99), 10);
+});

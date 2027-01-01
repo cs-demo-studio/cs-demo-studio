@@ -162,7 +162,7 @@ export function workIn(p: SavedProject): number {
   const piece = (x: Partial<MovieItem>): number => {
     const effects = Array.isArray(x?.effects) ? x.effects : [];
     const keys = effects.reduce((n, e) => n + (Array.isArray((e as { keys?: unknown[] })?.keys) ? (e as { keys: unknown[] }).keys.length : 0), 0);
-    return 2 + effects.length * 2 + keys + (x?.speed?.points?.length ?? 0) + (x?.transitionIn && x.transitionIn !== 'cut' ? 1 : 0);
+    return 2 + effects.length * 2 + keys + (x?.speed?.points?.length ?? 0) + 2 * (x?.speed?.holds?.length ?? 0) + (x?.transitionIn && x.transitionIn !== 'cut' ? 1 : 0);
   };
   const waiting = Object.values(p.drafts).flatMap((l) => (Array.isArray(l) ? l : []));
   return [...p.movie.items, ...waiting].reduce((n, x) => n + piece(x), 0)

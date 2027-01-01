@@ -185,10 +185,28 @@ export interface SpeedPoint {
   easeOut: number;
 }
 
+/** What the graphic of a hold shows. */
+export interface HoldCard { kind: 'situation' }
+
+/** The demo stands still at a moment while the video goes on, with a graphic over the picture. */
+export interface Hold {
+  /** "hd-<random>", unique inside its line. */
+  id: string;
+  /** The demo time that is on the screen. It plays when that is in [start, end) of its item. */
+  time: number;
+  /** Seconds of video: HOLD_MIN .. HOLD_MAX (src/highlights/holds.ts). */
+  seconds: number;
+  /** Missing: a still picture without a graphic. */
+  card?: HoldCard;
+  /** The HUD is not drawn meanwhile. */
+  hideHud?: true;
+}
+
 /**
  * The speed of a movie item over demo time: the line through its points (src/clips/speed.ts).
  * Before the first point the item plays at the first point's speed, after the last at the last
- * point's; no points is normal speed. Two points at the same time are a hard change.
+ * point's; no points is normal speed. Two points at the same time are a hard change. With the holds, where the
+ * demo stands still, it is the whole clock of the item.
  */
 export interface SpeedLine {
   /** In time order. */
@@ -196,6 +214,8 @@ export interface SpeedLine {
   /** An edit of the line leaves the item as long on screen as it was: the speeds of the points
    *  that are not being edited make up for it (keepLength in ./speedline.ts). */
   keepLength: boolean;
+  /** In time order (missing: none). They are no points: what changes the speed leaves them alone. */
+  holds?: Hold[];
 }
 
 // ---------------------------------------------------------------- the movie

@@ -44,15 +44,15 @@
 // comes from the same speed line as everything else, so slow motion blurs less of the demo per
 // frame. A focus on a player is looked up in the demo through the same MoveWorld as the moves.
 import type { CameraSpec } from '../contract/modules.ts';
-import type { HighlightEffect, RenderClip, RenderJob, StitchTransition, XrayLook, EffectOf } from '../highlights/types.ts';
+import type { HighlightEffect, Hold, RenderClip, RenderJob, StitchTransition, XrayLook, EffectOf } from '../highlights/types.ts';
 import { clampShutter } from './blur.ts';
 import { FOV_NORMAL, makeFovCurve, makePath, type CameraPath, type FovCurve } from './campath.ts';
 import { makeFocusCurve, resolveFocus, type FocusCurve, type FocusSpec } from './focus.ts';
 import { movePose, moveSpec, type MoveSpec, type MoveWorld } from './moves.ts';
 import { hudForMode } from './output.ts';
-import { demoAtSegments, outAtSegments, segmentAtOut, segmentSpeedAt, speedSegments, type SpeedSegment } from './speed.ts';
+import { demoAtSegments, momentAtSegments, outAtSegments, segmentAtOut, segmentSpeedAt, speedSegments, type Moment, type SpeedSegment } from './speed.ts';
 
-export type { SpeedSegment } from './speed.ts';
+export type { Moment, SpeedSegment } from './speed.ts';
 
 // ---------------------------------------------------------------- public types
 
@@ -67,6 +67,7 @@ export interface HudParts {
 
 /** Base HUD of a clip with no hud effect. */
 export const BASE_HUD: Readonly<HudParts> = { status: true, killFeed: true, crosshair: true };
+const NO_HUD: Readonly<HudParts> = { status: false, killFeed: false, crosshair: false };
 
 /**
  * An effect window in local output time. [start, end) is the part inside the clip, where it shows.
@@ -124,8 +125,13 @@ export interface PlannedPiece {
   focuses: FocusWindow[];
   /** Map local output seconds -> demo time. */
   demoAt(local: number): number;
-  /** Map demo time -> local output seconds (first output time showing that demo time). */
-  outAt(demo: number): number;
+  /** The same with how long that demo time has been on the screen: while the demo stands still many output times
+   *  show one demo time, and outAt(demo, into) finds the one that is meant. */
+  momentAt(local: number): Moment;
+  /** Map demo time -> local output seconds (first output time showing that demo time, or `into` seconds after it
+   *  for as long as the demo stands still there). */
+  outAt(demo: number, into?: number): number;
+  /** Demo seconds per output second; while the demo stands still the speed it was played at just before. */
   speedAt(local: number): number;
   /** Camera in use at a demo time of this clip (a path, orbit or follow camera: a free camera at
    *  its place then). */
@@ -154,8 +160,11 @@ export interface LayerSpec {
   demoTime: number;
   /** output seconds since this piece started */
   local: number;
-  /** demo seconds per output second right now */
+  /** demo seconds per output second right now; in a hold the speed just before it (never 0: the step from one picture
+   *  to the next comes from it, and with another step the recorder's view would jump where the demo stops) */
   speed: number;
+  /** the demo stands still: where, and for how long by now (output seconds) */
+  hold?: { at: Hold; into: number };
   /** CS fov at 4:3 the 3D picture is drawn with (RenderOptions.fov): the field of view effect's
    *  value in first person (the viewer multiplies it with a scope's), a path camera's own, else 90 */
   fov: number;
@@ -205,9 +214,10 @@ export interface JobPlan {
   at(t: number): FrameSpec;
   /** Output time -> which clip (index in job.clips) and demo time is on screen (during a
    *  transition: the incoming clip once it is past half). null for an empty job. */
-  demoAt(t: number): { clip: number; demo: number } | null;
-  /** First output time showing demo time `demo` of clip `clip` (clamped to that clip). */
-  outAt(clip: number, demo: number): number;
+  demoAt(t: number): ({ clip: number } & Moment) | null;
+  /** First output time showing demo time `demo` of clip `clip` (clamped to that clip), or `into` seconds after it for
+   *  as long as the demo stands still there. */
+  outAt(clip: number, demo: number, into?: number): number;
   /**
    * One of the pictures a blurred frame is averaged from: the layer `of` (a layer of the frame)
    * as it is at output time `t`, a moment shortly before the frame's (sampleTime in ./blur.ts).
@@ -422,7 +432,8 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null)
   return {
     clipIndex, clip, duration, segments, killDemo, killOut, xray, huds, cameras, fovs, blurs, focuses,
     demoAt: (local) => demoAtSegs(segments, local, clip.demoStart),
-    outAt: (demo) => outAtSegs(segments, demo),
+    momentAt: (local) => momentAtSegments(segments, local, clip.demoStart),
+    outAt: (demo, into) => outAtSegs(segments, demo, into),
     speedAt: (local) => {
       if (!segments.length) return 1;
       const s = segmentAtOut(segments, Math.max(0, local));
@@ -477,6 +488,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
   function layerFor(p: PlannedPiece, t: number, notBefore = -Infinity): LayerSpec {
     const local = t - p.outStart;
     const demoTime = Math.max(p.demoAt(local), notBefore);
+    const still = p.segments.length ? segmentAtOut(p.segments, local) : null;
     let xrayStrength = 0, xrayGlow = 0;
     // later in the list wins
     for (let i = p.xray.length - 1; i >= 0; i--) {
@@ -491,7 +503,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
     const firstPerson = camera.mode === 'pov';
     const fov = firstPerson ? p.fovAt(demoTime) : camera.mode === 'free' && finite(camera.fov) ? camera.fov : FOV_NORMAL;
     // the HUD rule of the whole export goes on top of the clip's own HUD effects
-    const hud = hudForMode(p.hudAt(demoTime), job.output.hud);
+    const hud = hudForMode(still?.hold?.hideHud ? NO_HUD : p.hudAt(demoTime), job.output.hud);
     return {
       piece: p.index,
       clipIndex: p.clipIndex,
@@ -499,6 +511,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
       demoTime,
       local,
       speed: p.speedAt(local),
+      ...(still?.hold ? { hold: { at: still.hold, into: Math.max(0, local - still.outStart) } } : {}),
       fov,
       xray: xrayStrength > 0.001,
       xrayStrength,
@@ -564,7 +577,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
     return { t, layers, transition };
   }
 
-  function demoAt(tIn: number): { clip: number; demo: number } | null {
+  function demoAt(tIn: number): ({ clip: number } & Moment) | null {
     if (pieces.length === 0) return null;
     const t = clampT(tIn);
     const active = activeAt(t);
@@ -573,10 +586,10 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
       const d = p.transitionIn.duration;
       if (d > 0 && (t - p.outStart) / d < 0.5) p = active[0];
     }
-    return { clip: p.clipIndex, demo: p.demoAt(t - p.outStart) };
+    return { clip: p.clipIndex, ...p.momentAt(t - p.outStart) };
   }
 
-  function outAt(clip: number, demo: number): number {
+  function outAt(clip: number, demo: number, into = 0): number {
     const p = pieces.find((x) => x.clipIndex === clip);
     if (!p) {
       // a clip with nothing to show: where the next one starts
@@ -584,7 +597,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
       return next ? next.outStart : duration;
     }
     const d = Math.min(p.clip.demoEnd, Math.max(p.clip.demoStart, finite(demo) ? demo : p.clip.demoStart));
-    return Math.min(p.outEnd, p.outStart + p.outAt(d));
+    return Math.min(p.outEnd, p.outStart + p.outAt(d, into));
   }
 
   return { duration, pieces, at, demoAt, outAt, sampleLayer };

@@ -104,7 +104,7 @@ export function makeSidecar(part: DemoPart, sourceDemo: string, range: DemoRange
       effects: p.effects.map((e) => shiftEffect(e, -offset)),
       ...(p.speed ? { speed: shiftSpeedLine(p.speed, -offset) } : {}),
     })),
-    effectsList: [...new Set(part.items.flatMap((p) => [...p.effects.map((e) => e.type as string), ...(hasSpeed(p.speed) ? ['speed'] : [])]))],
+    effectsList: [...new Set(part.items.flatMap((p) => [...p.effects.map((e) => e.type as string), ...(hasSpeed(p.speed) ? ['speed'] : []), ...(p.speed?.holds?.length ? ['hold'] : [])]))],
   };
 }
 

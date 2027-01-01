@@ -10,7 +10,7 @@ import { clampFov, FOV_NORMAL } from '../clips/campath.ts';
 import { clampFocusDistance, clampStrength, FOCUS_DEFAULTS, makeFocusCurve } from '../clips/focus.ts';
 import { bakeMove, isMoveMode, MOVE_DEFAULTS, moveSpec, type MoveMode, type MoveWorld } from '../clips/moves.ts';
 import { coverageOf } from '../demo/analysis.ts';
-import { cloneSpeedLine, hasSpeed, splitSpeedLine } from './speedline.ts';
+import { cloneSpeedLine, hasMore, hasSpeed, splitSpeedLine } from './speedline.ts';
 import {
   TRANSITION_SECONDS,
   type CameraKey, type DraftItem, type EffectKey, type EffectOf, type EffectType, type FocusKey, type FovKey, type Highlight, type HighlightEffect,
@@ -179,9 +179,9 @@ export function inMovie(movie: Movie, clipId: string): boolean {
   return movie.items.some((it) => it.clipId === clipId);
 }
 
-/** An item has more than its raw range: effects, a speed change, or a transition into it. */
+/** An item has more than its raw range: effects, a speed change, a hold, or a transition into it. */
 export function isEditedItem(it: MovieItem): boolean {
-  return it.effects.length > 0 || it.transitionIn !== 'cut' || hasSpeed(it.speed);
+  return it.effects.length > 0 || it.transitionIn !== 'cut' || hasSpeed(it.speed) || !!it.speed?.holds?.length;
 }
 
 /**
@@ -330,6 +330,8 @@ export function splitItem(movie: Movie, id: string, t: number): MovieItem | null
   it.end = at;
   it.effects = it.effects.filter((e) => e.start < at);
   if (it.speed) [it.speed, second.speed] = splitSpeedLine(it.speed, at);
+  // (the only hold went with the other half)
+  for (const half of [it, second]) if (half.speed && !hasMore(half.speed)) delete half.speed;
   movie.items.splice(i + 1, 0, second);
   for (const m of movie.markers) if (m.itemId === id && m.time >= at) m.itemId = second.id;
   return second;
@@ -979,7 +981,7 @@ export function renderClipOf(it: Pick<MovieItem, 'id' | 'start' | 'end' | 'effec
     demoEnd: it.end,
     killTimes: h.kills.map((k) => k.time),
     effects: it.effects.map(cloneEffect),
-    ...(it.speed?.points.length ? { speed: cloneSpeedLine(it.speed) } : {}),
+    ...(it.speed && (it.speed.points.length || it.speed.holds?.length) ? { speed: cloneSpeedLine(it.speed) } : {}),
     transitionIn: { type: transition, duration: TRANSITION_SECONDS[transition] },
   };
 }
