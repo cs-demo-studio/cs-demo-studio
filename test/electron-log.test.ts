@@ -19,6 +19,17 @@ async function until(what: () => boolean): Promise<void> {
   }
 }
 
+/** The last lines, once everything is in the file. (The program waits for the disk for a second at most. Here it may take longer,
+ *  when other tests keep the PC busy.) */
+async function lastLines(log: StudioLog, count: number): Promise<string[]> {
+  const from = performance.now(), state = log as unknown as { folder: string | null; busy: boolean; waiting: string[]; broken: boolean };
+  for (;;) {
+    const lines = await log.lastLines(count);
+    if (!state.folder || state.broken || (!state.busy && !state.waiting.length)) return lines;
+    assert.ok(performance.now() - from < 15_000, 'the log is not written');
+  }
+}
+
 test('lines from before the folder is known are written too, with date and time', async () => {
   const folder = path.join(dir, 'a', 'logs');
   const log = new StudioLog({ date: () => new Date(2026, 0, 2, 3, 4, 5) });
@@ -26,7 +37,7 @@ test('lines from before the folder is known are written too, with date and time'
   log.write('info', '[export] begin');
   log.open(folder);
   log.write('error', 'went wrong\n  at one\n  at two');
-  assert.deepEqual(await log.lastLines(60), [
+  assert.deepEqual(await lastLines(log, 60), [
     '2026-01-02 03:04:05 [start] Program 1.0',
     '2026-01-02 03:04:05 [export] begin',
     '2026-01-02 03:04:05 ERROR: went wrong',
@@ -46,9 +57,9 @@ test('the log is two files of at most the limit, each with what the PC is at its
   for (let i = 0; i < 2000; i++) {
     clock += 100; // slow enough for every line to count
     log.write('info', `line ${i} ${'x'.repeat(60)}`);
-    if (i % 50 === 0) await log.lastLines(1);
+    if (i % 50 === 0) await lastLines(log, 1);
   }
-  const last = await log.lastLines(60);
+  const last = await lastLines(log, 60);
   assert.deepEqual(readdirSync(folder).sort(), ['studio.log', 'studio.old.log']);
   for (const f of ['studio.log', 'studio.old.log']) {
     assert.ok(statSync(path.join(folder, f)).size <= limit, `${f} has ${statSync(path.join(folder, f)).size} bytes`);
@@ -58,7 +69,7 @@ test('the log is two files of at most the limit, each with what the PC is at its
   assert.ok(statSync(path.join(folder, 'studio.old.log')).size > limit / 2);
   assert.match(last.at(-1)!, /line 1999 /);
   // the newest lines, also when they reach into the older file
-  const numbers = (await log.lastLines(250)).map((l) => /line (\d+) /.exec(l)?.[1]).filter(Boolean).map(Number);
+  const numbers = (await lastLines(log, 250)).map((l) => /line (\d+) /.exec(l)?.[1]).filter(Boolean).map(Number);
   assert.equal(numbers.at(-1), 1999);
   assert.ok(numbers.length > 200);
   assert.ok(numbers.every((n, i) => !i || n === numbers[i - 1] + 1), 'no line is missing or in the wrong place');
@@ -71,7 +82,7 @@ test('a file that is already full is put aside at the start', async () => {
   const log = new StudioLog({ limit: 2000 });
   log.open(folder);
   log.write('info', 'new');
-  await log.lastLines(1);
+  await lastLines(log, 1);
   assert.match(read(folder), /^\S+ \S+ new\n$/);
   assert.equal(read(folder, 'studio.old.log'), 'old\n'.repeat(500));
 });
@@ -84,7 +95,7 @@ test('an error of every drawn picture leaves a few lines, and their number', asy
     log.write('error', 'cannot draw');
     clock += 1000 / 60;
   }
-  const lines = await log.lastLines(200);
+  const lines = await lastLines(log, 200);
   assert.ok(lines.length <= 7, lines.join('\n'));
   assert.match(lines[0], /before$/);
   assert.match(lines[2], /ERROR: cannot draw \(and \d+ more times before this\)$/);
@@ -106,7 +117,7 @@ test('an error that is written at once every time it comes costs no more lines t
   assert.match(lines[0], /before$/);
   assert.match(lines[1], /ERROR: nothing caught this error: made up$/);
   assert.ok(lines.length <= 7, lines.join('\n'));
-  assert.match((await log.lastLines(60)).at(-1)!, /\[log\] \d+ more times: nothing caught this error: made up$/);
+  assert.match((await lastLines(log, 60)).at(-1)!, /\[log\] \d+ more times: nothing caught this error: made up$/);
 });
 
 test('the last line is the last one, also after a flood, and says before it what was only counted', () => {
@@ -129,7 +140,7 @@ test('lines that differ but come too fast are counted, and the log goes on after
   for (let i = 0; i < 5000; i++) log.write('warn', `picture ${i}`);
   clock += 20_000;
   log.write('info', 'later');
-  const lines = await log.lastLines(200);
+  const lines = await lastLines(log, 200);
   assert.match(lines.at(-2)!, /4800 more lines came too fast/);
   assert.match(lines.at(-1)!, /later$/);
 });
@@ -152,7 +163,7 @@ test('nothing that is wrong with the disk reaches the program', async () => {
   const later = new StudioLog({ clock: () => clock });
   later.open(back);
   later.write('info', 'while it was away');
-  await later.lastLines(1);
+  await lastLines(later, 1);
   rmSync(back);
   clock += 60_000;
   later.write('info', 'afterwards');
@@ -215,10 +226,10 @@ test('a log folder that is emptied while the program runs is filled again', asyn
   const log = new StudioLog();
   log.start('Program 1.0');
   log.open(folder);
-  await log.lastLines(1);
+  await lastLines(log, 1);
   rmSync(folder, { recursive: true });
   log.write('info', 'still here');
-  await log.lastLines(1);
+  await lastLines(log, 1);
   assert.match(read(folder), /Program 1\.0\n.*still here\n$/);
 });
 
@@ -230,7 +241,7 @@ test('the console of the program goes into the log and is still printed', async 
   target.log('[content] %d files', 3);
   target.error('failed:', new Error('made up'));
   assert.deepEqual(printed, [['[content] %d files', 3]]);
-  const text = (await log.lastLines(20)).join('\n');
+  const text = (await lastLines(log, 20)).join('\n');
   assert.match(text, /\[content\] 3 files\n/);
   assert.match(text, /ERROR: failed: Error: made up\n\s+at /);
 });
@@ -244,7 +255,7 @@ test('printing something never fails, whatever it is', async () => {
   target.error('[crash] nothing caught this error:', inspected);
   target.warn('%s is not there', text);
   target.log(Object.create(null), Symbol('x'), new Proxy({}, { get() { throw new Error('made up'); } }));
-  const lines = (await log.lastLines(20)).map((l) => l.slice(20));
+  const lines = (await lastLines(log, 20)).map((l) => l.slice(20));
   assert.equal(lines[0], 'ERROR: [crash] nothing caught this error: (something that cannot be shown)');
   assert.equal(lines[1], 'warning: %s is not there { toString: [Function: toString] }', 'what can be shown is shown');
   assert.equal(lines.length, 3);
