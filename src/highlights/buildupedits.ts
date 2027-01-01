@@ -31,13 +31,6 @@ const partOfCard = (card: HoldCard): BuildupPart => (card.kind === 'situation' ?
 /** The points of this stretch are in the line, as the buildup has laid them. */
 const hasIts = (line: SpeedLine | undefined, x: FromAbove): boolean => x.speed !== 1 && speedOf([x]).every((y) => line?.points.some((q) => sameTime(q.time, y.time) && q.speed === y.speed));
 
-/** The same, when somebody has changed how fast it goes or has dragged one of its points. (A map that lies over a speed of somebody's own has
- *  none.) */
-function hasPointsOf(line: SpeedLine, x: FromAbove): boolean {
-  const times = x.speed === 1 ? [] : [...new Set(speedOf([x]).map((y) => y.time))], there = times.filter((t) => line.points.some((q) => sameTime(q.time, t)));
-  return there.length >= Math.max(1, times.length - 1);
-}
-
 /** Which part of a buildup an effect is, if it is one. `above`: every stretch that the clip can show from above. A camera that is just where
  *  the buildup has put one is that one, whatever it looks at now. One from above that only meets such a stretch is that as well (over a wait
  *  when it goes by fast there), and any other is somebody's own. Without `above` the speed tells: a wait goes faster than the map ever does. */
@@ -287,24 +280,38 @@ function bringIn(b: Buildup, known: Known, pieces: DraftItem[], now: PartSet, at
 
 // ---------------------------------------------------------------- put in, taken out
 
-/** Normal speed again where a part of the buildup had another one. What somebody has beside it stays as it is: when it has the same speed on
- *  both sides, that is the speed in between as well. (A point of it that somebody has dragged out of it goes too: as far as it is faster than
- *  normal beside it.) */
+/** Normal speed again where a part of the buildup had another one. Slow motion that somebody has in a wait or beside it stays: what is faster
+ *  than normal there goes, also where one of its points was dragged to. (A map that lies over a speed of somebody's own has laid none.) */
 function normalAgain(line: SpeedLine, e: Stretch, above: readonly FromAbove[]): void {
   const x = above.find((y) => same(y, e)) ?? above.filter((y) => shared(y, e) > 0).sort((y, z) => shared(z, e) - shared(y, e))[0];
-  if (!x || !hasPointsOf(line, x)) return;
-  const at = (t: number): number => { const v = speedAt(line, t); return Math.abs(v - 1) < 0.02 ? 1 : v; };
-  const past = (from: number, side: 1 | -1): number => {
+  const its = x ? speedOf([x]).map((y) => y.time) : [];
+  if (!x || !its.length || (x.kind !== 'wait' && !line.points.some((q) => isIn(its, q.time)))) return;
+  // the speed just before a moment and just after it (two points at one moment are a jump)
+  const beside = (t: number): [number, number] => { const on = line.points.filter((q) => sameTime(q.time, t)); return on.length ? [on[0].speed, on[on.length - 1].speed] : [speedAt(line, t), speedAt(line, t)]; };
+  const fast = (from: number, side: 0 | 1): number => {
     let edge = from;
-    for (const q of side > 0 ? line.points : [...line.points].reverse()) if ((q.time - edge) * side > TINY) { if (at(edge + side * 2 * TINY) <= 1 || q.speed < 0.98) break; edge = q.time; }
+    for (const q of side ? line.points : [...line.points].reverse()) if ((side ? q.time - edge : edge - q.time) > TINY) { if (beside(edge)[side] <= 1.001) break; edge = q.time; if (q.speed < 1) break; }
     return edge;
   };
-  const a = past(Math.min(x.start, e.start), -1), b = past(Math.max(x.end, e.end), 1), before = Math.min(1, at(a - 2 * TINY)), after = Math.min(1, at(b + 2 * TINY));
-  const rest = line.points.filter((q) => q.time < a - TINY || q.time > b + TINY);
-  // (between two points the line goes straight from one to the other: beside other speeds the stretch needs its own)
-  const own = Math.abs(before - after) < 0.02 ? [[a, before], [b, after]] : [[a, before], [a, 1], [b, 1], [b, after]];
-  if (rest.some((q) => q.speed !== 1)) rest.push(...own.map(([time, speed]): SpeedPoint => ({ id: newId('sp-'), time: round3(time), speed, easeIn: 0, easeOut: 0 })));
-  line.points = rest.sort((p, q) => p.time - q.time);
+  const slow = x.kind === 'slow', from = slow ? Math.min(x.start, e.start) : fast(Math.min(x.start, e.start), 0), to = slow ? Math.max(x.end, e.end) : fast(Math.max(x.end, e.end), 1);
+  const calm = (v: number): number => (slow ? 1 : Math.min(1, v)), inside = line.points.filter((q) => q.time > from + TINY && q.time < to - TINY);
+  // (where the line goes through normal speed between two points: not always half way, the points can be smooth)
+  const through = line.points.flatMap((q, i) => {
+    const p = line.points[i - 1];
+    if (!p || slow || (p.speed - 1) * (q.speed - 1) >= 0 || q.time - p.time < 2 * TINY) return [];
+    let a = p.time, b = q.time;
+    for (let n = 0; n < 30; n++) { const m = (a + b) / 2; if ((speedAt(line, m) - 1) * (p.speed - 1) > 0) a = m; else b = m; }
+    return [b];
+  }).filter((m) => m > from + TINY && m < to - TINY);
+  const own = (time: number, speed: number): SpeedPoint => { const q = line.points.find((y) => sameTime(y.time, time) && Math.abs(y.speed - speed) < 1e-6); return q ? { ...q } : { id: newId('sp-'), time: round3(time), speed, easeIn: 0, easeOut: 0 }; };
+  const points = [...new Set([from, ...inside.map((q) => q.time), ...through, to].map(round3))].sort((p, q) => p - q).flatMap((time) => {
+    const [before, after] = beside(time), l = time > from + TINY ? calm(before) : before, r = time < to - TINY ? calm(after) : after;
+    return Math.abs(l - r) < 1e-6 ? [own(time, l)] : [own(time, l), own(time, r)];
+  });
+  const all = [...line.points.filter((q) => q.time < from - TINY), ...points, ...line.points.filter((q) => q.time > to + TINY)], like = (q: SpeedPoint, y: SpeedPoint | undefined): boolean => Math.abs((y?.speed ?? 1) - q.speed) < 1e-3;
+  // (a point that is none of somebody's goes where it changes nothing)
+  const theirs = (q: SpeedPoint): boolean => !isIn(its, q.time) && line.points.some((y) => y.id === q.id);
+  line.points = all.filter((q, i) => !(points.includes(q) && !theirs(q) && like(q, all[i - 1]) && like(q, all[i + 1])));
 }
 
 /** The parts that the clip is to have no more go out of its pieces, and what stays but is somewhere else now. Tells which pause is to be put in

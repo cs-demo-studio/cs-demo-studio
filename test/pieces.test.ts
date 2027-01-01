@@ -24,6 +24,8 @@ test('a stretch is cut out of a piece: each half has what is on in it, and its s
   assert.deepEqual([one.speed!.holds!.map((x) => x.id), two.speed!.holds!.map((x) => x.id)], [['h'], ['i']]);
   for (let t = 10; t < 20; t += 0.25) assert.equal(speedAt(one.speed, t), speedAt(p.speed, t), `${t}`);
   for (let t = 30; t < 40; t += 0.25) assert.equal(speedAt(two.speed, t), speedAt(p.speed, t), `${t}`);
+  // a marker at the last moment of the first half, and one where a piece is only split
+  const ends = { start: 10, end: 40, effects: [], markers: [{ id: 'z', time: 20 }] }; assert.deepEqual(cutOut(ends, gap).map((x) => x.markers?.length ?? 0), [1, 0]); assert.deepEqual(cutOut(ends, { start: 20, end: 20 }).map((x) => x.markers?.length ?? 0), [0, 1]);
   // no speeds of its own: no line, also when the other half has one
   assert.equal(cutOut({ start: 10, end: 40, effects: [], speed: { points: [at(33, 1), at(34, 2)], keepLength: false } }, gap)[0].speed, undefined);
   // in the middle of a change of speed each half goes on as the whole did
