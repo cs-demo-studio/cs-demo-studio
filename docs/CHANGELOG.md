@@ -10,15 +10,17 @@ All notable changes to this project are listed here. The format is based on
 - A shared clip gets through a slow connection much better. Every clip has a smaller copy for that, 1280x720, or 960x720 with the
   4:3 view, which needs about 4 Mbit/s, and the large video 10. Its page begins with 1080p, goes on with the smaller copy at the
   same place when the connection is too slow, and has a button for both. Until now only videos of more than about 40 seconds had
-  a smaller copy. The download is always the large one. Clips that you have shared before stay as they are.
+  a smaller copy, and up to about 90 seconds it was larger than it is now. The download is always the large one. The chat of Discord
+  plays the large one, and the smaller one of a clip of more than about 40 seconds, as before. Clips that you have shared before
+  stay as they are.
 - The smaller copy is made together with the video. So a short clip takes hardly longer to make, and a movie of more than about
   40 seconds is ready sooner than before. A clip of up to about 40 seconds is more to upload: about 42 MB for 24 seconds, where
   it was 30 MB. A movie of 40 to 90 seconds is less: about 103 MB for a minute, where it was 118 MB.
 
 ### Fixed
 
-- When the driver of the graphics card crashed in the middle of an export, at the same place each time, there was no video, and
-  the 3D view was gone until the program was started again. Now the processor makes the video after the second crash.
+- When the video encoder of the graphics card crashed the driver in the middle of an export, at the same place each time, there was
+  no video, and the 3D view was gone until the program was started again. Now the processor encodes the video after the second crash.
 
 ## [3.6.0] - 2026-12-31
 

@@ -16,7 +16,8 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
 - Network traffic: those tabs, and only when the person does something there, such as a click or typing in
   "Find" (at a start they wait for that, also when it is the tab used last); the missing server files of a
   demo ("A server's own files"); the update check of the built program ("Updates and releases"); the clip
-  site, when the person presses Upload or signs out there ("Sharing a clip"). Nothing else.
+  site, when the person presses Upload or signs out there, and for as long as an upload that was given up still has
+  to be deleted there, also at the next start ("Sharing a clip"). Nothing else.
 - Parses the whole demo once (Web Worker, progress bar), then plays it with random access.
 - 3D view: the map (BSP + WAD textures + lightmaps + sky), players (studio models with CS
   animations, held weapons), first-person weapon, grenades/bomb/doors, smoke clouds, explosions,
