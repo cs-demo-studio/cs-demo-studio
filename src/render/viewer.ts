@@ -310,6 +310,7 @@ export class Viewer implements ViewerApi {
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(this.cssWidth, this.cssHeight, false);
     this.fitBlend();
+    this.above.fit(this.renderer);
   }
 
   // ------------------------------------------------------------ the graphics card restarted

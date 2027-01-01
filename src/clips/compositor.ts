@@ -461,11 +461,11 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       reset(g);
     };
     const since = layer.aliveSince;
-    if (above) draw(() => story.above(g, w, h, tl, { time, slot, view: above, speed: layer.speed, words: clamp01((above.wide - WORDS_GONE) / WORDS_GONE), since }));
+    if (above) draw(() => story.above(g, w, h, tl, { time, slot, view: above, speed: layer.speed, words: clamp01((above.wide - WORDS_GONE) / WORDS_GONE), since, clock: layer.local }));
     else if (since !== undefined && !hold?.at.card) draw(() => story.left(g, w, h, tl, { time, slot, since }));
     if (hold?.at.card) {
       const { card, seconds } = hold.at;
-      draw(() => story.pause(g, w, h, tl, { time, slot, into: hold.into, seconds, ...(card.kind === 'result' ? { since: card.since } : {}) }));
+      draw(() => story.pause(g, w, h, tl, { time, slot, into: hold.into, seconds, ...(card.kind === 'result' ? hold.counts : {}) }));
     }
     if (opening) openCircle(i, g, layer, opening, w, h);
   }
@@ -478,11 +478,14 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
     tmpCtx.drawImage(layerCanvas[i], 0, 0, w, h);
     if (lastAbove.key !== key) {
       const was: LayerSpec = { ...layer, demoTime, camera: { mode: 'free', ...abovePose(view), above: view }, firstPerson: false, hold: undefined, opening: undefined };
+      // (this picture is not where the camera of the clip is: the fly camera starts from there)
+      const at = lastCamera;
       renderView(was, w, h, undefined, true);
+      lastCamera = at;
       reset(aboveCtx);
       aboveCtx.drawImage(app.viewer.canvas, 0, 0, w, h);
       const tl = app.timeline;
-      if (tl) { aboveCtx.save(); app.hud?.story?.above(aboveCtx, w, h, tl, { time: demoTime, slot: layer.clip.slot, view, speed: 1, words: 0, since: undefined }); aboveCtx.restore(); }
+      if (tl) { aboveCtx.save(); app.hud?.story?.above(aboveCtx, w, h, tl, { time: demoTime, slot: layer.clip.slot, view, speed: 1, words: 0, since: undefined, clock: layer.local }); aboveCtx.restore(); }
       lastAbove.key = key;
     }
     const k = Math.min(w, h) / 1080, r = (22 + (Math.hypot(w, h) / 2 / k + 20 - 22) * clamp01(progress) ** 2.1) * k;

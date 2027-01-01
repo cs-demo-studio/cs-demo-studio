@@ -45,3 +45,9 @@ test('health from the message about a hit, when every other number is hidden', (
     assert.equal(tl.healthAt(8, 15), 100, hideHealth ? 'hidden: not hit' : 'told: not hit');
   }
 });
+
+test('hit to the same health as in the round before: that is news', () => {
+  const tl = open(round({ rounds: 2, hideHealth: true, hits: [{ time: 12, slot: 7, health: 79 }, { time: 45, slot: 7, health: 79 }] })), [, second] = tl.rounds;
+  assert.ok(second.startTime > 13 && second.freezeEndTime < 44, 'the second hit is in the second round');
+  assert.deepEqual([13, 44, 46].map((x) => tl.healthAt(7, x)), [79, 100, 79]);
+});

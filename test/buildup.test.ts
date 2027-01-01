@@ -4,7 +4,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { BombEvent, KillEvent, ShotEvent } from '../src/contract/types.ts';
 import { outputLength, speedAt } from '../src/clips/speed.ts';
-import { BUILDUP, buildupOf, leftAlone, withBuildup, type Buildup } from '../src/highlights/buildup.ts';
+import { BUILDUP, buildupOf, isPlain, leftAlone, withBuildup, type Buildup } from '../src/highlights/buildup.ts';
+import { manualHighlight, partsOf } from '../src/highlights/edit.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
 import type { DraftItem, EffectOf, Highlight } from '../src/highlights/types.ts';
 import { fakeTimeline, kill, round } from './fake-match.ts';
@@ -67,6 +68,11 @@ test('the shots that lead to a kill belong to it, others do not stop a wait', ()
   close(plain.end, 257); close(lone.end, 257); close(fight.end, 254);
 });
 
+test('another kill of the player is not hurried over either, although the clip is not about it', () => {
+  const kills = [kill(225, 1, 6, { headshot: true }), kill(260, 1, 7), kill(262, 6, 2)], { tl } = story(kills), h = { ...detectHighlights(tl).find((x) => x.slot === 1)!, end: 275, autoEnd: 275, kills: [{ time: 225, victim: 6, weapon: 'ak47', headshot: true, tags: [] }] } as Highlight, b = buildupOf(tl, h)!;
+  assert.ok(b.above.some((x) => x.kind === 'wait'), 'there is a wait'); assert.ok(!fast(b, 260) && !fast(b, 257.5) && shown(b, 260));
+});
+
 test('no clutch: it stops soon after the clip begins, and there is time in the eyes before the first fight', () => {
   const { h, b } = story([kill(250, 1, 6), kill(252, 1, 7), kill(253, 1, 8)], { shots: [shot(249)] });
   assert.equal(h.badges[0], '3K');
@@ -81,7 +87,7 @@ test('the fight goes on at once: time all but stands still over the map', () => 
   assert.deepEqual(b.above.map((x) => x.kind), ['slow']);
   const [x] = b.above;
   close(x.end - x.start, BUILDUP.slow); assert.ok(b.pause.time > 240 && x.end < 241.9, `${b.pause.time} ${x.end}`);
-  const [p] = withBuildup(b, { kills: [], slot: 1 } as unknown as Highlight, []);
+  const [p] = withBuildup(b, { kills: [], slot: 1, start: 0, end: 1 } as unknown as Highlight, [], true);
   close(speedAt(p.speed, x.start + 0.1), 0.1, 1e-9); close(speedAt(p.speed, x.end + 0.01), 1, 1e-9);
   close(outputLength({ ...p.speed!, holds: [] }, x.start, x.end), 3, 0.01);
 });
@@ -100,14 +106,40 @@ test('the work with the bomb counts like a kill', () => {
 });
 
 test('somebody fell between that moment and the clip: it is another situation by then', () => {
-  const kills = [...alone(220, 3), kill(223, 1, 6), kill(270, 1, 7, { headshot: true })], tl = fakeTimeline({ rounds: [{ ...R, endTime: 318 }], kills }), h = detectHighlights(tl).find((x) => x.kind === 'special' && x.kills[0].time === 270) ?? { ...detectHighlights(tl)[0], kills: [{ time: 270, victim: 7, weapon: 'ak47', headshot: true, tags: [] }], start: 267, end: 273 };
-  const b = buildupOf(tl, h as Highlight)!;
+  const kills = [...alone(220, 3), kill(223, 1, 6), kill(270, 1, 7, { headshot: true })], tl = fakeTimeline({ rounds: [{ ...R, endTime: 318 }], kills }), h = detectHighlights(tl).find((x) => x.slot === 1)!;
+  const b = buildupOf(tl, { ...h, kind: 'special', badges: ['Headshot'], kills: [{ time: 270, victim: 7, weapon: 'ak47', headshot: true, tags: [] }], start: 267, end: 273, autoEnd: 273, waits: undefined })!;
   assert.ok(b.pause.time > 255, `${b.pause.time}: not at 220`);
 });
 
 test('in no round there is nothing to tell', () => {
   const { tl, h } = story([kill(250, 1, 6), kill(252, 1, 7)]);
   assert.equal(buildupOf(tl, { ...h, round: 0 }), null);
+});
+
+test('a multi-kill in which the last one of the team falls is about the kills: it stops at its beginning', () => {
+  const kills = [...alone(253, 3), kill(250, 1, 6), kill(252, 1, 7), kill(255, 1, 8), kill(256, 6, 1)], { h, b } = story(kills, { end: 320 });
+  assert.ok(!/clutch/.test(h.badges.join()), h.badges.join());
+  assert.ok(b.pause.time < 250, `${b.pause.time}`);
+});
+
+test('a kill right after the last one of the team falls: it stops between the two', () => {
+  const { h, b } = story([...alone(240, 2), kill(240.04, 1, 6), kill(250, 1, 7)], { end: 250.1 });
+  assert.equal(h.badges[0], '1v2 clutch');
+  assert.ok(b.pause.time > 240 && b.pause.time < 240.04, `${b.pause.time}`); close(b.pause.seconds, BUILDUP.pause + 2 * BUILDUP.perEnemy);
+  assert.ok(!b.above.some((x) => x.start < 240.04), 'no map over the kill');
+});
+
+test('a clip that somebody has marked: into the next round, over two rounds, too short, after the player has fallen', () => {
+  const rounds = [round({ number: 1, endTime: 300 }), round({ number: 2, startTime: 305, endTime: 400 })];
+  const tl = fakeTimeline({ rounds, kills: [kill(290, 1, 6), kill(295, 1, 7), kill(298, 7, 2), kill(330, 1, 8, { round: 2 }), kill(340, 6, 1, { round: 2 })] }), mark = (a: number, b: number): Highlight => manualHighlight(tl, 1, a, b);
+  // it ends where it was marked, and how the round ended is told at the end of the round
+  const b = buildupOf(tl, { ...mark(285, 311), round: 1 })!;
+  assert.equal(b.parts.at(-1)!.end, 311); close(b.result.time, 304.949, 0.002);
+  const [p] = withBuildup(b, mark(285, 311), []);
+  assert.equal(p.end, 311); assert.deepEqual(p.speed!.holds!.map((x) => x.card?.kind), ['situation', 'result']); close(p.speed!.holds![1].time, 304.949, 0.002);
+  assert.equal(buildupOf(tl, { ...mark(285, 335), round: 1 }), null, 'kills in two rounds');
+  assert.equal(buildupOf(tl, mark(330, 330.9)), null, 'less than a second');
+  assert.equal(buildupOf(tl, mark(345, 360)), null, 'nobody to tell of');
 });
 
 // ---------------------------------------------------------------- laid on a clip
@@ -121,7 +153,7 @@ test('a clip that nobody has touched gets the parts, the pauses, the cameras, th
   assert.deepEqual([one.markers, two.markers], [undefined, [{ id: 'mk-1', time: 285 }]]);
   assert.deepEqual([one, two].map((p) => [p.start, p.end]), b.parts.map((p) => [p.start, p.end]));
   assert.deepEqual(one.speed!.holds!.map((x) => [x.time, x.card, x.hideHud]), [[b.pause.time, { kind: 'situation' }, true]]);
-  assert.deepEqual(two.speed!.holds!.map((x) => x.card), [{ kind: 'result', since: b.pause.time }]);
+  assert.deepEqual(two.speed!.holds!.map((x) => [x.time, x.card]), [[Math.round((two.end - 0.001) * 1000) / 1000, { kind: 'result' }]], 'the last picture of the clip');
   assert.ok(camera(one).every((e) => e.mode === 'above' && e.slot === 1 && e.move!.flyIn! > 0) && camera(one).length === 1 && camera(two).length === 2);
   // both pieces count from the same moment
   assert.deepEqual([one, two].map((p) => p.effects.filter((e) => e.type === 'alive').map((e) => e.start)), [[b.pause.time], [b.pause.time]]);
@@ -140,6 +172,26 @@ test('what somebody has done in a clip stays as it is', () => {
   const slow: DraftItem = { ...before, effects: [], speed: { points: [{ id: 'sp-1', time: 249, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: true } }, [q] = withBuildup(b, h, [slow]);
   assert.deepEqual(q.speed!.points, slow.speed!.points); assert.equal(q.speed!.holds!.length, 2);
   assert.ok(camera(q).every((e) => e.end <= wait.start));
+});
+
+test('an end that was cut off stays off, and so does the order of the pieces', () => {
+  const { h, b } = story([kill(250, 1, 6), kill(252, 1, 7), kill(253, 1, 8)], { shots: [shot(249)] }), piece = (start: number, end: number, more: Partial<DraftItem> = {}): DraftItem => ({ id: `it-${start}`, start, end, effects: [], ...more });
+  const [p] = withBuildup(b, h, [piece(h.start, 253.8)]);
+  assert.ok(p.start < h.start && p.end === 253.8, `${p.start} ${p.end}`); close(p.speed!.holds!.at(-1)!.time, 253.799, 1e-6);
+  // the second part before the first one
+  const [two, one] = withBuildup(b, h, [piece(251, h.end), piece(h.start, 251)]);
+  assert.deepEqual([two.start, two.end, one.end], [251, h.end, 251]); assert.ok(one.start < h.start);
+  assert.deepEqual([one, two].map((x) => x.speed!.holds!.map((y) => y.card?.kind)), [['situation'], ['result']]);
+});
+
+test('a transition between two parts of a clip, and "keep the length", stay', () => {
+  const { tl } = story([...alone(220, 3), kill(250, 1, 6), kill(251, 1, 7), kill(290, 1, 8)], { end: 290.1 }), h = detectHighlights(tl).find((x) => x.slot === 1 && x.kind === 'round')!, b = buildupOf(tl, h)!;
+  assert.ok(h.waits?.length, 'a round in two parts');
+  const parts = partsOf(h).map((x, i): DraftItem => ({ id: `it-${i}`, ...x, effects: [], ...(i ? { transitionIn: 'fade' } : {}) }));
+  assert.ok(!isPlain(parts, h) && isPlain(parts.map(({ transitionIn: _, ...x }) => x), h));
+  assert.deepEqual(withBuildup(b, h, parts).map((x) => x.transitionIn), parts.map((x) => x.transitionIn));
+  const line = { points: [{ id: 'sp-1', time: 250, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: true };
+  assert.equal(withBuildup(b, h, [{ id: 'it-1', start: h.start, end: h.end, effects: [], speed: line }])[0].speed!.keepLength, true);
 });
 
 test('a kill that is shown once more after the clip is no part of the story', () => {

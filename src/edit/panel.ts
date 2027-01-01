@@ -16,7 +16,7 @@
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
 import { el, fmtLength, vgButton } from '../clips/dom.ts';
-import { BUILDUP_TITLE } from '../highlights/buildup.ts';
+import { BUILDUP_TITLE, NO_BUILDUP_TITLE } from '../highlights/buildup.ts';
 import { roundText } from '../highlights/edit.ts';
 import type { Project } from '../highlights/project.ts';
 import type { Thumbs } from '../highlights/thumbs.ts';
@@ -505,7 +505,7 @@ export class EditPanel {
     const what = again ? `kill ${killNumber(clip, again)} again` : clip.liveRound ? `round ${clip.liveRound}` : '';
     const out = p.itemOutLength(item), length = Math.abs(out - (item.end - item.start)) > 0.05 ? `${fmtLength(out)} (${fmtLength(item.end - item.start)} of the demo)` : fmtLength(out);
     const all = [clip.playerName, what, clip.badges.join(', '), `${kills.length} kill${kills.length === 1 ? '' : 's'}`, length].filter(Boolean).join(', ');
-    const build = vgButton('Add buildup', () => { this.app.pause(); p.addBuildup(clip.id); }, { title: p.hasBuildup(clip.id) ? 'This clip has its buildup. Undo or "Reset clip" takes it out again' : BUILDUP_TITLE, disabled: !p.canBuildUp(clip.id) });
+    const build = vgButton('Add buildup', () => { this.app.pause(); p.addBuildup(clip.id); }, { title: p.hasBuildup(clip.id) ? 'This clip has its buildup. Undo or "Reset clip" takes it out again' : p.canBuildUp(clip.id) ? BUILDUP_TITLE : NO_BUILDUP_TITLE, disabled: !p.canBuildUp(clip.id) });
     build.dataset.k = 'buildup';
     return el('div.ep-title', null, el('div.ep-who', { title: all }, el('b', null, clip.playerName), el('span', null, what)), el('div.ep-acts', null, build, add, play));
   }

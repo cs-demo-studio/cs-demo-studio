@@ -51,7 +51,7 @@ import { FOV_NORMAL, makeFovCurve, makePath, type CameraPath, type FovCurve } fr
 import { makeFocusCurve, resolveFocus, type FocusCurve, type FocusSpec } from './focus.ts';
 import { movePose, moveSpec, type MoveSpec, type MoveWorld } from './moves.ts';
 import { hudForMode } from './output.ts';
-import { demoAtSegments, momentAtSegments, outAtSegments, segmentAtOut, segmentSpeedAt, speedSegments, type Moment, type SpeedSegment } from './speed.ts';
+import { demoAtSegments, holdsIn, momentAtSegments, outAtSegments, segmentAtOut, segmentSpeedAt, speedSegments, type Moment, type SpeedSegment } from './speed.ts';
 
 export type { Moment, SpeedSegment } from './speed.ts';
 
@@ -169,8 +169,9 @@ export interface LayerSpec {
   /** demo seconds per output second right now; in a hold the speed just before it (never 0: the step from one picture
    *  to the next comes from it, and with another step the recorder's view would jump where the demo stops) */
   speed: number;
-  /** the demo stands still: where, and for how long by now (output seconds) */
-  hold?: { at: Hold; into: number };
+  /** the demo stands still: where, and for how long by now (output seconds). `counts`: what a card that says how it ended
+   *  counts from: the fallen `since` the pause with who is left, the player's kills `from` the beginning of the clip */
+  hold?: { at: Hold; into: number; counts?: { since: number; from: number } };
   /** CS fov at 4:3 the 3D picture is drawn with (RenderOptions.fov): the field of view effect's
    *  value in first person (the viewer multiplies it with a scope's), a path camera's own, else 90 */
   fov: number;
@@ -474,7 +475,8 @@ function makePiece(clip: RenderClip, clipIndex: number, world: MoveWorld | null,
       const progress = (local - outAtSegs(segments, w.demoEnd)) / PLAN_DEFAULTS.circle;
       if (progress < 0 || progress >= 1 || (camera?.camera?.mode === 'pov' ? camera.camera.slot : clip.slot) !== w.above.slot) continue;
       const view = aboveView(w.above, w.demoEnd);
-      if (view) return { view, demoTime: w.demoEnd, progress };
+      // (it stays up when the player is dead by then)
+      if (view && view.down > 0.999) return { view, demoTime: w.demoEnd, progress };
     }
     return undefined;
   };
@@ -541,6 +543,14 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
 
   const duration = pieces.length ? pieces[pieces.length - 1].outEnd : 0;
 
+  /** What a card at demo time t of a clip counts from: the pause with who is left before it in the same clip (in any of its
+   *  pieces), and the beginning of the clip. */
+  function countsFrom(clip: RenderClip, t: number): { since: number; from: number } {
+    const mine = job.clips.filter((c) => c.highlightId === clip.highlightId), from = Math.min(...mine.map((c) => c.demoStart));
+    const asked = mine.flatMap((c) => holdsIn(c.speed?.holds, c.demoStart, c.demoEnd)).filter((h) => h.card?.kind === 'situation' && h.time < t).map((h) => h.time);
+    return { since: asked.length ? Math.max(...asked) : from, from };
+  }
+
   /** `notBefore`: the earliest demo time the layer may show (a sample of a blurred frame). */
   function layerFor(p: PlannedPiece, t: number, notBefore = -Infinity): LayerSpec {
     const local = t - p.outStart;
@@ -573,7 +583,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
       demoTime,
       local,
       speed: p.speedAt(local),
-      ...(still?.hold ? { hold: { at: still.hold, into: Math.max(0, local - still.outStart) } } : {}),
+      ...(still?.hold ? { hold: { at: still.hold, into: Math.max(0, local - still.outStart), ...(still.hold.card?.kind === 'result' ? { counts: countsFrom(p.clip, still.hold.time) } : {}) } } : {}),
       fov,
       xray: xrayStrength > 0.001,
       xrayStrength,

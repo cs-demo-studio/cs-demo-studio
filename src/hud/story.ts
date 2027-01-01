@@ -39,6 +39,8 @@ export interface AboveOptions {
   words: number;
   /** The line of faces shows who was alive at this demo time (undefined: when his side lost somebody last). */
   since: number | undefined;
+  /** A clock that runs evenly (seconds of video): the planted bomb beeps by it. */
+  clock: number;
 }
 
 export interface PauseOptions {
@@ -47,8 +49,9 @@ export interface PauseOptions {
   /** Seconds of video since it began, and how many there are. */
   into: number;
   seconds: number;
-  /** It shows how it ended, of what began at this demo time. */
+  /** It shows how it ended, of what began at this demo time; the kills of the player count `from` the beginning of the clip. */
   since?: number;
+  from?: number;
 }
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
@@ -138,12 +141,12 @@ export class StoryGraphics {
     return w;
   }
 
-  /** A name that has to fit: smaller, down to two thirds, and then cut. */
-  private fitted(g: Ctx, s: string, size: number, most: number): { text: string; size: number } {
+  /** A name that has to fit: smaller, down to two thirds (`least`), and then cut. */
+  private fitted(g: Ctx, s: string, size: number, most: number, least = 0.66): { text: string; size: number } {
     const width = (t: string, px: number): number => { g.font = `bold ${px}px ${FONT}`; return g.measureText(t).width; };
     const w = width(s, size);
     if (w <= most) return { text: s, size };
-    const small = Math.max((size * most) / w, size * 0.66);
+    const small = Math.max((size * most) / w, size * least);
     let t = s;
     while (t.length > 1 && width(t === s ? t : `${t}...`, small) > most) t = [...t].slice(0, -1).join('');
     return { text: t === s ? s : `${t}...`, size: small };
@@ -188,7 +191,7 @@ export class StoryGraphics {
 
   /** Darkens the picture that is there and draws the situation over it, or how it ended. */
   pause(g: Ctx, w: number, h: number, tl: DemoTimeline, o: PauseOptions): void {
-    const end = o.since === undefined ? null : resultAt(tl, o.slot, o.since, o.time), s = end?.before ?? situationAt(tl, o.slot, o.time);
+    const end = o.since === undefined ? null : resultAt(tl, o.slot, o.since, o.time, o.from), s = end?.before ?? situationAt(tl, o.slot, o.time);
     if (!s) return;
     g.save();
     const { W, H } = this.begin(g, w, h), t = o.into, leave = end ? 1 : clamp01((o.seconds - t) / 0.2), come = out3(t / 0.22) * leave;
@@ -201,7 +204,7 @@ export class StoryGraphics {
     g.globalAlpha = leave;
     const upright = H > W * 1.2;
     // (upright there is a row for each side, and the number between them)
-    const ours = [s.me, ...s.mates], theirs = s.enemies, band = upright ? { y: H * 0.27, h: H * 0.46 } : { y: 392, h: 400 };
+    const ours = [s.me, ...s.mates], theirs = s.enemies, standing = ours.length - (s.dead ? 1 : 0), band = upright ? { y: H * 0.27, h: H * 0.46 } : { y: 392, h: 400 };
     const open = out3(t / 0.28);
     g.fillStyle = 'rgba(0,0,0,.62)';
     g.fillRect(0, band.y + (band.h / 2) * (1 - open), W, band.h * open);
@@ -221,11 +224,11 @@ export class StoryGraphics {
       this.put(g, p.image, X, feet - size, size, 0.5, clamp01(u * 4) * (1 - gone), 0);
       if (gone) this.put(g, this.grey(p.name), X, feet - size, size, 0.5, gone, 0);
     };
-    const dies = (i: number): number => 0.75 + i * 0.16;
-    for (let i = ours.length - 1; i >= 0; i--) stand(ours[i], spotsOurs[i], first, -W * 0.4, 0.1 + i * 0.07, end?.fallen.get(ours[i].slot) ?? null, 0.7);
+    const dies = (i: number): number => 0.75 + i * 0.16, mine = end?.fallen.get(s.me.slot) ?? s.dead;
+    for (let i = ours.length - 1; i >= 0; i--) stand(ours[i], spotsOurs[i], first, -W * 0.4, 0.1 + i * 0.07, i ? end?.fallen.get(ours[i].slot) ?? null : mine, s.dead ? -1 : 0.7);
     for (let i = theirs.length - 1; i >= 0; i--) stand(theirs[i], spotsTheirs[i], second, W * 0.4, 0.3 + i * 0.09, end?.fallen.get(theirs[i].slot) ?? null, dies(i));
     // so many against so many
-    const pop = out3((t - 0.42) / 0.22), big = (upright ? 190 : (even ? 116 : 196) * Math.min(1, Math.max(0.7, W / 1920))) * mix(1.35, 1, pop), number = `${ours.length}v${theirs.length}`;
+    const pop = out3((t - 0.42) / 0.22), big = (upright ? 190 : (even ? 116 : 196) * Math.min(1, Math.max(0.7, W / 1920))) * mix(1.35, 1, pop), number = `${standing}v${theirs.length}`;
     g.save();
     g.globalAlpha *= clamp01((t - 0.42) * 7);
     if (upright) this.digits(g, number, W * 0.74, band.y + 190 - big / 2, big * 0.8, AMBER, 0.5, 0.12, 6);
@@ -240,11 +243,13 @@ export class StoryGraphics {
     const under1 = (f: Fighter) => { const gun = this.weapon(f.weapon), icon = gun ? this.icon(gun, AMBER) : null, hp = f.health === null ? '' : String(f.health); return { icon, iw: icon ? (icon.width * 32) / icon.height : 0, hp, nw: hp ? 40 + hp.length * 27 : 0 }; };
     const stacked = (side: readonly Fighter[], room: number): boolean => side.some((f) => { const { iw, nw } = under1(f); return !!iw && !!nw && nw + 18 + iw > room + 8; });
     const label = (f: Fighter, x: number, y: number, room: number, fallen: Fallen | null, two: boolean, size = 34): void => {
-      const name = this.fitted(g, f.name, size, room);
+      // (not over the edge of the picture either)
+      const most = Math.min(room, 2 * Math.min(x - 12, W - 12 - x)), name = this.fitted(g, f.name, size, most, size < 34 ? 1 : undefined);
       this.text(g, name.text, x, y, name.size, fallen ? GREY : COLOR[f.team], 'center');
+      if (fallen?.left) return;
       if (fallen) {
         const icon = this.icon(this.weapon(fallen.weapon) ?? 'd_skull', AMBER), hs = fallen.headshot ? this.icon('d_headshot', AMBER) : null;
-        const share = (i: Image_ | null): number => (i ? i.width / i.height : 0), h = Math.min(32, (room - 8) / Math.max(0.1, share(icon) + share(hs))), iw = share(icon) * h, hw = hs ? share(hs) * h + 8 : 0;
+        const share = (i: Image_ | null): number => (i ? i.width / i.height : 0), h = Math.min(32, (most - 8) / Math.max(0.1, share(icon) + share(hs))), iw = share(icon) * h, hw = hs ? share(hs) * h + 8 : 0;
         this.put(g, icon, x - (iw + hw) / 2, y + 36 - h / 2, h);
         this.put(g, hs, x - (iw + hw) / 2 + iw + 8, y + 36 - h / 2, h);
         return;
@@ -260,7 +265,7 @@ export class StoryGraphics {
     const room = column(upright ? 1 : ours.length, gap), other = column(theirs.length, reach), two = stacked(upright || room <= 116 ? [me] : [me, ...ours.slice(1)], room), two2 = stacked(theirs, other);
     /** Names that have to get smaller do so together: on one side they are all of one size. */
     const sizeOf = (side: readonly Fighter[], most: number): number => Math.min(34, ...side.map((f) => this.fitted(g, f.name, 34, most).size));
-    label(me, spotsOurs[0], under(first), ours.length > 1 && !upright ? Math.max(room, 150) : room, end?.fallen.get(me.slot) ?? null, two, 40);
+    label(me, spotsOurs[0], under(first), ours.length > 1 && !upright ? Math.max(room, 150) : room, mine, two, 40);
     // (the others of his side stand there without their names when those have no room)
     const small = sizeOf(ours.slice(1), room), theirSize = sizeOf(theirs, other);
     if (!upright && room > 116) ours.slice(1).forEach((f, i) => label(f, spotsOurs[i + 1], under(first), room, end?.fallen.get(f.slot) ?? null, two, small));
@@ -315,7 +320,7 @@ export class StoryGraphics {
     // the planted bomb beeps
     const bomb = sample.entities.find((e) => /(^|\/)w_c4\.mdl$/i.test(e.model)), clock = clockAt(tl, o.time);
     if (bomb) {
-      const at = spot(bomb.origin), beat = ((o.time / Math.max(1, o.speed)) % 1 + 1) % 1;
+      const at = spot(bomb.origin), beat = ((o.clock % 1) + 1) % 1;
       g.strokeStyle = `rgb(255 64 64 / ${0.9 * (1 - beat)})`;
       g.lineWidth = 4;
       g.beginPath(); g.arc(at.x, at.y, 26 + beat * 46, 0, 7); g.stroke();
@@ -344,7 +349,8 @@ export class StoryGraphics {
     }
     g.globalAlpha = clamp01(o.words);
     if (o.words > 0) {
-      this.names(g, W, H, shown.map((f) => ({ f, his: f.slot === o.slot, ...spot(f.at!) })));
+      // (who is out of the picture while it comes down has no name there either)
+      this.names(g, W, H, shown.map((f) => ({ f, his: f.slot === o.slot, ...spot(f.at!) })).filter((p) => p.x > -10 && p.x < W + 10 && p.y > -10 && p.y < H + 10));
       const planted = !!clock?.bomb, unseen = living.length - shown.length;
       const words = planted ? 'Bomb planted' : me.bomb ? `${me.name} has the bomb` : '', said = this.fitted(g, words, 58, W * 0.8);
       this.text(g, said.text, W / 2, H - 70, said.size, AMBER, 'center');
@@ -405,15 +411,15 @@ export class StoryGraphics {
     const size = 74, gap = 10, total = (ours.length + theirs.length) * (size + gap) - 2 * gap + 70;
     let x = W / 2 - total / 2;
     const y = 22, one = (f: Fighter): void => {
-      // (somebody the bomb took is gone without a kill)
-      const p = this.picture(f), at = fell.get(f.slot) ?? (alive.has(f.slot) ? undefined : time - 1), [fx, fy] = FACE[p?.name ?? ''] ?? [0.5, 0.13], image = p && (at === undefined ? p.image : this.grey(p.name));
+      // (somebody the bomb took is gone without a kill, and so is somebody who has left: that one has not fallen)
+      const p = this.picture(f), left = !alive.has(f.slot) && !fell.has(f.slot) && !playing(tl, f.slot, time), at = fell.get(f.slot) ?? (alive.has(f.slot) ? undefined : time - 1), [fx, fy] = FACE[p?.name ?? ''] ?? [0.5, 0.13], image = p && (at === undefined ? p.image : this.grey(p.name));
       g.save();
       g.beginPath(); g.rect(x, y, size, size); g.clip();
       g.fillStyle = 'rgba(0,0,0,.6)';
       g.fillRect(x, y, size, size);
       if (image) { const iw = 300, ih = (iw * image.height) / image.width; g.drawImage(image, x - iw * fx + size / 2, y - ih * fy + size / 2, iw, ih); }
       g.restore();
-      if (at !== undefined) { const tall = 34 * mix(1.8, 1, out3((time - at) / 0.25)); this.put(g, this.icon('d_skull', RED), x + size / 2, y + size / 2 - tall / 2, tall, 0.5, clamp01((time - at) * 10)); }
+      if (at !== undefined && !left) { const tall = 34 * mix(1.8, 1, out3((time - at) / 0.25)); this.put(g, this.icon('d_skull', RED), x + size / 2, y + size / 2 - tall / 2, tall, 0.5, clamp01((time - at) * 10)); }
       x += size + gap;
     };
     ours.forEach(one);
@@ -422,6 +428,8 @@ export class StoryGraphics {
     theirs.forEach(one);
   }
 }
+
+const playing = (tl: DemoTimeline, slot: number, time: number): boolean => { const t = tl.teamAt(slot, time); return t === 'T' || t === 'CT'; };
 
 /** When what the line of faces shows began: the last moment before `time` at which his side lost somebody, else the start of the round. */
 function beginOf(tl: DemoTimeline, slot: number, time: number): number {

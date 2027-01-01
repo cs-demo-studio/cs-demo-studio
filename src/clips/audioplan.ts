@@ -9,9 +9,8 @@
 // the sound of a video must not depend on what was drawn last before it was mixed.
 //
 // A clip's sound is one segment at full gain, plus one segment at equal power (0.71) for each
-// transition it shares with a neighbour. The offline mixer joins segments into runs only when a
-// segment continues the run it started last, so a crossfade is ONE segment per clip (stepped gain
-// for two clips at once would interleave their segments and restart every sound that is ringing).
+// transition it shares with a neighbour. The mixer joins the segments of a clip that follow each other
+// into one run (soundRuns), so a crossfade is ONE segment per clip, at one level.
 // The video starts and ends on a hard cut, so the sound does too.
 import type { AudioRenderPlan, AudioSegment, CameraSpec, Listener } from '../contract/modules.ts';
 import type { DemoTimeline, Vec3 } from '../contract/types.ts';
@@ -39,13 +38,15 @@ export function listenerFor(tl: DemoTimeline | null, camera: CameraSpec, demoTim
 export const CROSSFADE_GAIN = Math.SQRT1_2;
 
 interface GainSpan { a: number; b: number; gain: number; resumes?: boolean }
-const SHORTEST_REST = 0.05;
+/** So much of the demo (seconds) has to follow on a pause, or what rang before it does not come back for that. */
+const SHORTEST_REST = 0.06;
 
 /** What is left of a span without the time in which the demo stands still: then there is no sound. What rings fades out
  *  as at the end of a clip, and after it goes on where it was (`resumes`). */
 function withoutHolds(span: GainSpan, piece: PlannedPiece): GainSpan[] {
-  const out: GainSpan[] = [];
-  let a = span.a, resumes = false;
+  const out: GainSpan[] = [], length = (x: GainSpan): number => piece.demoAt(x.b - piece.outStart) - piece.demoAt(x.a - piece.outStart);
+  // (a transition that begins right after a pause)
+  let a = span.a, resumes = piece.segments.some((s) => s.hold && piece.outStart + s.outEnd <= a + 1e-6 && piece.demoAt(a - piece.outStart) - s.demoEnd <= SHORTEST_REST);
   for (const s of piece.segments) {
     if (!s.hold) continue;
     const from = piece.outStart + s.outStart, to = piece.outStart + s.outEnd;
@@ -56,7 +57,7 @@ function withoutHolds(span: GainSpan, piece: PlannedPiece): GainSpan[] {
   }
   if (span.b > a) out.push({ ...span, a, b: span.b, resumes });
   // (a clip that ends with a hold: what rang before it does not come back for its last moment)
-  return out.filter((x) => x.b - x.a > (x.resumes ? SHORTEST_REST : 1e-6));
+  return out.filter((x) => x.b - x.a > 1e-6 && (!x.resumes || length(x) > SHORTEST_REST));
 }
 
 /** Gain spans (output time) of one piece: shared transition in, full, shared transition out. */

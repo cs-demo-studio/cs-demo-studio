@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { ABOVE_NEAR, aboveAngle, aboveAt, aboveTurned, aboveWay, floorAt, NO_FLOOR, playedGround, type AboveView, type AboveWorld } from '../src/clips/above.ts';
+import { planJob } from '../src/clips/plan.ts';
 import type { Vec3 } from '../src/contract/types.ts';
 
 /** Three players who walk. */
@@ -51,7 +52,7 @@ test('the same at a moment, whatever was asked before', () => {
 });
 
 test('places and directions, plain and turned', () => {
-  const view = { x: 100, y: 200, wide: 1000, ground: null, turned: false } satisfies AboveView, near = (p: { x: number; y: number }, x: number, y: number): void => assert.ok(Math.abs(p.x - x) < 1e-6 && Math.abs(p.y - y) < 1e-6, `${p.x}, ${p.y}`);
+  const view = { x: 100, y: 200, wide: 1000, ground: null, turned: false, down: 0 } satisfies AboveView, near = (p: { x: number; y: number }, x: number, y: number): void => assert.ok(Math.abs(p.x - x) < 1e-6 && Math.abs(p.y - y) < 1e-6, `${p.x}, ${p.y}`);
   near(aboveAt(view, [200, 200, 0], 1000, 500), 600, 250);
   near(aboveAt(view, [100, 300, 0], 1000, 500), 500, 150);
   near(aboveAt({ ...view, turned: true }, [200, 200, 0], 1000, 500), 500, 350);
@@ -96,6 +97,19 @@ test('of two floors over each other it is the one the player is on', () => {
   const low = playedGround([[96, 96, 36], [96, 300, 236]], through)!, high = playedGround([[96, 96, 236], [300, 300, 68]], through)!;
   assert.ok(Math.abs(floorAt(low, 96, 300)) < 6, `he is below: ${floorAt(low, 96, 300)}`);
   assert.ok(Math.abs(floorAt(high, 96, 300) - 200) < 6, `he is above: ${floorAt(high, 96, 300)}`);
+});
+
+test('a player who is dead at the end: the camera stays up, and no circle opens', () => {
+  const dies = (at: number): AboveWorld => world({ livingAt: (t) => [{ slot: 1, at: [0, 0, 36] as Vec3 }, { slot: 2, at: [3000, 2000, 36] as Vec3 }].filter((p) => p.slot !== 1 || t < at) });
+  for (const at of [2, 4.7, 4.999]) {
+    const way = aboveWay(dies(at), { slot: 1, start: 0, end: 5, flyIn: 1.5 }, 16 / 9)!, wides = Array.from({ length: 301 }, (_, i) => way((i * 5) / 300).wide);
+    assert.ok(wides.every((w, i) => !i || Math.abs(w - wides[i - 1]) < 60), `dead at ${at}: no jump`); assert.equal(way(5).down, 0);
+  }
+  assert.equal(aboveWay(dies(99), { slot: 1, start: 0, end: 5, flyIn: 1.5 }, 16 / 9)!(5).down, 1);
+  // in a clip: the circle opens out of the map only where the camera has come down
+  const job = { name: 'x', demoPath: 'x', output: { width: 1920, height: 1080, fps: 60, crf: 18 }, clips: [{ id: 'c', highlightId: 'h', slot: 1, demoStart: 0, demoEnd: 10, killTimes: [], effects: [{ id: 'e', type: 'camera', mode: 'above', slot: 1, start: 0, end: 5, move: { flyIn: 1.5 } }], transitionIn: { type: 'cut', duration: 0 } }] } as never;
+  const at = (of: AboveWorld) => planJob(job, { headAt: () => null, yawAt: () => null, viewAt: () => null, trace: () => 1, above: () => of } as never).at(5.1).layers[0];
+  assert.ok(at(dies(99)).opening); assert.equal(at(dies(4)).opening, undefined); assert.equal(at(dies(4)).firstPerson, true);
 });
 
 test('nobody is known: no picture from above', () => {

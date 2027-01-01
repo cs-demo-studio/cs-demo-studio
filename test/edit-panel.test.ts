@@ -685,6 +685,54 @@ test('Add buildup: one click, one step to undo, and every part of it is there to
   assert.equal(x.button('Add buildup')!.disabled, false);
 });
 
+test('a buildup that waits with its clip comes back as it is, and one that is trimmed out can be added again', async () => {
+  const x = await editing([A]), asks = (): number[] => x.p.items().flatMap((y) => y.speed?.holds?.filter((h) => h.card?.kind === 'situation').map((h) => h.time) ?? []);
+  await x.press('Add buildup');
+  const it = x.p.items()[0], [hold] = it.speed!.holds!;
+  x.p.changeHold(it.id, hold.id, { time: hold.time + 0.4 }); x.p.commit(); await wait();
+  const moved = asks();
+  x.p.removeItem(it.id); await wait();
+  assert.equal(x.p.items().length, 0); assert.ok(x.p.canBuildUp(A));
+  assert.ok(x.p.addBuildup(A)); await wait();
+  assert.deepEqual(asks(), moved, 'the one it had, and no second one');
+  // the start is trimmed past it: it is not in the clip any more
+  x.p.trimItem(x.p.items()[0].id, 'start', moved[0] + 0.5); x.p.commit(); await wait();
+  assert.equal(x.p.hasBuildup(A), false); assert.equal(x.button('Add buildup').disabled, false);
+});
+
+test('a clip with nothing to tell says so', async () => {
+  const x = await editing([A]), h = x.p.clipOf(x.p.items()[0])!, kill = h.kills[0].time;
+  x.p.trimClip(h, kill - 0.3, kill + 0.4); x.p.commit(); await wait();
+  assert.equal(x.p.canBuildUp(A), false); assert.equal(x.p.addBuildup(A), false);
+  assert.match(x.button('There is nothing to tell').title, /shorter than a second/); assert.equal(x.button('There is nothing to tell').textContent, 'Add buildup');
+});
+
+test('the fly camera does not begin in the sky when the playhead is on the map from above', async () => {
+  const x = await editing([A]);
+  await x.press('Add buildup');
+  const it = x.p.items()[0], map = it.effects.find((e) => e.type === 'camera' && e.mode === 'above')!;
+  await x.at((map.start + map.end) / 2);
+  assert.equal(x.p.pieceOf(it.id)!.cameraAt((map.start + map.end) / 2).mode, 'free');
+  x.p.setFly(true); await wait();
+  const cam = x.app.state.camera as { mode: string; origin: number[] };
+  assert.equal(cam.mode, 'free'); assert.ok(Math.abs(cam.origin[2]) < 1000, `${cam.origin}`);
+});
+
+test('a pause is put on by its slider in one step, and the one with how it ended can go to other kills', async () => {
+  const x = await editing([A]), holds = () => x.p.items()[0].speed?.holds ?? [];
+  await x.click('.ep-bh', 0); await x.press('Pause is a line') .catch(() => { /* no such button: the line is opened by its name */ });
+  x.p.openRow = 'pause'; x.p.emit(); await wait();
+  const was = JSON.stringify(x.p.items());
+  x.slide('Length', 4, 5); await wait();
+  assert.deepEqual(holds().map((h) => h.seconds), [5]);
+  x.p.undo(); await wait();
+  assert.equal(JSON.stringify(x.p.items()), was, 'one step');
+  x.p.redo(); await wait();
+  await x.press('How it ended');
+  await x.press('Copy Pause to...'); await x.press('The other kills of this clip');
+  assert.deepEqual(holds().map((h) => [h.seconds, h.card]), [[5, { kind: 'result' }], [5, { kind: 'result' }]]);
+});
+
 // ---------------------------------------------------------------- kills in quick succession, trims, playing
 
 const QUICK: DemoSpec = { kills: [220, 220.5, 221, 221.5, 222].map((t, i) => ({ t, by: 1, dies: 6 + i })) };

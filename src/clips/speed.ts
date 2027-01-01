@@ -189,6 +189,10 @@ export function holdsIn(holds: readonly Hold[] | null | undefined, start: number
     .sort((a, b) => a.time - b.time);
 }
 
+/** What is left of an item after a pause at its very end (demo seconds). It is less than one picture of a video, which would flash
+ *  up after the pause: the item ends with the pause. */
+export const END_REST = 0.0015;
+
 /** The stretches with the holds between them: a stretch is cut where the demo stands still, and what follows is that much
  *  later in the video. */
 function withHolds(segs: readonly SpeedSegment[], holds: readonly Hold[]): SpeedSegment[] {
@@ -209,6 +213,7 @@ function withHolds(segs: readonly SpeedSegment[], holds: readonly Hold[]): Speed
       out.push({ outStart, outEnd: outStart + seconds, demoStart: time, demoEnd: time, speed, speedEnd: speed, hold: holds[n] });
       still += seconds;
     }
+    if (s === segs[segs.length - 1] && out[out.length - 1]?.hold && rest.demoEnd - rest.demoStart <= END_REST) continue;
     out.push({ ...rest, outStart: rest.outStart + still, outEnd: rest.outEnd + still });
   }
   return out;
@@ -301,11 +306,12 @@ export function outAtSegments(segs: SpeedSegment[], demo: number, into = 0): num
   if (segs.length === 0) return 0;
   const last = segs[segs.length - 1];
   if (demo < segs[0].demoStart) return 0;
-  if (demo >= last.demoEnd) return last.outEnd;
+  // (an item that ends with a pause: that moment is on the screen from the start of the pause on)
+  if (last.hold ? demo > last.demoEnd + SAME_MOMENT : demo >= last.demoEnd) return last.outEnd;
   // (a demo time that went through another clock can be a hair beside the moment that is meant, and that hair would be
   // all the seconds of the hold)
   let i = segs.indexOf(segmentAtDemo(segs, demo + SAME_MOMENT));
-  const after = segs[i].outStart;
+  const after = segs[i].hold ? segs[i].outEnd : segs[i].outStart;
   while (i > 0 && segs[i - 1].hold && segs[i - 1].demoStart >= demo - SAME_MOMENT) i--;
   return segs[i].hold ? Math.min(after, segs[i].outStart + Math.max(0, into)) : after + segmentOutAt(segs[i], demo);
 }

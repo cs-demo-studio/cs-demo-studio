@@ -88,11 +88,12 @@ export function soundRuns(plan: AudioRenderPlan): SoundRun[] {
   // segments that continue each other in video and demo time are one run (one clip split for a transition)
   const runs: AudioSegment[][] = [];
   for (const s of segs) {
-    const prev = runs.length ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : null;
-    const continues = prev && Math.abs(s.outStart - prev.outEnd) < 1e-3 &&
-      Math.abs(s.demoAt(s.outStart) - prev.demoAt(prev.outEnd)) < 0.05;
-    if (continues) runs[runs.length - 1].push(s);
-    else runs.push([s]);
+    // (not only the one that began last: in a transition the clip before it can go on after a pause)
+    const run = runs.findLast((r) => {
+      const prev = r[r.length - 1];
+      return Math.abs(s.outStart - prev.outEnd) < 1e-3 && Math.abs(s.demoAt(s.outStart) - prev.demoAt(prev.outEnd)) < 0.05;
+    });
+    if (run) run.push(s); else runs.push([s]);
   }
   return runs.map((r) => new SoundRun(r));
 }

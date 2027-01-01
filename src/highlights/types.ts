@@ -190,8 +190,9 @@ export interface SpeedPoint {
 }
 
 /** What the graphic of a hold shows, worked out from the demo when it is drawn (src/hud/situation.ts): who is left on both
- *  sides and with what, or how that ended since a demo time. */
-export type HoldCard = { kind: 'situation' } | { kind: 'result'; since: number };
+ *  sides and with what, or how that ended. It counts from the 'situation' before it in the same clip (countsFrom in
+ *  src/clips/plan.ts). */
+export type HoldCard = { kind: 'situation' } | { kind: 'result' };
 
 /** The demo stands still at a moment while the video goes on, with a graphic over the picture. */
 export interface Hold {

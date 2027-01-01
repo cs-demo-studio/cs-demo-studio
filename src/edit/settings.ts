@@ -30,6 +30,8 @@ const CAMERA_TEXT: Record<CameraMode, readonly [string, string]> = {
   above: ['From above', 'The map from high up, with everybody who is alive and the bomb'],
   path: ['Path', 'A camera you fly yourself, from keyframe to keyframe. Picked on an orbit or a follow camera it takes over their flight'],
 };
+/** The same where the window is narrow. */
+const CAMERA_SHORT: Record<CameraMode, string> = { pov: 'Eyes', victim: 'Victim', follow: 'Follow', orbit: 'Orbit', above: 'Above', path: 'Path' };
 const percent = (v: number): string => `${Math.round(v * 100)}%`;
 const units = (v: number): string => String(Math.round(v));
 const degrees = (v: number): string => `${Math.round(v)}\u00b0`;
@@ -346,7 +348,7 @@ export class RowSettings {
       const img = el('img', { alt: '', draggable: false }), [text, title] = CAMERA_TEXT[m], on = m === mode;
       const slot = m === 'victim' ? victim || clip.slot : e && (on || (isMoveMode(m) && isMoveMode(e.mode))) ? e.slot : clip.slot;
       this.pics.show({ clip, time: moment, mode: m, slot, effect: on ? e : null }, img);
-      const b = el('button.ep-tile', { type: 'button', role: 'radio', title: m === 'victim' && !victims.length ? 'Nobody is killed in this clip' : `${title} (${i + 1})`, 'aria-checked': String(on), 'data-k': `tile:${m}`, tabIndex: on ? 0 : -1 }, el('span.ep-pic', null, img), el('span', null, text));
+      const b = el('button.ep-tile', { type: 'button', role: 'radio', title: m === 'victim' && !victims.length ? 'Nobody is killed in this clip' : `${title} (${i + 1})`, 'aria-checked': String(on), 'data-k': `tile:${m}`, tabIndex: on ? 0 : -1 }, el('span.ep-pic', null, img), el('span', { 'data-short': CAMERA_SHORT[m] }, text));
       b.classList.toggle('is-on', on);
       b.disabled = p.exporting || (m === 'victim' && !victims.length);
       b.addEventListener('click', () => setCamera(p, tl, m, { item, when: c.t }));
@@ -579,7 +581,7 @@ export class RowSettings {
     const card: HoldCard | undefined = now ? now.card : c.place.kind === 'kill' ? undefined : { kind: 'situation' };
     /** A control is used: where there is no pause yet there is one now. */
     const on = (): Hold | null => {
-      if (!hold) { this.born = true; this.host.quietly(() => { hold = p.addHold(card, { item, demo: pauseAt(c.place, item) }, card ? { hideHud: true } : {}); }); }
+      if (!hold) { this.born = true; this.host.quietly(() => { hold = p.addHold(card, { item, demo: pauseAt(c.place, item) }, { ...(card ? { hideHud: true } : {}), goesOn: true }); }); }
       return hold;
     };
     const set = (to: Partial<Omit<Hold, 'id'>>): void => { const h = on(); if (h) this.host.quietly(() => { p.changeHold(id, h.id, to); }); };
@@ -589,7 +591,7 @@ export class RowSettings {
     });
     const shows = choice([['none', 'Picture', 'The picture alone'], ['situation', CARD_TEXT.situation, 'Everybody who is alive on both sides, with health, weapon and bomb, the score and the time'],
       ['result', CARD_TEXT.result, 'The same after the fight: who has fallen and by what, the kills, and how the round ended']] as const, card?.kind ?? 'none', (v) => {
-      set({ card: v === 'none' ? undefined : v === 'situation' ? { kind: v } : { kind: v, since: p.sinceOf(item, now?.time ?? pauseAt(c.place, item)) }, hideHud: v === 'none' ? undefined : true });
+      set({ card: v === 'none' ? undefined : { kind: v }, hideHud: v === 'none' ? undefined : true });
       this.host.rebuild();
     });
     const box = vgCheck('Hide the HUD meanwhile', now ? !!now.hideHud : !!card, (v) => { set({ hideHud: v ? true : undefined }); this.host.rebuild(); });
