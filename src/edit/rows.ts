@@ -40,8 +40,8 @@ export const ROW_TITLE: Record<RowId, string> = {
   xray: 'See players through walls',
   hud: 'Hide the HUD, the kill feed or the crosshair',
   blur: 'Motion blur as a camera makes it',
-  pause: 'The picture stands still for some seconds, with who is left or how it ended over it',
-  alive: 'A line of faces at the top: who is still alive on both sides',
+  pause: 'The picture stands still for some seconds. It can show who is still alive, or how the round ended',
+  alive: 'A row of faces at the top: who is still alive in both teams',
 };
 
 // ---------------------------------------------------------------- places
