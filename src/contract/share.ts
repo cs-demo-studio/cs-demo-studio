@@ -16,7 +16,7 @@ export interface SignIn { id: string; url: string }
 /** `cancelled`: the person said no in the browser. `late`: nothing came for ten minutes. */
 export interface SignInAnswer { state: 'waiting' | 'done' | 'cancelled' | 'late' | 'failed'; error?: string }
 
-/** The videos of a clip: the video itself, a smaller one for phones and Discord, and some seconds of it for the lists of
+/** The videos of a clip: the video itself, a smaller one for slow connections, and some seconds of it for the lists of
  *  the site, without sound. */
 export type ShareVideo = 'video' | 'small' | 'preview';
 /** The files of a clip: its videos, its picture, and the same picture for lists. */

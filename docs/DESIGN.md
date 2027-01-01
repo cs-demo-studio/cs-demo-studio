@@ -1027,7 +1027,8 @@ What is made (`src/share/plan.ts`, `src/share/make.ts`):
 
 - 1920 x 1080, or 1440 x 1080 when the View is 4:3, 60 frames a second, `crf` 24, which is 10 and 8 Mbit/s. Of the settings of
   the Export screen only HUD and blur quality count. A video that is too large for the site all the same is made once more.
-- A smaller one of 720 lines out of the same pictures, for phones and Discord: `crf` 27, which is 3.9 Mbit/s (3.1 in 4:3) and with
+- A smaller one of 720 lines out of the same pictures. The page of the clip goes over to it when the large one is too much for the
+  connection, and Discord gets it of long clips: `crf` 27, which is 3.9 Mbit/s (3.1 in 4:3) and with
   the sound about 4. In a browser that got 5 Mbit/s a clip of 20 seconds stood still for 24 seconds with the large video, and for
   less than one with this. It has to stay below 48,000,000 bytes, because Discord may refuse a larger one: so from 91 seconds on
   (111 in 4:3) it is made for 46,000,000 bytes, and from 115 seconds on with 30 frames a second, because 60 would leave it less than 3 Mbit/s.
