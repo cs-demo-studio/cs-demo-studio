@@ -108,6 +108,9 @@ test('a demo that begins in the middle of a match: what the teams had by then co
   const r = (n: number, winner: 'T' | 'CT', scoreT: number, scoreCT: number): RoundInfo => round({ number: n - 13, liveNumber: n, startTime: n * 100, endTime: n * 100 + 60, winner, scoreT, scoreCT });
   const tl = fakeTimeline({ rounds: [r(14, 'T', 8, 6), r(15, 'CT', 8, 7), r(16, 'T', 1, 0)], kills: [] }), at = (t: number) => { const s = situationAt(tl, 1, t)!; return [s.score, s.round]; };
   assert.deepEqual(at(1430), [{ T: 7, CT: 6 }, 14]); assert.deepEqual(at(1530), [{ T: 8, CT: 6 }, 15]);
+  // one that begins in the break: its first round is counted as the first one, and the score is the server's
+  const late = fakeTimeline({ rounds: [round({ number: 1, liveNumber: 1, winner: 'T', scoreT: 11, scoreCT: 5 }), round({ number: 2, liveNumber: 2, winner: 'CT', scoreT: 11, scoreCT: 6 })], kills: [] });
+  for (const [t, T, CT] of [[230, 10, 5], [430, 11, 5]]) assert.deepEqual([situationAt(late, 1, t)!.score, situationAt(late, 1, t)!.round], [{ T, CT }, null]);
   // the sides change, and the server begins at 0 again
   const side = tl.teamAt.bind(tl);
   tl.teamAt = (slot, t) => (t < 1600 ? (side(slot, t) === 'T' ? 'CT' : 'T') : side(slot, t));

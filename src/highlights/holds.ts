@@ -54,6 +54,9 @@ export function holdAt(line: SpeedLine | undefined, t: number): Hold | null {
 }
 
 const LAST_PICTURE = 0.02;
+/** What is not on any more in the pause that ends a clip ends this long before it (demo seconds): the cameras of a clip take what is
+ *  closer for the same moment. */
+export const BEFORE_CLOSE = 0.005;
 /** Inside its item. At the end it is a moment before it, because what ends there would not show it, and one that is not even a
  *  picture away from the end goes there: nothing flashes up after it. */
 const inside = (t: number, item: Range): number => round3(Math.max(item.start, t > item.end - LAST_PICTURE ? item.end - 0.001 : t));

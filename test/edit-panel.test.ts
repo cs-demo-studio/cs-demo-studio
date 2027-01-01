@@ -825,6 +825,15 @@ test('a new key between two zooms does not cover the later one', async () => {
   assert.equal(zooms[1].end, zooms[2].start);
 });
 
+test('pressed on the strip of cameras where the last pause is: the playhead goes into the pause', async () => {
+  const x = await editing(), { p } = x, item = p.items()[0];
+  p.addHold({ kind: 'result' }, { item, demo: item.end }); await wait(); x.panel.update();
+  const { strip } = x.panel as unknown as { strip: { blocks: { a: number; b: number; box: SmallElement }[]; scrub(x: number): void } }, piece = p.pieceOf(item.id)!;
+  // (the small page has no layout: the strip is 400 wide)
+  const wide = (): void => { for (const { a, b, box } of strip.blocks) box.getBoundingClientRect = () => ({ left: (400 * a) / piece.duration, right: (400 * b) / piece.duration, width: (400 * (b - a)) / piece.duration, top: 0, bottom: 40, height: 40 }); };
+  for (const t of [1, piece.duration - 2.5, piece.duration - 0.5]) { wide(); strip.scrub((400 * t) / piece.duration); await wait(); assert.ok(Math.abs(p.outTime() - piece.outStart - t) < 0.02, `${p.outTime() - piece.outStart} instead of ${t}`); }
+});
+
 test('while the movie plays the buttons are for the camera the panel shows', async () => {
   const x = await editing(), cams = () => shotsOf(x.p.items()[0]).map((s) => s.effect?.mode ?? 'pov');
   await x.at(219);

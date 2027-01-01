@@ -665,8 +665,10 @@ drawn. A card with how it ended tells of the round of the pause with who is left
 then, and the kills that the clip has shown (`countsFrom` in `src/clips/plan.ts`). Versions before 3.8 drop the holds of saved edits
 and keep the rest.
 
-A hold at the end of a clip (`closingHold`) is its last picture. It lies a thousandth of a second before the end, goes along when the
-end is moved, and what is on up to that moment is on in it.
+A hold at the end of a clip (`closingHold`) is its last picture. It lies a thousandth of a second before the end and goes along when the
+end is moved. No demo comes after it, so an effect is on in all of it or not at all. What is on up to that moment is on in it. Dragged
+or marked past the middle of the hold an effect goes to the end of the clip, otherwise it stops just in front of the hold
+(`BEFORE_CLOSE`).
 
 ## The buildup
 
@@ -685,6 +687,7 @@ a line of faces, and a pause with how it ended. `buildupOf` in `src/highlights/b
 - In a clip that somebody has worked on everything stays: a camera that is there keeps its place, and a clip with speeds of its own
   gets no fast waits. When the moment of the pause is not in any of its parts, the picture stops at the beginning of the next one.
   Only where the clip itself leaves a wait out, up to 5 seconds before that moment, the part before it goes on until after the map.
+  A kill that is shown once more, before the clip, after it or in the middle, is no part of the story (`toldOnce`).
 
 On 2,892 clips of 32 demos no kill is seen from above or cut out, there are at least 2.4 seconds in the player's eyes before each,
 and no clip gets longer than 66 seconds.
@@ -700,7 +703,8 @@ draws a line round every floor.
 **The graphics** (`src/hud/story.ts`) are drawn on the clip's own picture, after the HUD, so a transition takes them along. They use
 what the person's game has: the digits and icons of the HUD and the pictures of the team menu (`gfx/vgui/*.tga`). What is missing
 there is left out, and so is what the demo does not know (`src/hud/situation.ts`): in a player's own recording that is the health of
-the enemies, and where most of them are.
+the enemies, and where most of them are. The line of faces ends above the first line of the kill feed. In an upright picture it stands
+under the radar and the kill feed.
 
 ## Motion blur and depth of field
 

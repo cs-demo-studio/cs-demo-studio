@@ -27,7 +27,7 @@ import {
   removeMarker, resetClip, round3, splitItem, standIn, stateText, takeOff, trimClip, trimItem, type CameraPose, type ClipState, type Cut, 
 } from './edit.ts';
 import type { OlderVersion } from './editsapi.ts';
-import { addHold, changeHold, removeHold } from './holds.ts';
+import { addHold, BEFORE_CLOSE, changeHold, removeHold } from './holds.ts';
 import {
   checkProject, dropRest, emptyState, importClip, isImported, projectIsEmpty, readProject, recordVersion, RECORD_VERSION, relistTwins,
   sortHighlights, workSum, writeProject, type ProjectState, type SavedDemo, type SavedProject,
@@ -1385,10 +1385,14 @@ export class Project {
       if (!item || to - from < 0.02) continue;
       const last = p.momentAt(to - p.outStart);
       let start = p.demoAt(from - p.outStart), end = last.demo;
-      // (the pause that ends a clip has no demo after it: a range that reaches into it goes to the end of the clip, one that ends where
-      // it begins stays in front of it)
-      const closes = p.segments.at(-1)?.hold?.time ?? Infinity;
-      if (end >= closes - 1e-6) end = last.into > 0.02 ? item.end : round3(closes - 0.001);
+      // (the pause that ends a clip has no demo after it, so an effect is on in all of it or not at all: when half of it is marked, or
+      // nothing else is. One pixel of it before the clip that follows is not meant)
+      const still = p.segments.at(-1);
+      if (still?.hold && end >= still.hold.time - 1e-6) {
+        const inside = start >= still.hold.time - 1e-6, much = to - Math.max(from, p.outStart + still.outStart) >= (still.outEnd - still.outStart) / 2;
+        if (inside && !much && hi > p.outEnd + 1e-6) continue;
+        end = inside || much ? item.end : round3(still.hold.time - BEFORE_CLOSE);
+      }
       // (marked while the demo stands still: the shortest stretch that is on meanwhile. At the end of the clip it begins before the pause)
       if (last.into > 0 && end - start < MIN_PIECE) { end = Math.min(item.end, end + MIN_PIECE); start = Math.max(item.start, Math.min(start, round3(end - MIN_PIECE))); }
       if (end - start >= MIN_PIECE / 2) spans.push({ item, start, end });

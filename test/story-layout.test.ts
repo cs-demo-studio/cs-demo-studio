@@ -78,7 +78,7 @@ test('a player who has fallen already is not in the number', () => {
   assert.ok(digits.includes('0v3'), digits.join(' '));
 });
 
-test('the line of faces is in the way of nothing: upright it stands under the clock, the radar and the kill feed', () => {
+test('the line of faces is in the way of nothing: it ends above the kill feed, and upright it stands under the clock, the radar and the kill feed', () => {
   const view = { x: 500, y: 0, wide: 4000, ground: 0, turned: 0, down: 0 } as never;
   for (const [w, h] of SHAPES) {
     const tl = match(5, 5, (slot) => `p${slot}`), g = new Surface(), only = new Surface(), what = `${w}x${h}`, W = w / (Math.min(w, h) / 1080);
@@ -90,7 +90,9 @@ test('the line of faces is in the way of nothing: upright it stands under the cl
     const clock = g.images.filter((i) => Math.abs(i.y1 - i.y0 - 50) < 5 && i.y0 < 60);
     assert.ok(clock.length >= 3, `${what}: the clock is there`);
     for (const f of g.rects) for (const c of clock) assert.ok(f.x1 <= c.x0 || f.x0 >= c.x1 || f.y0 >= c.y1, `${what}: a face lies on the clock`);
-    // (the radar and the four lines of the kill feed go down to about 195 there)
+    // (upright the radar and the four lines of the kill feed go down to about 195. Else the radar is 230 wide and high, and the first
+    // line of the kill feed begins at 72)
     if (h > w) assert.ok(g.rects.every((f) => f.y0 >= 200), `${what}: ${g.rects[0].y0}`);
+    else assert.ok(g.rects.every((f) => f.y1 <= 72 && f.x0 >= 232), `${what}: down to ${g.rects[0].y1}, from ${g.rects[0].x0.toFixed(0)}`);
   }
 });
