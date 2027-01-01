@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
 import { after, test } from 'node:test';
+import { speedAt } from '../src/clips/speed.ts';
 import { LINES, partsOf, ROW_LABEL, type LineId } from '../src/edit/rows.ts';
 import { shotsOf } from '../src/edit/shots.ts';
 import type { HighlightEffect } from '../src/highlights/types.ts';
@@ -770,6 +771,27 @@ test('"Change" opens the settings of a part, with the playhead on it', async () 
     await x.press('Buildup'); assert.match(x.title(), /^Buildup/);
   }
   assert.ok(!x.el.querySelectorAll('.ep-part')[2].querySelector('button'), 'there is no long wait to change');
+});
+
+test('"Change" on the long waits is about how fast they go by', async () => {
+  const x = await editing([], { kills: [{ t: 206, by: 6, dies: 2 }, { t: 207, by: 6, dies: 3 }, { t: 208, by: 6, dies: 4 }, { t: 210, by: 6, dies: 5 }, { t: 222, by: 1, dies: 6 }, { t: 246, by: 1, dies: 7 }, { t: 247, by: 1, dies: 8 }] });
+  const h = x.p.all().find((y) => y.slot === 1 && y.kills.length === 3)!; assert.ok(h);
+  x.p.removeItem(x.p.items()[0].id); x.p.keep(h.id, true); await wait();
+  await x.press('Add buildup');
+  assert.match(ticks(x).say[2], /^x Long waits fastFrom above, up to 4xChange$/);
+  const wait4 = () => x.p.items().flatMap((it) => it.effects.filter((e) => e.type === 'camera' && e.start > 222).map((e) => speedAt(it.speed, (e.start + e.end) / 2)));
+  // (one between two kills, and one until the round is over)
+  const was = wait4(); assert.equal(was.length, 2); assert.ok(was.every((v) => v > 2), `${was}`);
+  await ticks(x).change('Long waits fast');
+  assert.equal(x.p.openRow, 'speed'); assert.match(x.title(), /^Speed/);
+  // (the slider goes from 0.1x to 4x in even steps)
+  const place = (v: number): number => Math.round((Math.log(v / 0.1) / Math.log(40)) * 1000);
+  assert.equal(Number(x.slider('Speed').value), place(was[0]));
+  x.slide('Speed', place(2)); await wait();
+  assert.deepEqual(wait4(), [2, was[1]]);
+  await x.press('Buildup'); assert.match(ticks(x).say[2], /^x /, 'it is a fast wait all the same');
+  // off and on again: as it was changed
+  await ticks(x).set('Long waits fast', false); assert.deepEqual(wait4(), []); await ticks(x).set('Long waits fast', true); assert.deepEqual(wait4(), [2, was[1]]);
 });
 
 test('a clip with nothing to tell says so', async () => {

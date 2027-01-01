@@ -96,12 +96,20 @@ const clamp = (x: number, lo: number, hi: number): number => Math.min(hi, Math.m
 
 export type Tellable = Pick<Highlight, 'slot' | 'round' | 'kind' | 'badges' | 'kills' | 'start' | 'end' | 'autoEnd' | 'waits' | 'whole'>;
 
+/** The round of a clip, as a place in the list of them. (A demo that was made of a clip counts its rounds from one, and the clip keeps the
+ *  number that it had in the match.) */
+function roundOf(tl: DemoTimeline, h: Tellable): number {
+  const own = tl.rounds.findIndex((r) => r.number === h.round), [kill] = h.kills, from = kill?.time ?? h.start, to = kill?.time ?? h.end;
+  const has = (i: number): boolean => to >= tl.rounds[i].startTime && from < (tl.rounds[i + 1]?.startTime ?? Infinity);
+  return !(h.round > 0) || (own >= 0 && has(own)) ? own : tl.rounds.findIndex((_, i) => has(i));
+}
+
 /** The buildup for a clip; null when there is no story to tell: the clip lies in no round or has kills in two, it is shorter than a
  *  second, or its player is dead or has nobody to fight where the picture would stop. */
 export function buildupOf(tl: DemoTimeline, h: Tellable, of: PartSet = ALL_PARTS): Buildup | null {
   // (the clip begins earlier for the pause and the map; without them it begins where it did)
   const lead = of.has('asked') || of.has('map'), raw = h.whole ? [] : h.waits ?? [];
-  const B = BUILDUP, { slot } = h, i = tl.rounds.findIndex((r) => r.number === h.round), round = tl.rounds[i], next = tl.rounds[i + 1]?.startTime ?? Infinity;
+  const B = BUILDUP, { slot } = h, i = roundOf(tl, h), round = tl.rounds[i], next = tl.rounds[i + 1]?.startTime ?? Infinity;
   if (!round || h.kills.some((k) => k.time < round.startTime || k.time >= next)) return null;
   const border = round3(next - 0.05), own = h.kind === 'manual' || h.end > h.autoEnd + 0.01;
   const fights = fightsOf(tl, slot), work = tl.bombEvents.filter((b) => b.slot === slot && BOMB_WORK.has(b.type)).map((b) => b.time);
@@ -161,9 +169,11 @@ export function buildupOf(tl: DemoTimeline, h: Tellable, of: PartSet = ALL_PARTS
   /** What the clip leaves out itself: before the story begins, and after that. */
   const long = (w: Stretch): boolean => w.end - w.start > MIN_PIECE, early = raw.map((w) => ({ start: w.start, end: round3(Math.min(w.end, edge)) })).filter(long);
   const rest = (until: number): Stretch[] => raw.map((w) => ({ start: round3(Math.max(w.start, until)), end: w.end })).filter(long);
+  // (a long wait before the first of them, as far as the clip itself does not show it)
+  const ahead = { start: round3(at + 0.5), end: round3(from) }, idle = told.length > 0 && told[0].start - B.beside - at - beside >= B.waitLeast && long(ahead) ? [ahead] : [];
   const waits = (most: number): { above: FromAbove[]; cuts: Stretch[] } => {
-    // (without the fast waits it leaves out what it did before, but for what the pause and the map need of it)
-    if (!of.has('waits')) return { above: [...above], cuts: lead ? [...early, ...rest(at + 0.5)].sort((x, y) => x.start - y.start) : raw };
+    // without the fast waits it leaves out what it did before, but for what the pause and the map need of it
+    if (!of.has('waits')) return { above: [...above], cuts: lead ? [...early, ...idle, ...rest(Math.max(at + 0.5, idle[0]?.end ?? 0))].sort((x, y) => x.start - y.start) : raw };
     const out = { above: [...above], cuts: clutch ? [...early] : [] };
     let last = at, room = beside;
     for (const act of told) {

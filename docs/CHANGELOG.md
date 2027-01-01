@@ -13,7 +13,7 @@ All notable changes to this project are listed here. The format is based on
   went when it is over by then, as in every clutch.
 - A buildup can be taken off and put on again, and so can each of its five parts. Each part has its settings, such as how long the picture
   stops. The next buildup gets the same parts, and the other clips of the movie can get them in one go. What somebody has done in the clip
-  stays.
+  itself stays.
 - A camera from above. It shows the map from high up with everybody who is alive, their health and the bomb. At its end it can go down
   to the player, until one sees through their eyes. Its key on the Edit screen is 6.
 - Pauses. The picture stands still, without sound, for up to 10 seconds. It can also show who is still alive in both teams, or the kills

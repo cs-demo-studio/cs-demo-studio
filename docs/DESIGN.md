@@ -704,16 +704,23 @@ is the raw clip again. The parts that were ticked last are kept in the browser s
 (`changeBuildup`). One with nothing but a buildup in it is laid out anew. In any other one the pieces are fitted to what the buildup shows
 with these parts: what it does not show any more is left out (`leaveOut`), and what it shows more comes in (`bringIn`). A piece begins
 earlier or ends later, one becomes two, or two become one (`src/highlights/pieces.ts`). After that the cameras, the speeds and the pauses
-that are different are taken out and put in. What somebody has done in the clip stays:
+that are different are taken out and put in.
 
-- An edge that somebody has moved stays where it is: one that neither the clip has as it was found nor any buildup gives it (`knownOf`).
-- A wait in which somebody has something (a marker, a pause, a camera, another effect or another speed) is not left out.
+- What only the buildup shows (the time before the clip, a wait that the clip leaves out) goes with the part that needed it, with everything
+  that somebody has put there, and wherever its edges are by then.
+- What the clip shows itself stays. So does an edge that somebody has moved there, which is one that neither the clip has as it was found nor
+  any buildup gives it (`knownOf`), and a stretch in which somebody has something is not left out.
 - A camera keeps its place, and a wait goes by fast only where the clip has normal speed. Where there is no room for a part the clip is as
   it is without that part, and its tick is grey.
 - When the moment of the pause is in none of the pieces, the picture stops at the beginning of the next one.
+- A camera is a part of the buildup when it is where the buildup puts one (`partOfEffect`), also with another speed or another look. Any other
+  camera is somebody's own.
 
-`Project` keeps each change in mind for as long as the demo is open (`PartsChange`). What is taken off and put on again has its changes
-back, as long as nothing else was done in the clip, and a clip that was trimmed before it got its buildup has that trim again without it.
+A clip that is trimmed on the Clips screen gets the buildup of its new cut (`Project.followCut`).
+
+`Project` keeps each change in mind for as long as the demo is open and the change is not undone (`PartsChange`). What is taken off and put on
+again has its changes back, as long as nothing else was done in the clip, and a clip that was trimmed on the Edit screen before it got its
+buildup has that trim again without it.
 
 **The map from above** (`src/clips/above.ts`, `src/render/above.ts`) is a camera 24,000 units up that looks straight down, so the map
 looks flat. Its way over a span is worked out once: everybody alive is in the picture, the map is turned by a quarter when that fits

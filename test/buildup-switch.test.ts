@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DemoTimeline } from '../src/contract/types.ts';
 import { BUILDUP_PARTS, buildupOf, type BuildupPart } from '../src/highlights/buildup.ts';
-import { changeBuildup, isPlain, partsFor, partsIn, withBuildup } from '../src/highlights/buildupedits.ts';
+import { buildupsOf, changeBuildup, isPlain, partsFor, partsIn, withBuildup } from '../src/highlights/buildupedits.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { partsOf } from '../src/highlights/edit.ts';
 import { speedAt } from '../src/clips/speed.ts';
@@ -134,6 +134,38 @@ test('the other clips of the movie get the same parts in one step', async () => 
   p.undo(); await wait(20); assert.equal(work(p.items()), before);
 });
 
+test('a clip that is trimmed on the Clips screen while it has a buildup has that trim without it', async () => {
+  for (const kind of ['clutch', 'round']) {
+    kept.clear();
+    const x = await studio(), { p } = x, h = p.all().find((y) => y.slot === 1 && y.kind === kind)!, shown = (): number[][] => x.of(h.id).map((it) => [it.start, it.end]);
+    p.removeItem(x.of()[0].id); p.keep(h.id, true); await wait(20);
+    // (trimmed on the Edit screen before that, so that this is not the clip as it was found)
+    p.trimItem(x.of(h.id)[0].id, 'start', h.start + 1); p.commit(); p.addBuildup(h.id); await wait(20);
+    p.trimClip(h, h.start + 5, h.end - 1); p.commit(); await wait(20);
+    const ends = [h.start, h.end]; p.takeOffBuildup(h.id); await wait(20);
+    assert.equal(x.on(h.id), ''); assert.deepEqual([shown()[0][0], shown().at(-1)![1]], ends, `${kind}: ${JSON.stringify(shown())}`);
+    assert.equal(shown().length, kind === 'round' ? 2 : 1);
+  }
+  // the first kill is cut off on the Clips screen: the clip has the buildup of what is left of it, and everything that it had before when the
+  // trim is dragged back
+  const x = await studio(), { p, app, multi } = x, h = p.byId(multi)!, was = { ...h }; p.keep(multi, true); p.addBuildup(multi); await wait(20); const before = work(x.of(multi));
+  p.trimClip(h, h.kills[0].time + 1, h.end); await wait(5); assert.equal(firstDifference(x.of(multi), changeBuildup(app.timeline!, h, [], new Set(BUILDUP_PARTS))), null); assert.ok(x.of(multi)[0].start < h.start);
+  p.trimClip(h, was.start, was.end); await wait(5); assert.equal(work(x.of(multi)), before);
+  p.trimClip(h, h.kills[0].time + 1, h.end); p.commit(); p.setBuildupPart(multi, 'faces', false); p.takeOffBuildup(multi); await wait(20);
+  assert.deepEqual(x.of(multi).map((it) => [it.start, it.end]), [[h.start, h.end]]);
+});
+
+test('a round that is trimmed past its first part shows what is left of it, with its buildup and without', async () => {
+  for (const edited of [false, true]) {
+    kept.clear(); const x = await studio(), { p } = x, h = p.all().find((y) => y.slot === 1 && y.kind === 'round')!; p.removeItem(x.of()[0].id); p.keep(h.id, true); p.addBuildup(h.id); await wait(20);
+    if (edited) { const it = x.of(h.id).find((y) => y.end > 310)!; it.effects.push({ id: 'own', type: 'xray', start: 309.5, end: 310.5, strength: 1, look: 'steady' }); p.changed(); p.commit(); }
+    const before = work(x.of(h.id)); p.trimClip(h, 307, h.end); p.commit(); await wait(20);
+    assert.ok(x.of(h.id).some((it) => it.start < 310 && it.end > 310), `the kill at 310 is shown: ${JSON.stringify(x.of(h.id).map((it) => [it.start, it.end]))}`); assert.ok(x.on(h.id).startsWith('asked'), x.on(h.id));
+    p.takeOffBuildup(h.id); await wait(20); assert.deepEqual(x.of(h.id).map((it) => [it.start, it.end]), [[307, 313.1]]); assert.equal(x.of(h.id)[0].effects.length, edited ? 1 : 0);
+    p.undo(); p.undo(); await wait(20); assert.equal(work(x.of(h.id)), before);
+  }
+});
+
 test('pieces that were moved apart keep their places', async () => {
   kept.clear();
   const x = await studio(), { p, clutch, multi } = x; p.keep(multi, true); p.addBuildup(clutch); await wait(20);
@@ -212,8 +244,8 @@ test('a clip that somebody had trimmed before shows the same again when its buil
     for (const steps of [[], ['faces'], ['waits', 'ended'], ['map', 'asked', 'faces'], ['ended', 'waits', 'asked', 'map']] as BuildupPart[][]) {
       let now = edited(changeBuildup(tl, h, before, new Set(BUILDUP_PARTS))); const on = partsIn(now), log = `${h.id} ${what} [${way}] -${steps}`;
       assert.ok(on.has('asked') && on.has('faces') && on.has('ended'), log);
-      for (const part of steps) { on.delete(part); now = changeBuildup(tl, h, now, on, true, before); }
-      assert.equal(firstDifference(changeBuildup(tl, h, now, new Set(), true, before), edited(structuredClone(before))), null, log);
+      for (const part of steps) { on.delete(part); now = changeBuildup(tl, h, now, on, true, { before }); }
+      assert.equal(firstDifference(changeBuildup(tl, h, now, new Set(), true, { before }), edited(structuredClone(before))), null, log);
     }
   }
 });
@@ -223,11 +255,13 @@ test('nothing that somebody does in a clip is lost when parts go off and on', ()
   for (let run = 0; run < 240; run++) {
     const h = found[rnd(found.length)], own: string[] = [], log: string[] = [`run ${run} ${h.id}`];
     let now = rnd(2) ? rawOf(h) : fresh(h, BUILDUP_PARTS);
-    const there = (pieces: readonly DraftItem[]): string[] => pieces.flatMap((p) => [...p.effects.map((e) => e.id), ...p.markers?.map((m) => m.id) ?? [], ...p.speed?.holds?.map((x) => x.id) ?? []]);
+    // (what lies in a stretch that only the buildup shows goes with it)
+    const clip = partsOf(h), ofClip = (t: number): boolean => clip.some((x) => t >= x.start && t <= x.end);
+    const there = (pieces: readonly DraftItem[], all = true): string[] => pieces.flatMap((p) => [...p.effects.map((e) => [e.id, (e.start + e.end) / 2] as const), ...p.markers?.map((m) => [m.id, m.time] as const) ?? [], ...p.speed?.holds?.map((x) => [x.id, x.time] as const) ?? []]).filter((x) => all || ofClip(x[1])).map((x) => x[0]);
     for (let i = 0; i < 9; i++) {
       if (rnd(2)) {
         const name = `own-${i}`, next = doSomething(structuredClone(now), rnd, name); if (!next || !next.length) continue;
-        now = next; log.push(name); if (there(now).includes(name)) own.push(name);
+        now = next; log.push(name); if (there(now, false).includes(name)) own.push(name);
       } else {
         const want = partsIn(now), part = BUILDUP_PARTS[rnd(5)]; if (!rnd(6)) want.clear(); else if (want.has(part)) want.delete(part); else want.add(part);
         const next = changeBuildup(tl, h, now, want); log.push(names(want) || 'off');
@@ -240,11 +274,83 @@ test('nothing that somebody does in a clip is lost when parts go off and on', ()
   }
 });
 
-test('what somebody has in a wait keeps it in the clip, and an edge that somebody has moved stays', () => {
+test('a clip that waits beside the movie with its buildup is trimmed with it, too', async () => {
+  for (const kind of ['clutch', 'round']) {
+    kept.clear(); const x = await studio(), { p } = x, h = p.all().find((y) => y.slot === 1 && y.kind === kind)!; for (const it of [...p.items()]) p.removeItem(it.id); p.keep(h.id, true); p.addBuildup(h.id); await wait(20);
+    const was = x.of(h.id).map((it) => [it.start, it.end]); p.keep(h.id, false); await wait(20); assert.equal(x.of(h.id).length, 0); assert.ok(p.canBuildUp(h.id));
+    p.trimClip(h, kind === 'round' ? 307 : 300, h.end); p.commit(); await wait(20); p.keep(h.id, true); await wait(20);
+    assert.ok(x.of(h.id).some((it) => it.start < 310 && it.end > 310), `${kind}: ${JSON.stringify(x.of(h.id).map((it) => [it.start, it.end]))}`); assert.ok(x.on(h.id).includes('asked'));
+    p.takeOffBuildup(h.id); await wait(20); assert.deepEqual(x.of(h.id).map((it) => [it.start, it.end]), [[h.start, h.end]], kind);
+    for (let i = 0; i < 4; i++) p.undo(); await wait(20); assert.deepEqual(x.of(h.id).map((it) => [it.start, it.end]), was, `${kind}: undone`);
+  }
+});
+
+test('the playhead stays at its moment when a part goes off, and goes to the nearest one when that is not shown any more', async () => {
+  kept.clear(); const x = await studio(), { p, multi } = x, h = p.all().find((y) => y.slot === 1 && y.kind === 'round')!; p.removeItem(x.of()[0].id); p.keep(h.id, true); p.keep(multi, true); await wait(20);
+  const at = (): string => { const here = p.here()!; return `${here.item.clipId === h.id ? 'round' : 'other'} ${Math.round(here.demo * 10) / 10}`; };
+  for (const [time, off] of [[285, 'round 285'], [309, 'round 309'], [298, 'round 307'], [219, 'round 272']] as const) {
+    p.addBuildup(h.id); await wait(20); const it = x.of(h.id).find((y) => time >= y.start && time < y.end)!; p.seekItem(it.id, time); await wait(20); assert.equal(at(), `round ${time}`);
+    p.takeOffBuildup(h.id); await wait(20); assert.equal(at(), off); assert.ok(p.buildupOpen);
+  }
+  // the other clip comes later now, and the playhead in it stays where it is too
+  const other = x.of(multi)[0]; p.seekItem(other.id, 451); await wait(20); p.addBuildup(h.id); await wait(20); p.seekItem(x.of(multi)[0].id, 451); await wait(20);
+  p.setBuildupPart(h.id, 'faces', false); await wait(20); assert.equal(at(), 'other 451');
+});
+
+test('what was undone is not remembered: not a trim, not a longer pause, not a tick', async () => {
+  kept.clear(); const x = await studio(), { p, multi, clutch } = x; p.keep(multi, true); await wait(20); const raw = work(x.of(multi)), pause = (): number => x.of(multi)[0].speed!.holds![0].seconds;
+  p.addBuildup(multi); await wait(20); const fresh = pause(), hold = x.of(multi)[0].speed!.holds![0]; p.changeHold(x.of(multi)[0].id, hold.id, { seconds: 9 }); p.commit(); p.takeOffBuildup(multi); await wait(20);
+  for (let i = 0; i < 3; i++) p.undo(); await wait(20); assert.equal(work(x.of(multi)), raw); p.addBuildup(multi); await wait(20); assert.equal(pause(), fresh, 'a new one');
+  // (and redone it is)
+  p.changeHold(x.of(multi)[0].id, x.of(multi)[0].speed!.holds![0].id, { seconds: 7 }); p.commit(); p.takeOffBuildup(multi); p.undo(); p.redo(); await wait(20); p.addBuildup(multi); await wait(20); assert.equal(pause(), 7);
+  p.setBuildupPart(multi, 'map', false); await wait(20); p.undo(); await wait(20); assert.equal(x.on(multi), 'asked,map,faces,ended'); p.addBuildup(clutch); await wait(20); assert.equal(x.on(clutch), ALL);
+  p.undo(); p.setBuildupPart(multi, 'map', false); p.undo(); p.redo(); await wait(20); p.addBuildup(clutch); await wait(20); assert.equal(x.on(clutch), 'asked,waits,faces,ended');
+});
+
+test('copied to the other clips: what this one cannot have they keep', async () => {
+  kept.clear(); const x = await studio(), { p, multi, clutch } = x, length = (): number => p.movieLength(); p.keep(multi, true); p.addBuildup(clutch); p.addBuildup(multi); await wait(20);
+  const before = work(x.of(clutch)), was = length(); assert.equal(p.buildupWhy(multi).waits, 'There is none in this clip');
+  assert.equal(p.copyBuildup(multi), 1); await wait(20); assert.equal(work(x.of(clutch)), before); assert.equal(length(), was);
+  p.setBuildupPart(multi, 'faces', false); p.takeOffBuildup(clutch); p.copyBuildup(multi); await wait(20); assert.equal(x.on(clutch), 'asked,map,waits,ended', 'a clip without one gets the fast waits too');
+  p.setBuildupPart(clutch, 'waits', false); p.copyBuildup(multi); await wait(20); assert.equal(x.on(clutch), 'asked,map,ended');
+});
+
+test('a tick that was taken away can always be put back, also where there is no room for it', async () => {
+  kept.clear(); const x = await studio(), { p } = x, h = p.all().find((y) => y.slot === 1 && y.kind === 'round')!; p.removeItem(x.of()[0].id); p.keep(h.id, true); p.addBuildup(h.id); await wait(20);
+  p.setTransition(x.of(h.id)[1].id, 'whip'); await wait(20); const whole = work(x.of(h.id));
+  for (const part of BUILDUP_PARTS) {
+    p.setBuildupPart(h.id, part, false); await wait(10); assert.equal(p.buildupWhy(h.id)[part], null, part);
+    assert.ok(p.setBuildupPart(h.id, part, true)); await wait(10); assert.equal(work(x.of(h.id)), whole, part);
+  }
+});
+
+test('the parts are told apart by where they are, not by how fast they are', () => {
+  const h = found.find((x) => x.kind === 'round')!, above = buildupsOf(tl, h).flatMap((b) => b.above), all = fresh(h, BUILDUP_PARTS), slow = structuredClone(all), fast = structuredClone(all);
+  for (const q of slow[1].speed!.points) if (q.speed > 1) q.speed = 1.5; for (const q of fast[0].speed!.points) if (q.speed > 1) q.speed = 2;
+  for (const pieces of [all, slow, fast]) {
+    assert.equal(names(partsIn(pieces, above)), ALL);
+    const on = new Set(BUILDUP_PARTS); on.delete('map'); const without = changeBuildup(tl, h, pieces, on); assert.equal(names(partsIn(without, above)), 'asked,waits,faces,ended'); assert.equal(without.flatMap((p) => p.effects.filter((e) => e.type === 'camera')).length, 2);
+    on.add('map'); on.delete('waits'); const calm = changeBuildup(tl, h, pieces, on); assert.equal(names(partsIn(calm, above)), 'asked,map,faces,ended'); for (const t of [270, 285, 298, 309]) { const p = calm.find((y) => t >= y.start && t < y.end); if (p) assert.equal(speedAt(p.speed, t), 1, `${t}`); }
+  }
+});
+
+test('in a demo that was made of a clip the rounds have other numbers', () => {
+  const h = found.find((x) => x.kind === 'clutch')!, cut = match(); for (const r of cut.rounds) r.number += 19; for (const k of cut.kills) k.round += 19;
+  assert.ok(buildupOf(cut, h)); assert.deepEqual(buildupOf(cut, h)!.parts, buildupOf(tl, h)!.parts); assert.equal(buildupOf(cut, { ...h, round: 0 }), null, 'one in no round stays so');
+});
+
+test('what only the buildup shows goes with it, and in the clip itself an edge that somebody has moved stays', () => {
   const h = found.find((x) => x.kind === 'round')!, all = fresh(h, BUILDUP_PARTS), off = (pieces: DraftItem[]): number[][] => changeBuildup(tl, h, pieces, new Set()).map((p) => [p.start, p.end]);
   assert.deepEqual(h.waits, [{ start: 289, end: 307 }]); assert.deepEqual(off(all), [[272, 289], [307, 313.1]]);
-  const mine = structuredClone(all); mine[1].markers = [{ id: 'm', time: 298 }]; assert.deepEqual(off(mine), [[272, 313.1]]);
-  // its end was cut off, its first part was cut out, the wait was cut out by hand: all of it stays that way
+  // a marker in the wait, a pause of one's own in the time before the clip, edges of both dragged
+  const mine = structuredClone(all); mine[1].markers = [{ id: 'm', time: 298 }]; assert.deepEqual(off(mine), [[272, 289], [307, 313.1]]);
+  const still = structuredClone(all); delete still[0].speed!.holds![0].card; assert.deepEqual(off(still), [[272, 289], [307, 313.1]]);
+  for (const by of [1, -1]) { const d = structuredClone(all); d[0].start += by; d[0].end -= by; d[1].start += 2 * by; assert.deepEqual(off(d), [[272, 289], [307, 313.1]], `${by}`); }
+  // nothing of that stays behind, not even where it cannot be seen: it is the raw clip
+  const full = structuredClone(all), [intro, rest] = full, xray = (id: string, start: number): DraftItem['effects'][number] => ({ id, type: 'xray', start, end: start + 1, strength: 1, look: 'steady' });
+  intro.effects.push(xray('a', 216)); rest.effects.push(xray('b', 260), xray('c', 298)); rest.markers = [{ id: 'm', time: 265 }, { id: 'n', time: 300 }]; rest.speed!.holds!.unshift({ id: 'h', time: 263, seconds: 2 });
+  assert.equal(work(changeBuildup(tl, h, full, new Set())), work(partsOf(h).map((p) => ({ ...p, effects: [] }))));
+  // what the clip itself shows: its end was cut off, its first part was cut out. All of it stays that way
   const shorter = structuredClone(all); shorter[1].end = 312; assert.deepEqual(off(shorter), [[272, 289], [307, 312]]);
   const late = structuredClone(all).slice(1); late[0].start = 284; late[0].effects = late[0].effects.filter((e) => e.type !== 'alive' || e.start < 284);
   assert.deepEqual(off(late), [[284, 289], [307, 313.1]]);
@@ -257,6 +363,29 @@ test('what somebody has in a wait keeps it in the clip, and an edge that somebod
   const again = changeBuildup(tl, h, changeBuildup(tl, h, next, new Set<BuildupPart>(['asked', 'map', 'ended'])), new Set(BUILDUP_PARTS)); assert.ok(cameras(again).includes(258));
   // and taken off as a whole nothing of it stays, not even the speed of the wait that has no camera any more
   for (const p of changeBuildup(tl, h, one, new Set())) for (let t = p.start; t < p.end; t += 0.5) assert.equal(speedAt(p.speed, t), 1, `${t}`);
+});
+
+test('a camera of their own keeps its place, and no long wait plays at normal speed because of it', () => {
+  const orbit = (start: number, end: number): DraftItem['effects'][number] => ({ id: `cam-${start}`, type: 'camera', mode: 'orbit', slot: 1, start, end });
+  const put: Record<string, (p: DraftItem[]) => void> = {
+    'from the start': (p) => { p[0].effects.push(orbit(p[0].start, p[0].start + 2.5)); }, 'up to the end': (p) => { const z = p.at(-1)!; z.effects.push(orbit(z.end - 2, z.end)); }, 'on all of it': (p) => { for (const x of p) x.effects.push(orbit(x.start, x.end)); },
+  };
+  for (const h of found) for (const [what, camera] of Object.entries(put)) {
+    const raw = rawOf(h); camera(raw); const own = raw.flatMap((p) => p.effects.map((e) => [e.start, e.end])), on = changeBuildup(tl, h, raw, new Set(BUILDUP_PARTS));
+    assert.deepEqual(on.flatMap((p) => p.effects.filter((e) => e.type === 'camera' && e.mode === 'orbit').map((e) => [e.start, e.end])), own, `${h.id} ${what}`);
+    assert.ok(['asked', 'faces', 'ended'].every((x) => partsIn(on).has(x as BuildupPart)), `${h.id} ${what}`);
+    // (between the map and the first kill there are ten seconds at the most, unless they go by fast)
+    const slow = on.reduce((n, p) => { for (let t = p.start; t < p.end; t += 0.1) if (t > 226.3 && t < 285 && speedAt(p.speed, t) < 1.5) n += 0.1; return n; }, 0);
+    if (h.round === 1) assert.ok(slow < 20, `${h.id} ${what}: ${slow.toFixed(1)} s at normal speed before the first kill`);
+    assert.equal(firstDifference(changeBuildup(tl, h, on, new Set()), raw), null, `${h.id} ${what}`);
+  }
+  // the round goes on for a while after the last kill, and the camera is on there: the clip goes on shortly before the round is over
+  const late = fakeTimeline({ rounds: [round({ number: 1, endTime: 330 })], endTime: 900, kills: [...[2, 3, 4, 5].map((v, i) => kill(220 - [14, 12, 3, 0][i], 6, v)), ...[10, 9].map((v, i) => kill(205.5 + i * 0.1, 2, v)), kill(285, 1, 6), kill(286, 1, 7)].sort((a, b) => a.time - b.time) });
+  const g = detectHighlights(late).find((x) => x.slot === 1 && x.kind === 'clutch')!, held = [{ id: 'it-0', start: g.start, end: 290, effects: [orbit(287.5, 290)] }], cut = { ...g, end: 290, autoEnd: 290, waits: undefined };
+  const all = changeBuildup(late, cut, held, new Set(BUILDUP_PARTS)); assert.ok(partsIn(all).has('ended'));
+  assert.deepEqual(all.map((p) => [p.start, p.end]).slice(-2), [[g.start === 272 ? 258 : g.start, 289], [303, 332]]); assert.equal(firstDifference(changeBuildup(late, cut, all, new Set()), held), null);
+  // and without the fast waits the clip leaves out the long time before it begins
+  const h = found.find((x) => x.kind === 'clutch')!; assert.deepEqual(fresh(h, ['asked', 'map', 'faces', 'ended']).map((p) => [p.start, p.end]), [[214.5, 226.7], [272, 313.1]]);
 });
 
 test('without the map the clip needs less time before the first fight', () => {

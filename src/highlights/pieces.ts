@@ -39,7 +39,8 @@ const sameEffect = (a: HighlightEffect, b: HighlightEffect): boolean => {
 
 /** Two pieces and what lies between them in the demo, as one. An effect that is on up to the end of the first and from the beginning of
  *  the second is on in between as well. Null when there is a transition between them, the speed is not the normal one there, or something
- *  that lies hidden behind one of these two edges would come to light. (What is in both of them from a split is there once.) */
+ *  that lies hidden behind one of these two edges would come to light. (What is in both of them from a split is there once, and two cameras
+ *  stay two: each has its own way to go.) */
 export function joined(a: DraftItem, b: DraftItem): DraftItem | null {
   if ((b.transitionIn ?? 'cut') !== 'cut' || b.start < a.end || a.speed?.keepLength || b.speed?.keepLength) return null;
   const A = a.speed?.points ?? [], B = b.speed?.points ?? [], first = A.filter((q) => q.time <= a.end), second = B.filter((q) => q.time >= b.start);
@@ -51,7 +52,7 @@ export function joined(a: DraftItem, b: DraftItem): DraftItem | null {
   if (early.some((e) => !twin(e, a)) || late.some((e) => !twin(e, b))) return null;
   const effects = a.effects.filter((e) => !late.includes(e)).map(cloneEffect), through = new Set<HighlightEffect>();
   for (const e of b.effects.filter((x) => !early.includes(x)).map(cloneEffect)) {
-    const same = e.start <= b.start + WHOLE_SLACK ? effects.find((x) => x.start < a.end && x.end >= a.end - WHOLE_SLACK && !through.has(x) && sameEffect(x, e)) : undefined;
+    const same = e.start <= b.start + WHOLE_SLACK ? effects.find((x) => x.start < a.end && x.end >= a.end - WHOLE_SLACK && !through.has(x) && sameEffect(x, e) && (e.type !== 'camera' || (x.start === e.start && x.end === e.end))) : undefined;
     if (same) { same.end = Math.max(same.end, e.end); through.add(same); continue; }
     if (e.start < b.start) { if (isKeyed(e)) return null; e.start = b.start; }
     effects.push(e);
