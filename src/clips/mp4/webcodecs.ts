@@ -128,11 +128,11 @@ let era = 0;
  *  card's encoder is out; how many of its tries took the graphics card down. */
 const OUT_KEY = 'kzds.hardwareEncoderOut', CRASHES_KEY = 'kzds.hardwareEncoderCrashes';
 const kept = new Map<string, string>();
-function keep(key: string, value: string): void {
+export function keep(key: string, value: string): void {
   kept.set(key, value);
   try { sessionStorage.setItem(key, value); } catch { /* storage off */ }
 }
-function recall(key: string): string | null {
+export function recall(key: string): string | null {
   try { return sessionStorage.getItem(key); } catch { return kept.get(key) ?? null; }
 }
 const hardwareIsOut = (): boolean => recall(OUT_KEY) === '1';
@@ -433,6 +433,11 @@ export interface EncoderOptions {
   stallMs?: number;
 }
 
+/** The canvas as it is now, as frame `index` of a video with so many of them a second. */
+export function frameOf(canvas: HTMLCanvasElement | OffscreenCanvas, index: number, fps: number): VideoFrame {
+  return new VideoFrame(canvas, { timestamp: Math.round((index * 1e6) / fps), duration: Math.round(1e6 / fps) });
+}
+
 /** VideoEncoder for the export: frames by index, key frame every KEYFRAME_SECONDS, waits when the
  *  encoder queue is full so memory stays flat. Samples come out in decode order in track units, and are
  *  handed on when keep() is told that they are good. */
@@ -478,15 +483,15 @@ export class H264Encoder {
 
   /** The encoder's error, if it failed. */
   get error(): Error | null { return this.failure; }
+  /** It has failed by not answering any more. */
+  silent = false;
 
   private fail(e: unknown): Error {
     return (this.failure ??= new EncoderError(`The video encoder failed: ${errorOf(e).message}`));
   }
 
   /** The canvas as it is now, as frame `index`. */
-  picture(canvas: HTMLCanvasElement | OffscreenCanvas, index: number): VideoFrame {
-    return new VideoFrame(canvas, { timestamp: Math.round((index * 1e6) / this.fps), duration: Math.round(1e6 / this.fps) });
-  }
+  picture(canvas: HTMLCanvasElement | OffscreenCanvas, index: number): VideoFrame { return frameOf(canvas, index, this.fps); }
 
   /** Encodes a frame and closes it; resolves when the encoder can take another one. */
   async encode(frame: VideoFrame, index: number): Promise<void> {
@@ -520,7 +525,7 @@ export class H264Encoder {
 
   private async wait(done: () => boolean, next: () => Promise<unknown>): Promise<void> {
     const alive = () => { if (this.failure) throw this.failure; };
-    await waitFor(done, next, () => this.outputs, this.stallMs, () => { alive(); this.check(); }, (e) => this.fail(e));
+    await waitFor(done, next, () => this.outputs, this.stallMs, () => { alive(); this.check(); }, (e) => { this.silent = true; return this.fail(e); });
     alive();
   }
 

@@ -179,6 +179,10 @@ A shared clip can be up to 3 minutes long. It is always a video, 1920x1080 with 
 the top is set to 4:3. Your edits are in it, and **HUD** and **Blur quality** are as you have set them on the Export screen. The
 other settings there are for exports only. Nothing lands in your video folder. Clips of the sample match cannot be shared.
 
+A smaller copy goes along, 1280x720 or 960x720, with 30 frames a second from about two minutes on. Phones and Discord play that
+one, because it needs only about 4 Mbit/s and the large one 10. On a computer the page shows the large video, in a narrow window
+the smaller one. The download is always the large one.
+
 **Cancel** works at any moment, and nothing is left of the clip then, here or on the site. (When the site cannot be reached in that
 moment, the program deletes it there as soon as it can, also at its next start.) When the connection breaks, the program tries again
 by itself for a while and then asks you. **Try again** does not make the video once more.

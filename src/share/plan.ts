@@ -2,14 +2,14 @@
 // which of its frames becomes its picture. No DOM: runs in Node for the tests.
 //
 // The video is made for the web and not for an editing program: 1920 x 1080 (1440 x 1080 when the View is 4:3) with 60
-// frames a second and about 10 Mbit/s. When that comes out larger than SMALL_FROM, which Discord and phones do not play, a
-// second one of 720 lines goes along, as good as fits below that. And always a preview: the seconds around the picture,
-// small and without sound. The lists of the site play it, so nobody has to fetch the whole video for a look.
+// frames a second and about 10 Mbit/s. A smaller one of 720 lines goes along for phones and Discord: about 4 Mbit/s, which
+// plays without a stop on most connections, and under SMALL_FROM in all, because Discord may refuse a larger one. And a preview:
+// the seconds around the picture, without sound. The lists of the site play it, so nobody has to fetch a video for a look.
 import { AAC_BITRATE, crfFor, videoBitrate } from '../clips/mp4/codec.ts';
 import { estimateMoovBytes } from '../clips/mp4/mux.ts';
 import { expectedBytes } from '../clips/output.ts';
 import type { JobPlan } from '../clips/plan.ts';
-import { SMALL_FROM, TITLE_MOST, type ShareFacts, type ShareKill } from '../contract/share.ts';
+import { TITLE_MOST, type ShareFacts, type ShareKill } from '../contract/share.ts';
 import { clearest, near } from '../highlights/clearest.ts';
 import type { Highlight, RenderJob } from '../highlights/types.ts';
 
@@ -18,7 +18,9 @@ type Output = RenderJob['output'];
 const FPS = 60;
 /** 10 Mbit/s at 1920 x 1080 (videoBitrate in ../clips/mp4/codec.ts). */
 const CRF = 24;
-/** What the smaller video is made for: room is left for an encoder that takes a little more than it is given. */
+/** The smaller video: 3.9 Mbit/s at 1280 x 720 with 60 frames. */
+const SMALL_CRF = 27;
+/** How large it is made at most: room is left for an encoder that takes a little more than it is given. */
 const SMALL_BYTES = 46_000_000;
 /** The same for a video that came out larger than the site takes. */
 const LARGE_BYTES = 245_000_000;
@@ -42,19 +44,19 @@ export function shareOutput(view: '16:9' | '4:3', from: Output): Output {
   };
 }
 
-/** `o` with the bit rate that gives a video of these seconds this size, with its sound and its index; never better than
- *  the Normal quality of an export. */
-function inBytes(o: Output, seconds: number, bytes: number): Output {
+/** `o` with the bit rate that gives a video of these seconds this size, with its sound and its index, but never more than
+ *  `most`: if nothing else is said, the one of the Normal quality of an export. */
+function inBytes(o: Output, seconds: number, bytes: number, most = videoBitrate(o.width, o.height, o.fps)): Output {
   const frames = Math.round(seconds * o.fps);
   const index = estimateMoovBytes({ videoFrames: frames, audioFrames: (seconds * 48_000) / 1024, seconds }) + 8 * frames;
-  return { ...o, crf: Math.max(18, crfFor(o.width, o.height, o.fps, Math.max(1, (8 * (bytes - index)) / seconds - AAC_BITRATE))) };
+  return { ...o, crf: crfFor(o.width, o.height, o.fps, Math.max(1, Math.min(most, (8 * (bytes - index)) / seconds - AAC_BITRATE))) };
 }
 
 /** The smaller video beside `o`. `over`: how many times the bit rate it was asked for the encoder has given so far. */
 export function smallOutput(o: Output, seconds: number, over = 1): Output {
-  const small = { ...o, width: (o.width * 720) / o.height, height: 720 }, bytes = SMALL_BYTES / over;
-  const full = inBytes({ ...small, fps: FPS }, seconds, bytes);
-  return videoBitrate(full.width, full.height, full.fps, full.crf) < LEAST_AT_60 ? inBytes({ ...small, fps: FPS / 2 }, seconds, bytes) : full;
+  const small = { ...o, width: (o.width * 720) / o.height, height: 720, fps: FPS }, bytes = SMALL_BYTES / over;
+  const most = videoBitrate(small.width, small.height, FPS, SMALL_CRF), full = inBytes(small, seconds, bytes, most);
+  return videoBitrate(full.width, full.height, full.fps, full.crf) < LEAST_AT_60 ? inBytes({ ...small, fps: FPS / 2 }, seconds, bytes, most) : full;
 }
 
 /** `o` once more, when it came out larger than the site takes. */
@@ -72,8 +74,7 @@ export function previewOutput(o: Output, seconds: number): Output {
 
 /** About how many bytes go to the site for the video `o`: the smaller one and the preview are among them. */
 export function uploadBytes(o: Output, seconds: number): number {
-  const video = expectedBytes(o, seconds), small = video > SMALL_FROM ? expectedBytes(smallOutput(o, seconds), seconds) : 0;
-  return video + small + PREVIEW.bytes * Math.min(1, seconds / PREVIEW.seconds);
+  return expectedBytes(o, seconds) + expectedBytes(smallOutput(o, seconds), seconds) + PREVIEW.bytes * Math.min(1, seconds / PREVIEW.seconds);
 }
 
 // ------------------------------------------------------------------ words

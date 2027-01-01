@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type { Highlight, RenderJob } from '../src/highlights/types.ts';
-import { app as standApp, Canvas, card, clock, encoding, frames, job as standJob, pause, picturesIn, reset, sounding, timeline, view } from './export-stand.ts';
+import { app as standApp, Canvas, card, clock, encoding, frames, job as standJob, pause, phase, picturesIn, reset, sounding, timeline, view } from './export-stand.ts';
 import { clipSite, type Clip, type ClipSite, type Trouble } from './fake/clipsite.ts';
 import { SmallElement, smallPage } from './small-dom.ts';
 import { tidy } from './tidy.ts';
@@ -202,7 +202,7 @@ run('it shows what is shared, and waits for Upload', async () => {
   assert.equal(s.title().value, 'Nightjar 4K on de_inferno');
   assert.equal(s.tick().checked, true);
   assert.match(s.text(), /Show it on the home pageWithout the tick it is in no list\. People need the link to watch it\./);
-  assert.match(s.text(), /1920 x 1080, 60 fps, 0:04, about 5\.4 MB to upload/);
+  assert.match(s.text(), /1920 x 1080, 60 fps, 0:04, about 7\.4 MB to upload/);
   assert.equal(s.line(), `You are not signed in to ${new URL(site.url).host}. Your browser opens when you press Upload.`);
   assert.deepEqual(s.buttons(), ['Upload <', 'Cancel']);
   assert.equal(windows()[0].querySelector('img')!.getAttribute('src') ?? (windows()[0].querySelector('img') as unknown as { src: string }).src, 'data:picture');
@@ -295,7 +295,7 @@ run('the whole way: signing in, making, uploading, the link', async () => {
   assert.doesNotMatch(s.text(), /before|No sound/);
   // what it said on the way
   const connecting = `Connecting to ${new URL(site.url).host}...`;
-  assert.deepEqual(s.lines, [connecting, 'Sign in in your browser, then come back here.', connecting, 'Making the video...', 'Making the video... n of 240 frames', 'Uploading... n of 5.8 MB']);
+  assert.deepEqual(s.lines, [connecting, 'Sign in in your browser, then come back here.', connecting, 'Making the video...', 'Making the video... n of 240 frames', 'Uploading... n of 7.7 MB']);
   // Windows was told all the time, and the bar never went back
   const went = busy.slice(1, -1).map((b) => { assert.equal(b?.what, 'share'); return b!.progress; });
   assert.deepEqual([...went].sort((a, b) => a - b), went);
@@ -404,24 +404,124 @@ run('the same clip once more: the site has it already, and the link is the one f
   s.press('Close');
 });
 
-run('a long clip gets a smaller video beside the large one, under one bar', async () => {
+run('a smaller video goes along for phones and Discord, out of the same pictures', async () => {
   await signedIn();
-  const s = await open({ seconds: 60, kills: [130] });
-  assert.match(s.text(), /1:00, about 118 MB to upload/);
+  const s = await open({ seconds: 20, kills: [110] });
+  assert.match(s.text(), /0:20, about 35 MB to upload/);
+  s.press('Upload');
+  await s.until('Clip shared');
+  const [c] = online(), video = c.files.get('video')!, small = c.files.get('small')!;
+  assert.deepEqual([...c.files.keys()], ['video', 'small', 'preview', 'picture', 'thumb']);
+  assert.deepEqual(picturesIn(small).map((p) => p.shows), picturesIn(video).map((p) => p.shows));
+  assert.equal(view.renders, 1200 + 180, 'only the preview was drawn anew');
+  assert.ok(small.length > 9.5e6 && small.length < 10.5e6 && video.length > 25e6, `${small.length}, ${video.length}`);
+  const size = (f: Buffer): number[] => [28, 30].map((n) => f.readUInt16BE(f.indexOf('avc1', f.indexOf('stsd')) + n));
+  assert.deepEqual([size(video), size(small)], [[1920, 1080], [1280, 720]]);
+  assert.ok(small.includes('SOUND'));
+  s.press('Close');
+});
+
+run('a long clip: the smaller video has half the pictures and stays below 48 MB, and the person sees one video being made', async () => {
+  await signedIn();
+  const s = await open({ seconds: 150, kills: [130] });
+  assert.match(s.text(), /2:30, about 227 MB to upload/);
   s.press('Upload');
   const totals = new Set<string>(), counted: number[] = [];
   await s.until(() => { const m = /(\d+) of (\d+) frames/.exec(s.line()); if (m) { counted.push(Number(m[1])); totals.add(m[2]); } return /Clip shared/.test(s.text()); });
-  const [c] = online();
-  assert.deepEqual([...c.files.keys()], ['video', 'small', 'preview', 'picture', 'thumb']);
-  assert.ok(c.files.get('video')!.length > 70e6 && c.files.get('small')!.length < 48e6 && c.files.get('small')!.length > 40e6, `${c.files.get('video')!.length}, ${c.files.get('small')!.length}`);
-  // the person hears of one video: its frames and those of the other one are counted as one
-  assert.deepEqual([...totals], ['7200']);
-  assert.ok(counted.at(-1)! > 7000 && counted.some((n) => n > 1000 && n < 3000), counted.join(' '));
+  const [c] = online(), small = c.files.get('small')!;
+  assert.ok(c.files.get('video')!.length > 180e6 && small.length < 48e6 && small.length > 40e6, `${c.files.get('video')!.length}, ${small.length}`);
+  assert.deepEqual([picturesIn(small).length, picturesIn(small)[4_499].shows], [4_500, '@249.9667']);
+  assert.deepEqual([...totals], ['9000']);
+  assert.ok(counted.at(-1)! > 8_900, counted.join(' '));
   assert.deepEqual([...counted].sort((a, b) => a - b), counted);
   const went = busy.filter((b) => b).map((b) => b!.progress);
   assert.deepEqual([...went].sort((a, b) => a - b), went);
-  assert.equal(shows(c, 'picture'), '@130.1500 1280x720', 'the picture is out of the large one');
+  assert.equal(shows(c, 'picture'), '@130.1500 1280x720');
   s.press('Close');
+});
+
+run('the graphics card encodes one video at a time: the smaller one is made by itself after the other', async () => {
+  await signedIn();
+  encoding.places = 1;
+  const s = await open({ seconds: 20, kills: [110] }), counted: string[] = [];
+  s.press('Upload');
+  await s.until(() => { const m = /\d+ of \d+ frames/.exec(s.line()); if (m) counted.push(m[0]); return /Clip shared/.test(s.text()); });
+  const [c] = online();
+  assert.deepEqual([...c.files.keys()], ['video', 'small', 'preview', 'picture', 'thumb']);
+  assert.deepEqual(picturesIn(c.files.get('small')!).map((p) => p.shows), picturesIn(c.files.get('video')!).map((p) => p.shows));
+  assert.equal(view.renders, 1200 + 1200 + 180);
+  // its frames are counted on, and the bar never goes back
+  assert.ok(counted.some((x) => x.endsWith(' of 1200 frames')) && counted.at(-1)!.endsWith(' of 2400 frames'), counted.at(-1));
+  const went = busy.filter((b) => b).map((b) => b!.progress);
+  assert.deepEqual([...went].sort((a, b) => a - b), went);
+  assert.doesNotMatch(s.text(), /graphics card/, 'the video has nothing to excuse');
+  s.press('Close');
+});
+
+run('the smaller video takes the graphics card down: that happens once, then the processor makes it, and nobody has to hear of it', async () => {
+  await signedIn();
+  for (const trouble of [{ crashes: 130 }, { hangs: 130 }]) {
+    reset();
+    forgetEncoders();
+    encoding.bytes = (c) => (c.bitrate ?? 0) / 8 / (c.framerate ?? 60);
+    // (here the stand cannot see that a file is open)
+    phase.files = 1;
+    encoding.only = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? trouble : undefined);
+    const s = await open({ seconds: 6, clip: { id: JSON.stringify(trouble) } });
+    s.press('Upload');
+    await s.until('Clip shared');
+    const c = online().at(-1)!;
+    assert.deepEqual([...c.files.keys()], ['video', 'small', 'preview', 'picture', 'thumb']);
+    assert.deepEqual(picturesIn(c.files.get('small')!).map((p) => p.shows), picturesIn(c.files.get('video')!).map((p) => p.shows));
+    assert.equal(card.restarts, trouble.crashes ? 1 : 0);
+    assert.doesNotMatch(s.text(), /graphics card|processor/);
+    s.press('Close');
+    await s.until(() => s.closed);
+  }
+});
+
+run('the card has one place, and fails with the smaller video by itself: the processor makes it, and the card does the rest as before', async () => {
+  await signedIn();
+  phase.files = 1;
+  encoding.places = 1;
+  encoding.only = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? { dies: 100 } : undefined);
+  const s = await open({ seconds: 6 });
+  s.press('Upload');
+  await s.until('Clip shared');
+  assert.deepEqual([...online()[0].files.keys()], ['video', 'small', 'preview', 'picture', 'thumb']);
+  assert.doesNotMatch(s.text(), /graphics card|processor/, 'the video was made by the card');
+  assert.equal(sessionStorage.getItem('kzds.hardwareEncoderOut'), null);
+  assert.ok(encoding.made.at(-1)!.hardware && encoding.made.at(-1)!.height === 360, 'the preview too');
+  s.press('Close');
+});
+
+run('a smaller video that cannot be made at all: most clips go without it, a large one cannot be shared', async () => {
+  await signedIn();
+  encoding.supports = (c) => c.height !== 720 || c.framerate !== 60;
+  let s = await open({ seconds: 20, kills: [110] });
+  s.press('Upload');
+  await s.until('Clip shared');
+  assert.deepEqual([...online()[0].files.keys()], ['video', 'preview', 'picture', 'thumb']);
+  assert.ok(said.some((l) => l.includes('goes without a smaller video')));
+  assert.doesNotMatch(s.text(), /smaller/i, 'and nothing that the person has to know');
+  s.press('Close');
+  await s.until(() => s.closed);
+  s = await open({ seconds: 60, kills: [130] });
+  s.press('Upload');
+  await s.until("This PC's video encoder cannot make 1280 x 720 at 60 frames a second.");
+  assert.deepEqual([online().length, s.buttons()], [1, ['Try again <', 'Cancel']]);
+  s.press('Cancel');
+  await s.until(() => s.closed && server.activeShareCount() === 0);
+});
+
+run('Cancel while the smaller video is made by itself: nothing is left', async () => {
+  await signedIn();
+  encoding.places = 1;
+  const s = await open({ seconds: 20 });
+  s.press('Upload');
+  await s.until(() => view.renders > 1_500);
+  s.press('Cancel');
+  await nothingLeft(s);
 });
 
 run('the lists of the site get a preview: six seconds around the first kill, small and without sound', async () => {
@@ -453,7 +553,7 @@ run('a preview that cannot be made is no reason not to share', async () => {
   let s = await open();
   s.press('Upload');
   await s.until('Clip shared');
-  assert.deepEqual([...online()[0].files.keys()], ['video', 'picture', 'thumb']);
+  assert.deepEqual([...online()[0].files.keys()], ['video', 'small', 'picture', 'thumb']);
   assert.ok(said.some((l) => l.includes('goes without a preview')));
   assert.doesNotMatch(s.text(), /preview/i, 'and nothing that the person has to know');
   s.press('Close');
@@ -469,15 +569,22 @@ run('a preview that cannot be made is no reason not to share', async () => {
   assert.deepEqual([online().length, readdirSync(SHARES), frames.open], [1, [], 0]);
 });
 
-run('an encoder that gives more than it is asked for: the smaller video is made until it fits', async () => {
+run('an encoder that gives more than it is asked for: the smaller video of a long clip is made until it fits', async () => {
   await signedIn();
-  encoding.bytes = (c) => (1.12 * (c.bitrate ?? 0)) / 8 / (c.framerate ?? 60) + (c.height === 720 ? 1_000 : 0);
-  const s = await open({ seconds: 60 });
-  s.press('Upload');
-  await s.until('Clip shared');
-  const small = online()[0].files.get('small')!.length;
-  assert.ok(small < 48e6 && small > 36e6, `${small}`);
-  s.press('Close');
+  // (the last three are far below the limit when they are asked for, and with these encoders above it)
+  for (const [seconds, aspect, large, more, again] of [[110, '16:9', 1.12, 1.12, 3_300], [110, '16:9', 1, 1.12, 3_300], [60, '16:9', 1.7, 1.7, 3_600], [60, '16:9', 1, 1.7, 3_600], [88, '4:3', 1.4, 1.4, 2_640]] as const) {
+    view.renders = 0;
+    encoding.bytes = (c) => ((c.height === 1080 ? large : more) * (c.bitrate ?? 0)) / 8 / (c.framerate ?? 60) + (c.height === 720 ? 1_000 : 0);
+    const what = `${seconds} s, ${large}, ${more}`, s = await open({ seconds, app: { aspect }, clip: { id: `auto:${what}` } });
+    s.press('Upload');
+    await s.until('Clip shared');
+    const small = online().at(-1)!.files.get('small')!.length;
+    assert.ok(small < 48e6 && small > 40e6, `${what}: ${small}`);
+    // (some with half the pictures, because there is less left for each of them)
+    assert.equal(view.renders, 60 * seconds + again + 180, `${what}: once by itself, and that did it`);
+    s.press('Close');
+    await s.until(() => s.closed);
+  }
 });
 
 run('a picture that would be too large is made with less quality', async () => {
@@ -614,8 +721,8 @@ run('there is no room for a clip of this size: the site says so, and no video is
   const s = await open();
   s.press('Upload');
   await s.until(site.why!);
-  // (the line above says "about 5.4 MB to upload")
-  assert.deepEqual([view.renders, site.about.length, (Number(site.about[0]) / 2 ** 20).toFixed(1)], [0, 1, '5.4']);
+  // (the line above says "about 7.4 MB to upload")
+  assert.deepEqual([view.renders, site.about.length, (Number(site.about[0]) / 2 ** 20).toFixed(1)], [0, 1, '7.4']);
   s.press('Cancel');
   await nothingLeft(s);
 });

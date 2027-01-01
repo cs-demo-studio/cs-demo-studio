@@ -117,15 +117,16 @@ export const card = {
   /** Restarts of the graphics process. After the third one there is no 3D view any more. */
   restarts: 0,
   /** Takes the 3D view away. `heard`: how long until the page knows. `all`: the whole graphics process, with
-   *  the canvases and every encoder. */
-  take(o: { heard?: number; all?: boolean } = {}): void {
+   *  the canvases and every encoder. `flatLater`: how much later the page hears of the canvases. */
+  take(o: { heard?: number; all?: boolean; flatLater?: number } = {}): void {
     this.view = false;
     this.takes++;
     if (o.all) { this.flat = false; this.restarts++; for (const e of encoders) e.cardGone(); }
     const tell = () => {
       this.heard = true;
       viewCanvas.emit('webglcontextlost');
-      if (o.all) { this.flatHeard = true; for (const c of canvases) { c.shows = BLACK; c.emit('contextlost'); } }
+      const flat = (): void => { this.flatHeard = true; for (const c of canvases) { c.shows = BLACK; c.emit('contextlost'); } };
+      if (o.all) { if (o.flatLater) setTimeout(flat, o.flatLater); else flat(); }
     };
     if (o.heard) setTimeout(() => { this.lies = true; setTimeout(tell, 0); }, o.heard); else tell();
   },
@@ -216,6 +217,11 @@ export type Trouble = { dies?: number; hangs?: number; crashes?: number };
  *  graphics process down. */
 export const encoding = {
   hardware: {} as Trouble, software: {} as Trouble,
+  /** The same for one video of several: what it says goes before the two above. */
+  only: (_c: VideoEncoderConfig): Trouble | undefined => undefined,
+  /** How many videos the graphics card encodes at a time. An encoder has its place once its first picture is done; one more
+   *  fails there. */
+  places: Infinity,
   /** Pictures an encoder works on at the same time, how long one takes, and how large it gets. */
   capacity: 5, encodeMs: 4, bytes: 2000 as number | ((c: VideoEncoderConfig) => number),
   /** It takes every picture it is given, however far behind it is. */
@@ -229,9 +235,9 @@ export const encoding = {
   /** The parameter sets of the next encoder are other ones. */
   otherStream: false,
   /** Every encoder that was made for a video, in order. */
-  made: [] as { hardware: boolean; pictures: { index: number; shows: string; key: boolean }[] }[],
+  made: [] as { hardware: boolean; height: number; pictures: { index: number; shows: string; key: boolean }[] }[],
   asked: 0,
-  reset(): void { Object.assign(this, { hardware: {}, software: {}, capacity: 5, encodeMs: 4, bytes: 2000, swallows: false, afterCard: 400, supports: () => true, tries: () => 'works', otherStream: false, made: [], asked: 0 }); encoders.clear(); },
+  reset(): void { Object.assign(this, { hardware: {}, software: {}, only: () => undefined, places: Infinity, capacity: 5, encodeMs: 4, bytes: 2000, swallows: false, afterCard: 400, supports: () => true, tries: () => 'works', otherStream: false, made: [], asked: 0 }); encoders.clear(); },
 };
 /** Video files that are open: then an encoder is for the video, before it is only tried out. */
 export const phase = { files: 0 };
@@ -255,6 +261,7 @@ class VideoEncoderStand extends Emitter {
   /** From when on it gives back what it finds on a card that has nothing any more. */
   private black: number | null = null;
   private own: (typeof encoding.made)[number] | null = null;
+  hasPlace = false;
   private stream = 0;
   constructor(init: VideoEncoderInit) { super(); this.init = init; encoders.add(this); }
   private get hardware() { return this.config.hardwareAcceleration === 'prefer-hardware'; }
@@ -265,7 +272,7 @@ class VideoEncoderStand extends Emitter {
     // (without a graphics process it is no use from the start)
     if (!card.flat) this.noCard();
     this.stream = encoding.otherStream ? 1 : 0;
-    if (exporting()) encoding.made.push(this.own = { hardware: this.hardware, pictures: [] });
+    if (exporting()) encoding.made.push(this.own = { hardware: this.hardware, height: config.height, pictures: [] });
   }
   encode(frame: { timestamp: number; duration: number; shows: string }, o?: { keyFrame?: boolean }) {
     if (this.state !== 'configured') throw new DOMException("Failed to execute 'encode' on 'VideoEncoder': Cannot call 'encode' on a closed codec.", 'InvalidStateError');
@@ -281,7 +288,7 @@ class VideoEncoderStand extends Emitter {
       const w = this.waiting.shift()!, n = this.count++;
       this.active++;
       moved = true;
-      const plan: Trouble = this.own ? (this.hardware ? encoding.hardware : encoding.software) : {};
+      const plan: Trouble = !this.own ? {} : encoding.only(this.config) ?? (this.hardware ? encoding.hardware : encoding.software);
       const tried = this.own ? 'works' : encoding.tries(this.config);
       if (this.mute || tried === 'hangs' || (plan.hangs !== undefined && w.index >= plan.hangs)) continue; // taken, never given back
       if (tried === 'crashes' || (plan.crashes !== undefined && w.index >= plan.crashes)) {
@@ -295,6 +302,10 @@ class VideoEncoderStand extends Emitter {
   }
   private finish(w: (typeof this.waiting)[number], n: number) {
     if (this.state !== 'configured' || this.mute) return;
+    if (this.hardware && !this.hasPlace) {
+      if ([...encoders].filter((e) => e.hasPlace && e.state === 'configured').length >= encoding.places) { this.fail(); return; }
+      this.hasPlace = true;
+    }
     const { index, frame, key } = w;
     if (this.black !== null) {
       if (clock.now < this.black) { setTimeout(() => this.finish(w, n), this.black - clock.now); return; }
@@ -533,3 +544,5 @@ export function reset(): void {
 }
 
 export const listenersLeft = (): number => viewCanvas.listeners();
+/** Encoders that nobody has closed, and that have not failed. */
+export const encodersLeft = (): number => [...encoders].filter((e) => e.state !== 'closed').length;

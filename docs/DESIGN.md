@@ -204,6 +204,8 @@ src/clips/      render and export engine
   src/clips/blur.ts       motion blur and depth of field: the pictures a frame is averaged from
   src/clips/focus.ts      depth of field: the focus at a demo time, the lens
   src/clips/pictures.ts   the pictures of a video through the encoder, past a lost graphics card
+  src/clips/beside.ts     a second, smaller video of the same pictures (for shared clips)
+  src/clips/videofile.ts  a video file while it is made: the MP4 around the pictures, on its way to the server
   src/clips/card.ts, wait.ts   whether the graphics card is there; waiting that has an end
   src/clips/mp4/          MP4 writer, WebCodecs encoders, upload to /api/export/file/*
 tools/          CS Demo Studio.cmd (starts server/main.ts), node scripts (parse-demo.ts, detect-highlights.ts,
@@ -908,6 +910,19 @@ started again. So:
 - Without a 3D view since the page was loaded (`ViewerApi.standIn`) no video is made. Demo files do not need
   the view.
 
+A second, smaller video of the same pictures (`ExportExtras.beside`, `src/clips/beside.ts`), which sharing
+uses: each picture that the encoder gets is drawn once more onto a smaller canvas and goes to an encoder of
+its own; the sound is the same. It never stops the export. When the disk has no room for both, its encoder
+fails, its file cannot be written or the graphics card goes away, the export ends without it, and the result
+says so (`besideBytes` is missing). Its encoder begins when the first one has given something back: a graphics
+card encodes only so many videos at a time, and the place that is left is for the export. When the card
+restarts while it encodes the second one, or its encoder fails in the middle of it, the processor encodes the
+second one until the program is started again (`cardForSmaller`, sessionStorage "kzds.smallerByProcessor").
+Measured with the GeForce for 12.7 seconds of video: the export 4.0 s, with the second one beside it 4.6 s,
+and 3.6 s more when that was an export of its own; with the processor's encoder 6.8 s, 7.5 s and 3.6 s more.
+Shrunk pictures also look a little better at the same bit rate than pictures drawn in the smaller size (VMAF
+for phones 95 and 89 against 93 and 88 in two clips).
+
 Waiting counts only time in which the PC was awake (`Patience` in `src/clips/wait.ts`), so a sleep does not
 end an export, and Cancel ends every wait. No demo is opened while a video is made or demo files are cut
 (`asExport`, `exportRunning`); one that began to load before that looks once more before it takes the place of
@@ -1008,10 +1023,15 @@ awake, closing asks) while the video is made and sent, not while a person signs 
 What is made (`src/share/plan.ts`, `src/share/make.ts`):
 
 - 1920 x 1080, or 1440 x 1080 when the View is 4:3, 60 frames a second, `crf` 24, which is 10 and 8 Mbit/s. Of the settings of
-  the Export screen only HUD and blur quality count. When it comes out larger than 48,000,000 bytes (from about 38 seconds on) a
-  second one of 720 lines goes along, which Discord and phones can play: as good as fits into 46,000,000 bytes, with 30 frames a
-  second when 60 would leave it less than 3 Mbit/s (from 115 seconds on). An encoder that gives more than it is asked for is
-  asked for less, and a video that is too large all the same is made once more. The person sees one bar and one number of frames.
+  the Export screen only HUD and blur quality count. A video that is too large for the site all the same is made once more.
+- A smaller one of 720 lines out of the same pictures, for phones and Discord: `crf` 27, which is 3.9 Mbit/s (3.1 in 4:3) and with
+  the sound about 4. In a browser that got 5 Mbit/s a clip of 20 seconds stood still for 24 seconds with the large video, and for
+  less than one with this. It has to stay below 48,000,000 bytes, because Discord may refuse a larger one: so from 91 seconds on
+  (111 in 4:3) it is made for 46,000,000 bytes, and from 115 seconds on with 30 frames a second, because 60 would leave it less than 3 Mbit/s.
+  When it could not be made beside the video, or came out larger than that, it is made by itself, and after an encoder that gives
+  more than it is asked for it is asked for less. Without it a clip goes to the site all the same, unless the video is larger than
+  48,000,000 bytes: that the site does not take. The person sees one bar and one number of frames. When the smaller one is made
+  by itself, its frames are counted on.
 - A preview (`previewPart`, `ExportExtras.part`): six seconds from two seconds before the kill of the picture, 640 x 360 (480 x 360) with 30
   frames a second, about 1 Mbit/s and without sound. The lists of the site play it, so that nobody fetches a whole video for a
   look. It goes the same way as every video. When it cannot be made, or is larger than the site takes (3,000,000 bytes), the clip

@@ -1,5 +1,6 @@
-// Makes what is shared of a clip: its video (and the smaller one beside a large one) with the exporter, and its picture out
-// of the frames while they are drawn. All of it goes to the local server, into the share, and not into the video folder.
+// Makes what is shared of a clip: its video and the smaller one, out of the same pictures, and a preview, all with the
+// exporter; and its picture out of the frames while they are drawn. All of it goes to the local server, into the share, and
+// not into the video folder.
 import type { StudioApp } from '../app/app.ts';
 import { exportJob, formatEta, type ExportExtras, type ExportResult } from '../clips/exporter.ts';
 import { expectedBytes } from '../clips/output.ts';
@@ -8,7 +9,7 @@ import type { AppContext } from '../contract/modules.ts';
 import { PICTURE_MOST, SMALL_FROM, THUMB_MOST, VIDEO_MOST, type ShareVideo } from '../contract/share.ts';
 import type { RenderJob } from '../highlights/types.ts';
 import type { ShareApi } from './api.ts';
-import { framesOf, makingCost, previewOutput, sendingCost, smallerOutput, smallOutput, type Steps } from './plan.ts';
+import { framesOf, makingCost, previewOutput, sendingCost, smallerOutput, smallOutput, uploadBytes, type Steps } from './plan.ts';
 
 /** The longer side of the picture, and of the one for lists. */
 const PICTURE_SIDE = 1280, THUMB_SIDE = 640;
@@ -48,24 +49,21 @@ export const MAKING = 'Making the video...';
 export async function makeShare(app: StudioApp, api: ShareApi, o: MakeOptions): Promise<Made> {
   const { job, seconds, steps, say, signal } = o, main = job.output, still = new Still(main.width, main.height, o.picture);
   const notes = new Set<string>();
-  const expected = expectedBytes(main, seconds);
-  // (a second video belongs to the same work: the frames of both are counted as one, and nobody has to know of it)
-  let before = 0, all = 0;
+  const sending = sendingCost(uploadBytes(main, seconds));
+  let before = 0;
 
-  /** One video. `later`: the second one, when it is known by now that there will be one. */
-  const make = async (name: 'video' | 'small', output: RenderJob['output'], later: RenderJob['output'] | null): Promise<number> => {
-    const own = framesOf({ duration: seconds }, output.fps), more = later ? framesOf({ duration: seconds }, later.fps) : 0;
-    all = Math.max(all, before + own + more);
-    let each = 0;
-    steps.begin(makingCost(output, seconds), (later ? makingCost(later, seconds) : 0) + sendingCost(expected + (later || name === 'small' ? SMALL_FROM : 0)));
+  /** One video, and with `beside` the smaller one of the same pictures. Returns how large they are, 0 for one that is not there. */
+  const make = async (name: 'video' | 'small', output: RenderJob['output'], beside?: RenderJob['output']): Promise<[number, number]> => {
+    const own = framesOf({ duration: seconds }, output.fps);
+    steps.begin(makingCost(output, seconds), sending);
     say(MAKING);
     const extras: ExportExtras = {
       forSite: true,
+      ...(beside ? { beside: { output: beside, api: app.api.forShare!(o.share, 'small') } } : {}),
+      smaller: name === 'small',
       onFrame: (canvas, n) => { if (name === 'video') still.take(canvas, n); o.onFrame?.(canvas, n); },
-      frameText: (n, frames, left) => {
-        if (n < frames) each = left / (frames - n);
-        return `${MAKING} ${before + n} of ${all} frames, ${formatEta(left + more * each)} left`;
-      },
+      // (a video that has to be made once more belongs to the same work: its frames are counted on, and nobody has to know of it)
+      frameText: (n, _frames, left) => `${MAKING} ${before + n} of ${before + own} frames, ${formatEta(left)} left`,
     };
     // (the name of a file is in the log, so it says nothing about the clip)
     const r: ExportResult = await exportJob({ ...job, name: 'clip', output }, into(app, o.share, name), (f, text) => {
@@ -74,39 +72,50 @@ export async function makeShare(app: StudioApp, api: ShareApi, o: MakeOptions): 
       if (/^(?:Making|Waiting) /.test(text)) say(text);
     }, signal, extras);
     before += own;
-    for (const n of (r.note ?? '').split('\n')) if (n) notes.add(n);
-    return r.bytes ?? 0;
+    // (what is to be said about the smaller one is said about the video, or nobody has to know of it)
+    if (name === 'video') for (const n of (r.note ?? '').split('\n')) if (n) notes.add(n);
+    return [r.bytes ?? 0, r.besideBytes ?? 0];
   };
 
-  /** Some seconds of it for the lists of the site. They are nice to have: when they cannot be made the clip goes without. */
-  const makePreview = async (later: RenderJob['output'] | null): Promise<number> => {
-    const { part } = o, output = previewOutput(main, part.seconds);
-    steps.begin(makingCost(output, part.seconds), (later ? makingCost(later, seconds) : 0) + sendingCost(expected + (later ? SMALL_FROM : 0)));
-    try {
-      const r = await exportJob({ ...job, name: 'clip', output }, into(app, o.share, 'preview'), (f) => { steps.set(f); o.moved(); }, signal, { forSite: true, part });
-      return r.bytes ?? 0;
-    } catch (err) {
-      throwIfAborted(signal);
-      console.warn('[share] the clip goes without a preview', err);
-      return 0;
-    }
-  };
-
-  // the video, once more when the encoder has given far more than it was asked for
-  let output = main, over = 1, bytes = 0;
+  // the video, once more when the encoder has given far more than it was asked for. `over`: how many times as much it gives;
+  // `asked`: what the smaller one was made for
+  let output = main, over = 1, asked = 1, bytes = 0, small = 0;
   for (let tries = 1; ; tries++) {
-    bytes = await make('video', output, expected > SMALL_FROM && tries === 1 ? smallOutput(main, seconds) : null);
+    asked = over;
+    [bytes, small] = await make('video', output, smallOutput(main, seconds, asked));
     over = Math.max(1, bytes / expectedBytes(output, seconds));
     if (bytes <= VIDEO_MOST) break;
     if (tries === TRIES) throw new Error(TOO_LARGE);
     output = smallerOutput(main, seconds, over * tries);
   }
-  const preview = await makePreview(bytes > SMALL_FROM ? smallOutput(main, seconds, over) : null);
-  let small = 0;
-  for (let tries = 1; bytes > SMALL_FROM && (!small || small >= SMALL_FROM); tries++) {
-    if (tries > TRIES) throw new Error(TOO_LARGE);
-    small = await make('small', smallOutput(main, seconds, over), null);
-    over *= (1.05 * small) / SMALL_FROM;
+
+  // the smaller one by itself, when it could not be made beside the video or came out too large. Most clips can go without it
+  const needed = bytes > SMALL_FROM, fits = (): boolean => small > 0 && small < SMALL_FROM;
+  for (let tries = 1; !fits() && tries <= TRIES; tries++) {
+    // (against what it was made for, which is much less than the limit for a clip that is not long)
+    if (small) over = (1.01 * small) / expectedBytes(smallOutput(main, seconds, asked), seconds);
+    asked = over;
+    try { [small] = await make('small', smallOutput(main, seconds, asked)); } catch (err) {
+      throwIfAborted(signal);
+      if (needed) throw err;
+      console.warn('[share] the clip goes without a smaller video', err);
+      break;
+    }
+  }
+  if (!fits()) {
+    if (needed) throw new Error(TOO_LARGE);
+    small = 0;
+  }
+
+  // some seconds of it for the lists of the site. They are nice to have: when they cannot be made the clip goes without
+  let preview = 0;
+  try {
+    const { part } = o, short = previewOutput(main, part.seconds);
+    steps.begin(makingCost(short, part.seconds), sending);
+    preview = (await exportJob({ ...job, name: 'clip', output: short }, into(app, o.share, 'preview'), (f) => { steps.set(f); o.moved(); }, signal, { forSite: true, part })).bytes ?? 0;
+  } catch (err) {
+    throwIfAborted(signal);
+    console.warn('[share] the clip goes without a preview', err);
   }
 
   await api.picture(o.share, 'picture', await still.jpeg(PICTURE_SIDE, PICTURE_MOST), signal);

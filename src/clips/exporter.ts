@@ -27,16 +27,17 @@ import type { AppContext, AudioRenderPlan, ServerApiClient } from '../contract/m
 import type { RenderJob } from '../highlights/types.ts';
 import { encodeWav } from '../audio/wav.ts';
 import { buildAudioPlan } from './audioplan.ts';
+import { Beside, besideEncoder, cardForSmaller, processorForSmaller, type BesideVideo } from './beside.ts';
 import { Card, CARD_AWAY_MESSAGE, CARD_GONE_MESSAGE, CardLost, NEWS_MS } from './card.ts';
 import { createJobSource, type JobSource } from './compositor.ts';
-import { AAC_BITRATE, SILENT_AAC, videoTimescale } from './mp4/codec.ts';
-import { Mp4Muxer, estimateMoovBytes, type Mp4Summary } from './mp4/mux.ts';
-import { UploadSink } from './mp4/upload.ts';
-import { EncoderError, H264Encoder, aacSupported, encodeAacLimited, forgetEncoders, leaveHardware, pickH264, type EncodedAudio, type H264Choice } from './mp4/webcodecs.ts';
+import { AAC_BITRATE, SILENT_AAC } from './mp4/codec.ts';
+import type { Mp4Summary } from './mp4/mux.ts';
+import { EncoderError, aacSupported, encodeAacLimited, forgetEncoders, leaveHardware, pickH264, type EncodedAudio, type H264Choice } from './mp4/webcodecs.ts';
 import { enoughRoom, expectedBytes, roomText } from './output.ts';
 import { encodePictures, StartOver } from './pictures.ts';
 import { planJob } from './plan.ts';
-import { abortError, pause, throwIfAborted, turn, untilAborted } from './wait.ts';
+import { fileApi, MAX_UNSENT_BYTES, Mp4File, openFile, type FileApi, type OpenFile } from './videofile.ts';
+import { abortError, throwIfAborted, turn, untilAborted } from './wait.ts';
 
 export interface ExportResult {
   file: string;
@@ -51,6 +52,8 @@ export interface ExportResult {
   encoder: string;
   /** how large the file is; missing when ffmpeg made it */
   bytes?: number;
+  /** how large the second video of the same pictures is (ExportExtras.beside); missing when there is none */
+  besideBytes?: number;
   /** one line for the player when something is missing from the video (e.g. why it has no sound) */
   note?: string;
 }
@@ -67,8 +70,14 @@ export interface ExportExtras {
   /** The video goes to a web site. Its index is in front of the pictures whatever the encoder does, it does not say when it
    *  was made, and without sound it has a silent track, because the site wants one. */
   forSite?: boolean;
+  /** A second, smaller video of the same pictures, for a fraction of the time of a second export (./beside.ts). When it
+   *  cannot be made the export ends without it. */
+  beside?: BesideVideo;
   /** Only this part of the video (seconds), and without sound: what the lists of that site play of it. */
   part?: { from: number; seconds: number };
+  /** It is the smaller one of two, which could not be made beside the other one. When the graphics card has failed with
+   *  such a video the processor encodes it, and the card is still used for everything else. */
+  smaller?: boolean;
   /** Shorter waits, for the tests: for the graphics card to come back, for an encoder to answer. */
   waits?: { backMs?: number; stallMs?: number };
 }
@@ -90,12 +99,6 @@ const WAITING = 'Waiting for the graphics card...';
 const NO_ENCODER_MESSAGE = 'This PC has no video encoder the program can use, so the video cannot be made. Start the program again; if that does not help, a driver update for the graphics card may.';
 const NO_FFMPEG_MESSAGE = 'ffmpeg could not be started, so the video cannot be made.';
 const TRY_AGAIN = 'Try again; if it happens again, a driver update may help.';
-/** Encoded bytes allowed to wait for the server before rendering pauses. */
-const MAX_UNSENT_BYTES = 48 * 1024 * 1024;
-/** The server gives up an export it hears nothing of for ten minutes; a slow one says that it is there. */
-const ALIVE_MS = 60_000;
-/** How long Cancel waits for the server to delete the file; it does that also without being waited for. */
-const CANCEL_MS = 5_000;
 /** An export that takes longer than this for its last step is waiting for another program (server/finished.ts). */
 const NAME_MS = 2_000;
 /** Tries at one video: the first, one after the graphics card restarted, one with the processor. */
@@ -151,21 +154,6 @@ export function formatEta(seconds: number): string {
   return s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s` : `${s} s`;
 }
 
-type FileApi = Required<Pick<ServerApiClient, 'exportFileBegin' | 'exportFileAppend' | 'exportFileWrite' | 'exportFileFinish' | 'exportFileCancel'>> & Pick<ServerApiClient, 'exportFileAlive'>;
-
-function fileApi(api: ServerApiClient): FileApi | null {
-  const a = api as Partial<FileApi>;
-  if (!a.exportFileBegin || !a.exportFileAppend || !a.exportFileWrite || !a.exportFileFinish || !a.exportFileCancel) return null;
-  return {
-    exportFileBegin: a.exportFileBegin.bind(api),
-    exportFileAppend: a.exportFileAppend.bind(api),
-    exportFileWrite: a.exportFileWrite.bind(api),
-    exportFileFinish: a.exportFileFinish.bind(api),
-    exportFileCancel: a.exportFileCancel.bind(api),
-    exportFileAlive: a.exportFileAlive?.bind(api),
-  };
-}
-
 function forcedMethod(): string | null {
   try { return sessionStorage.getItem('kzds.exportMethod'); } catch { return null; }
 }
@@ -214,10 +202,10 @@ async function exportWithBestMethod(
   // (the program goes on without a 3D view: a video of it would be black)
   if (app.viewer.standIn) throw new Error(CARD_AWAY_MESSAGE);
   onProgress(0, 'Looking into the video folder');
-  await checkRoom(job, seconds, app.api, signal, extras);
+  const forBoth = await checkRoom(job, seconds, app.api, signal, extras);
   const studio = openStudio(job, app, extras);
   try {
-    return await exportInStudio(studio, job, app, onProgress, signal, extras);
+    return await exportInStudio(studio, job, app, onProgress, signal, forBoth ? extras : { ...extras, beside: undefined });
   } finally {
     studio.dispose();
   }
@@ -244,7 +232,7 @@ async function exportInStudio(
           await card.back(signal);
         }
         say('Starting the encoder');
-        const choice = await untilAborted(pickH264(width, height, job.output.fps, job.output.crf, hardware && forced !== 'software'), signal);
+        const choice = await untilAborted(pickH264(width, height, job.output.fps, job.output.crf, hardware && forced !== 'software' && (!extras.smaller || cardForSmaller())), signal);
         // (what an encoder did in its try while the graphics card went away says nothing)
         if (!card.gone && (choice || !(await card.goes(NEWS_MS)))) return choice;
         forgetEncoders();
@@ -287,15 +275,19 @@ async function whyNoEncoder(o: RenderJob['output'], signal: AbortSignal | undefi
 }
 
 /** Asks the server about the video folder before anything is made: a folder that is not there ends the
- *  export with its reason, too little room is asked about. */
-async function checkRoom(job: RenderJob, seconds: number, api: ServerApiClient, signal: AbortSignal | undefined, extras: ExportExtras): Promise<void> {
-  if (typeof api.exportRoom !== 'function') return;
+ *  export with its reason, too little room is asked about. Returns whether there is room for a second video
+ *  beside it as well. */
+async function checkRoom(job: RenderJob, seconds: number, api: ServerApiClient, signal: AbortSignal | undefined, extras: ExportExtras): Promise<boolean> {
+  if (typeof api.exportRoom !== 'function') return true;
   const { free, disk } = await untilAborted(api.exportRoom(), signal);
-  const { askRoom } = extras, needed = expectedBytes(job.output, seconds);
-  if (free === null || (askRoom ? enoughRoom(needed, free) : needed <= free)) return;
-  const text = roomText(needed, free, disk);
-  if (!askRoom) throw new Error(text);
-  if (!(await askRoom(text))) throw abortError();
+  if (free === null) return true;
+  const { askRoom, beside } = extras, needed = expectedBytes(job.output, seconds);
+  if (askRoom ? !enoughRoom(needed, free) : needed > free) {
+    const text = roomText(needed, free, disk);
+    if (!askRoom) throw new Error(text);
+    if (!(await askRoom(text))) throw abortError();
+  }
+  return !beside || needed + expectedBytes(beside.output, seconds) <= free;
 }
 
 // ------------------------------------------------------------------ sound mix
@@ -396,50 +388,6 @@ async function mixSound(app: AppContext, plan: AudioRenderPlan, signal: AbortSig
 
 // ------------------------------------------------------------------ in the page (WebCodecs)
 
-/** The video file on the server while it is being made. */
-interface OpenFile {
-  sink: UploadSink;
-  /** Its last byte is written: gives it its name. */
-  finish(): Promise<{ file: string; note?: string }>;
-  /** Stops writing and has the file deleted. */
-  drop(): Promise<void>;
-}
-
-async function openFile(api: FileApi, name: string, info: string, signal: AbortSignal | undefined): Promise<OpenFile> {
-  const begin = api.exportFileBegin({ name, info });
-  const cancel = (id: string): Promise<void> => api.exportFileCancel(id).catch((err: unknown) => { console.warn('[clips] export cancel failed', err); });
-  let id: string;
-  try { ({ id } = await untilAborted(begin, signal)); } catch (err) {
-    // the answer may still come, with a file nobody wants any more
-    void begin.then((b) => cancel(b.id), () => {});
-    throw err;
-  }
-  const alive = setInterval(() => { api.exportFileAlive?.(id).catch(() => { /* the next write says why */ }); }, ALIVE_MS);
-  const sink = new UploadSink({
-    append: (at, data) => api.exportFileAppend(id, at, data),
-    write: (at, data) => api.exportFileWrite(id, at, data),
-  });
-  return {
-    sink,
-    async finish() {
-      clearInterval(alive);
-      // the video is complete. Cancel cannot take it back any more, only the waiting for its name
-      const hurry = () => { void cancel(id); };
-      signal?.addEventListener('abort', hurry, { once: true });
-      try {
-        const done = api.exportFileFinish(id);
-        if (signal?.aborted) hurry();
-        return await done;
-      } finally { signal?.removeEventListener('abort', hurry); }
-    },
-    async drop() {
-      clearInterval(alive);
-      sink.abort();
-      await Promise.race([cancel(id), pause(CANCEL_MS)]);
-    },
-  };
-}
-
 /** Finds out which encoder to use, with a graphics card that is there; `say` shows what it is at. `hardware`
  *  false: the processor's. */
 type PickEncoder = (say: (label: string) => void, hardware: boolean) => Promise<H264Choice | null>;
@@ -495,48 +443,19 @@ async function exportInPage(
   };
 
   /** The pictures and the sound into `file`. */
-  const write = async ({ choice, audio, say }: Attempt, sink: UploadSink): Promise<{ summary: Mp4Summary; videoSeconds: number }> => {
-    const timescale = videoTimescale(fps);
-    const muxer = new Mp4Muxer({
-      sink,
-      // room for the moov before the samples, so players can start without the end of the file (it needs 8 bytes more
-      // for each picture from an encoder that changes their order)
-      reserveMoov: estimateMoovBytes({ videoFrames: frames, audioFrames: audio?.samples.length ?? 0, seconds: frames / fps }) + (extras.forSite ? 8 * frames : 0),
-      ...(extras.forSite ? { creationTime: null } : {}),
-      video: { width, height, timescale, frameDuration: Math.round(timescale / fps) },
-      audio: audio ? {
-        sampleRate: audio.sampleRate,
-        channels: audio.channels,
-        description: audio.description,
-        editStart: audio.priming,
-        // exactly as long as the video
-        editDuration: Math.round((frames / fps) * audio.sampleRate),
-      } : null,
-    });
-    if (audio) {
-      for (const s of audio.samples) muxer.addAudio(s);
-      muxer.endTrack('audio');
-    }
-
+  const write = async ({ choice, audio, say }: Attempt, file: OpenFile, beside: Beside | null): Promise<{ summary: Mp4Summary; videoSeconds: number }> => {
+    const mp4 = new Mp4File(file.sink, { width, height, fps, frames, audio, forSite: extras.forSite });
     const loopStart = performance.now();
     let lastReport = 0, doneBefore = 0;
-    let description: Uint8Array | null = null;
     const outputs = await encodePictures({
-      source, canvas, ctx, fps, frames, card, signal,
-      encoder: (first, check) => new H264Encoder(choice, fps, timescale, (sample, avcC, color) => {
-        if (avcC) {
-          // a second encoder can go on in this file only when it writes the same kind of stream
-          if (description && !sameBytes(description, avcC)) throw new StartOver();
-          if (!description) muxer.setVideoDescription(description = avcC, color);
-        }
-        muxer.addVideo(sample);
-      }, { first, check, stallMs: extras.waits?.stallMs }),
+      source, canvas, ctx, fps, frames, card, signal, beside,
+      encoder: (first, check) => mp4.encoder(choice, { first, check, stallMs: extras.waits?.stallMs }),
       check() {
         throwIfAborted(signal);
-        if (sink.error) throw sink.error;
+        if (file.sink.error) throw file.sink.error;
         checkDemo(app, tl);
       },
-      room: () => sink.room(MAX_UNSENT_BYTES),
+      room: () => file.sink.room(MAX_UNSENT_BYTES),
       drawn: extras.onFrame,
       progress(n) {
         const now = performance.now();
@@ -550,11 +469,8 @@ async function exportInPage(
     });
     if (outputs !== frames) console.warn(`[clips] the video encoder gave ${outputs} frames for ${frames}`);
     const videoSeconds = (performance.now() - loopStart) / 1000;
-    muxer.endTrack('video');
     say(0.99, 'Writing the MP4');
-    const summary = muxer.finish();
-    await untilAborted(sink.close(), signal);
-    return { summary, videoSeconds };
+    return { summary: await mp4.end(signal), videoSeconds };
   };
 
   const notes: string[] = [];
@@ -563,31 +479,33 @@ async function exportInPage(
   const another = async (err: unknown): Promise<Attempt | null> => {
     const over = err instanceof StartOver;
     if (!over && !(err instanceof EncoderError && attempt.choice.hardware)) return null;
+    const leave = extras.smaller ? processorForSmaller : leaveHardware;
     // (one that takes the graphics card down is not used again, whatever else there is)
-    if (!over && card.restarted) leaveHardware();
+    if (!over && card.restarted) leave();
     const say = (f: number, label: string): void => onProgress(f, `${label}\n${over ? AGAIN_LINE : PROCESSOR_LINE}`);
     const choice = await pick((label) => say(p0, label), over);
     if (choice && !over) {
-      leaveHardware();
+      leave();
       notes.push(PROCESSOR_NOTE);
     }
     return choice && { ...attempt, choice, say };
   };
 
   for (let tries = 1; ; tries++) {
-    const { choice } = attempt;
+    const { choice } = attempt, second = extras.beside ? await besideEncoder(extras.beside.output, forcedMethod() !== 'software', signal) : null;
     const file = await openFile(api, exportFileName(job), `${width}x${height} ${fps} fps, ${frames} frames, ${choice.label}${app.audio && withSound ? `, AAC ${AAC_BITRATE / 1000} kbit/s` : ', no sound'}`, signal);
-    let written: Awaited<ReturnType<typeof write>>, done: { file: string; note?: string };
+    let written: Awaited<ReturnType<typeof write>>, done: { file: string; note?: string }, beside: Beside | null = null;
     try {
       if (app.audio && withSound) attempt.audio ??= await makeSound();
       else if (!app.audio) console.warn('[clips] no audio module: exporting the video without sound');
       if (extras.forSite && !extras.part) attempt.audio ??= silence(frames / fps);
-      const { say } = attempt;
-      written = await write(attempt, file.sink);
+      const { say, audio } = attempt;
+      if (second) beside = await Beside.open(extras.beside!, second, { fps, frames, audio, name: exportFileName(job), forSite: extras.forSite, signal, stallMs: extras.waits?.stallMs, cardGone: () => card.gone });
+      written = await write(attempt, file, beside);
       const slow = setTimeout(() => say(0.99, 'The video is complete. Waiting for another program to let go of it...'), NAME_MS);
       try { done = await file.finish(); } finally { clearTimeout(slow); }
     } catch (err) {
-      await file.drop();
+      await Promise.all([file.drop(), beside?.drop()]);
       throwIfAborted(signal);
       const next = tries < MAX_ATTEMPTS ? await another(err) : null;
       if (!next) throw err instanceof EncoderError ? new Error(`${sentence(err)} ${TRY_AGAIN}`) : err;
@@ -599,12 +517,13 @@ async function exportInPage(
     const { audio } = attempt, { summary, videoSeconds } = written;
     const rate = frames / videoSeconds;
     console.info(`[clips] ${done.file}: ${frames} frames ${width}x${height} @ ${fps}, ${choice.label}, ${audio ? `sound ${audio.channels} ch (encoder delay ${audio.priming})` : 'no sound'}, ${(summary.bytes / 1e6).toFixed(1)} MB in ${file.sink.requests} requests, moov ${summary.moovBytes} bytes at the ${summary.moovAtStart ? 'start' : 'end'}, ${rate.toFixed(1)} frames/s`);
+    const besideBytes = await beside?.finish();
     if (!extras.part) rememberCosts({ mixPerSecond: mixSeconds !== undefined ? mixSeconds / source.duration : undefined, framePerMpx: videoSeconds / (frames * ((width * height) / 1e6)) });
     if (done.note) notes.unshift(done.note);
     if (!extras.part) notes.push(...missing(app, withSound || (extras.forSite ? NO_AAC : NO_AAC_NOTE)));
     onProgress(1, `Done: ${frames} frames at ${rate.toFixed(1)} frames/s`);
     return {
-      file: done.file, frames, seconds: (performance.now() - t0) / 1000, fps: rate, sound: !!app.audio && withSound, encoder: choice.label, bytes: summary.bytes,
+      file: done.file, frames, seconds: (performance.now() - t0) / 1000, fps: rate, sound: !!app.audio && withSound, encoder: choice.label, bytes: summary.bytes, besideBytes,
       note: notes.join('\n') || undefined,
     };
   }
@@ -622,10 +541,6 @@ function silence(seconds: number): EncodedAudio {
     samples: Array.from({ length: count }, (_, i) => ({ data: frame, pts: i * size, duration: size, key: true })),
     description, sampleRate: AUDIO_RATE, channels: 2, length: count * size, priming: 0,
   };
-}
-
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  return a.length === b.length && a.every((x, i) => x === b[i]);
 }
 
 /** An error's text with a full stop at its end. */
