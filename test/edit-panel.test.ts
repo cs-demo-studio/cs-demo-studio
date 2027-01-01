@@ -669,9 +669,11 @@ test('Add buildup: one click, one step to undo, and every part of it is there to
   assert.deepEqual(cards(), ['situation', 'result']);
   assert.ok(it.start < raw.start, 'it begins earlier');
   assert.ok(it.effects.some((e) => e.type === 'camera' && e.mode === 'above') && it.effects.some((e) => e.type === 'alive'));
+  assert.equal(x.p.openRow, null); assert.match(x.title(), /^Buildup/);
+  assert.equal(x.button('Buildup').textContent, 'Buildup'); assert.equal(x.button('Buildup').disabled, false);
+  // a pause of it that is picked on the timeline has its own settings, and goes with Delete
+  x.p.selectHold(it.id, it.speed!.holds![0].id); await wait();
   assert.equal(x.p.openRow, 'pause'); assert.match(x.title(), /^Pause/);
-  assert.equal(x.button('Add buildup')!.disabled, true, 'there is one already');
-  // the pause that is picked can be changed, and goes with Delete
   await x.press('Picture');
   assert.deepEqual(cards(), [undefined, 'result']);
   await x.press('Who is left');
@@ -697,7 +699,77 @@ test('a buildup that waits with its clip comes back as it is, and one that is tr
   assert.deepEqual(asks(), moved, 'the one it had, and no second one');
   // the start is trimmed past it: it is not in the clip any more
   x.p.trimItem(x.p.items()[0].id, 'start', moved[0] + 0.5); x.p.commit(); await wait();
-  assert.equal(x.p.hasBuildup(A), false); assert.equal(x.button('Add buildup').disabled, false);
+  assert.deepEqual([...x.p.buildupOn(A)].sort(), ['ended', 'faces', 'map']);
+  await x.press('Buildup'); const tick = x.el.querySelectorAll('.ep-part')[0].querySelector('input')!;
+  assert.deepEqual([tick.checked, tick.disabled], [false, false]);
+  tick.checked = true; tick.dispatchEvent(new SmallEvent('change')); await wait();
+  assert.equal(asks().length, 1); assert.ok(x.p.buildupOn(A).has('asked'));
+});
+
+/** Items as text, without their names and whatever the order of the keys is. */
+const plain = (items: readonly unknown[]): string => JSON.stringify(items, (k, v: unknown) => (k === 'id' ? undefined : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
+
+/** The lines in the box of a buildup, by what they are about. */
+function ticks(x: Awaited<ReturnType<typeof editing>>) {
+  const lines = x.el.querySelectorAll('.ep-part'), input = (i: number): SmallElement => lines[i].querySelector('input')!;
+  return {
+    say: lines.map((l, i) => `${input(i).checked ? 'x' : input(i).disabled ? '-' : 'o'} ${l.textContent}`),
+    set: async (label: string, on: boolean) => { const i = lines.findIndex((l) => l.textContent.startsWith(label)), c = input(i); assert.ok(!c.disabled && c.checked !== on, label); c.checked = on; c.dispatchEvent(new SmallEvent('change')); await wait(); },
+    change: async (label: string) => { const b = lines.find((l) => l.textContent.startsWith(label))?.querySelector('button'); assert.ok(b, `${label} can be changed`); b.click(); await wait(); },
+  };
+}
+
+test('the box of a buildup has a tick for each part, and says why one cannot be there', async () => {
+  const x = await editing([A]), raw = plain(x.p.items());
+  await x.press('Add buildup');
+  assert.deepEqual(ticks(x).say, ['x Who is leftThe picture stops, 3.2 sChange', 'x Map from aboveWhere everybody isChange', '- Long waits fastThere is none in this clip', 'x Players leftThe row of faces at the topChange', 'x How it endedThe picture stops, 3.2 sChange']
+    .map((t, i) => t.replace(/[\d.]+ s/, ticks(x).say[i].match(/[\d.]+ s/)?.[0] ?? '')));
+  const whole = plain(x.p.items()), all = [...x.p.buildupOn(A)].sort();
+  // one part off and on again: one step each, the box stays, and nothing else changes
+  await ticks(x).set('Map from above', false);
+  assert.equal(x.of('camera').length, 0); assert.match(x.title(), /^Buildup/); assert.match(ticks(x).say[1], /^o /);
+  assert.ok(x.p.timeIn(x.p.items()[0].id) !== null, 'the playhead is in the clip');
+  x.p.undo(); await wait(); assert.equal(plain(x.p.items()), whole);
+  x.p.redo(); await wait(); await ticks(x).set('Map from above', true);
+  assert.equal(plain(x.p.items()), whole);
+  // one after the other, until the clip is raw
+  for (const label of ['Who is left', 'How it ended', 'Map from above', 'Players left']) await ticks(x).set(label, false);
+  assert.equal(plain(x.p.items()), raw); assert.equal(x.title(), 'Buildupoff');
+  assert.equal(x.button('Copy buildup to...').disabled, true); assert.equal(x.button('Put on').disabled, false);
+  // the next one gets what was ticked last: with nothing ticked that is everything
+  await x.press('Put on'); assert.deepEqual([...x.p.buildupOn(A)].sort(), all);
+});
+
+test('the buildup goes off and on with one button, and with Delete, while its box is open', async () => {
+  const x = await editing([A, C]);
+  await x.press('Add buildup');
+  const mine = (): string => plain(x.p.items().filter((y) => y.clipId === A)), [it] = x.p.items(), hold = it.speed!.holds![0];
+  x.p.changeHold(it.id, hold.id, { seconds: 5 }); x.p.commit(); await wait();
+  const whole = mine();
+  await x.press('Take off'); assert.equal(x.p.buildupOn(A).size, 0); assert.equal(x.title(), 'Buildupoff');
+  await x.press('Put on'); assert.equal(mine(), whole, 'with its longer pause');
+  assert.ok(x.p.canDelete()); assert.ok(await x.del());
+  assert.equal(x.p.buildupOn(A).size, 0); assert.deepEqual(x.p.items().map((y) => y.clipId), [A, C], 'the clip itself is still there');
+  await x.press('Put on'); assert.equal(mine(), whole);
+  // the other clip gets the same parts
+  await ticks(x).set('Players left', false); assert.equal(x.p.buildupOn(C).size, 0);
+  await x.press('Copy buildup to...'); await x.press('Every clip of the movie');
+  assert.deepEqual([...x.p.buildupOn(C)].sort(), [...x.p.buildupOn(A)].sort()); assert.ok(!x.p.buildupOn(C).has('faces') && x.p.buildupOn(C).has('asked'));
+  x.p.undo(); await wait(); assert.equal(x.p.buildupOn(C).size, 0, 'one step');
+});
+
+test('"Change" opens the settings of a part, with the playhead on it', async () => {
+  const x = await editing([A, C]);
+  await x.press('Add buildup');
+  for (const [label, row, title] of [['How it ended', 'pause', /^Pause/], ['Map from above', 'camera', /^Camera/], ['Who is left', 'pause', /^Pause/], ['Players left', 'alive', /^Players left/]] as const) {
+    await ticks(x).change(label);
+    assert.equal(x.p.openRow, row, label); assert.match(x.title(), title); assert.equal(x.p.buildupOpen, false);
+    const t = x.p.timeIn(x.p.items()[0].id)!; assert.ok(t !== null, label);
+    if (row === 'pause') { const own = x.p.selectedHold()!; assert.equal(own.hold.card?.kind, label === 'Who is left' ? 'situation' : 'result'); assert.ok(Math.abs(t - own.hold.time) < 0.01); }
+    else { const e = x.p.selectedEffect()!.effect; assert.equal(e.type, row); assert.ok(t >= e.start && t <= e.end); }
+    await x.press('Buildup'); assert.match(x.title(), /^Buildup/);
+  }
+  assert.ok(!x.el.querySelectorAll('.ep-part')[2].querySelector('button'), 'there is no long wait to change');
 });
 
 test('a clip with nothing to tell says so', async () => {

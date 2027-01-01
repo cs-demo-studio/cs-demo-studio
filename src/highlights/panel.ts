@@ -193,8 +193,9 @@ export class ClipsPanel {
     const share = this.sharing?.open ? vgButton('Share this clip...', () => this.sharing!.start({ kind: 'clip', id: h.id }), {
       disabled: p.exporting || thrown, title: this.sharing.hint('clip'),
     }) : null;
-    const build = vgButton('Add buildup...', () => { this.app.set({ screen: 'edit' }); p.addBuildup(h.id); }, {
-      disabled: thrown || !p.canBuildUp(h.id), title: p.hasBuildup(h.id) ? 'This clip has its buildup: it is on the Edit screen' : p.canBuildUp(h.id) ? `Go to the Edit screen with this clip and what led to it. ${BUILDUP_TITLE}` : NO_BUILDUP_TITLE,
+    const has = p.hasBuildup(h.id);
+    const build = vgButton(has ? 'Buildup...' : 'Add buildup...', () => { this.app.set({ screen: 'edit' }); if (has) p.seeBuildup(h.id, null); else p.addBuildup(h.id); }, {
+      disabled: p.exporting || thrown || !(has || p.canBuildUp(h.id)), title: has ? 'Go to the Edit screen, where the buildup of this clip can be changed and taken off' : p.canBuildUp(h.id) ? `Go to the Edit screen with this clip and what led to it. ${BUILDUP_TITLE}` : NO_BUILDUP_TITLE,
     });
     // (once a clip is kept, the way on is the movie: next())
     if (!thrown && !p.items().length) send.classList.add('is-next-step');

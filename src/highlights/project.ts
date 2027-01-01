@@ -17,7 +17,8 @@ import { angleVectors } from '../core/goldsrc.ts';
 import { shotIndexAt, shotsOf } from '../edit/shots.ts';
 import { formatDate } from '../ui/dom.ts';
 import { MIN_SHOWN_COVERAGE } from './config.ts';
-import { buildupOf, isPlain, withBuildup, type Buildup } from './buildup.ts';
+import { buildupOf, BUILDUP_PARTS, type Buildup, type BuildupPart, type PartSet } from './buildup.ts';
+import { changeBuildup, partsFor, partsIn } from './buildupedits.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
 import {
@@ -28,6 +29,7 @@ import {
 } from './edit.ts';
 import type { OlderVersion } from './editsapi.ts';
 import { addHold, BEFORE_CLOSE, changeHold, removeHold } from './holds.ts';
+import { layPieces } from './pieces.ts';
 import {
   checkProject, dropRest, emptyState, importClip, isImported, projectIsEmpty, readProject, recordVersion, RECORD_VERSION, relistTwins,
   sortHighlights, workSum, writeProject, type ProjectState, type SavedDemo, type SavedProject,
@@ -46,6 +48,8 @@ export { sortHighlights };
 
 const OUTPUT_KEY = 'kzds.highlights.output';
 const FORMAT_KEY = 'kzds.highlights.format';
+/** The parts that a buildup does not get (BuildupPart), as they were taken off last. */
+const PARTS_KEY = 'kzds.highlights.buildup.off';
 const UNDO_STEPS = 100;
 /** So many trims are remembered with the state they started from. */
 const TRIM_ROOTS = 300;
@@ -151,6 +155,13 @@ interface DemoState extends ProjectState {
   stop: AbortController;
 }
 
+/** A change of a clip's buildup: what the clip had before it (its parts, its pieces, the order of the movie), and how it has left the clip
+ *  and the movie (`side`: its pieces follow each other). `whole`: it was taken off in one go. */
+interface PartsChange { of: DemoTimeline; clip: string; whole: boolean; parts: PartSet; pieces: DraftItem[]; order: string[]; left: string; then: string[]; side: boolean }
+
+/** A part of a buildup in the movie: the item it is in, the moment that shows it (`into`: seconds into the pause there), and what it is. */
+export interface PartAt { item: MovieItem; demo: number; into: number; hold?: Hold; effect?: HighlightEffect }
+
 const BOMB_LABEL: Record<string, string> = { planted: 'Bomb planted', defused: 'Bomb defused', exploded: 'Bomb exploded' };
 
 const MORE_EDITS = 'There are more edits of this demo, made with a version before 3.2. They are under "Earlier versions...".';
@@ -172,7 +183,11 @@ export class Project {
   /** What is picked on the movie timeline. */
   sel: EditSelection = null;
   /** The row of the side panel that is open: its lane is lit on the movie timeline. */
-  openRow: EffectType | 'speed' | 'pause' | null = null;
+  get openRow(): EffectType | 'speed' | 'pause' | null { return this.row; }
+  set openRow(row: EffectType | 'speed' | 'pause' | null) { this.row = row; if (row) this.buildupOpen = false; }
+  private row: EffectType | 'speed' | 'pause' | null = null;
+  /** In the place of a row: the settings of the picked clip's buildup. */
+  buildupOpen = false;
   /** The kill the side panel puts effects on: its mark stands out on the movie timeline. */
   openKill: { item: string; time: number } | null = null;
   /** What the side panel of the Edit screen does for Delete (an EditSelection by 'panel'): is something on where it
@@ -297,6 +312,9 @@ export class Project {
     // (they hold the demo they are about)
     this.reload = this.goOn = () => {};
     const tl = this.app.timeline;
+    this.told = this.why = null;
+    this.changes = [];
+    this.buildupOpen = false;
     if (!tl) { this.demo = null; this.emit(); return; }
     const id = this.app.demoId ?? null, fileName = tl.info.fileName, path = this.app.state.demoPath ?? fileName;
     const recordedEnd = tl.info.recordedEnd ?? tl.info.endTime;
@@ -1220,21 +1238,18 @@ export class Project {
     return true;
   }
 
-  /** The pause with who is left that plays in these pieces of a clip. */
-  private asking(pieces: readonly (DraftItem | MovieItem)[]): { piece: DraftItem | MovieItem; hold: Hold } | null {
-    for (const piece of pieces) { const hold = holdsIn(piece.speed?.holds, piece.start, piece.end).find((x) => x.card?.kind === 'situation'); if (hold) return { piece, hold }; }
-    return null;
-  }
+  // ------------------------------------------------------------ what led to a clip (./buildup.ts)
 
-  /** The clip has its buildup in the movie, or a pause with who is left that somebody put there. */
-  hasBuildup(clipId: string): boolean { return !!this.asking(itemsOfClip(this.movie(), clipId)); }
+  /** The parts of a buildup that a clip has in the movie, also those that somebody has put there by hand. */
+  buildupOn(clipId: string): PartSet { return partsIn(itemsOfClip(this.movie(), clipId)); }
+  hasBuildup(clipId: string): boolean { return this.buildupOn(clipId).size > 0; }
 
   /** The clip can get a buildup, or come back with the one that waits with it. */
   canBuildUp(clipId: string): boolean {
-    return !this.exporting && !this.hasBuildup(clipId) && (!!this.asking(comingBack(this.demo?.drafts[clipId])) || !!this.buildupOf(clipId));
+    return !this.exporting && !this.hasBuildup(clipId) && (partsIn(comingBack(this.demo?.drafts[clipId])).size > 0 || !!this.buildupOf(clipId));
   }
 
-  /** What led to a clip (./buildup.ts). Worked out once for the range it has: the panels ask with every picture. */
+  /** The whole buildup of a clip. Worked out once for the range it has: the panels ask with every picture. */
   private told: { of: DemoTimeline; key: string; b: Buildup | null } | null = null;
   private buildupOf(clipId: string): Buildup | null {
     const h = this.byId(clipId), tl = this.app.timeline;
@@ -1244,36 +1259,127 @@ export class Project {
     return this.told.b;
   }
 
-  /** Lays its buildup on a clip (./buildup.ts) and goes to the pause with who is left. A clip that is not in the movie goes
-   *  into it. One step to undo. */
+  /** What can be ticked for a clip in the movie, by part: null, or why it is not there and cannot be put on. */
+  buildupWhy(clipId: string): Record<BuildupPart, string | null> {
+    const h = this.byId(clipId), tl = this.app.timeline, was = h ? piecesOf(this.movie(), clipId) : [], key = JSON.stringify([clipId, h?.start, h?.end, !!h?.whole, was]);
+    if (this.why?.of === tl && this.why.key === key) return this.why.is;
+    const on = partsIn(was), all = h && tl ? partsFor(tl, h) : on, one = (part: BuildupPart): string | null => {
+      if (on.has(part)) return null;
+      if (!h || !tl || !all.has(part)) return part === 'waits' ? 'There is none in this clip' : part === 'map' ? 'No time for it: the fight goes on' : 'There is nothing to tell about this clip';
+      return partsIn(changeBuildup(tl, h, was, new Set([...on, part]), this.together(clipId))).has(part) ? null : 'Something else is on there';
+    };
+    const is = Object.fromEntries(BUILDUP_PARTS.map((x) => [x, one(x)])) as Record<BuildupPart, string | null>;
+    this.why = { of: tl, key, is };
+    return is;
+  }
+  private why: { of: DemoTimeline | null; key: string; is: Record<BuildupPart, string | null> } | null = null;
+
+  /** The pieces of a clip follow each other in the movie. */
+  private together(clipId: string): boolean {
+    const { items } = this.movie(), on = itemsOfClip(this.movie(), clipId), at = items.indexOf(on[0]);
+    return on.every((it, i) => items[at + i] === it);
+  }
+
+  /** What a buildup is made of: what was ticked last, for the next clip and the next demo as well. */
+  private parts: Set<BuildupPart> = loadParts();
+
+  /** Lays its buildup on a clip and opens its settings. A clip that is not in the movie goes into it. One step to undo. */
   addBuildup(clipId: string): boolean {
-    const d = this.demo, h = this.byId(clipId);
-    if (!d || !h || !this.canBuildUp(clipId)) return false;
+    const d = this.demo, h = this.byId(clipId), tl = this.app.timeline;
+    if (!d || !h || !tl || !this.canBuildUp(clipId)) return false;
     d.discarded = d.discarded.filter((x) => x !== clipId);
     if (!inMovie(d.movie, clipId)) this.putOnTimeline(d, h);
-    const b = this.hasBuildup(clipId) ? null : this.buildupOf(clipId);
-    if (b) this.layBuildup(d, h, b);
-    this.range = { a: null, b: null };
-    this.speedNote = null;
-    const there = this.asking(itemsOfClip(d.movie, clipId)), item = there ? this.item(there.piece.id!) : null;
-    this.openRow = 'pause';
-    this.sel = item ? { kind: 'hold', item: item.id, id: there!.hold.id } : null;
-    this.fixPicks();
-    this.touch();
-    this.commit();
-    if (item) this.seekItem(item.id, there!.hold.time, there!.hold.seconds / 2);
+    if (!this.hasBuildup(clipId)) {
+      // (taken off in one go, and nothing was done in the clip since then: the same one again)
+      const now = JSON.stringify(piecesOf(d.movie, clipId)), off = this.changes.find((x) => x.whole && x.of === tl && x.clip === clipId && x.left === now);
+      const can = partsFor(tl, h, this.parts), own = [...this.parts].filter((x) => can.has(x));
+      this.layParts(d, h, off?.parts ?? new Set(own.length ? own : BUILDUP_PARTS));
+    }
+    this.seeBuildup(clipId, null);
     return true;
   }
 
-  private layBuildup(d: DemoState, h: Highlight, b: Buildup): void {
-    const clipId = h.id, on = itemsOfClip(d.movie, clipId), at = d.movie.items.indexOf(on[0]), was = piecesOf(d.movie, clipId);
-    // (pieces that were moved apart are an edit of the movie)
-    const plain = isPlain(was, h) && on.every((it, i) => d.movie.items[at + i] === it), pieces = withBuildup(b, h, was, plain);
-    if (plain) {
-      removeClip(d.movie, clipId);
-      for (const it of on) d.edges.delete(it.id);
-      addClip(d.movie, h, pieces, at);
-    } else on.forEach((it, i) => { const { start, end, effects, speed } = pieces[i]; Object.assign(it, { start, end, effects }, speed ? { speed } : {}); });
+  /** One part of a clip's buildup on or off. The next buildup gets the same parts. One step to undo. */
+  setBuildupPart(clipId: string, part: BuildupPart, on: boolean): boolean {
+    const d = this.demo, h = this.byId(clipId), want = new Set(this.buildupOn(clipId));
+    if (!d || !h || this.exporting || want.has(part) === on) return false;
+    for (const set of [want, this.parts]) if (on) set.add(part); else set.delete(part);
+    saveParts(this.parts);
+    this.layParts(d, h, want);
+    this.seeBuildup(clipId, on ? part : 'none');
+    return true;
+  }
+
+  /** The whole buildup off. What else there is in the clip stays. One step to undo. */
+  takeOffBuildup(clipId: string): boolean {
+    const d = this.demo, h = this.byId(clipId);
+    if (!d || !h || this.exporting || !this.hasBuildup(clipId)) return false;
+    this.layParts(d, h, new Set(), true);
+    this.seeBuildup(clipId, 'none');
+    return true;
+  }
+
+  /** The other clips of the movie get the parts that the buildup of this one has. Returns how many did. One step to undo. */
+  copyBuildup(clipId: string): number {
+    const d = this.demo, want = this.buildupOn(clipId), before = d && JSON.stringify(d.movie.items);
+    if (!d || this.exporting || !want.size) return 0;
+    let n = 0;
+    for (const id of new Set(d.movie.items.map((it) => it.clipId))) { const h = this.byId(id); if (id !== clipId && h && this.buildupOf(id)) { this.layParts(d, h, want); n++; } }
+    if (JSON.stringify(d.movie.items) !== before) { this.touch(); this.commit(); }
+    return n;
+  }
+
+  /** A clip gets these parts of its buildup and no others. Each change is kept in mind: what is taken off and put on again is as it was,
+   *  with everything that somebody has changed in it. */
+  private layParts(d: DemoState, h: Highlight, want: PartSet, whole = false): void {
+    const tl = this.app.timeline, was = piecesOf(d.movie, h.id), now = JSON.stringify(was);
+    if (!tl || !was.length) return;
+    const order = (): string[] => d.movie.items.map((it) => it.id), before = order(), side = this.together(h.id);
+    const back = this.changes.find((x) => x.of === tl && x.clip === h.id && x.left === now && x.side === side && BUILDUP_PARTS.every((p) => x.parts.has(p) === want.has(p)));
+    const pieces = back?.pieces ?? changeBuildup(tl, h, was, want, side, this.changes.find((x) => x.of === tl && x.clip === h.id && !x.parts.size)?.pieces);
+    layPieces(d.movie, h, pieces);
+    // (pieces that were moved apart are where they were, when nothing was moved since)
+    if (back && before.join() === back.then.join() && order().every((id) => back.order.includes(id))) d.movie.items.sort((x, y) => back.order.indexOf(x.id) - back.order.indexOf(y.id));
+    const change: PartsChange = { of: tl, clip: h.id, whole, parts: partsIn(was), pieces: was, order: before, left: JSON.stringify(piecesOf(d.movie, h.id)), then: order(), side: this.together(h.id) };
+    this.changes = [change, ...this.changes.filter((x) => x.of === tl)].slice(0, 40);
+  }
+  private changes: PartsChange[] = [];
+
+  /** Opens the settings of a clip's buildup, and goes to where a part of it can be seen (null: the first that there is, 'none': the
+   *  playhead stays where it is in the clip). The change before it is one step to undo. */
+  seeBuildup(clipId: string, part: BuildupPart | 'none' | null): void {
+    const on = itemsOfClip(this.movie(), clipId), now = this.buildupOn(clipId), want = part ?? BUILDUP_PARTS.find((x) => now.has(x)) ?? 'none', at = want === 'none' ? null : this.momentOf(on, want);
+    const item = at?.item ?? on.find((it) => it === this.selectedItem()) ?? on[0];
+    this.buildupOpen = !!item;
+    this.openRow = null;
+    this.sel = item ? { kind: 'item', id: item.id, by: 'panel' } : null;
+    this.range = { a: null, b: null };
+    this.speedNote = null;
+    this.fixPicks();
+    this.touch();
+    this.commit();
+    if (at) this.seekItem(at.item.id, at.demo, at.into);
+  }
+
+  /** One part of a clip's buildup, to change it: what it is, and where it can be seen. */
+  buildupPart(clipId: string, part: BuildupPart): PartAt | null { return this.momentOf(itemsOfClip(this.movie(), clipId), part); }
+
+  /** Where a part of a buildup can be seen in the items of its clip. */
+  private momentOf(on: readonly MovieItem[], part: BuildupPart): PartAt | null {
+    // (the row of faces: when the first one of them has died)
+    if (part === 'faces') {
+      for (const item of on) for (const e of item.effects) {
+        const kill = e.type === 'alive' ? this.clipOf(item)?.kills.find((k) => k.time >= Math.max(item.start, e.start) && k.time < Math.min(item.end, e.end) - 0.5) : undefined;
+        if (kill) return { item, demo: kill.time + 0.4, into: 0, effect: e };
+      }
+    }
+    for (const item of on) {
+      const hold = holdsIn(item.speed?.holds, item.start, item.end).find((x) => x.card?.kind === (part === 'asked' ? 'situation' : part === 'ended' ? 'result' : null));
+      if (hold) return { item, demo: hold.time, into: part === 'asked' ? hold.seconds / 2 : hold.seconds - 0.2, hold };
+      const e = item.effects.find((x) => x.end > item.start && x.start < item.end && partsIn([{ ...item, effects: [x], speed: item.speed && { ...item.speed, holds: [] } }]).has(part));
+      if (e) return { item, demo: Math.max(item.start, e.start) + (Math.min(item.end, e.end) - Math.max(item.start, e.start)) * (part === 'faces' ? 0.9 : 0.3), into: 0, effect: e };
+    }
+    return null;
   }
 
   /** There is something that Delete takes away. */
@@ -2253,6 +2359,17 @@ function programVersion(): string {
 
 function loadFormat(): ExportFormat {
   try { return localStorage.getItem(FORMAT_KEY) === 'dem' ? 'dem' : 'mp4'; } catch { return 'mp4'; }
+}
+
+/** What a buildup is made of: everything but what was taken off last. */
+function loadParts(): Set<BuildupPart> {
+  let off: unknown = null;
+  try { off = JSON.parse(localStorage.getItem(PARTS_KEY) ?? 'null'); } catch { /* all of them */ }
+  return new Set(BUILDUP_PARTS.filter((x) => !(Array.isArray(off) && off.includes(x))));
+}
+
+function saveParts(parts: PartSet): void {
+  try { localStorage.setItem(PARTS_KEY, JSON.stringify(BUILDUP_PARTS.filter((x) => !parts.has(x)))); } catch { /* storage off */ }
 }
 
 /** The output settings as they were saved (every field checked, see readOutput; settings saved

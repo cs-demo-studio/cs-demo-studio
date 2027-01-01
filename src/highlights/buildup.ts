@@ -6,21 +6,26 @@
 //
 //   their last ones fall | pause | from above | the player's eyes ... a wait, from above ... the kills | pause
 //
-// All of it is worked out from the demo and laid on the clip as ordinary edits (pauses, cameras, the speed line, the line of
-// faces), so it can be moved, changed or taken off like anything else on the Edit screen.
+// Here it is worked out from the demo. It is laid on the clip as ordinary edits (pauses, cameras, the speed line, the line of faces:
+// ./buildupedits.ts), so it can be moved, changed or taken off like anything else on the Edit screen.
 // Pure functions (no DOM), so the tests run them in Node.
 import type { DemoTimeline, RoundInfo } from '../contract/types.ts';
 import { outputLength } from '../clips/speed.ts';
 import { BOMB_WORK, calmEdge, fightsOf } from './detect.ts';
-import { coverMore, MIN_PIECE, newId, partsOf, round3, sameTime } from './edit.ts';
-import { addHold, closingHold, keepClosing } from './holds.ts';
-import { hasMore, hasSpeed } from './speedline.ts';
-import type { DraftItem, Highlight, HighlightEffect, HoldCard, SpeedLine, SpeedPoint, Stretch } from './types.ts';
+import { MIN_PIECE, newId, partsOf, round3 } from './edit.ts';
+import type { Highlight, SpeedPoint, Stretch } from './types.ts';
 
 /** What its button says. */
-export const BUILDUP_TITLE = 'The clip begins earlier, stops to show who is still alive in both teams, and goes on with the map from above. Long waits go by fast, and it ends with how the round went. You can change all of it afterwards';
+export const BUILDUP_TITLE = 'The clip begins earlier, stops to show who is still alive in both teams, and goes on with the map from above. Long waits go by fast. At the end it shows the kills and who died, in a clutch also how the round went. You can change all of it afterwards';
 
 export const NO_BUILDUP_TITLE = 'There is nothing to tell about this clip. It lies in no round or has kills in two, it is shorter than a second, or its player has nobody to fight where it begins';
+
+/** What a buildup is made of. Each of them can be taken off and put on by itself: the pause with who is still alive, the map from above
+ *  after it, the long waits that go by fast, the row of faces, and the pause with how it ended. */
+export type BuildupPart = 'asked' | 'map' | 'waits' | 'faces' | 'ended';
+export type PartSet = ReadonlySet<BuildupPart>;
+export const BUILDUP_PARTS: readonly BuildupPart[] = ['asked', 'map', 'waits', 'faces', 'ended'];
+export const ALL_PARTS: PartSet = new Set(BUILDUP_PARTS);
 
 /** Seconds of the demo, where it does not say anything else. */
 export const BUILDUP = {
@@ -54,6 +59,8 @@ export const BUILDUP = {
 export interface FromAbove extends Stretch { kind: 'map' | 'slow' | 'wait'; flyIn: number; speed: number }
 
 export interface Buildup {
+  /** What it is made of. */
+  of: PartSet;
   /** The parts of the demo that are shown, in order. */
   parts: Stretch[];
   pause: { time: number; seconds: number };
@@ -91,7 +98,9 @@ export type Tellable = Pick<Highlight, 'slot' | 'round' | 'kind' | 'badges' | 'k
 
 /** The buildup for a clip; null when there is no story to tell: the clip lies in no round or has kills in two, it is shorter than a
  *  second, or its player is dead or has nobody to fight where the picture would stop. */
-export function buildupOf(tl: DemoTimeline, h: Tellable): Buildup | null {
+export function buildupOf(tl: DemoTimeline, h: Tellable, of: PartSet = ALL_PARTS): Buildup | null {
+  // (the clip begins earlier for the pause and the map; without them it begins where it did)
+  const lead = of.has('asked') || of.has('map'), raw = h.whole ? [] : h.waits ?? [];
   const B = BUILDUP, { slot } = h, i = tl.rounds.findIndex((r) => r.number === h.round), round = tl.rounds[i], next = tl.rounds[i + 1]?.startTime ?? Infinity;
   if (!round || h.kills.some((k) => k.time < round.startTime || k.time >= next)) return null;
   const border = round3(next - 0.05), own = h.kind === 'manual' || h.end > h.autoEnd + 0.01;
@@ -105,16 +114,15 @@ export function buildupOf(tl: DemoTimeline, h: Tellable): Buildup | null {
   const from = Math.max(h.start, round.startTime), floor = Math.min(from, Math.max(tl.info.startTime, round.freezeEndTime - 1));
   // the story ends with the clip, a clutch with the round, and nothing of it is in the next round. A clip that somebody has marked or
   // pulled out into that one goes on after it all the same
-  const end = round3(Math.min(border, clutch ? Math.max(h.end, Math.min(round.endTime + 2, tl.info.endTime)) : h.end)), close = own ? Math.max(end, h.end) : end;
+  const end = round3(Math.min(border, clutch && of.has('ended') ? Math.max(h.end, Math.min(round.endTime + 2, tl.info.endTime)) : h.end)), close = own || !of.has('ended') ? Math.max(end, h.end) : end;
   if (!(end > from + 1)) return null;
   /** What the clip is about, and every other kill of the player that is in it. */
   const his = new Set([...kills, ...tl.kills.filter((k) => k.killer === slot && k.victim !== slot && !k.teamKill && k.round === round.number).map((k) => k.time)]);
   const acts = [...his, ...work, ...(round.endTime <= end ? [round.endTime] : [])].filter((t) => t >= Math.min(from, clutch?.time ?? from) && t <= end);
   const busy = [...new Set([...fights, ...acts])].sort((a, b) => a - b);
 
-  let start: number, pause: number;
-  /** What the clip leaves out already, before the story begins. */
-  let early: Stretch[] = [];
+  /** `edge`: what the clip leaves out already before that stays out. */
+  let start: number, pause: number, edge = from;
   if (clutch) {
     const first = acts.reduce((a, t) => (t > clutch.time ? Math.min(a, t) : a), end), latest = Math.min(clutch.time + B.atLatest, first - 0.2);
     pause = calmIn(busy, clutch.time + B.after, latest) ?? calmIn(busy, clutch.time + 0.3, latest) ?? clutch.time + Math.max(0.005, Math.min(B.after, (first - clutch.time) / 2));
@@ -122,14 +130,13 @@ export function buildupOf(tl: DemoTimeline, h: Tellable): Buildup | null {
     let falls = clutch.time;
     for (const t of deaths) { if (falls - t > B.deathsApart || clutch.time - t > B.deathsAll) break; falls = t; }
     const near = Math.max(floor, Math.min(falls - B.beforeDeath, clutch.time - B.before));
-    const lead = calmEdge(fights, near, Math.max(floor, near - 3), 1);
-    start = Math.min(from, lead);
-    if (!h.whole) early = (h.waits ?? []).map((w) => ({ start: w.start, end: round3(Math.min(w.end, lead)) })).filter((w) => w.end - w.start > MIN_PIECE);
+    edge = calmEdge(fights, near, Math.max(floor, near - 3), 1);
+    start = lead ? Math.min(from, edge) : from;
   } else {
     // (the fight that comes first in the clip, and the one before that, which stays out of it)
     const first = busy.find((t) => t >= from) ?? end, before = [...busy].reverse().find((t) => t < from) ?? -Infinity;
-    start = clamp(first - B.eyes - B.map - B.opening, Math.min(from, Math.max(floor, before + 1)), from);
-    pause = start + Math.min(B.opening, (first - start) * 0.25);
+    start = lead ? clamp(first - B.eyes - (of.has('map') ? B.map : 0) - B.opening, Math.min(from, Math.max(floor, before + 1)), from) : from;
+    pause = lead ? start + Math.min(B.opening, (first - start) * 0.25) : start;
   }
   start = round3(start);
   pause = round3(clamp(pause, start, end - 2 * MIN_PIECE));
@@ -139,7 +146,7 @@ export function buildupOf(tl: DemoTimeline, h: Tellable): Buildup | null {
   const above: FromAbove[] = [], later = busy.filter((t) => t > pause && t <= end);
   let at = pause, beside = B.eyes;
   const mapEnd = Math.min(pause + B.map, (later[0] ?? end) - B.eyes);
-  if (mapEnd - pause >= B.mapLeast) {
+  if (!of.has('map')) { /* (from the pause on through the eyes) */ } else if (mapEnd - pause >= B.mapLeast) {
     const length = mapEnd - pause;
     above.push({ start: round3(pause + 0.001), end: round3(mapEnd), flyIn: B.down, speed: nice(clamp(length / (B.map / B.mapSpeed), 1, B.mapSpeed)), kind: 'map' });
     at = mapEnd;
@@ -151,8 +158,13 @@ export function buildupOf(tl: DemoTimeline, h: Tellable): Buildup | null {
     for (const f of [...fights].reverse()) if (f < from) { if (from - f > B.shotsApart || t - f > B.shotsAll) break; from = f; }
     return { start: Math.max(pause, from), end: t };
   });
+  /** What the clip leaves out itself: before the story begins, and after that. */
+  const long = (w: Stretch): boolean => w.end - w.start > MIN_PIECE, early = raw.map((w) => ({ start: w.start, end: round3(Math.min(w.end, edge)) })).filter(long);
+  const rest = (until: number): Stretch[] => raw.map((w) => ({ start: round3(Math.max(w.start, until)), end: w.end })).filter(long);
   const waits = (most: number): { above: FromAbove[]; cuts: Stretch[] } => {
-    const out = { above: [...above], cuts: [...early] };
+    // (without the fast waits it leaves out what it did before, but for what the pause and the map need of it)
+    if (!of.has('waits')) return { above: [...above], cuts: lead ? [...early, ...rest(at + 0.5)].sort((x, y) => x.start - y.start) : raw };
+    const out = { above: [...above], cuts: clutch ? [...early] : [] };
     let last = at, room = beside;
     for (const act of told) {
       let a = last + room;
@@ -171,7 +183,7 @@ export function buildupOf(tl: DemoTimeline, h: Tellable): Buildup | null {
   const parts = partsOf({ start: Math.min(start, h.start), end: close, waits: made.cuts });
   const fell = tl.kills.filter((k) => k.round === round.number && k.time > pause && k.time <= end).length;
   const seconds = (base: number, each: number, n: number): number => Math.round((base + each * n) * 10) / 10;
-  return { parts, pause: { time: pause, seconds: seconds(B.pause, B.perEnemy, enemies) }, above: made.above, result: { time: round3(end - 0.001), seconds: seconds(B.result, B.perFallen, fell) }, border };
+  return { of, parts, pause: { time: pause, seconds: seconds(B.pause, B.perEnemy, enemies) }, above: made.above, result: { time: round3(end - 0.001), seconds: seconds(B.result, B.perFallen, fell) }, border };
 }
 
 /** A speed without odd decimals: 1.25x, not 1.23x. */
@@ -184,76 +196,9 @@ function lengthOf(start: number, end: number, { above, cuts }: { above: readonly
 }
 
 /** The points of a speed line that plays these stretches at their speeds, and the rest as it is recorded. */
-function speedOf(above: readonly FromAbove[]): SpeedPoint[] {
+export function speedOf(above: readonly FromAbove[]): SpeedPoint[] {
   const B = BUILDUP, point = (time: number, speed: number): SpeedPoint => ({ id: newId('sp-'), time: round3(time), speed, easeIn: 0, easeOut: 0 });
   return above.filter((x) => x.speed !== 1).flatMap((x) => [point(x.start, 1), point(x.start + (x.kind === 'wait' ? B.speedUp : 0), x.speed),
     // (back to normal speed on the way down, or at its end)
     ...(x.kind === 'slow' ? [point(x.end, x.speed), point(x.end, 1)] : [point(x.end - x.flyIn, x.speed), point(x.end, 1)])]);
-}
-
-/** These pieces are a clip as it was found, or as it was trimmed on the Clips screen: nobody has done anything in them, nor
- *  between them. */
-export function isPlain(pieces: readonly DraftItem[], h: Highlight): boolean {
-  const parts = partsOf(h);
-  return !pieces.length || (pieces.length === parts.length && pieces.every((p, i) => !p.effects.length && !p.speed && (!i || (p.transitionIn ?? 'cut') === 'cut') && sameTime(p.start, parts[i].start) && sameTime(p.end, parts[i].end)));
-}
-
-/** The pieces that tell the clip once: of pieces that show the same moments the ones that show most of it together, the first ones when
- *  that is the same. A kill that is shown once more, before the clip, after it or in the middle, is no part of its story. */
-function toldOnce(pieces: readonly DraftItem[]): DraftItem[] {
-  const list = [...pieces].sort((a, b) => a.end - b.end), best: { long: number; of: DraftItem[] }[] = [{ long: 0, of: [] }];
-  list.forEach((p, i) => {
-    let k = i;
-    while (k > 0 && list[k - 1].end - p.start > 0.3) k--;
-    const long = best[k].long + p.end - p.start - pieces.indexOf(p) * 1e-6;
-    best.push(long > best[i].long ? { long, of: [...best[k].of, p] } : best[i]);
-  });
-  const told = new Set(best[list.length].of);
-  return pieces.filter((p) => told.has(p));
-}
-
-/**
- * The pieces of a clip with its buildup. A plain clip gets the parts that the buildup wants. In one that somebody has worked on
- * everything stays as it is: it begins earlier, and gets what has room between the edits that are there.
- */
-export function withBuildup(b: Buildup, h: Highlight, pieces: readonly DraftItem[], plain = isPlain(pieces, h)): DraftItem[] {
-  const { slot } = h, marks = pieces.flatMap((p) => p.markers ?? []), story = b.parts[b.parts.length - 1].end;
-  const out: DraftItem[] = !plain ? structuredClone([...pieces]) : b.parts.map((p, i) => {
-    const first = i ? undefined : pieces[0], markers = marks.filter((m) => m.time >= p.start && m.time <= p.end);
-    return { ...(first?.id ? { id: first.id } : {}), ...(first?.transitionIn ? { transitionIn: first.transitionIn } : {}), ...p, effects: [], ...(markers.length ? { markers } : {}) };
-  });
-  const told = toldOnce(out);
-  // the pieces can lie in another order than in the demo: the earliest one begins earlier, the latest one has the end
-  const first = told.reduce((a, p) => (p.start < a.start ? p : a)), last = told.reduce((a, p) => (p.end > a.end ? p : a));
-  const longer = (p: DraftItem, to: Partial<Stretch>): void => { const was = { start: p.start, end: p.end }, closing = closingHold(p); Object.assign(p, to); coverMore(p, was); keepClosing(p, closing); };
-  if (b.parts[0].start < first.start) longer(first, { start: b.parts[0].start });
-  // (an end that somebody has cut off stays off)
-  if (story > last.end && sameTime(last.end, h.end)) longer(last, { end: story });
-  // The moment at which the picture stops can lie between two pieces. Soon after one that ends where the clip was found to leave a wait out
-  // that one goes on until then, and for the map. Else it stops at the beginning of the next piece.
-  const { time } = b.pause, map = b.above.find((x) => x.kind !== 'wait' && x.start > time && x.start < time + 0.01);
-  let stop = time;
-  if (!told.some((p) => time >= p.start && time < p.end)) {
-    const ahead = told.filter((p) => p.end <= time).sort((x, y) => y.end - x.end)[0], after = told.filter((p) => p.start > time).sort((x, y) => x.start - y.start)[0];
-    const until = round3((map?.end ?? time) + 0.5);
-    if (ahead && after && time - ahead.end <= 5 && until <= after.start && partsOf(h).some((x) => sameTime(x.end, ahead.end))) longer(ahead, { end: until });
-    else stop = after?.start ?? round3(first.start + Math.min(BUILDUP.opening, (first.end - first.start) / 2));
-  }
-  /** A pause with a card. One that somebody has put there already gets it. */
-  const pause = (line: SpeedLine, time: number, p: DraftItem, kind: HoldCard['kind'], seconds: number): void => { const x = addHold(line, time, p, { kind }, seconds); x.card ??= { kind }; x.hideHud = true; };
-  const ended = told.some((p) => p.speed?.holds?.some((x) => x.card?.kind === 'result' && x.time >= p.start && x.time < p.end));
-  /** The piece that has the end of the story: the last one that begins before the next round. */
-  const closes = told.filter((p) => p.start < b.border - MIN_PIECE).reduce<DraftItem | null>((a, p) => (!a || p.end > a.end ? p : a), null) ?? last;
-  for (const p of told) {
-    const inside = b.above.filter((x) => x.start >= p.start && x.end <= p.end && !p.effects.some((e) => e.type === 'camera' && e.start < x.end && e.end > x.start));
-    // (a clip with speeds of its own keeps them, and then its waits are not from above either)
-    const own = hasSpeed(p.speed), use = inside.filter((x) => !own || x.kind === 'map');
-    p.effects.push(...use.map((x): HighlightEffect => ({ id: newId('fx-'), type: 'camera', mode: 'above', slot, start: x.start, end: x.end, move: { flyIn: x.flyIn } })));
-    if (!p.effects.some((e) => e.type === 'alive')) p.effects.push({ id: newId('fx-'), type: 'alive', start: stop, end: Math.min(Math.max(story, closes.end), b.border) });
-    const line: SpeedLine = { points: own ? p.speed!.points : speedOf(use), keepLength: !!p.speed?.keepLength, ...(p.speed?.holds ? { holds: p.speed.holds } : {}) };
-    if (stop >= p.start && stop < p.end) pause(line, stop, p, 'situation', b.pause.seconds);
-    if (p === closes && !ended) pause(line, Math.min(p.end - 0.001, plain ? b.result.time : b.border), p, 'result', b.result.seconds);
-    if (hasMore(line)) p.speed = line; else delete p.speed;
-  }
-  return out;
 }

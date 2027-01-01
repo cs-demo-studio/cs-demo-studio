@@ -99,8 +99,8 @@ your sight are hidden. Tick **Show ... outside view** above the pictures to see 
 - Tick a clip to keep it for the movie, or throw it away.
 - To add your own clip, go back to the demo, move to the moment, press **I** (mark in) and **O** (mark out), then
   click **Add clip**.
-- **Add buildup...** keeps the clip for the movie, opens it on the Edit screen and shows in it who is still alive, where they are and
-  how the round ended: see [Add buildup](#add-buildup).
+- **Add buildup...** keeps the clip for the movie, opens it on the Edit screen and shows in it who is still alive, where they are and, at
+  the end, who died: see [Add buildup](#add-buildup).
 - **Export this clip...** sends one clip straight to Export.
 - **Share this clip...** opens the window that uploads it and gives you a link: see [Share a clip](#share-a-clip).
 
@@ -135,26 +135,39 @@ The panel on the right is about the clip under the playhead:
 
 A clip begins shortly before its first kill. Somebody who was not in the match does not know how many are still alive, or where they
 are. On the Clips screen click **Add buildup...** in the box of the picked clip, or on the Edit screen **Add buildup** next to
-**Add camera**. One click adds all of this:
+**Add camera**. One click adds all of this, and most clips get about 12 seconds longer:
 
 ![Four pictures of one clip: 1 v 3 with the health and the weapons of everybody, the map from above with the four players and the planted bomb, the fight with the row of faces at the top, and "Terrorists Win! 3 kills in 1.9 seconds" with the three who died in grey](images/buildup-moments.webp)
 
-- The clip begins earlier: in a clutch when the last teammate dies, otherwise a few seconds before the first fight.
-- The picture stops and shows who is still alive in both teams, with health, weapon, bomb and defuse kit, the score and the time.
-- The map from above shows where everybody is. Then the camera goes down to the player, and you see through their eyes again. When
-  the fight goes on at once, time nearly stands still meanwhile.
-- A long wait goes by fast, seen from above. Of a very long one only the end is shown.
-- A row of faces at the top shows who is still alive, with a skull on everybody who has died.
-- At the end, in a clutch when the round is over, the picture stops once more and shows who died and how the round went.
+- **Who is left.** The picture stops and shows who is still alive in both teams, with health, weapon, bomb and defuse kit, the score
+  and the time. In a clutch that is right after the last teammate has died, else shortly after the clip begins. For this and the map
+  the clip begins earlier, up to nine seconds before the first fight, unless it begins early enough already.
+- **Map from above.** It shows where everybody is. Then the camera goes down to the player, and you see through their eyes again.
+  When the fight goes on at once, time nearly stands still meanwhile. When the player shoots within half a second, there is no map.
+- **Long waits fast.** A long wait goes by at up to four times the speed, seen from above and mostly without sound. Of a very long one
+  only the end is shown.
+- **Players left.** A row of faces at the top shows everybody who was alive at that moment, with a skull on those who have died since.
+- **How it ended.** At the end the picture stops once more and shows the kills and who has died. When the round is over by then, it also
+  says how it went: a clutch goes on until then, most other clips end before.
 
-All of these are ordinary edits. You can move, change or remove each of them, and **Undo** removes all of them in one step. Edits
-that you made in the clip before are kept when you add the buildup.
+On the Edit screen a box under the board has a line for each of these parts. Take the tick away and the clip does not have that part any
+more, and the next buildup does not get it either. **Change** opens the settings of a part: how long the picture stops and what it shows,
+or how fast a wait goes by. **Take off** takes the whole buildup off, and the clip is as it was before. **Put on** brings it back with
+everything you had changed in it. **Copy buildup to...** gives the other clips of the movie the same parts. The button **Buildup** next to
+**Add camera** opens the box again.
 
-In a demo that a player recorded (not an HLTV demo) the program does not know the health of the enemies, nor where most of them are.
-It leaves both out.
+All of it is made of ordinary edits, so you can also move a pause or the map on the timeline and make them longer there. What you have done
+in the clip yourself stays, whether you take parts off or put them on. A wait does not go by fast where the clip has a speed of its own.
 
-The button is grey when the clip has its buildup already, and when there is nothing to show: the clip is not in a round, has kills in
-two rounds or is shorter than a second, or its player is dead already or has no enemy left.
+In a vertical video the teammates stand there without name, health and weapon, and in a 4:3 video too when all five are alive. In a demo
+file of the clip the game shows none of all this. This program shows it again when the `.studio.json` lies next to the demo.
+
+In a demo that a player recorded (not an HLTV demo) the program knows only the players who were near them at that moment. Of the others,
+which are most of the enemies and about half of the teammates, it leaves out the weapon and the place, and the map says how many are
+missing. The health of the enemies is not known either.
+
+The button is grey when there is nothing to show: the clip is not in a round, has kills in two rounds or is shorter than a second, or its
+player is dead already or has no enemy left.
 
 ### The effects
 
@@ -163,7 +176,7 @@ two rounds or is shorter than a second, or its player is dead already or has no 
 | Zoom | Closer on a kill, eased in and out |
 | Focus | Depth of field: one player or one distance is sharp, the rest blurs as through a lens |
 | Speed | Slow motion or faster, with a speed line you can bend |
-| Pause | The picture stands still, without sound, for up to 10 seconds. It can also show who is still alive in both teams, or how the round ended |
+| Pause | The picture stands still, without sound, for up to 10 seconds: alone (**Picture**), with everybody who is still alive (**Who is left**), or with the kills, who has died since and, when the round is over, how it went (**How it ended**). On a kill it comes right after it, with **Whole clip** at the start of the clip |
 | X-ray | The players through walls, steady or as a flash |
 | Hide HUD | Without health, money and ammo, the kill feed or the crosshair, as you like |
 | Motion blur | Every picture of the video is averaged from many moments of the demo, as a camera does it |
@@ -273,7 +286,7 @@ On the Edit screen:
 | P | Pause at the playhead |
 | N | New camera at the playhead, or on the marked range |
 | 1 ... 6 | The camera at the playhead: first person, victim's eyes, follow, orbit, path, from above |
-| Delete or Backspace | Take off what is picked: an effect, a keyframe, a speed point, a marker, a camera, a transition, or a clip that you clicked |
+| Delete or Backspace | Take off what is picked: an effect, a keyframe, a speed point, a pause, a marker, a camera, a transition, a buildup, or a clip that you clicked |
 | Esc | Clear the picks and the range |
 
 While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or split until it is off.
