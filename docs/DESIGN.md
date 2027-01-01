@@ -660,8 +660,13 @@ In the clock a hold is a stretch whose demo start and end are one moment (`withH
 speed of such a stretch is the one before it and never 0, because the step from one picture to the next comes from it. An export
 draws the 3D picture of a hold once. The sound is silent in it, and goes on as if the pause were not there.
 
-A hold can carry a card (`HoldCard`): who is left, or how it ended since a demo time. What is on it is not stored, it comes from the
-demo when it is drawn. Versions before 3.8 drop the holds of saved edits and keep the rest.
+A hold can carry a card (`HoldCard`): who is left, or how it ended. What is on it is not stored, it comes from the demo when it is
+drawn. A card with how it ended tells of the round of the pause with who is left before it in the same clip: who has fallen since
+then, and the kills that the clip has shown (`countsFrom` in `src/clips/plan.ts`). Versions before 3.8 drop the holds of saved edits
+and keep the rest.
+
+A hold at the end of a clip (`closingHold`) is its last picture. It lies a thousandth of a second before the end, goes along when the
+end is moved, and what is on up to that moment is on in it.
 
 ## The buildup
 
@@ -678,7 +683,8 @@ a line of faces, and a pause with how it ended. `buildupOf` in `src/highlights/b
   the round). One of 8 seconds or more is shown from above at up to 4x. Of one longer than 24 seconds only the end is shown, and of
   less when the clip gets longer than a minute.
 - In a clip that somebody has worked on everything stays: a camera that is there keeps its place, and a clip with speeds of its own
-  gets no fast waits.
+  gets no fast waits. When the moment of the pause is not in any of its parts, the picture stops at the beginning of the next one.
+  Only where the clip itself leaves a wait out, up to 5 seconds before that moment, the part before it goes on until after the map.
 
 On 2,892 clips of 32 demos no kill is seen from above or cut out, there are at least 2.4 seconds in the player's eyes before each,
 and no clip gets longer than 66 seconds.

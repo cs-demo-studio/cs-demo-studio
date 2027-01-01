@@ -9,8 +9,8 @@ All notable changes to this project are listed here. The format is based on
 
 - "Add buildup" on the Clips and the Edit screen shows what led to a clip, in one click. The clip begins earlier, the picture stops
   and shows who is left on both sides, and the map from above shows where everybody is. Long waits go by fast, and at the end the
-  picture stops once more and says how it ended. All of it are ordinary edits that can be moved, changed or taken off, and one step
-  to undo.
+  picture stops once more and says how it ended. All of these are ordinary edits that can be moved, changed or taken off, and together
+  they are one step to undo.
 - A camera from above. It shows the map from high up with everybody who is alive, their health and the bomb, and can come down into
   the player's eyes at its end. It is the sixth picture of the cameras, and the key 6.
 - Pauses. The picture stands still for up to 10 seconds: alone, with who is left on both sides, or with how it ended. They have a

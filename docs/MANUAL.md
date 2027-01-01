@@ -140,7 +140,7 @@ picked clip on the Clips screen and at the top of the clip on the Edit screen, a
 - A line of faces at the top says who is still alive, with a skull on everybody who has fallen.
 - At the end the picture stops once more and says how it ended.
 
-All of that are ordinary edits. You can move, change or take off each of them, **Undo** takes everything out again in one step, and
+All of these are ordinary edits. You can move, change or take off each of them, **Undo** takes everything out again in one step, and
 what you have done in the clip before stays. In a demo that a player recorded, and not an HLTV, the health of the enemies and the
 places of most of them are not known. They are left out.
 

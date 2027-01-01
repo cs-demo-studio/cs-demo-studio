@@ -9,7 +9,7 @@
 import type { DemoTimeline } from '../contract/types.ts';
 import { aboveAngle, aboveAt, type AboveView } from '../clips/above.ts';
 import { keptCanvas } from '../core/canvas.ts';
-import { clockAt, fighterAt, inOrder, killsText, resultAt, situationAt, type Clock, type Fallen, type Fighter, type Side } from './situation.ts';
+import { clockAt, fighterAt, hasLeft, inOrder, killsText, resultAt, situationAt, type Clock, type Fallen, type Fighter, type Side } from './situation.ts';
 import type { HudSprites } from './sprites.ts';
 
 type Ctx = CanvasRenderingContext2D;
@@ -49,9 +49,10 @@ export interface PauseOptions {
   /** Seconds of video since it began, and how many there are. */
   into: number;
   seconds: number;
-  /** It shows how it ended, of what began at this demo time; the kills of the player count `from` the beginning of the clip. */
+  /** It shows how it ended, of what began at this demo time (CountsFrom in src/clips/plan.ts). */
   since?: number;
-  from?: number;
+  asked?: boolean;
+  shown?: readonly { start: number; end: number }[];
 }
 
 const clamp01 = (x: number): number => Math.min(1, Math.max(0, x));
@@ -192,7 +193,7 @@ export class StoryGraphics {
 
   /** Darkens the picture that is there and draws the situation over it, or how it ended. */
   pause(g: Ctx, w: number, h: number, tl: DemoTimeline, o: PauseOptions): void {
-    const end = o.since === undefined ? null : resultAt(tl, o.slot, o.since, o.time, o.from), s = end?.before ?? situationAt(tl, o.slot, o.time);
+    const end = o.since === undefined ? null : resultAt(tl, o.slot, o.since, o.time, o.shown, o.asked), s = end?.before ?? situationAt(tl, o.slot, o.time);
     if (!s) return;
     g.save();
     const { W, H } = this.begin(g, w, h), t = o.into, leave = end ? 1 : clamp01((o.seconds - t) / 0.2), come = out3(t / 0.22) * leave;
@@ -364,7 +365,7 @@ export class StoryGraphics {
         this.text(g, `${Math.round(o.speed)}x`, 138, 72, 42, '#fff');
       }
       if (clock) this.clock(g, clock, W - 50, 32, 50);
-      this.faces(g, W, tl, o.slot, o.time, o.since);
+      this.faces(g, W, H > W * 1.2, tl, o.slot, o.time, o.since);
     }
     g.restore();
   }
@@ -400,12 +401,12 @@ export class StoryGraphics {
   /** The line on top of the picture: the faces of both sides, and a skull on everybody who has fallen in this round. */
   left(g: Ctx, w: number, h: number, tl: DemoTimeline, o: { time: number; slot: number; since: number }): void {
     g.save();
-    const { W } = this.begin(g, w, h);
-    this.faces(g, W, tl, o.slot, o.time, o.since);
+    const { W, H } = this.begin(g, w, h);
+    this.faces(g, W, H > W * 1.2, tl, o.slot, o.time, o.since);
     g.restore();
   }
 
-  private faces(g: Ctx, W: number, tl: DemoTimeline, slot: number, time: number, since?: number): void {
+  private faces(g: Ctx, W: number, upright: boolean, tl: DemoTimeline, slot: number, time: number, since?: number): void {
     const team = tl.teamAt(slot, time), round = tl.roundAt(time);
     if ((team !== 'T' && team !== 'CT') || !round) return;
     const start = Math.max(since ?? beginOf(tl, slot, time), round.startTime), side = (t: Side): Fighter[] => tl.aliveAt(t, start).flatMap((s) => fighterAt(tl, s, start, false) ?? []);
@@ -414,9 +415,10 @@ export class StoryGraphics {
     const ours = side(team).sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot) || a.slot - b.slot), theirs = inOrder(side(team === 'T' ? 'CT' : 'T'), tl, start);
     const size = 74, gap = 10, total = (ours.length + theirs.length) * (size + gap) - 2 * gap + 70;
     let x = W / 2 - total / 2;
-    const y = 22, one = (f: Fighter): void => {
+    // (in an upright picture there is no room for it between the radar and the kill feed: under them)
+    const y = upright ? 210 : 22, one = (f: Fighter): void => {
       // (somebody the bomb took is gone without a kill, and so is somebody who has left: that one has not fallen)
-      const p = this.picture(f), left = !alive.has(f.slot) && !fell.has(f.slot) && !playing(tl, f.slot, time), at = fell.get(f.slot) ?? (alive.has(f.slot) ? undefined : time - 1), [fx, fy] = FACE[p?.name ?? ''] ?? [0.5, 0.13], image = p && (at === undefined ? p.image : this.grey(p.name));
+      const p = this.picture(f), left = !alive.has(f.slot) && !fell.has(f.slot) && hasLeft(tl, f.slot, start, time), at = fell.get(f.slot) ?? (alive.has(f.slot) ? undefined : time - 1), [fx, fy] = FACE[p?.name ?? ''] ?? [0.5, 0.13], image = p && (at === undefined ? p.image : this.grey(p.name));
       g.save();
       g.beginPath(); g.rect(x, y, size, size); g.clip();
       g.fillStyle = 'rgba(0,0,0,.6)';
@@ -432,8 +434,6 @@ export class StoryGraphics {
     theirs.forEach(one);
   }
 }
-
-const playing = (tl: DemoTimeline, slot: number, time: number): boolean => { const t = tl.teamAt(slot, time); return t === 'T' || t === 'CT'; };
 
 /** When what the line of faces shows began: the last moment before `time` at which his side lost somebody, else the start of the round. */
 function beginOf(tl: DemoTimeline, slot: number, time: number): number {

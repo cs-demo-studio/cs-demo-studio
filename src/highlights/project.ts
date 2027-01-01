@@ -1376,9 +1376,10 @@ export class Project {
       const from = Math.max(lo, p.outStart), to = Math.min(hi, p.outEnd);
       const item = this.item(p.clip.id);
       if (!item || to - from < 0.02) continue;
-      const start = p.demoAt(from - p.outStart), last = p.momentAt(to - p.outStart);
-      // (marked while the demo stands still: the shortest stretch that is on meanwhile)
-      const end = last.into > 0 && last.demo - start < MIN_PIECE ? Math.min(item.end, last.demo + MIN_PIECE) : last.demo;
+      const last = p.momentAt(to - p.outStart);
+      let start = p.demoAt(from - p.outStart), end = last.demo;
+      // (marked while the demo stands still: the shortest stretch that is on meanwhile. At the end of the clip it begins before the pause)
+      if (last.into > 0 && end - start < MIN_PIECE) { end = Math.min(item.end, end + MIN_PIECE); start = Math.max(item.start, Math.min(start, round3(end - MIN_PIECE))); }
       if (end - start >= MIN_PIECE / 2) spans.push({ item, start, end });
     }
     return spans;

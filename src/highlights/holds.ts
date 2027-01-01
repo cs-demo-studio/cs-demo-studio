@@ -63,6 +63,11 @@ export function closingHold(it: { end: number; speed?: SpeedLine }): Hold | null
   return it.speed?.holds?.find((h) => h.card?.kind === 'result' && h.time < it.end && it.end - h.time < 0.06) ?? null;
 }
 
+/** A range was cut to the demo it is opened in, `was` its end and `now` it is: a pause that stood at the end does so again. */
+export function keepAtEnd(speed: SpeedLine | undefined, was: number, now: number): void {
+  if (now !== was) for (const h of speed?.holds ?? []) if (h.time < was && was - h.time < (h.card?.kind === 'result' ? 0.06 : 0.002)) h.time = round3(now - 0.001);
+}
+
 /** The end of an item has moved: the pause that closes it goes along. */
 export function keepClosing(it: { end: number; speed?: SpeedLine }, closing: Hold | null): void {
   if (!closing) return;

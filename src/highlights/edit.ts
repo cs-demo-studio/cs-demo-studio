@@ -352,7 +352,7 @@ export const WHOLE_SLACK = 0.05;
 
 /**
  * An item has got longer than it `was`: an effect that is on the whole clip covers the new part as well, and a
- * camera that was on up to that edge stays on, as far as the next one. Nothing gets shorter here: an effect may
+ * camera that was on up to that edge stays on, as far as the next one, and so does the line of faces at the end. Nothing gets shorter here: an effect may
  * reach out of its item, and is back when the item is pulled out again. A path and a zoom with two keyframes or
  * more have their times from those.
  */
@@ -361,9 +361,9 @@ export function coverMore(it: Pick<MovieItem, 'start' | 'end' | 'effects'>, was:
   for (const e of it.effects) {
     if (isKeyed(e) && e.type !== 'focus' && e.keys.length >= 2) continue;
     const first = e.start <= was.start + WHOLE_SLACK && e.end > was.start, last = e.end >= was.end - WHOLE_SLACK && e.start < was.end;
-    const camera = e.type === 'camera', others = camera ? it.effects.filter((x) => x !== e && x.type === 'camera') : [];
+    const camera = e.type === 'camera', faces = e.type === 'alive', others = camera ? it.effects.filter((x) => x !== e && x.type === 'camera') : [];
     if (first && (last || camera)) e.start = Math.min(e.start, Math.max(it.start, ...others.filter((x) => x.end <= e.start + WHOLE_SLACK).map((x) => x.end)));
-    if (last && (first || camera)) e.end = Math.max(e.end, Math.min(it.end, ...others.filter((x) => x.start >= e.end - WHOLE_SLACK).map((x) => x.start)));
+    if (last && (first || camera || faces)) e.end = Math.max(e.end, Math.min(it.end, ...others.filter((x) => x.start >= e.end - WHOLE_SLACK).map((x) => x.start)));
   }
 }
 

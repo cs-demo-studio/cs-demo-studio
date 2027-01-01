@@ -21,6 +21,7 @@
 //
 // Whether two records hold the same work is told by workText: versions before 3.2 may go on working on a
 // demo that has its edits here by now, and they write a record anew also when nothing was done.
+import { keepAtEnd } from './holds.ts';
 import { crc32 } from '../clips/zip.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { coverageOf, multiKillLabel } from '../demo/analysis.ts';
@@ -504,6 +505,7 @@ export function readProject(saved: SavedProject, detected: readonly Highlight[],
     noteEdge(id, 'start', start, p.start);
     noteEdge(id, 'end', end, p.end);
     const speed = checkSpeedLine(p.speed);
+    keepAtEnd(speed, round3(p.end), end);
     const effects = (Array.isArray(p.effects) ? p.effects : []).map(readEffect).filter((e): e is HighlightEffect => !!e);
     return { start, end, effects, ...(speed ? { speed } : {}) };
   };
