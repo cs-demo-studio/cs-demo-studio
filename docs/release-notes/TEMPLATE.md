@@ -8,7 +8,7 @@ CS Demo Studio turns your Counter-Strike 1.6 demos into videos, without starting
 
 <a href="https://github.com/cs-demo-studio/cs-demo-studio/releases/download/v0.0.0/CS-Demo-Studio-Setup-0.0.0.exe"><img src="https://raw.githubusercontent.com/cs-demo-studio/cs-demo-studio/main/docs/images/download-installer.png" width="280" height="50" alt="Download the installer"></a>
 
-About 110 MB, for Windows 10 and 11. There is also a [portable zip](https://github.com/cs-demo-studio/cs-demo-studio/releases/download/v0.0.0/CS-Demo-Studio-0.0.0-portable.zip) that runs without installing: unpack all of it into a folder first. If you have the program already, it offers you this version by itself.
+About 110 MB, for Windows 10 and 11 (64-bit). There is also a [portable zip](https://github.com/cs-demo-studio/cs-demo-studio/releases/download/v0.0.0/CS-Demo-Studio-0.0.0-portable.zip) that runs without installing: unpack all of it into a folder first. If you have the program already, it offers you this version by itself.
 
 ## What you need
 

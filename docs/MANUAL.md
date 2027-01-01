@@ -181,8 +181,10 @@ other settings there are for exports only. Nothing lands in your video folder. C
 
 A smaller copy goes along, 1280x720 or 960x720, with 60 frames a second, or with 30 when the clip is longer than about two minutes.
 It needs only about 4 Mbit/s, and the large video 10. The page of the clip begins with the large one. When the connection is too slow
-for that, it goes on with the smaller one at the same place, and the button **1080p** under the video changes between them. Whoever
-has chosen 720p there gets it for every clip on that device, until they press the button again. Discord plays the large one, and the
+for that, it goes on with the smaller one at the same place, and the next clips in that tab begin with the smaller one for ten
+minutes. In a browser that is set to save data, every clip begins with it. The button **1080p** under the video changes between them.
+Whoever has chosen 720p there gets it in that browser for every clip that has a smaller copy, until they press the button again. (The
+ones of up to about 40 seconds that were shared with version 3.6.0 have none.) The chat of Discord plays the large one, and the
 smaller one of a clip of more than about 40 seconds. The download is always the large one. When the program cannot make the smaller
 copy, a clip of up to about 40 seconds goes without it.
 
@@ -193,8 +195,9 @@ by itself for a while and then asks you. **Try again** does not make the video o
 To change the title or the tick of a clip that is on the site, or to delete it, open its page while you are signed in there and
 click **Change or delete**. Your picture or letter at the top right of the site opens a menu: **Your clips** there shows all of them.
 
-You stay signed in until you press **Sign out**, in that window or in Settings, or change your password on the site. What exactly
-goes to the site is in [Is it safe?](SAFETY.md#sharing-a-clip)
+You stay signed in until you press **Sign out**, in that window or in Settings, change your password on the site, or press
+**Disconnect** under **Programs** in your account there. When the program has not used the site for a year, you sign in again, too.
+What exactly goes to the site is in [Is it safe?](SAFETY.md#sharing-a-clip)
 
 ## Keyboard shortcuts
 
