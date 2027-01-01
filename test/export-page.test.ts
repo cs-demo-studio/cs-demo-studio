@@ -214,12 +214,25 @@ test('... also when they are the last ones, and the encoder is done with all of 
 });
 
 test('it goes away twice', async () => {
-  view.drawMs = 5;
-  for (const n of [40, 260]) before(n, () => { card.take({ all: true, heard: 20 }); setTimeout(() => card.give(), 900); });
-  const r = await run({ seconds: 6 });
-  complete(r, 360);
-  nothingBlack();
-  assert.equal(encoding.made.length, 3);
+  for (const processor of [false, true]) {
+    reset();
+    forgetEncoders();
+    if (processor) onlySoftware();
+    view.drawMs = 5;
+    for (const n of [40, 260]) before(n, () => { card.take({ all: true, heard: 20 }); setTimeout(() => card.give(), 900); });
+    const r = await run({ seconds: 6 });
+    complete(r, 360);
+    nothingBlack();
+    assert.equal(encoding.made.length, 3);
+    // (the encoder of the card may be what takes it down. The one of the processor is not, and that says nothing about the card's)
+    assert.equal(r.result!.note, processor ? undefined : PROCESSOR_NOTE);
+    encoding.supports = () => true;
+    encoding.made = [];
+    view.onRender = null;
+    forgetEncoders();
+    complete(await run());
+    assert.deepEqual(encoding.made.map((e) => e.hardware), [processor]);
+  }
 });
 
 /** An export that stands still because the disk does: 48 MB wait for it. `meanwhile` runs then. Returns how many
@@ -361,7 +374,7 @@ test('it goes away again and again at the same picture: that ends too', async ()
 
 test('the card\'s encoder takes the whole graphics process down: after the second time the processor makes the video', async () => {
   // (the third time would be the end of the 3D view)
-  for (const crashes of [0, 100]) {
+  for (const crashes of [0, 100, 150]) {
     reset();
     forgetEncoders();
     encoding.hardware = { crashes };
@@ -502,7 +515,7 @@ test('no other encoder: the first error, with what may help', async () => {
   forgetEncoders();
   encoding.supports = (c) => c.hardwareAcceleration === 'prefer-hardware';
   encoding.hardware = { crashes: 50 };
-  failed(await run(), 'The video encoder failed: the graphics card restarted under it twice. Try again; if it happens again, a driver update may help.');
+  failed(await run(), 'The video encoder failed: the graphics card restarted under it. Try again; if it happens again, a driver update may help.');
   failed(await run(), /^This PC has no video encoder the program can use, so the video cannot be made\. Start the program again/);
   assert.equal(card.restarts, 2);
 });

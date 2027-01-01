@@ -125,7 +125,7 @@ const UNSURE_MS = 120_000;
 let era = 0;
 
 /** Kept for as long as the window is open, so both also hold when the page is loaded anew: the graphics
- *  card's encoder is out; how many of its tries took the graphics card down. */
+ *  card's encoder is out; how often the graphics card restarted under it. */
 const OUT_KEY = 'kzds.hardwareEncoderOut', CRASHES_KEY = 'kzds.hardwareEncoderCrashes';
 const kept = new Map<string, string>();
 export function keep(key: string, value: string): void {
@@ -153,11 +153,25 @@ export function leaveHardware(): void {
   forgetEncoders();
 }
 
-function findOut(width: number, height: number, fps: number, crf: number, allowHardware: boolean): Promise<Found> {
+/** The graphics process restarted while an encoder of the card was tried or at work, so that may be what takes it down. The
+ *  second time is enough, whichever videos that were: after the third one there is no 3D view until the program is started
+ *  again. Returns whether the card's encoder is out now. */
+export function hardwareCrashed(): boolean {
+  const crashes = Number(recall(CRASHES_KEY)) + 1;
+  keep(CRASHES_KEY, String(crashes));
+  if (crashes >= 2) leaveHardware();
+  return crashes >= 2;
+}
+
+function findOut(width: number, height: number, fps: number, crf: number, allowHardware: boolean, crashed?: () => void): Promise<Found> {
   const key = `${width}x${height}@${fps}/${crf}/${allowHardware ? 'hw' : 'sw'}`;
   const known = found.get(key);
   if (known && performance.now() < known.until) return known.answer;
-  const answer = findH264(width, height, fps, crf, allowHardware).catch((err: unknown): Found => { console.warn('[export] H.264 check failed', err); return { choice: null, unsure: true }; });
+  const answer = findH264(width, height, fps, crf, allowHardware).catch((err: unknown): Found => {
+    console.warn('[export] H.264 check failed', err);
+    if (err instanceof CutOff && err.hardware) { hardwareCrashed(); crashed?.(); }
+    return { choice: null, unsure: true };
+  });
   const entry = { answer, until: Infinity };
   found.set(key, entry);
   void answer.then((f) => {
@@ -169,9 +183,9 @@ function findOut(width: number, height: number, fps: number, crf: number, allowH
 
 /** The first H.264 configuration that encodes on this machine for this size and frame rate, or
  *  null (no WebCodecs or no H.264 encoder). Remembered per size, rate and quality. `allowHardware`
- *  false skips the hardware encoder. */
-export async function pickH264(width: number, height: number, fps: number, crf = 18, allowHardware = true): Promise<H264Choice | null> {
-  return (await findOut(width, height, fps, crf, allowHardware)).choice;
+ *  false skips the hardware encoder. `crashed`: what else to do when trying that one takes the graphics card down. */
+export async function pickH264(width: number, height: number, fps: number, crf = 18, allowHardware = true, crashed?: () => void): Promise<H264Choice | null> {
+  return (await findOut(width, height, fps, crf, allowHardware, crashed)).choice;
 }
 
 async function findH264(width: number, height: number, fps: number, crf: number, allowHardware: boolean): Promise<Found> {
@@ -266,6 +280,8 @@ type Flat = Pick<OffscreenCanvas, 'getContext'> | HTMLCanvasElement;
 /** The graphics card went away in the middle of a try: that ends the search, for what is found out meanwhile
  *  means nothing. */
 class CutOff extends Error {
+  /** It was the card's own encoder that was tried, so that may be what took the card away. */
+  hardware = false;
   constructor() { super('the graphics card restarted'); }
 }
 
@@ -275,19 +291,14 @@ function stillThere(...canvases: Flat[]): void {
 }
 
 /** A try has failed: throws CutOff when it was the graphics card that went away. The card's own encoder says
- *  that it failed a moment before the page hears of that. And it may be what takes the card down: the second
- *  time is enough then, for after the third one there is no 3D view until the program is started again. */
+ *  that it failed a moment before the page hears of that. */
 async function cutOff(err: unknown, hardware: boolean, canvas: Flat): Promise<void> {
   for (let looks = 0; !(err instanceof CutOff); looks++) {
     if (!hardware || looks > 2) return;
     if (looks) await pause(NEWS_MS / 2);
     try { stillThere(canvas); } catch (e) { err = e; }
   }
-  if (hardware) {
-    const crashes = Number(recall(CRASHES_KEY)) + 1;
-    keep(CRASHES_KEY, String(crashes));
-    if (crashes >= 2) leaveHardware();
-  }
+  err.hardware = hardware;
   throw err;
 }
 
