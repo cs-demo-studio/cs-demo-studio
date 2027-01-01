@@ -52,9 +52,11 @@ This is how the movie at the top was made: one play, four cameras.
 
 Somebody who was not in the match does not know how many are still alive, or where. Click a clip and then **Add buildup...**: the
 picture stops and shows everybody who is alive, with their health and weapons, and the map from above shows where they are. Long
-waits go by fast, and at the end you see how the round went.
+waits go by fast. At the end you see the kills and who died, and in a clutch how the round went. You can leave out any part of it,
+or take all of it off again.
 
-In a demo of your own the program does not know the health of the enemies, nor where most of them are. It leaves both out.
+In a demo of your own the program knows only the players who were near you. It leaves out the weapon and the place of the others, and
+the health of every enemy.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/buildup.jpg">

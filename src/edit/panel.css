@@ -151,6 +151,11 @@
 .ep .ep-num { width: 100%; height: 20px; padding-bottom: 1px; text-align: right; font-variant-numeric: tabular-nums; }
 .ep-note { margin: 2px 0 0 calc(var(--name) + 8px); color: var(--DimBaseText); font-size: 11px; line-height: 14px; }
 .ep-says { color: var(--DimBaseText); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the parts of a buildup: a tick, what it is or why it is not there, and the way to its settings */
+.ep-part { display: grid; grid-template-columns: 124px minmax(0, 1fr) auto; align-items: center; column-gap: 8px; min-height: 20px; }
+.ep .ep-part > .vg-button { width: 64px; height: 18px; margin-right: 4px; }
+.ep-part ~ .ep-note { margin: 4px 0 0; }
+.ep-part > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--DimBaseText); }
 .ep-choice, .ep-checks { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-width: 0; }
 .ep-choice .vg-button { height: 22px; }
 .ep-choice .vg-button + .vg-button { margin-left: -1px; }

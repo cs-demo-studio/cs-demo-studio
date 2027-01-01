@@ -2,6 +2,7 @@
 // is opened again is the one that was saved, field by field, also after a day on which the search found
 // nothing or only a shorter copy of the demo was there, and undo and redo go through the same states.
 //   node test/edits-random.test.ts [sequences] [seed]
+import { BUILDUP_PARTS } from '../src/highlights/buildup.ts';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import type { DemoTimeline } from '../src/contract/types.ts';
@@ -69,6 +70,9 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
     movePause: () => { const q = it?.speed?.holds?.length ? pick(it.speed.holds) : null; if (it && q) p.changeHold(it.id, q.id, chance(0.5) ? { time: q.time + (rnd() - 0.5) * 2 } : { seconds: 1 + rnd() * 5 }); },
     removePause: () => { const q = it?.speed?.holds?.length ? pick(it.speed.holds) : null; if (it && q && chance(0.3)) p.removeHold(it.id, q.id); },
     buildup: () => it && p.addBuildup(it.clipId),
+    buildupPart: () => it && p.setBuildupPart(it.clipId, pick(BUILDUP_PARTS), chance(0.5)),
+    buildupOff: () => it && p.takeOffBuildup(it.clipId),
+    copyBuildup: () => it && chance(0.5) && p.copyBuildup(it.clipId),
     setCamera: () => setCamera(p, app.timeline as DemoTimeline, pick(CAMERAS), it && chance(0.3) ? { item: it, slot: 1 + Math.floor(rnd() * 8) } : {}),
     removeCamera: () => removeCamera(p, chance(0.5) ? it : null),
     nudgeCamera: () => { nudgeCamera(p, (rnd() - 0.5) * 2, it); },

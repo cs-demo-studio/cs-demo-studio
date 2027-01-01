@@ -54,7 +54,7 @@ from them, with optional editing tools. It looks like CS 1.6's own menus (VGUI2 
   - Edit (`src/edit/`): the movie timeline (`timeline.ts`) shows the kept clips one after another
     in movie time. It is magnetic: positions come from the render plan, so after a split, trim,
     delete or reorder everything closes up, and an item's effects and markers move with it. Under
-    the clips, one lane each for camera, zoom, focus, speed, x-ray, hidden HUD and motion blur;
+    the clips, one lane each for camera, zoom, focus, speed, pauses, x-ray, hidden HUD, motion blur and the row of faces;
     between clips, the transition into each (hard cut by default, crossfade, fade to black, whip
     pan, zoom punch, glitch). Kills, deaths and bomb moments of each clip's player are marked. The
     side panel (`panel.ts`) has the order of the clips, the cameras of the picked clip as a strip
@@ -193,7 +193,8 @@ electron/       installed program
 src/hud/, src/audio/    CS 1.6 HUD and game sound
   situation.ts, story.ts  what the graphics over a clip say, and how they are drawn
 src/highlights/ highlight detection, the project (clips, movie, undo, saving), the Clips screen
-  buildup.ts, holds.ts    what led to a clip, laid on it as edits; the pauses of a speed line
+  buildup.ts, buildupedits.ts  what led to a clip; the same laid on it as edits, its parts off and on
+  holds.ts, pieces.ts     the pauses of a speed line; one piece becomes two, two become one
 src/edit/       the Edit screen
   panel.ts, controls.ts, pics.ts    the side panel, its controls and its small pictures
   rows.ts, settings.ts    the lines of its board (names, colours, places) and their settings
@@ -661,12 +662,12 @@ speed of such a stretch is the one before it and never 0, because the step from 
 draws the 3D picture of a hold once. The sound is silent in it, and goes on as if the pause were not there.
 
 A hold can carry a card (`HoldCard`): who is left, or how it ended. What is on it is not stored, it comes from the demo when it is
-drawn. A card with how it ended tells of the round of the pause with who is left before it in the same clip: who has fallen since
-then, and the kills that the clip has shown (`countsFrom` in `src/clips/plan.ts`). Versions before 3.8 drop the holds of saved edits
-and keep the rest.
+drawn. A card with how it ended tells of the round of the pause with who is left before it in the same clip: who has died since then,
+and the kills that the clip has shown (`countsFrom` in `src/clips/plan.ts`). How the round went is only on it when the round is over.
+Versions before 3.8 drop the holds of saved edits and keep the rest.
 
-A hold at the end of a clip (`closingHold`) is its last picture. It lies a thousandth of a second before the end and goes along when the
-end is moved. No demo comes after it, so an effect is on in all of it or not at all. What is on up to that moment is on in it. Dragged
+A hold at the end of a clip is its last picture and lies a thousandth of a second before the end. One with how it ended (`closingHold`)
+goes along when the end is moved, any other stays at its moment. No demo comes after it, so an effect is on in all of it or not at all. What is on up to that moment is on in it. Dragged
 or marked past the middle of the hold an effect goes to the end of the clip, otherwise it stops just in front of the hold
 (`BEFORE_CLOSE`).
 
@@ -674,23 +675,45 @@ or marked past the middle of the hold an effect goes to the end of the clip, oth
 
 "Add buildup" (`Project.addBuildup`) lays what led to a clip on it: a pause with who is left, the map from above, long waits fast,
 a line of faces, and a pause with how it ended. `buildupOf` in `src/highlights/buildup.ts` works it out from the demo, and
-`withBuildup` turns it into ordinary edits, so nothing in the saved data says that a clip has one. `BUILDUP` has the numbers.
+`src/highlights/buildupedits.ts` lays it on the clip as ordinary edits, so nothing in the saved data says that a clip has one. `BUILDUP`
+has the numbers.
 
 - The moment that counts is when the last one of the team falls (`leftAlone`), as long as nobody else falls between that and the
   clip. The clip then begins before the last ones fall. Without such a moment the picture stops soon after the clip has begun, early
   enough for the map and 2.5 seconds in the player's eyes before the first fight.
 - The map comes right after the pause. When the fight goes on at once there is no time for it: then 0.3 seconds of the demo play at
-  a tenth of the speed, which are three seconds of video.
+  a tenth of the speed, which are three seconds of video. When the next shot or kill comes within 0.4 seconds there is no map (64 of the
+  clips below, 39 of the 245 clutches).
 - A wait is what lies between two things the clip is about (a kill with the shots that lead to it, the work with the bomb, the end of
-  the round). One of 8 seconds or more is shown from above at up to 4x. Of one longer than 24 seconds only the end is shown, and of
-  less when the clip gets longer than a minute.
-- In a clip that somebody has worked on everything stays: a camera that is there keeps its place, and a clip with speeds of its own
-  gets no fast waits. When the moment of the pause is not in any of its parts, the picture stops at the beginning of the next one.
-  Only where the clip itself leaves a wait out, up to 5 seconds before that moment, the part before it goes on until after the map.
-  A kill that is shown once more, before the clip, after it or in the middle, is no part of the story (`toldOnce`).
+  the round). The 3 seconds next to each of them (4 after the map) are no part of it. One of 8 seconds or more, so between two kills at
+  least 14 seconds apart, is shown from above at up to 4x. Of a longer one only the last 24 seconds are shown, and only the last 16 or
+  10 when the clip gets longer than a minute.
+- A kill that is shown once more, before the clip, after it or in the middle, is no part of the story (`toldOnce`).
 
-On 2,892 clips of 32 demos no kill is seen from above or cut out, there are at least 2.4 seconds in the player's eyes before each,
-and no clip gets longer than 66 seconds.
+On 2,892 clips of 32 demos no kill is seen from above or cut out, and no clip gets longer than 66 seconds. Between the map or a wait and
+the next kill there are at least 2.5 seconds in the player's eyes. Only after the map in slow time it can be less: in 183 clips, 0.26
+seconds at the least.
+
+**Its parts** (`BuildupPart`: the pause with who is left, the map, the fast waits, the row of faces, the pause with how it ended) go off and
+on one by one and all at once (`Project.setBuildupPart`, `takeOffBuildup`). Which ones a clip has is read from its edits (`partsIn`), so a
+pause that somebody has put there by hand counts as well, and nothing more is saved. Without the pause and the map the clip begins where
+it did, without the fast waits it leaves out what it did before, and without the last pause it ends where it did. With no part at all it
+is the raw clip again. The parts that were ticked last are kept in the browser storage for the next buildup.
+
+**A clip that somebody has worked on** gets the same buildup as one that nobody has touched, whichever parts it had before
+(`changeBuildup`). One with nothing but a buildup in it is laid out anew. In any other one the pieces are fitted to what the buildup shows
+with these parts: what it does not show any more is left out (`leaveOut`), and what it shows more comes in (`bringIn`). A piece begins
+earlier or ends later, one becomes two, or two become one (`src/highlights/pieces.ts`). After that the cameras, the speeds and the pauses
+that are different are taken out and put in. What somebody has done in the clip stays:
+
+- An edge that somebody has moved stays where it is: one that neither the clip has as it was found nor any buildup gives it (`knownOf`).
+- A wait in which somebody has something (a marker, a pause, a camera, another effect or another speed) is not left out.
+- A camera keeps its place, and a wait goes by fast only where the clip has normal speed. Where there is no room for a part the clip is as
+  it is without that part, and its tick is grey.
+- When the moment of the pause is in none of the pieces, the picture stops at the beginning of the next one.
+
+`Project` keeps each change in mind for as long as the demo is open (`PartsChange`). What is taken off and put on again has its changes
+back, as long as nothing else was done in the clip, and a clip that was trimmed before it got its buildup has that trim again without it.
 
 **The map from above** (`src/clips/above.ts`, `src/render/above.ts`) is a camera 24,000 units up that looks straight down, so the map
 looks flat. Its way over a span is worked out once: everybody alive is in the picture, the map is turned by a quarter when that fits
@@ -703,7 +726,8 @@ draws a line round every floor.
 **The graphics** (`src/hud/story.ts`) are drawn on the clip's own picture, after the HUD, so a transition takes them along. They use
 what the person's game has: the digits and icons of the HUD and the pictures of the team menu (`gfx/vgui/*.tga`). What is missing
 there is left out, and so is what the demo does not know (`src/hud/situation.ts`): in a player's own recording that is the health of
-the enemies, and where most of them are. The line of faces ends above the first line of the kill feed. In an upright picture it stands
+the enemies, and the place and the weapon of everybody who was not sent to the recorder at that moment (most of the enemies, about half
+of the team). The HUD setting of an export does not touch these graphics. The line of faces ends above the first line of the kill feed. In an upright picture it stands
 under the radar and the kill feed.
 
 ## Motion blur and depth of field
@@ -1902,7 +1926,7 @@ frame back / forward, Escape clears the marks. Edit: J / K / L play backwards / 
 doubles the speed), Left/Right or comma / period one frame, Shift+Left/Right previous/next mark,
 Up/Down previous/next clip edge, Home/End, I / O range for new effects, Q / W trim the start / end of
 the clip under the playhead to the playhead, S split, M marker, Delete or Backspace takes off what is
-picked (clip, effect, key, speed point, marker, camera, transition), Escape clears the picks and the
+picked (clip, effect, key, speed point, pause, marker, camera, transition, buildup), Escape clears the picks and the
 range, F fly camera on / off, C camera key at the playhead (fly camera on), V field of view key at the
 playhead (fly camera off), G focus key, R speed point and P pause at the playhead, N new camera at the playhead
 or on the range, 1 to 6 the camera at the playhead (first person, victim's eyes, follow, orbit, path, from above).

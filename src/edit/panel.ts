@@ -15,8 +15,8 @@
 // drawn anew when something changes, and the control that had the keyboard has it again (data-k).
 import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
-import { el, fmtLength, vgButton } from '../clips/dom.ts';
-import { BUILDUP_TITLE, NO_BUILDUP_TITLE } from '../highlights/buildup.ts';
+import { el, fmtLength, vgButton, vgCheck } from '../clips/dom.ts';
+import { BUILDUP_PARTS, BUILDUP_TITLE, NO_BUILDUP_TITLE, type BuildupPart } from '../highlights/buildup.ts';
 import { roundText } from '../highlights/edit.ts';
 import type { Project } from '../highlights/project.ts';
 import type { Thumbs } from '../highlights/thumbs.ts';
@@ -144,7 +144,7 @@ export class EditPanel {
     if (this.followPlayhead()) { p.emit(); return; }
     this.followPick();
     if (this.join && !(p.items().findIndex((x) => x.id === this.join) > 0)) this.join = null;
-    const mine = this.item(), key = JSON.stringify([this.app.timeline ? 1 : 0, p.ready, p.waitText, p.exporting, p.items(), !!mine && p.canStartOver(mine.clipId), p.range, p.sel, p.fly, p.outTime().toFixed(2), mine && this.timeOf(mine).toFixed(3), this.scope, this.open, this.join]);
+    const mine = this.item(), key = JSON.stringify([this.app.timeline ? 1 : 0, p.ready, p.waitText, p.exporting, p.items(), !!mine && p.canStartOver(mine.clipId), p.range, p.sel, p.fly, p.outTime().toFixed(2), mine && this.timeOf(mine).toFixed(3), this.scope, this.open, p.buildupOpen, this.join]);
     const drawn = p.items().flatMap((it) => [it, ...it.effects]);
     if (key === this.key && drawn.length === this.drawnFor.length && drawn.every((x, i) => x === this.drawnFor[i])) return;
     this.key = key;
@@ -309,7 +309,7 @@ export class EditPanel {
   /** Pick the transition into an item, or none. */
   private pickJoin(id: string | null): void {
     const p = this.project, item = id ?? this.item()?.id;
-    if (id) { p.openRow = null; this.app.pause(); }
+    if (id) { p.openRow = null; p.buildupOpen = false; this.app.pause(); }
     if (item) this.choose({ kind: 'item', id: item, by: 'panel' }, { join: id });
     p.emit();
   }
@@ -340,7 +340,7 @@ export class EditPanel {
     const into = this.join ? p.item(this.join) : null, items = p.items(), at = this.placeNow(item, clip), reelAt = this.el.querySelector('.ep-reelstrip')?.scrollLeft ?? 0, boardAt = this.el.querySelector('.ep-boardbox')?.scrollLeft ?? 0;
     const reel = this.keep('reel', [items.map((it) => [it.id, it.transitionIn, fmtLength(p.itemOutLength(it))]), item.id, this.join, p.exporting], [clip, ...items], () => this.reel(item));
     const board = this.keep('board', [item, p.outOf(item.id, item.start).toFixed(1), at.scope, at.n, at.range, at.part && [at.part.start, at.part.end, at.part.effect?.id], this.apart(item, at).map((x) => x?.start), this.open, p.exporting, !!this.app.hud?.killIcon('ak47', false)], [item, clip, ...item.effects], () => this.board(item, clip));
-    refill(this.el, reel.el, this.title(item, clip), this.cameras(item, clip), board.el, into ? this.joinBox(into) : this.box(item, clip), this.foot(item));
+    refill(this.el, reel.el, this.title(item, clip), this.cameras(item, clip), board.el, into ? this.joinBox(into) : p.buildupOpen ? this.buildupBox(item, clip) : this.box(item, clip), this.foot(item));
     if (reel.made) this.show(this.el.querySelector<HTMLElement>('.ep-reelstrip'), into ? '.ep-join.is-on' : '.ep-clip.is-on', reelAt, 30);
     if (board.made) this.show(this.el.querySelector<HTMLElement>('.ep-boardbox'), '.ep-bh.is-on', boardAt, 110);
     this.strip.needle();
@@ -470,6 +470,46 @@ export class EditPanel {
     return this.frame(['Transition', el('span', null, `clip ${i} to clip ${i + 1}`)], [], tiles);
   }
 
+  /** The switch of a buildup, and a tick for each of its parts. */
+  private buildupBox(item: MovieItem, clip: Highlight): HTMLElement {
+    const p = this.project, on = p.buildupOn(clip.id), why = p.buildupWhy(clip.id), can = on.size > 0 || p.canBuildUp(clip.id);
+    const seconds = (kind: 'situation' | 'result'): string => { const h = p.items().filter((x) => x.clipId === clip.id).flatMap((x) => x.speed?.holds ?? []).find((x) => x.card?.kind === kind); return h ? `, ${h.seconds.toFixed(1)} s` : ''; };
+    const TEXT: Record<BuildupPart, [string, string]> = {
+      asked: ['Who is left', `The picture stops${seconds('situation')}`], map: ['Map from above', 'Where everybody is'], waits: ['Long waits fast', 'From above, up to 4x'],
+      faces: ['Players left', 'The row of faces at the top'], ended: ['How it ended', `The picture stops${seconds('result')}`],
+    };
+    const lines = BUILDUP_PARTS.map((part) => {
+      const [label, text] = TEXT[part], no = on.has(part) ? null : why[part], c = vgCheck(label, on.has(part), (v) => { this.app.pause(); p.setBuildupPart(clip.id, part, v); }, no ?? `${text}. Take the tick away to leave this out`);
+      c.input.disabled = p.exporting || !!no;
+      c.input.dataset.k = `buildup:${part}`;
+      const change = on.has(part) ? vgButton('Change', () => this.changePart(clip, part), { small: true, disabled: p.exporting, title: `The settings of this part: ${label}` }) : null;
+      if (change) change.dataset.k = `change:${part}`;
+      return el('div.ep-part', { class: no ? 'is-not' : null }, c.label, el('span', null, no ?? text), change);
+    });
+    const flip = vgButton(on.size ? 'Take off' : 'Put on', () => { this.app.pause(); if (on.size) p.takeOffBuildup(clip.id); else p.addBuildup(clip.id); }, {
+      small: true, disabled: p.exporting || !can, title: on.size ? 'Take the whole buildup off. What else you have done in this clip stays. Put on again it is as it was' : can ? 'Put it on again' : NO_BUILDUP_TITLE,
+    });
+    flip.dataset.k = 'flip';
+    const box = this.frame(['Buildup', el('span', null, on.size ? `of clip ${p.items().indexOf(item) + 1}` : 'off')], [flip], ...lines,
+      el('div.ep-note', null, on.size ? 'The next buildup gets the same parts.' : 'Put it on, or tick only what you want.'));
+    box.classList.toggle('is-off', !on.size);
+    return box;
+  }
+
+  /** To the settings of one part of a buildup. The playhead goes to where it can be seen. */
+  private changePart(clip: Highlight, part: BuildupPart): void {
+    const p = this.project, at = p.buildupPart(clip.id, part);
+    if (!at) return;
+    const { item, hold, effect } = at;
+    this.app.pause();
+    p.seekItem(item.id, at.demo, at.into);
+    // (of a long wait the speed is what counts: its camera has a bar of its own)
+    this.choose(hold ? { kind: 'hold', item: item.id, id: hold.id } : effect && part !== 'waits' ? { kind: 'effect', item: item.id, id: effect.id, by: 'panel' } : { kind: 'item', id: item.id, by: 'panel' },
+      { stretch: part === 'waits' ? { item: item.id, at: at.demo } : null });
+    this.open = hold ? 'pause' : part === 'waits' ? 'speed' : effect!.type;
+    p.emit();
+  }
+
   /** Play a transition, from a second before it to a second after it. */
   private playJoin(id: string): void {
     const p = this.project, i = p.items().findIndex((x) => x.id === id), before = p.pieceOf(p.items()[i - 1]?.id ?? ''), piece = p.pieceOf(id);
@@ -505,7 +545,8 @@ export class EditPanel {
     const what = again ? `kill ${killNumber(clip, again)} again` : clip.liveRound ? `round ${clip.liveRound}` : '';
     const out = p.itemOutLength(item), length = Math.abs(out - (item.end - item.start)) > 0.05 ? `${fmtLength(out)} (${fmtLength(item.end - item.start)} of the demo)` : fmtLength(out);
     const all = [clip.playerName, what, clip.badges.join(', '), `${kills.length} kill${kills.length === 1 ? '' : 's'}`, length].filter(Boolean).join(', ');
-    const build = vgButton('Add buildup', () => { this.app.pause(); p.addBuildup(clip.id); }, { title: p.hasBuildup(clip.id) ? 'This clip has its buildup. Undo or "Reset clip" takes it out again' : p.canBuildUp(clip.id) ? BUILDUP_TITLE : NO_BUILDUP_TITLE, disabled: !p.canBuildUp(clip.id) });
+    const has = p.hasBuildup(clip.id);
+    const build = vgButton(has ? 'Buildup' : 'Add buildup', () => { this.app.pause(); if (has) { p.openRow = null; p.buildupOpen = true; this.join = null; p.emit(); } else p.addBuildup(clip.id); }, { title: has ? 'What the buildup of this clip is made of, and the switch to take it off' : p.canBuildUp(clip.id) ? BUILDUP_TITLE : NO_BUILDUP_TITLE, disabled: p.exporting || !(has || p.canBuildUp(clip.id)) });
     build.dataset.k = 'buildup';
     return el('div.ep-title', null, el('div.ep-who', { title: all }, el('b', null, clip.playerName), el('span', null, what)), el('div.ep-acts', null, build, add, play));
   }
@@ -743,7 +784,7 @@ export class EditPanel {
 
   private foot(item: MovieItem | null): HTMLElement {
     const p = this.project, n = p.items().length, off = p.exporting;
-    const what = !item ? '' : this.join ? 'transition' : this.open ? ROW_LABEL[this.open] : '', copies = !!what && this.copyChoices().some((x) => x[1]), edited = !!item && p.canStartOver(item.clipId);
+    const what = !item ? '' : this.join ? 'transition' : p.buildupOpen ? 'buildup' : this.open ? ROW_LABEL[this.open] : '', copies = !!what && this.copyChoices().some((x) => x[1]), edited = !!item && p.canStartOver(item.clipId);
     // (a path is made of places on the map, and the other kill happened somewhere else)
     const flown = !!item && !this.join && this.open === 'camera' && this.camera(item)?.shot.effect?.mode === 'path';
     // (without clips the next step is to get some)
@@ -781,6 +822,7 @@ export class EditPanel {
   private copyChoices(): Choice[] {
     const p = this.project, item = this.item(), clip = p.clipOf(item), row = this.open, into = this.join ? p.item(this.join) : null;
     if (into) return [['Between all clips of the movie', p.items().length > 2 ? () => { p.setTransition(p.items().slice(1).map((x) => x.id), into.transitionIn); } : null]];
+    if (item && clip && p.buildupOpen) return [['Every clip of the movie', p.hasBuildup(clip.id) && p.items().some((x) => x.clipId !== clip.id) ? () => { p.copyBuildup(clip.id); } : null]];
     if (!item || !clip || !row) return [];
     // (what is shown once more has a camera and a speed for that: they stay)
     const own = row === 'camera' || row === 'speed', others = p.items().filter((it) => it !== item && !(own && isAgain(p.items(), it)));
@@ -861,6 +903,7 @@ export class EditPanel {
   private pickText(): string {
     const p = this.project, item = this.item(), clip = p.clipOf(item), row = this.open, into = this.join ? p.item(this.join) : null;
     if (into) return `Transition into clip ${p.items().indexOf(into) + 1}: ${TRANSITION_LABEL[into.transitionIn]}`;
+    if (item && clip && p.buildupOpen) return `Buildup of ${clip.playerName}'s clip: ${p.hasBuildup(clip.id) ? 'on' : 'off'}`;
     if (!item || !clip || !row) return '';
     if (row === 'camera') { const c = this.camera(item); return c ? `Camera: ${shotName(c.shot, clip.slot, this.name)}, ${(c.shot.end - c.shot.start).toFixed(1)} s` : ''; }
     const { part, place } = this.placeNow(item, clip);
@@ -872,6 +915,7 @@ export class EditPanel {
     const p = this.project, item = this.item(), row = this.open;
     if (!item || p.exporting) return false;
     if (this.join) return p.item(this.join)?.transitionIn !== 'cut';
+    if (p.buildupOpen) return p.hasBuildup(item.clipId);
     if (row === 'camera') { const c = this.camera(item); return !!c && canRemoveCamera(c); }
     return !!row && !!this.placeNow(item, p.clipOf(item)).part;
   }
@@ -881,6 +925,7 @@ export class EditPanel {
     const p = this.project, item = this.item(), row = this.open;
     if (!item || !this.somethingOn()) return;
     if (this.join) { p.setTransition(this.join, 'cut'); return; }
+    if (p.buildupOpen) { p.takeOffBuildup(item.clipId); return; }
     if (row === 'camera') { removeCamera(p, item, this.timeOf(item)); return; }
     const { place, part } = this.placeNow(item, p.clipOf(item));
     if (row && part) this.settings.turnOff(row, { item, place, part });

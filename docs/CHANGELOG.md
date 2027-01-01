@@ -7,27 +7,34 @@ All notable changes to this project are listed here. The format is based on
 
 ### Added
 
-- "Add buildup" on the Clips and the Edit screen shows with one click who is still alive, where they are and how the round ended. The
-  clip begins earlier, the picture stops and shows everybody who is still alive in both teams, and the map from above shows where they
-  are. Long waits go by fast, and at the end the picture stops once more and shows how the round went. All of these are ordinary edits
-  that can be moved, changed or removed, and together they are one step to undo.
+- "Add buildup" on the Clips and the Edit screen shows with one click who is still alive and where they are, and at the end who has
+  died. The clip begins earlier, the picture stops and shows everybody who is still alive in both teams, and the map from above shows
+  where they are. Long waits go by fast. At the end the picture stops once more and shows the kills and who has died, and how the round
+  went when it is over by then, as in every clutch.
+- A buildup can be taken off and put on again, and so can each of its five parts. Each part has its settings, such as how long the picture
+  stops. The next buildup gets the same parts, and the other clips of the movie can get them in one go. What somebody has done in the clip
+  stays.
 - A camera from above. It shows the map from high up with everybody who is alive, their health and the bomb. At its end it can go down
   to the player, until one sees through their eyes. Its key on the Edit screen is 6.
-- Pauses. The picture stands still, without sound, for up to 10 seconds. It can also show who is still alive in both teams, or how the
-  round ended. Pauses have a row of their own in the Edit panel and on the timeline, and the key P.
+- Pauses. The picture stands still, without sound, for up to 10 seconds. It can also show who is still alive in both teams, or the kills
+  and who has died since, with how the round went when it is over. Pauses have a row of their own in the Edit panel and on the timeline,
+  and the key P.
 - "Players left", a row of faces at the top of the picture: everybody who was alive when the effect began, with a skull on those who
   have died since.
 
-In a demo that a player recorded the program does not know the health of the enemies, nor where most of them are. It leaves both out.
+In a demo that a player recorded the program does not know the health of the enemies, nor the weapon and the place of players who were
+not near that player, which are most of the enemies. It leaves these out.
 
 Older versions of the program open such edits, too, but without the pauses, the camera from above and the row of faces. The rest is as
-it was.
+it was. When you change something there, they are gone from the saved edits as well.
 
 ### Fixed
 
 - In HLTV demos the program did not know who plants and who defuses the bomb, and in some of them it did not know anybody's health.
-  Now it does: the clip of a clutch shows the player planting or defusing, and the list of players has the health of everybody.
+  Now it does: the clip of a clutch shows the player planting or defusing, and the health is in the list of players and on the HUD,
+  also in a video. In demos that a player recorded it now knows nearly always who has defused the bomb.
 - A player who is the last one of their team already before anybody can move, in the freeze time, gets no clutch for that round any more.
+- On the Export screen the list had the length of a single clip without its slow motion. Now it is as long as in the video.
 
 ## [3.7.0] - 2027-01-01
 
