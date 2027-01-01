@@ -157,7 +157,8 @@ everything you had changed in it. **Copy buildup to...** gives the other clips o
 **Add camera** opens the box again.
 
 All of it is made of ordinary edits, so you can also move a pause or the map on the timeline and make them longer there. What you have done
-in the clip yourself stays, whether you take parts off or put them on. A wait does not go by fast where the clip has a speed of its own.
+in the clip itself stays, whether you take parts off or put them on. What you put into the time before it, or into a wait that it leaves out,
+goes with that part. A wait does not go by fast where the clip has a speed of its own.
 
 In a vertical video the teammates stand there without name, health and weapon, and in a 4:3 video too when all five are alive. In a demo
 file of the clip the game shows none of all this. This program shows it again when the `.studio.json` lies next to the demo.

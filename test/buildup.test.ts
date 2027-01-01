@@ -150,7 +150,8 @@ const camera = (p: DraftItem): EffectOf<'camera'>[] => p.effects.filter((e): e i
 test('a clip that nobody has touched gets the parts, the pauses, the cameras, the speeds and the line of faces', () => {
   const { h, b } = story([...alone(220, 3), kill(285, 1, 6), kill(286, 1, 7), kill(310, 1, 8)], { end: 310.1 });
   const was: DraftItem[] = [{ id: 'it-1', start: h.start, end: h.end, effects: [], transitionIn: 'whip', markers: [{ id: 'mk-1', time: 285 }] }], [one, two] = withBuildup(b, { ...h, waits: undefined }, was);
-  assert.equal(one.id, 'it-1'); assert.equal(one.transitionIn, 'whip'); assert.equal(two.id, undefined);
+  // (the piece that was there keeps its name, and the transition into the clip is the one into its new beginning)
+  assert.equal(one.id, undefined); assert.equal(one.transitionIn, 'whip'); assert.equal(two.id, 'it-1'); assert.equal(two.transitionIn, undefined);
   assert.deepEqual([one.markers, two.markers], [undefined, [{ id: 'mk-1', time: 285 }]]);
   assert.deepEqual([one, two].map((p) => [p.start, p.end]), b.parts.map((p) => [p.start, p.end]));
   assert.deepEqual(one.speed!.holds!.map((x) => [x.time, x.card, x.hideHud]), [[b.pause.time, { kind: 'situation' }, true]]);
@@ -164,15 +165,17 @@ test('a clip that nobody has touched gets the parts, the pauses, the cameras, th
 test('what somebody has done in a clip stays as it is', () => {
   const { h, b } = story([...alone(220, 3), kill(250, 1, 6), kill(251, 1, 7), kill(252, 1, 8)], { end: 252.1 }), wait = b.above.find((x) => x.kind === 'wait')!, map = b.above[0];
   const own: DraftItem = { id: 'it-1', start: h.start, end: h.end, effects: [{ id: 'fx-1', type: 'xray', start: 249, end: 251, strength: 1, look: 'flash' }, { id: 'fx-2', type: 'camera', mode: 'orbit', slot: 1, start: wait.start + 1, end: wait.start + 3 }] };
-  const before = structuredClone(own), [p] = withBuildup(b, h, [own]);
+  const before = structuredClone(own), [lead, p] = withBuildup(b, h, [own]);
   assert.deepEqual(own, before, 'the clip itself is left alone');
-  assert.ok(p.start <= b.parts[0].start && p.end >= h.end, 'it begins earlier');
+  // it begins earlier. The long wait cannot go by fast over the camera that is there, so it is left out and not shown at normal speed
+  assert.deepEqual([lead.start, lead.end, p.id, p.start], [b.parts[0].start, wait.start, 'it-1', h.start]); assert.ok(p.end >= h.end);
   assert.deepEqual(p.effects.slice(0, 2), before.effects);
-  assert.deepEqual(camera(p).filter((e) => e.mode === 'above').map((e) => e.start), [map.start], 'not over the camera that is there');
+  assert.deepEqual([lead, p].flatMap(camera).filter((e) => e.mode === 'above').map((e) => e.start), [map.start]);
   // a speed of its own: nothing goes fast any more, and the map after the pause comes at the speed it has
-  const slow: DraftItem = { ...before, effects: [], speed: { points: [{ id: 'sp-1', time: 249, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: true } }, [q] = withBuildup(b, h, [slow]);
-  assert.deepEqual(q.speed!.points, slow.speed!.points); assert.equal(q.speed!.holds!.length, 2);
-  assert.ok(camera(q).every((e) => e.end <= wait.start));
+  const slow: DraftItem = { ...before, effects: [], speed: { points: [{ id: 'sp-1', time: 249, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: true } }, [early, q] = withBuildup(b, h, [slow]);
+  assert.deepEqual(q.speed!.points, slow.speed!.points); assert.ok(q.speed!.keepLength); assert.equal(q.start, h.start);
+  assert.deepEqual([early, q].map((x) => x.speed!.holds!.map((y) => y.card?.kind)), [['situation'], ['result']]);
+  assert.ok([early, q].flatMap(camera).every((e) => e.end <= wait.start));
 });
 
 test('an end that was cut off stays off, and so does the order of the pieces', () => {
@@ -192,7 +195,7 @@ test('a transition between two parts of a clip, and "keep the length", stay', ()
   assert.ok(!isPlain(parts, h) && isPlain(parts.map(({ transitionIn: _, ...x }) => x), h));
   assert.deepEqual(withBuildup(b, h, parts).map((x) => x.transitionIn), parts.map((x) => x.transitionIn));
   const line = { points: [{ id: 'sp-1', time: 250, speed: 0.5, easeIn: 0, easeOut: 0 }], keepLength: true };
-  assert.equal(withBuildup(b, h, [{ id: 'it-1', start: h.start, end: h.end, effects: [], speed: line }])[0].speed!.keepLength, true);
+  assert.equal(withBuildup(b, h, [{ id: 'it-1', start: h.start, end: h.end, effects: [], speed: line }]).find((x) => x.id === 'it-1')!.speed!.keepLength, true);
 });
 
 test('the last one of the team fell in a wait that the clip leaves out: the picture stops all the same', () => {

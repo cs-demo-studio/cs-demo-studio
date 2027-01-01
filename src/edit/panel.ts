@@ -479,7 +479,7 @@ export class EditPanel {
       faces: ['Players left', 'The row of faces at the top'], ended: ['How it ended', `The picture stops${seconds('result')}`],
     };
     const lines = BUILDUP_PARTS.map((part) => {
-      const [label, text] = TEXT[part], no = on.has(part) ? null : why[part], c = vgCheck(label, on.has(part), (v) => { this.app.pause(); p.setBuildupPart(clip.id, part, v); }, no ?? `${text}. Take the tick away to leave this out`);
+      const [label, text] = TEXT[part], no = on.has(part) ? null : why[part], c = vgCheck(label, on.has(part), (v) => { this.app.pause(); p.setBuildupPart(clip.id, part, v); }, no ?? `${text}. ${on.has(part) ? 'Take the tick away to leave it out' : 'Tick it to have it in the clip'}`);
       c.input.disabled = p.exporting || !!no;
       c.input.dataset.k = `buildup:${part}`;
       const change = on.has(part) ? vgButton('Change', () => this.changePart(clip, part), { small: true, disabled: p.exporting, title: `The settings of this part: ${label}` }) : null;
@@ -487,7 +487,7 @@ export class EditPanel {
       return el('div.ep-part', { class: no ? 'is-not' : null }, c.label, el('span', null, no ?? text), change);
     });
     const flip = vgButton(on.size ? 'Take off' : 'Put on', () => { this.app.pause(); if (on.size) p.takeOffBuildup(clip.id); else p.addBuildup(clip.id); }, {
-      small: true, disabled: p.exporting || !can, title: on.size ? 'Take the whole buildup off. What else you have done in this clip stays. Put on again it is as it was' : can ? 'Put it on again' : NO_BUILDUP_TITLE,
+      small: true, disabled: p.exporting || !can, title: on.size ? 'Take the whole buildup off. What you have done in the clip itself stays. Put on again it is as it was' : can ? 'Put it on again' : NO_BUILDUP_TITLE,
     });
     flip.dataset.k = 'flip';
     const box = this.frame(['Buildup', el('span', null, on.size ? `of clip ${p.items().indexOf(item) + 1}` : 'off')], [flip], ...lines,

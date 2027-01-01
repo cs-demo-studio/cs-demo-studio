@@ -449,6 +449,9 @@ export function followParts(movie: Movie, h: Highlight, was: Cut, waiting: reado
       followEdges(it, part, partOf(full, it));
       continue;
     }
+    // one over several parts (its buildup shows the waiting between them): it begins with the first of them and ends with the last
+    const over = old.filter((p) => meets(p, it)), all = now.filter((p) => over.some((o) => meets(o, p)));
+    if (over.length > 1) { followEdges(it, { start: over[0].start, end: over[over.length - 1].end }, { start: all[0].start, end: all[all.length - 1].end }); continue; }
     const first = to[0], last = to[to.length - 1];
     followEdges(it, part, {
       start: old.find((p) => meets(p, first)) === part ? first.start : part.start,
