@@ -1,7 +1,7 @@
 // What a graphic over a clip can say about a moment of a demo: who is left on both sides, with what, the bomb, the time and the
 // score, and how it ended. Facts only: what the demo does not say is null and is left out of the picture. (In a player's own
 // recording that is always the health of the enemies, and where most of them are.) Pure functions, so the tests run them in Node.
-import type { DemoTimeline, KillEvent, PlayerState, Team, Vec3 } from '../contract/types.ts';
+import type { DemoTimeline, KillEvent, PlayerState, RoundInfo, Team, Vec3 } from '../contract/types.ts';
 import { stockModelPath } from '../core/serverfiles.ts';
 import { playerModelPath } from '../render/players.ts';
 import { carries } from './hud.ts';
@@ -30,12 +30,14 @@ export interface Clock { bomb: boolean; left: number }
 export interface Situation {
   time: number;
   me: Fighter;
+  /** The player of the clip has fallen already: how. They are in none of the numbers then. */
+  dead: Fallen | null;
   /** The others of his team who are alive, and the living enemies: these in the order in which they fall in this round, so
    *  that they stand in the same places in every picture of a clip. */
   mates: Fighter[];
   enemies: Fighter[];
   clock: Clock | null;
-  /** The score while the round is played, and the number of the round. */
+  /** The score at that moment, and the number of the round (null when the two do not belong together). */
   score: Record<Side, number> | null;
   round: number | null;
   map: string;
@@ -87,15 +89,15 @@ export function clockAt(tl: DemoTimeline, time: number): Clock | null {
 export function situationAt(tl: DemoTimeline, slot: number, time: number): Situation | null {
   const me = fighterAt(tl, slot, time);
   if (!me) return null;
-  const other: Team = me.team === 'T' ? 'CT' : 'T', all = (slots: number[]): Fighter[] => slots.flatMap((s) => fighterAt(tl, s, time) ?? []);
-  const round = tl.roundAt(time), live = round && !round.warmup;
+  const other: Team = me.team === 'T' ? 'CT' : 'T', alive = tl.aliveAt(me.team, time).includes(slot), all = (slots: number[]): Fighter[] => slots.flatMap((s) => fighterAt(tl, s, time) ?? []);
+  const round = tl.roundAt(time), live = round && !round.warmup, score = live ? scoreAt(tl, slot, round, time) : null;
   return {
-    time, me,
+    time, me, dead: alive ? null : howFell(tl, slot, round, time),
     mates: all(tl.aliveAt(me.team, time).filter((s) => s !== slot)),
     enemies: inOrder(all(tl.aliveAt(other, time)), tl, time),
     clock: clockAt(tl, time),
-    score: live ? scoreBefore(round.scoreT, round.scoreCT, round.winner) : null,
-    round: live && round.liveNumber > 0 ? round.liveNumber : null,
+    score: score?.score ?? null,
+    round: live && round.liveNumber > 0 && score?.fits ? round.liveNumber : null,
     map: tl.info.mapName,
   };
 }
@@ -107,13 +109,37 @@ export function inOrder<T extends { slot: number }>(list: readonly T[], tl: Demo
   return [...list].sort((a, b) => (at.get(a)! === at.get(b)! ? a.slot - b.slot : at.get(a)! - at.get(b)!));
 }
 
-/** The score while a round is played: a round has the one after it. */
-function scoreBefore(T: number, CT: number, winner: Team | null): Record<Side, number> {
-  return { T: Math.max(0, T - (winner === 'T' ? 1 : 0)), CT: Math.max(0, CT - (winner === 'CT' ? 1 : 0)) };
+/**
+ * The score at a moment of a round (a round itself has the one after it), and whether it belongs to the number of the round.
+ * Some servers begin with 0 : 0 again after half time and count the rounds on. There it is added up from the rounds that the two
+ * teams have won since the match began: whose side won, and on which side most of the player's team were then.
+ */
+function scoreAt(tl: DemoTimeline, slot: number, round: RoundInfo, time: number): { score: Record<Side, number>; fits: boolean } {
+  const over = time >= round.endTime, T = round.scoreT - (!over && round.winner === 'T' ? 1 : 0), CT = round.scoreCT - (!over && round.winner === 'CT' ? 1 : 0);
+  const told = { T: Math.max(0, T), CT: Math.max(0, CT) }, played = round.liveNumber - (over ? 0 : 1);
+  if (told.T + told.CT === played) return { score: told, fits: true };
+  const now = tl.teamAt(slot, time), team = tl.players.map((p) => p.slot).filter((x) => tl.teamAt(x, time) === now), score = { T: 0, CT: 0 };
+  const own: Side = now === 'T' ? 'T' : 'CT', other: Side = now === 'T' ? 'CT' : 'T';
+  let want = round.liveNumber;
+  for (let i = tl.rounds.indexOf(round); i >= 0 && want > 0; i--) {
+    const r = tl.rounds[i];
+    if (r.liveNumber !== want) continue;
+    want--;
+    if (r === round && !over) continue;
+    const at = r.endTime - 0.05, won = team.filter((x) => tl.teamAt(x, at) === r.winner).length, lost = team.filter((x) => tl.teamAt(x, at) === (r.winner === 'T' ? 'CT' : 'T')).length;
+    if (r.winner && won !== lost) score[won > lost ? own : other]++;
+  }
+  return score.T + score.CT === played ? { score, fits: true } : { score: told, fits: false };
 }
 
-/** `weapon` '': the demo has no message of it (the bomb took them, or they left). */
-export interface Fallen { weapon: string; headshot: boolean; /** The player of the clip did it. */ mine: boolean }
+/** How somebody who is not there any more went: killed by what, or (weapon '') without a message of the demo. */
+function howFell(tl: DemoTimeline, slot: number, round: RoundInfo | null, time: number): Fallen {
+  const k = tl.kills.findLast((x) => x.victim === slot && x.time <= time && x.round === round?.number), team = tl.teamAt(slot, time);
+  return k ? { weapon: k.weapon, headshot: k.headshot, mine: false } : { weapon: '', headshot: false, mine: false, ...(team !== 'T' && team !== 'CT' ? { left: true as const } : {}) };
+}
+
+/** `weapon` '': the demo has no message of it, because the bomb took them, or because they have `left` the match. */
+export interface Fallen { weapon: string; headshot: boolean; /** The player of the clip did it. */ mine: boolean; left?: true }
 
 export interface Result {
   /** How it was when it began. */
@@ -123,7 +149,7 @@ export interface Result {
   /** The round is decided: why ("#Terrorists_Win"), and the score after it. */
   reason: string | null;
   score: Record<Side, number> | null;
-  /** His kills since then, and how many of them came in a row in how many seconds. */
+  /** The kills of the player in the clip so far, and how many of them came in a row in how many seconds. */
   kills: number;
   run: { kills: number; seconds: number } | null;
 }
@@ -131,16 +157,22 @@ export interface Result {
 /** Kills that follow each other this fast are worth a word. */
 const RUN_GAP = 4;
 
-export function resultAt(tl: DemoTimeline, slot: number, since: number, time: number): Result | null {
-  const before = situationAt(tl, slot, since), me = fighterAt(tl, slot, time), round = tl.roundAt(time);
+/** How it ended at `time`: who has fallen `since` a moment, and the kills of the player `from` the beginning of the clip on. (Of a clip
+ *  that began in an earlier round it is this round that counts.) */
+export function resultAt(tl: DemoTimeline, slot: number, since0: number, time: number, from0 = since0): Result | null {
+  const round = tl.roundAt(time), since = Math.max(since0, round?.startTime ?? since0), from = Math.max(from0, round?.startTime ?? from0);
+  // who is still there when the round is over has made it, also when the bomb goes off a little later. (When it is the bomb that ends the
+  // round, it takes them in that moment)
+  const seen = round && round.reason !== '#Target_Bombed' ? Math.max(since, Math.min(time, round.endTime + 0.05)) : time;
+  const before = situationAt(tl, slot, since), me = fighterAt(tl, slot, tl.kills.some((k) => k.victim === slot && k.time > seen && k.time <= time) ? time : seen);
   if (!before || !me) return null;
   const then = tl.kills.filter((k) => k.time > since && k.time <= time && k.round === round?.number), fallen = new Map<number, Fallen>();
   for (const k of then) if (!fallen.has(k.victim)) fallen.set(k.victim, { weapon: k.weapon, headshot: k.headshot, mine: k.killer === slot });
-  for (const f of [me, ...before.mates, ...before.enemies]) if (!fallen.has(f.slot) && !tl.aliveAt(f.team, time).includes(f.slot)) fallen.set(f.slot, { weapon: '', headshot: false, mine: false });
-  const mine = then.filter((k) => k.killer === slot && before.enemies.some((e) => e.slot === k.victim)), over = !!round && round.endTime <= time;
+  for (const f of [me, ...before.mates, ...before.enemies]) if (!fallen.has(f.slot) && !tl.aliveAt(f.team, seen).includes(f.slot)) fallen.set(f.slot, howFell(tl, f.slot, round, seen));
+  const mine = tl.kills.filter((k) => k.killer === slot && k.victim !== slot && !k.teamKill && k.time >= from && k.time <= time && k.round === round?.number), over = !!round && round.endTime <= time;
   return {
     before, me, fallen, kills: mine.length, run: bestRun(mine),
-    reason: over ? round.reason : null, score: over && !round.warmup ? { T: round.scoreT, CT: round.scoreCT } : before.score,
+    reason: over ? round.reason : null, score: round && !round.warmup ? scoreAt(tl, slot, round, time).score : before.score,
   };
 }
 
@@ -156,9 +188,9 @@ function bestRun(kills: readonly KillEvent[]): { kills: number; seconds: number 
   return best;
 }
 
-/** "4 kills, 3 of them in 4.4 seconds"; '' without a kill. */
+/** "4 kills, 3 of them in 4.4 seconds"; '' without a kill. (Two with one shot or one grenade: "at once".) */
 export function killsText(kills: number, run: Result['run']): string {
   if (!kills) return '';
-  const all = kills === 1 ? '1 kill' : `${kills} kills`, fast = run && `${run.seconds < 9.95 ? run.seconds.toFixed(1) : Math.round(run.seconds)} ${run.seconds.toFixed(1) === '1.0' ? 'second' : 'seconds'}`;
-  return !run || run.kills < 2 ? all : run.kills === kills ? `${all} in ${fast}` : `${all}, ${run.kills} of them in ${fast}`;
+  const all = kills === 1 ? '1 kill' : `${kills} kills`, fast = run && (run.seconds < 0.1 ? 'at once' : `in ${run.seconds < 9.95 ? run.seconds.toFixed(1) : Math.round(run.seconds)} ${run.seconds.toFixed(1) === '1.0' ? 'second' : 'seconds'}`);
+  return !run || run.kills < 2 ? all : run.kills === kills ? `${all} ${fast}` : `${all}, ${run.kills} of them ${fast}`;
 }

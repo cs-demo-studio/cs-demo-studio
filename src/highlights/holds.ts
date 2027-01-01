@@ -31,8 +31,8 @@ export function withHolds(holds: readonly Hold[] | undefined): { holds?: Hold[] 
 }
 
 function withCard(card: unknown): { card?: HoldCard } {
-  const c = card as Partial<{ kind: string; since: number }> | undefined;
-  return c?.kind === 'situation' ? { card: { kind: 'situation' } } : c?.kind === 'result' && finite(c.since) ? { card: { kind: 'result', since: round3(c.since) } } : {};
+  const kind = (card as Partial<{ kind: string }> | undefined)?.kind;
+  return kind === 'situation' || kind === 'result' ? { card: { kind } } : {};
 }
 
 /** Holds read from saved data: the ones that can be used. */
@@ -53,8 +53,22 @@ export function holdAt(line: SpeedLine | undefined, t: number): Hold | null {
   return [...line?.holds ?? []].filter((h) => Math.abs(h.time - t) < HOLD_REACH).sort((a, b) => Math.abs(a.time - t) - Math.abs(b.time - t))[0] ?? null;
 }
 
-/** Inside its item, and at the end a moment before it: what ends there would not show it. */
-const inside = (t: number, item: Range): number => round3(Math.max(item.start, Math.min(item.end - 0.001, t)));
+const LAST_PICTURE = 0.02;
+/** Inside its item. At the end it is a moment before it, because what ends there would not show it, and one that is not even a
+ *  picture away from the end goes there: nothing flashes up after it. */
+const inside = (t: number, item: Range): number => round3(Math.max(item.start, t > item.end - LAST_PICTURE ? item.end - 0.001 : t));
+
+/** The pause with how it ended that closes an item. */
+export function closingHold(it: { end: number; speed?: SpeedLine }): Hold | null {
+  return it.speed?.holds?.find((h) => h.card?.kind === 'result' && h.time < it.end && it.end - h.time < 0.06) ?? null;
+}
+
+/** The end of an item has moved: the pause that closes it goes along. */
+export function keepClosing(it: { end: number; speed?: SpeedLine }, closing: Hold | null): void {
+  if (!closing) return;
+  closing.time = round3(it.end - 0.001);
+  it.speed!.holds!.sort((a, b) => a.time - b.time);
+}
 
 /** A hold at demo time t; one that is there already is given back as it is. */
 export function addHold(line: SpeedLine, t: number, item: Range, card?: HoldCard, seconds = HOLD_SECONDS): Hold {

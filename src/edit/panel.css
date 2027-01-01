@@ -122,7 +122,9 @@
 .ep-on { position: relative; min-width: 0; padding: 0 2px; background: var(--c); border: 0; outline: none; color: rgb(16 16 16); font-weight: bold; text-align: center; white-space: nowrap; overflow: hidden; }
 .ep-on.is-picked { box-shadow: inset 0 0 0 1px #fff, inset 0 0 0 2px rgb(16 16 16); }
 .ep .ep-on:focus-visible { outline-color: rgb(16 16 16); }
-.ep-on[data-more]::after { content: attr(data-more); position: absolute; right: 1px; top: 0; font-size: 9px; line-height: 10px; }
+/* (how many more there are, in the corner: the value makes room for it) */
+.ep-on[data-more] { padding-right: 13px; }
+.ep-on[data-more]::after { content: attr(data-more); position: absolute; right: 2px; top: 1px; font-size: 9px; line-height: 10px; font-weight: normal; }
 
 /* ------------------------------------------------------------------ the settings: a group box with its name and its buttons in the frame */
 .ep-group { display: flex; flex-direction: column; gap: 2px; margin: 9px 0 0; padding: 13px 8px 7px; }
@@ -210,7 +212,8 @@
 }
 @media (max-width: 1220px) {
   .ep { --name: 70px; --num: 52px; }
-  .ep-tile { font-size: 10px; letter-spacing: -0.35px; }
+  .ep-tile > span:last-child { font-size: 0; }
+  .ep-tile > span:last-child::after { content: attr(data-short); font-size: 11px; }
   .ep .ep-acts .vg-button { padding: 0 5px; }
   .ep .ep-three .vg-button { font-size: 11px; }
 }

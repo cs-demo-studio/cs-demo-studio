@@ -10,6 +10,7 @@ import { clampFov, FOV_NORMAL } from '../clips/campath.ts';
 import { clampFocusDistance, clampStrength, FOCUS_DEFAULTS, makeFocusCurve } from '../clips/focus.ts';
 import { bakeMove, isMoveMode, MOVE_DEFAULTS, moveSpec, type MoveMode, type MoveWorld } from '../clips/moves.ts';
 import { coverageOf } from '../demo/analysis.ts';
+import { closingHold, keepClosing } from './holds.ts';
 import { cloneSpeedLine, hasMore, hasSpeed, splitSpeedLine } from './speedline.ts';
 import {
   TRANSITION_SECONDS,
@@ -339,10 +340,11 @@ export function splitItem(movie: Movie, id: string, t: number): MovieItem | null
 
 /** Move one edge of an item to demo time t, inside [min, max] (the demo), keeping MIN_PIECE. */
 export function trimItem(it: MovieItem, edge: 'start' | 'end', t: number, min: number, max: number): void {
-  const was = { start: it.start, end: it.end };
+  const was = { start: it.start, end: it.end }, closing = closingHold(it);
   if (edge === 'start') it.start = round3(Math.max(min, Math.min(t, it.end - MIN_PIECE)));
   else it.end = round3(Math.min(max, Math.max(t, it.start + MIN_PIECE)));
   coverMore(it, was);
+  if (it.end !== was.end) keepClosing(it, closing);
 }
 
 /** An effect is on the whole clip when at most this much of it is missing at either end (seconds). */
@@ -380,13 +382,14 @@ export function liesRaw(movie: Movie, clipId: string, cut: Cut): boolean {
 }
 
 /** Edges of a piece that sat on the edges `from` go along to `to`. */
-function followEdges(it: Pick<MovieItem, 'start' | 'end' | 'effects'>, from: Stretch, to: Stretch): boolean {
-  const { start, end } = it;
+function followEdges(it: Pick<MovieItem, 'start' | 'end' | 'effects' | 'speed'>, from: Stretch, to: Stretch): boolean {
+  const { start, end } = it, closing = closingHold(it);
   const atStart = sameTime(start, from.start), atEnd = sameTime(end, from.end);
   // both edges: the whole range goes along, also to a place it did not touch before
   if (atStart) it.start = atEnd ? to.start : round3(Math.min(to.start, end - MIN_PIECE));
   if (atEnd) it.end = atStart ? to.end : round3(Math.max(to.end, start + MIN_PIECE));
   coverMore(it, { start, end });
+  if (it.end !== end) keepClosing(it, closing);
   return it.start !== start || it.end !== end;
 }
 

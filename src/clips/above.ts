@@ -29,6 +29,8 @@ export interface AboveView {
   ground: Ground | null;
   /** The map is turned by a quarter: north is at the right edge of the picture and not at the top. */
   turned: boolean;
+  /** 0..1 how far the camera has come down to the player. */
+  down: number;
 }
 
 export interface AboveSpec {
@@ -129,14 +131,15 @@ export function aboveWay(world: AboveWorld, spec: AboveSpec, aspect: number): ((
   const xs = smooth((i) => (boxes[i][0] + boxes[i][1]) / 2), ys = smooth((i) => (boxes[i][2] + boxes[i][3]) / 2), wides = smooth((i) => widest[i]);
   const he = moments.flat().find((p) => p.slot === spec.slot)?.at, ground = groundFor(world, he ?? moments.flat()[0].at, moments[0].map((p) => p.at));
   const read = (list: number[], k: number): number => { const i = Math.min(n - 2, Math.floor(k)); return list[i] + (list[i + 1] - list[i]) * (k - i); };
-  const flyIn = Math.min(Math.max(0, spec.flyIn), span);
+  // (down to somebody who is still there at the end, or not at all)
+  const flyIn = world.livingAt(spec.end - 1e-3).some((p) => p.slot === spec.slot) ? Math.min(Math.max(0, spec.flyIn), span) : 0;
   return (time) => {
-    const k = clamp01((time - spec.start) / span) * (n - 1), view: AboveView = { x: read(xs, k), y: read(ys, k), wide: read(wides, k), ground, turned };
+    const k = clamp01((time - spec.start) / span) * (n - 1), view: AboveView = { x: read(xs, k), y: read(ys, k), wide: read(wides, k), ground, turned, down: 0 };
     const down = flyIn > 0 ? ease((time - (spec.end - flyIn)) / flyIn) : 0, at = down > 0 ? world.livingAt(time).find((p) => p.slot === spec.slot) : undefined;
     if (!at) return view;
     // (the size changes evenly for the eye, and the middle as much as the size has changed)
     const to = ABOVE_NEAR * Math.min(1, aspect), wide = Math.exp(Math.log(view.wide) + (Math.log(to) - Math.log(view.wide)) * down), moved = view.wide > to ? clamp01((view.wide - wide) / (view.wide - to)) : down;
-    return { ...view, x: view.x + (at.at[0] - view.x) * moved, y: view.y + (at.at[1] - view.y) * moved, wide };
+    return { ...view, x: view.x + (at.at[0] - view.x) * moved, y: view.y + (at.at[1] - view.y) * moved, wide, down };
   };
 }
 

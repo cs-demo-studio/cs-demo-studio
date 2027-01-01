@@ -10,14 +10,14 @@ import { appMoveWorld, createJobSource, type JobSource, type LookFrom } from '..
 import type { MoveWorld } from '../clips/moves.ts';
 import { readOutput } from '../clips/output.ts';
 import { planJob, type JobPlan, type LayerSpec, type Moment as DemoMoment, type PlannedPiece } from '../clips/plan.ts';
-import { outputLength } from '../clips/speed.ts';
+import { holdsIn, outputLength } from '../clips/speed.ts';
 import { desktop } from '../app/desktop.ts';
 import { nameKey, textChecksum, type DemoId } from '../core/demoid.ts';
 import { angleVectors } from '../core/goldsrc.ts';
 import { shotIndexAt, shotsOf } from '../edit/shots.ts';
 import { formatDate } from '../ui/dom.ts';
 import { MIN_SHOWN_COVERAGE } from './config.ts';
-import { buildupOf, isPlain, withBuildup } from './buildup.ts';
+import { buildupOf, isPlain, withBuildup, type Buildup } from './buildup.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
 import {
@@ -1213,23 +1213,53 @@ export class Project {
     return true;
   }
 
-  /** The clip has its buildup, or a pause with who is left that somebody put there. */
-  hasBuildup(clipId: string): boolean { return itemsOfClip(this.movie(), clipId).some((it) => it.speed?.holds?.some((x) => x.card?.kind === 'situation')); }
+  /** The pause with who is left that plays in these pieces of a clip. */
+  private asking(pieces: readonly (DraftItem | MovieItem)[]): { piece: DraftItem | MovieItem; hold: Hold } | null {
+    for (const piece of pieces) { const hold = holdsIn(piece.speed?.holds, piece.start, piece.end).find((x) => x.card?.kind === 'situation'); if (hold) return { piece, hold }; }
+    return null;
+  }
 
-  /** The clip can get a buildup: it is in a round, and has none yet. */
+  /** The clip has its buildup in the movie, or a pause with who is left that somebody put there. */
+  hasBuildup(clipId: string): boolean { return !!this.asking(itemsOfClip(this.movie(), clipId)); }
+
+  /** The clip can get a buildup, or come back with the one that waits with it. */
   canBuildUp(clipId: string): boolean {
+    return !this.exporting && !this.hasBuildup(clipId) && (!!this.asking(comingBack(this.demo?.drafts[clipId])) || !!this.buildupOf(clipId));
+  }
+
+  /** What led to a clip (./buildup.ts). Worked out once for the range it has: the panels ask with every picture. */
+  private told: { of: DemoTimeline; key: string; b: Buildup | null } | null = null;
+  private buildupOf(clipId: string): Buildup | null {
     const h = this.byId(clipId), tl = this.app.timeline;
-    return !!h && !!tl && !this.exporting && tl.rounds.some((r) => r.number === h.round) && !this.hasBuildup(clipId);
+    if (!h || !tl) return null;
+    const key = JSON.stringify([h.id, h.start, h.end, !!h.whole]);
+    if (this.told?.of !== tl || this.told.key !== key) this.told = { of: tl, key, b: buildupOf(tl, h) };
+    return this.told.b;
   }
 
   /** Lays its buildup on a clip (./buildup.ts) and goes to the pause with who is left. A clip that is not in the movie goes
    *  into it. One step to undo. */
   addBuildup(clipId: string): boolean {
-    const d = this.demo, tl = this.app.timeline, h = this.byId(clipId), b = d && tl && h && this.canBuildUp(clipId) ? buildupOf(tl, h) : null;
-    if (!d || !h || !b) return false;
+    const d = this.demo, h = this.byId(clipId);
+    if (!d || !h || !this.canBuildUp(clipId)) return false;
     d.discarded = d.discarded.filter((x) => x !== clipId);
     if (!inMovie(d.movie, clipId)) this.putOnTimeline(d, h);
-    const on = itemsOfClip(d.movie, clipId), at = d.movie.items.indexOf(on[0]), was = piecesOf(d.movie, clipId);
+    const b = this.hasBuildup(clipId) ? null : this.buildupOf(clipId);
+    if (b) this.layBuildup(d, h, b);
+    this.range = { a: null, b: null };
+    this.speedNote = null;
+    const there = this.asking(itemsOfClip(d.movie, clipId)), item = there ? this.item(there.piece.id!) : null;
+    this.openRow = 'pause';
+    this.sel = item ? { kind: 'hold', item: item.id, id: there!.hold.id } : null;
+    this.fixPicks();
+    this.touch();
+    this.commit();
+    if (item) this.seekItem(item.id, there!.hold.time, there!.hold.seconds / 2);
+    return true;
+  }
+
+  private layBuildup(d: DemoState, h: Highlight, b: Buildup): void {
+    const clipId = h.id, on = itemsOfClip(d.movie, clipId), at = d.movie.items.indexOf(on[0]), was = piecesOf(d.movie, clipId);
     // (pieces that were moved apart are an edit of the movie)
     const plain = isPlain(was, h) && on.every((it, i) => d.movie.items[at + i] === it), pieces = withBuildup(b, h, was, plain);
     if (plain) {
@@ -1237,16 +1267,6 @@ export class Project {
       for (const it of on) d.edges.delete(it.id);
       addClip(d.movie, h, pieces, at);
     } else on.forEach((it, i) => { const { start, end, effects, speed } = pieces[i]; Object.assign(it, { start, end, effects }, speed ? { speed } : {}); });
-    this.range = { a: null, b: null };
-    this.speedNote = null;
-    const item = itemsOfClip(d.movie, clipId).find((it) => it.speed?.holds?.some((x) => x.card?.kind === 'situation')), hold = item?.speed?.holds?.find((x) => x.card?.kind === 'situation');
-    this.openRow = 'pause';
-    this.sel = item && hold ? { kind: 'hold', item: item.id, id: hold.id } : null;
-    this.fixPicks();
-    this.touch();
-    this.commit();
-    if (item && hold) this.seekItem(item.id, hold.time, hold.seconds / 2);
-    return true;
   }
 
   /** There is something that Delete takes away. */
@@ -1457,9 +1477,10 @@ export class Project {
     const spec = src?.plan.at(this.app.frameTime);
     const layer: LayerSpec | null = spec?.transition ? (spec.transition.progress < 0.5 ? spec.transition.from : spec.transition.to) : spec?.layers[0] ?? null;
     const cam = layer?.camera;
-    if (cam?.mode === 'free') return { origin: [...cam.origin], angles: [...cam.angles], fov: clampFov(cam.fov ?? FOV_NORMAL) };
+    // (the camera from above is so high that nobody would find the way down: from behind the player then)
+    if (cam?.mode === 'free' && !cam.above) return { origin: [...cam.origin], angles: [...cam.angles], fov: clampFov(cam.fov ?? FOV_NORMAL) };
     const seen = src?.lastCamera;
-    if (seen) return { origin: [...seen.origin], angles: [seen.angles[0], seen.angles[1], 0], fov: FOV_NORMAL };
+    if (seen && cam?.mode !== 'free') return { origin: [...seen.origin], angles: [seen.angles[0], seen.angles[1], 0], fov: FOV_NORMAL };
     const behind = tl && layer ? cameraBehind(tl, layer.hudSlot, layer.demoTime) : { origin: [0, 0, 64] as Vec3, angles: [15, 0, 0] as Vec3 };
     return { ...behind, fov: FOV_NORMAL };
   }
@@ -1876,14 +1897,14 @@ export class Project {
 
   /** The demo stands still at the playhead, or at demo time t of an item (a hold that is there is picked). "Keep the
    *  clip's length" is about the speeds: a hold makes the clip longer. */
-  addHold(card?: HoldCard, where: { item: MovieItem; demo: number } | null = this.here(), more: { seconds?: number; hideHud?: true } = {}): Hold | null {
+  addHold(card?: HoldCard, where: { item: MovieItem; demo: number } | null = this.here(), more: { seconds?: number; hideHud?: true; /** More follows that is the same step to undo. */ goesOn?: boolean } = {}): Hold | null {
     if (!this.demo || !where || this.exporting) return null;
     const { item } = where, line = item.speed ?? emptyLine(), h = addHold(line, where.demo, item, card, more.seconds);
     if (more.hideHud) h.hideHud = true;
     item.speed = line;
     this.sel = { kind: 'hold', item: item.id, id: h.id };
     this.touch();
-    this.commit();
+    if (!more.goesOn) this.commit();
     // (to where its graphic can be seen)
     this.seekItem(item.id, h.time, h.seconds / 2);
     return h;
@@ -1904,13 +1925,6 @@ export class Project {
     this.sel = { kind: 'hold', item: itemId, id };
     this.seekItem(itemId, h.time, h.seconds / 2);
     this.emit();
-  }
-
-  /** What a pause that says how it ended counts from: the pause with who is left before it in the clip, else the
-   *  clip's start. */
-  sinceOf(item: MovieItem, time: number): number {
-    const mine = this.items().filter((it) => it.clipId === item.clipId), before = mine.flatMap((it) => it.speed?.holds ?? []).filter((h) => h.card?.kind === 'situation' && h.time < time);
-    return before.length ? Math.max(...before.map((h) => h.time)) : Math.min(time, ...mine.map((it) => it.start));
   }
 
   /** Another time, length or graphic for a hold (a drag, a slider: the caller commits when it ends). */

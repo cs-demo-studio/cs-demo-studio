@@ -111,6 +111,12 @@ export class AboveRenderer {
     r.render(this.scene, this.camera);
   }
 
+  /** The canvas has another size: the picture of the old one goes, a large export leaves nothing on the graphics card. */
+  fit(r: THREE.WebGLRenderer): void {
+    const size = r.getDrawingBufferSize(new THREE.Vector2());
+    if (this.target && (this.target.width !== size.x || this.target.height !== size.y)) this.drop();
+  }
+
   /** The picture it draws into is given back (another size, or the graphics card was away). */
   drop(): void {
     this.target?.depthTexture?.dispose();

@@ -58,7 +58,8 @@ test('split, trim and delete in and around a hold, and undo', async () => {
   p.undo(); await wait(20);
   // W in it: the clip ends with it
   p.seekItem(i().id, 222, 1); assert.ok(p.trimToPlayhead('end')); await wait(20);
-  assert.equal(i().end, 222.001); near(p.movieLength(), 222.001 - from.a + 3); near(p.outTime(), start + 1);
+  // (the thousandth after it is no picture: the movie ends with the pause)
+  assert.equal(i().end, 222.001); near(p.movieLength(), 222 - from.a + 3, 1e-6); near(p.outTime(), start + 1);
   assert.equal(p.targetJob()!.clips.length, 1);
   // pulled in further it is out of the clip, and back when the clip is pulled out again
   p.trimItem(i().id, 'end', 221); p.commit(); await wait(20); near(p.movieLength(), 221 - from.a); assert.equal(i().speed!.holds!.length, 1);
@@ -100,6 +101,25 @@ test('a clip that is taken off and ticked again, the next day, and the file next
   assert.equal(side.version, 6); assert.deepEqual(side.effectsList, ['hold']); assert.equal(side.items[0].speed.holds[0].time, 22);
   const back = partFromSidecar(readSidecar(side)!, 0, 50); assert.equal(back.items[0].speed!.holds![0].time, 22); near(videoLength(back.items[0] as never), range.end - range.start + 3);
   near(p.targetJob()!.clips[0].speed!.holds![0].seconds, 3); void h;
+});
+
+test('the pause with how it ended closes the clip: it goes along when the end is moved', async () => {
+  const x = await movie(), { p, it } = x, i = () => p.items()[0], last = () => i().speed!.holds!.find((h) => h.card?.kind === 'result')!;
+  p.addHold({ kind: 'result' }, { item: it, demo: it.end }); await wait(20);
+  near(last().time, i().end - 0.001, 1e-6);
+  const whole = p.movieLength(), end = i().end;
+  p.trimItem(i().id, 'end', end - 1); p.commit(); await wait(20);
+  near(last().time, end - 1.001, 1e-6); near(p.movieLength(), whole - 1);
+  p.trimItem(i().id, 'end', end + 1.5); p.commit(); await wait(20);
+  near(last().time, end + 1.499, 1e-6); near(p.movieLength(), whole + 1.5);
+  p.undo(); p.undo(); await wait(20); near(last().time, end - 0.001, 1e-6);
+  // on the Clips screen too
+  const h = p.clipOf(i())!;
+  p.trimClip(h, h.start, h.end - 0.5); p.commit(); await wait(20);
+  near(last().time, i().end - 0.001, 1e-6); near(i().end, end - 0.5, 1e-3);
+  // another pause is about its own moment: it stays there, out of the clip
+  p.trimItem(i().id, 'end', 221.5); p.commit(); await wait(20);
+  assert.equal(i().speed!.holds!.find((y) => y.card?.kind === 'situation')!.time, 222); near(last().time, 221.499, 1e-6);
 });
 
 test('marked in the middle of a hold: an effect that is on while the demo stands still', async () => {

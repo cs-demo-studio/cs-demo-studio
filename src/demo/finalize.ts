@@ -13,13 +13,14 @@ import { PLAY_ON } from './playon.ts';
 
 // ------------------------------------------------------------------ small helpers
 
-function makeSeries(pairs: [number, number][]): Series {
+/** `every`: a value that repeats is kept (each is a message of its own, and may belong to another round). */
+function makeSeries(pairs: [number, number][], every = false): Series {
   const s = pairs.slice().sort((a, b) => a[0] - b[0]);
   const t: number[] = [];
   const v: number[] = [];
   for (const [ti, vi] of s) {
     // NaN (a hidden value) repeats like any other value
-    if (v.length && (v[v.length - 1] === vi || (Number.isNaN(vi) && Number.isNaN(v[v.length - 1])))) continue;
+    if (!every && v.length && (v[v.length - 1] === vi || (Number.isNaN(vi) && Number.isNaN(v[v.length - 1])))) continue;
     if (t.length && t[t.length - 1] === ti) { v[v.length - 1] = vi; continue; }
     t.push(ti);
     v.push(vi);
@@ -938,14 +939,15 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     if (m.k === 'playerhealth') ((m.hltv ? hltvHealth : healthPairs)[m.slot] ??= []).push([m.t, m.health]);
     else if (m.k === 'playermoney') (moneyPairs[m.slot] ??= []).push([m.t, m.money]);
   }
+  const byHit = new Set<number>();
   const isTold = (pairs: [number, number][] | undefined): boolean => !!pairs?.some(([, h]) => h >= 0);
   for (let s = 1; hltvHealth.length && s < Math.max(healthPairs.length, hltvHealth.length); s++) {
     // (somebody who was never hit has no message of his own: he has what everybody begins with)
-    if (!isTold(healthPairs[s]) && (hltvHealth[s] || healthPairs[s]?.length)) healthPairs[s] = hltvHealth[s] ?? [[healthPairs[s][0][0], 100]];
+    if (!isTold(healthPairs[s]) && (hltvHealth[s] || healthPairs[s]?.length)) { healthPairs[s] = hltvHealth[s] ?? [[healthPairs[s][0][0], 100]]; byHit.add(s); }
   }
-  const perSlot = (pairs: [number, number][][]) => {
+  const perSlot = (pairs: [number, number][][], every?: ReadonlySet<number>) => {
     const out: { slot: number; s: Series }[] = [];
-    for (let s = 1; s < pairs.length; s++) if (pairs[s]?.length) out.push({ slot: s, s: makeSeries(pairs[s]) });
+    for (let s = 1; s < pairs.length; s++) if (pairs[s]?.length) out.push({ slot: s, s: makeSeries(pairs[s], every?.has(s)) });
     return out;
   };
   // the server's scoreboard numbers (ScoreInfo) per slot
@@ -1068,7 +1070,7 @@ export function finalize(raw: RawDemo, parseMs: number): TLData {
     attrib,
     specHealth: { t: Float64Array.from(specT), slot: Uint8Array.from(specSlot), v: Int16Array.from(specV) },
     spawns,
-    playerHealth: perSlot(healthPairs),
+    playerHealth: perSlot(healthPairs, byHit),
     playerMoney: perSlot(moneyPairs),
     scoreInfo,
     hltvFov,
