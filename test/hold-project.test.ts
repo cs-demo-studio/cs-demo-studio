@@ -6,7 +6,7 @@ import { clampHold } from '../src/highlights/holds.ts';
 import { makeSidecar, partFromSidecar, readSidecar, demoRangeOf } from '../src/highlights/demoexport.ts';
 import { shotsOf } from '../src/edit/shots.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
-import { checkProject, readProject, workText } from '../src/highlights/record.ts';
+import { checkProject, readProject, workText, writeProject } from '../src/highlights/record.ts';
 import { disk, open, timeline, wait } from './hold-stand.ts';
 
 const A = 'auto:1:1:multi:220.04';
@@ -140,6 +140,40 @@ test('the last pause stays the last picture when the demo ends a little before t
   assert.equal(saved.speed!.holds!.find((h) => h.card?.kind === 'situation')!.time, 222, 'another pause is about its own moment');
 });
 
+test('a demo that was there only in part and is whole again: the last pause is at the end of the clip as before', async () => {
+  const x = await movie(), { p, it, name } = x; p.addHold({ kind: 'result' }, { item: it, demo: it.end }); await p.flush();
+  const whole = timeline({ name }), short = timeline({ name, end: it.end - 0.3 }), was = checkProject(structuredClone([...disk.values()][0]))!, open = (rec: unknown, tl: typeof whole) => readProject(checkProject(JSON.parse(JSON.stringify(rec)))!, detectHighlights(tl), tl);
+  const inPart = open(was, short), again = writeProject(inPart.state, detectHighlights(short), name, short.info.endTime);
+  near(inPart.state.movie.items[0].end, it.end - 0.3, 1e-3); assert.deepEqual(again.movie.items, was.movie.items);
+  const [back] = open(again, whole).state.movie.items; assert.deepEqual([back.end, back.speed], [p.items()[0].end, p.items()[0].speed]);
+});
+
+test('marked from a pixel before the next clip on: the pause that ends this one is not meant', async () => {
+  const x = await movie(), { p, it } = x, one = () => p.items()[0], on = (i: number) => p.marked().map((m) => p.items().indexOf(m.item)).includes(i);
+  p.addHold({ kind: 'result' }, { item: it, demo: it.end }); p.keep('auto:2:1:special:250.52', true); await wait(20);
+  assert.equal(p.items().length, 2);
+  for (const join of ['cut', 'fade'] as const) {
+    p.setTransition(p.items()[1].id, join); p.commit(); await wait(20);
+    const a = p.pieceOf(one().id)!, b = p.pieceOf(p.items()[1].id)!;
+    for (const before of [0.03, 0.5, 1.4]) { p.range = { a: a.outEnd - before, b: b.outStart + 2 }; assert.deepEqual([on(0), on(1)], [false, true], `${join}, ${before} s before the cut`); }
+    // half of it, or all: that is meant
+    p.range = { a: a.outEnd - 1.6, b: b.outStart + 2 }; assert.deepEqual([on(0), on(1)], [true, true], join);
+    p.range = { a: a.outEnd - 5, b: b.outStart + 2 }; assert.deepEqual(p.marked().map((m) => m.end)[0], one().end);
+    // a range that ends in the first half of it stops in front of it
+    p.range = { a: a.outEnd - 5, b: a.outEnd - 2 }; near(p.marked()[0].end, one().end - 0.006, 1e-6);
+  }
+});
+
+test('a zoom that is marked while the picture stands still is there as long as it stands', async () => {
+  const x = await movie(), { p, it } = x; p.addHold({ kind: 'result' }, { item: it, demo: it.end }); await wait(20);
+  const whole = p.movieLength(), start = p.outOf(it.id, 222);
+  for (const [a, b] of [[start + 0.5, start + 2.5], [whole - 2, whole - 1]]) {
+    p.range = { a, b }; const e = p.addEffect('fov')!; await wait(20);
+    assert.equal(p.moviePlan()!.at((a + b) / 2).layers[0].fov, 60); assert.equal(p.moviePlan()!.at(a - 1.2).layers[0].fov, 90);
+    p.removeEffect(p.items()[0].id, e.id); p.commit(); await wait(20);
+  }
+});
+
 test('the faces go along with the end of the clip, and an effect marked within the last pause is on in it', async () => {
   const x = await movie(), { p, it } = x, i = () => p.items()[0];
   it.effects.push({ id: 'f', type: 'alive', start: 222, end: it.end }); p.addHold({ kind: 'result' }, { item: it, demo: it.end }); await wait(20);
@@ -152,7 +186,7 @@ test('the faces go along with the end of the clip, and an effect marked within t
   assert.deepEqual(cameras.map((c) => [c.start, c.end, c.effect?.id]), [[100, 103, undefined], [103, 106, 'c']]);
   // a range up to the end of the movie, and one up to where the last pause begins: that is another thing
   p.range = { a: whole - 5, b: whole }; near(p.marked()[0].end, i().end, 1e-6);
-  p.range = { a: whole - 5, b: whole - 3 }; near(p.marked()[0].end, i().end - 0.002, 1e-6);
+  p.range = { a: whole - 5, b: whole - 3 }; near(p.marked()[0].end, i().end - 0.006, 1e-6);
   p.range = { a: whole - 2, b: whole - 1 };
   const [m] = p.marked(); near(m.end, i().end, 1e-6); near(m.end - m.start, 0.1, 1e-3);
   assert.ok(p.addEffect('xray')); await wait(20);

@@ -413,10 +413,11 @@ export class StoryGraphics {
     const alive = new Set([...tl.aliveAt('T', time), ...tl.aliveAt('CT', time)]), fell = new Map(tl.kills.filter((k) => k.time > start && k.time <= time && k.round === round.number).map((k) => [k.victim, k.time]));
     // (his side with him next to the others)
     const ours = side(team).sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot) || a.slot - b.slot), theirs = inOrder(side(team === 'T' ? 'CT' : 'T'), tl, start);
-    const size = 74, gap = 10, total = (ours.length + theirs.length) * (size + gap) - 2 * gap + 70;
+    // (they end above the first line of the kill feed, which begins at a fifteenth of the height. In an upright picture there is no room
+    // for them between the radar and the kill feed: there they stand under both)
+    const size = upright ? 74 : 62, k = size / 74, gap = 10 * k, total = (ours.length + theirs.length) * (size + gap) - 2 * gap + 70 * k;
     let x = W / 2 - total / 2;
-    // (in an upright picture there is no room for it between the radar and the kill feed: under them)
-    const y = upright ? 210 : 22, one = (f: Fighter): void => {
+    const y = upright ? 210 : 8, one = (f: Fighter): void => {
       // (somebody the bomb took is gone without a kill, and so is somebody who has left: that one has not fallen)
       const p = this.picture(f), left = !alive.has(f.slot) && !fell.has(f.slot) && hasLeft(tl, f.slot, start, time), at = fell.get(f.slot) ?? (alive.has(f.slot) ? undefined : time - 1), [fx, fy] = FACE[p?.name ?? ''] ?? [0.5, 0.13], image = p && (at === undefined ? p.image : this.grey(p.name));
       g.save();
@@ -425,12 +426,12 @@ export class StoryGraphics {
       g.fillRect(x, y, size, size);
       if (image) { const iw = 300, ih = (iw * image.height) / image.width; g.drawImage(image, x - iw * fx + size / 2, y - ih * fy + size / 2, iw, ih); }
       g.restore();
-      if (at !== undefined && !left) { const tall = 34 * mix(1.8, 1, out3((time - at) / 0.25)); this.put(g, this.icon('d_skull', RED), x + size / 2, y + size / 2 - tall / 2, tall, 0.5, clamp01((time - at) * 10)); }
+      if (at !== undefined && !left) { const tall = 34 * k * mix(1.8, 1, out3((time - at) / 0.25)); this.put(g, this.icon('d_skull', RED), x + size / 2, y + size / 2 - tall / 2, tall, 0.5, clamp01((time - at) * 10)); }
       x += size + gap;
     };
     ours.forEach(one);
-    this.text(g, 'v', x - gap + 35, y + 52, 40, LIGHT, 'center');
-    x += 70 - gap;
+    this.text(g, 'v', x - gap + 35 * k, y + 52 * k, 40 * k, LIGHT, 'center');
+    x += 70 * k - gap;
     theirs.forEach(one);
   }
 }

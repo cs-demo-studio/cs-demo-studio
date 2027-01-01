@@ -245,7 +245,7 @@ export class ShotStrip {
     const k = Math.min(1, Math.max(0, (x - box.left) / Math.max(1, box.width)));
     const at = piece ? piece.momentAt(b.a + (b.b - b.a) * k) : { demo: s.start + (s.end - s.start) * k, into: 0 };
     this.choose(b);
-    p.seekItem(b.item.id, Math.min(s.end - 0.005, Math.max(s.start, at.demo)), at.into);
+    p.seekItem(b.item.id, at.into > 0 ? at.demo : Math.min(s.end - 0.005, Math.max(s.start, at.demo)), at.into);
     p.emit();
   }
 

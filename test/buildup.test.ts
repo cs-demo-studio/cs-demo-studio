@@ -213,6 +213,27 @@ test('the last one of the team fell in a wait that the clip leaves out: the pict
   }
 });
 
+test('a kill that is shown once more before the clip, or in the middle of it', () => {
+  const { h, b } = story([...alone(240, 2), kill(252, 1, 6), kill(255, 1, 7)], { end: 255.1 }), piece = (id: string, start: number, end: number): DraftItem => ({ id, start, end, effects: [] });
+  const again: DraftItem = { id: 'again', start: 253.5, end: 255.6, effects: [{ id: 'fx-9', type: 'camera', mode: 'victim', slot: 7, start: 253.5, end: 255.6 }] }, cards = (p: DraftItem) => p.speed?.holds?.map((x) => x.card?.kind);
+  // as an opening
+  const [first, all] = withBuildup(b, h, [again, piece('clip', h.start, h.end)]);
+  assert.deepEqual(first, again); assert.deepEqual(cards(all), ['situation', 'result']); assert.ok(all.start < h.start);
+  // the clip goes on after it. (Its second part is shorter than what is shown again)
+  const [one, still, two] = withBuildup(b, h, [piece('one', h.start, 255), again, piece('two', 255, h.end)]);
+  assert.ok(h.end - 255 > 1.9); assert.deepEqual(still, again);
+  assert.deepEqual([cards(one), cards(two)], [['situation'], ['result']]); assert.ok(two.effects.some((e) => e.type === 'alive'));
+});
+
+test('a pause that is there already gets the card, and there is one card at the end', () => {
+  const { h, b } = story([...alone(240, 2), kill(252, 1, 6), kill(255, 1, 7)], { end: 255.1 }), own = (holds: NonNullable<DraftItem['speed']>['holds'], end = h.end): DraftItem => ({ id: 'it-1', start: h.start - 20, end, effects: [], speed: { points: [], keepLength: false, holds } });
+  const [p] = withBuildup(b, h, [own([{ id: 'a', time: b.pause.time + 0.02, seconds: 5 }])]);
+  assert.deepEqual(p.speed!.holds!.map((x) => [x.card?.kind, x.seconds]), [['situation', 5], ['result', b.result.seconds]]);
+  // one that somebody has put at the end goes along when the clip gets longer
+  const early = { ...h, end: h.end - 1, autoEnd: h.end - 1 }, [q] = withBuildup(b, early, [own([{ id: 'z', time: early.end - 0.001, seconds: 2, card: { kind: 'result' } }], early.end)]);
+  assert.equal(q.end, b.parts.at(-1)!.end); assert.deepEqual(q.speed!.holds!.map((x) => [x.card?.kind, x.time]), [['situation', b.pause.time], ['result', Math.round((q.end - 0.001) * 1000) / 1000]]);
+});
+
 test('split after the next round has begun: how it ended is told at the end of its round', () => {
   const rounds = [round({ number: 1, endTime: 300 }), round({ number: 2, startTime: 305, endTime: 400 })], tl = fakeTimeline({ rounds, kills: [kill(290, 1, 6), kill(295, 1, 7), kill(298, 7, 2)] });
   const h = { ...manualHighlight(tl, 1, 285, 311), round: 1 }, piece = (start: number, end: number): DraftItem => ({ id: `it-${start}`, start, end, effects: [] });

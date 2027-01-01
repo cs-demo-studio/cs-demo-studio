@@ -129,7 +129,9 @@ function scoreAt(tl: DemoTimeline, slot: number, round: RoundInfo, time: number)
   }
   // (a drawn round has a number and no point)
   const won = played.filter((r) => r.winner === 'T' || r.winner === 'CT'), first = played.at(-1), had = first ? scoreBefore(first) : told, sum = had.T + had.CT + won.length;
-  if (told.T + told.CT >= sum) return { score: told, number: told.T + told.CT <= sum + played.length - won.length && round.liveNumber > 0 ? round.liveNumber : null };
+  // (in a demo that begins in the break the rounds are counted from 1, and the server's score goes on)
+  const number = (first ?? round).liveNumber - 1 === had.T + had.CT ? round.liveNumber : null;
+  if (told.T + told.CT >= sum) return { score: told, number: told.T + told.CT <= sum + played.length - won.length ? number : null };
   const now = tl.teamAt(slot, time), team = tl.players.map((p) => p.slot).filter((x) => tl.teamAt(x, time) === now), score = { T: 0, CT: 0 };
   const own: Side = now === 'T' ? 'T' : 'CT', other: Side = now === 'T' ? 'CT' : 'T';
   const add = (r: RoundInfo, side: Side, points: number): void => {
@@ -138,7 +140,7 @@ function scoreAt(tl: DemoTimeline, slot: number, round: RoundInfo, time: number)
   };
   for (const r of won) add(r, r.winner as Side, 1);
   if (first) { add(first, 'T', had.T); add(first, 'CT', had.CT); }
-  return score.T + score.CT === sum ? { score, number: round.liveNumber } : { score: told, number: null };
+  return score.T + score.CT === sum ? { score, number } : { score: told, number: null };
 }
 
 /** The player of a slot was out of the match for a moment since then: they have left, also when somebody plays in that slot again. */

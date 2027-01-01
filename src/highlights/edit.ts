@@ -697,7 +697,8 @@ export function makeEffect(type: EffectType, h: Highlight, start: number, end: n
     case 'fov': {
       // in, hold, out: four keys the user can pull about
       const ease = Math.min(NEW_FOV_EASE, (base.end - base.start) / 3);
-      const keys = [
+      // (marked while the demo stands still: there is no time for that, and the picture is zoomed in as long as it stands)
+      const keys = base.end - base.start <= MIN_PIECE + 1e-6 ? [fovKey(base.start, NEW_FOV)] : [
         fovKey(base.start, FOV_NORMAL), fovKey(base.start + ease, NEW_FOV), fovKey(base.end - ease, NEW_FOV), fovKey(base.end, FOV_NORMAL),
       ];
       return { ...base, type, keys };

@@ -167,7 +167,15 @@ test('the end of an effect is dragged into the pause that ends the clip: on in i
   assert.ok(Math.abs(end - pause - 4) < 1e-6);
   const on = (at: number): boolean => project.moviePlan()!.at(at).layers[0].xray;
   drag(pause + 3); assert.deepEqual([xray().end, bar().b, on(pause + 2)], [item.end, end, true]);
-  drag(pause + 1); assert.ok(Math.abs(xray().end - (item.end - 0.002)) < 1e-6 && Math.abs(bar().b - pause) < 0.01 && !on(pause + 2), `${xray().end} ${bar().b}`);
+  drag(pause + 1); assert.ok(Math.abs(xray().end - (item.end - 0.006)) < 1e-6 && Math.abs(bar().b - pause) < 0.01 && !on(pause + 2), `${xray().end} ${bar().b}`);
   drag(pause - 2); assert.ok(Math.abs(xray().end - (item.end - 2)) < 0.05, `${xray().end}`);
+  // the last key of a zoom as well
+  item.effects.push({ id: 'z', type: 'fov', start: item.start + 1, end: item.start + 3, keys: [{ id: 'z1', time: item.start + 1, fov: 90 }, { id: 'z2', time: item.start + 3, fov: 40 }] }); project.changed(); project.commit(); s.run(2);
+  const zoom = () => project.items()[0].effects.find((e) => e.type === 'fov') as { keys: { time: number }[] }, seen = (): number => project.moviePlan()!.at(pause + 2).layers[0].fov;
+  const key = (to: number): void => {
+    const y = t.laneY('fov') + 5, mouse = (type: string, x: number) => canvas.dispatchEvent(new SmallEvent(type, { button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y, offsetX: x, offsetY: y }));
+    const from = t.xOf(project.outOf(item.id, zoom().keys[1].time)); mouse('pointerdown', from); mouse('pointermove', (from + t.xOf(to)) / 2); mouse('pointermove', t.xOf(to)); mouse('pointerup', t.xOf(to)); s.run(2);
+  };
+  key(pause + 3); assert.equal(zoom().keys[1].time, item.end); assert.ok(Math.abs(seen() - 40) < 0.1, `${seen()}`);
   el(part.el).remove();
 });

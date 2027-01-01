@@ -577,7 +577,11 @@ export function writeProject(p: ProjectState, detected: readonly Highlight[], fi
     return e && e.shown === value ? e.was : value;
   };
   const range = (id: string, r: Range): Range => ({ start: edge(id, 'start', r.start), end: edge(id, 'end', r.end) });
-  const speedOf = (x: { speed?: SpeedLine }): { speed?: SpeedLine } => (x.speed ? { speed: cloneSpeedLine(x.speed) } : {});
+  const speedOf = (x: { id?: string; end: number; speed?: SpeedLine }): { speed?: SpeedLine } => {
+    const speed = x.speed && cloneSpeedLine(x.speed);
+    keepAtEnd(speed, x.end, edge(x.id ?? '', 'end', x.end));
+    return speed ? { speed } : {};
+  };
 
   const trims: SavedProject['trims'] = {};
   const manual: Highlight[] = [], clips: Highlight[] = [];

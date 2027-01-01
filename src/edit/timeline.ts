@@ -36,6 +36,7 @@ import type { StudioApp } from '../app/app.ts';
 import { isTyping } from '../app/cameracontrol.ts';
 import { el, vgButton } from '../clips/dom.ts';
 import type { PlannedPiece } from '../clips/plan.ts';
+import { BEFORE_CLOSE } from '../highlights/holds.ts';
 import { demoAtSegments, outputLength, SPEED_MAX, SPEED_MIN, speedSegments } from '../clips/speed.ts';
 import { paintAgain } from '../core/canvas.ts';
 import { fmtSpeed, focusAimText, isKeyed, keysOf, moveEffect, resizeEffect, roundText } from '../highlights/edit.ts';
@@ -778,12 +779,12 @@ export class MovieTimeline {
     return piece.demoAt(t - piece.outStart);
   }
 
-  /** The same for the end of an effect. The pause that ends a clip has no demo after it: from its middle on it is the end of the clip,
+  /** The same for the end of an effect, and for a key. The pause that ends a clip has no demo after it: from its middle on it is the end of the clip,
    *  before that the moment in front of the pause. */
   private endAt(itemId: string, x: number): number | null {
     const demo = this.demoAt(itemId, x), piece = this.project.pieceOf(itemId), last = piece?.segments.at(-1);
     if (demo === null || !piece || !last?.hold || demo < last.hold.time - 1e-6) return demo;
-    return this.tOf(x) - piece.outStart > (last.outStart + last.outEnd) / 2 ? piece.clip.demoEnd : last.hold.time - 0.001;
+    return this.tOf(x) - piece.outStart > (last.outStart + last.outEnd) / 2 ? piece.clip.demoEnd : last.hold.time - BEFORE_CLOSE;
   }
 
   /** The cursor and the tooltip for the place under the mouse. */
@@ -965,7 +966,7 @@ export class MovieTimeline {
     }
     if (d.kind === 'still') { this.pauseDragTo(d, x); return; }
     if (d.kind === 'key') {
-      const demo = this.demoAt(d.item, x);
+      const demo = this.endAt(d.item, x);
       if (demo === null || !p.moveKeyTime(d.item, d.effect, d.key, demo)) return;
       const at = p.selectedKey();
       if (at) p.seekItem(d.item, at.key.time);
