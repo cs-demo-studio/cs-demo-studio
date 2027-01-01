@@ -569,7 +569,7 @@ export class EditPanel {
   // ------------------------------------------------------------ the board
 
   /** When something is on, as the clock over the timeline has it: "0:46.1 to 0:48.2". */
-  private clock(item: MovieItem, s: Span & { hold?: Hold }): string { const p = this.project; return `${clockText(p.outOf(item.id, s.start))} to ${clockText(s.hold ? p.outOf(item.id, s.start, s.hold.seconds) : p.outOf(item.id, s.end))}`; }
+  private clock(item: MovieItem, s: Span & { hold?: Hold }): string { const p = this.project; return `${clockText(p.outOf(item.id, s.start))} to ${clockText(s.hold ? p.outOf(item.id, s.start, s.hold.seconds) : p.outOfEnd(item.id, s.end))}`; }
 
   /** What a line has away from the kills, not on the whole clip. */
   private away(row: LineId, item: MovieItem, kills: readonly HighlightKill[]): Part[] {
