@@ -905,19 +905,22 @@ started again. So:
   own canvases again first.
 - When the card's encoder fails, gives nothing for 30 seconds or takes the card away twice, the processor
   makes the video again, once, and the finished video says so. The card's encoder is then left alone until
-  the program is started again (`leaveHardware`, sessionStorage "kzds.hardwareEncoderOut"). The sound
-  encoder gets a second try as well.
+  the program is started again (`leaveHardware`, sessionStorage "kzds.hardwareEncoderOut"). Every restart
+  while an encoder of the card is tried or at work counts, whichever videos that were (`hardwareCrashed`), so
+  that the third one never comes from there. The sound encoder gets a second try as well.
 - Without a 3D view since the page was loaded (`ViewerApi.standIn`) no video is made. Demo files do not need
   the view.
 
 A second, smaller video of the same pictures (`ExportExtras.beside`, `src/clips/beside.ts`), which sharing
 uses: each picture that the encoder gets is drawn once more onto a smaller canvas and goes to an encoder of
-its own; the sound is the same. It never stops the export. When the disk has no room for both, its encoder
-fails, its file cannot be written or the graphics card goes away, the export ends without it, and the result
-says so (`besideBytes` is missing). Its encoder begins when the first one has given something back: a graphics
-card encodes only so many videos at a time, and the place that is left is for the export. When the card
-restarts while it encodes the second one, or its encoder fails in the middle of it, the processor encodes the
-second one until the program is started again (`cardForSmaller`, sessionStorage "kzds.smallerByProcessor").
+its own; the sound is the same. It never stops the export. When the disk has no room to spare for both
+(`enoughRoom`), its encoder fails, its file cannot be written or the graphics card goes away, the export ends
+without it, and the result says so (`besideBytes` is missing). Its encoder begins when the first one has given something back, or has
+taken 30 pictures without failing: a graphics card encodes only so many videos at a time, and the place that
+is left is for the export. When the card restarts while it encodes the second one or while its encoder is
+tried, or that fails in the middle, the processor encodes the second one until the program is started again
+(`cardForSmaller`, sessionStorage "kzds.smallerByProcessor"), and the card goes on with everything else. That
+holds too for a second one that is made by itself (`ExportExtras.smaller`).
 Measured with the GeForce for 12.7 seconds of video: the export 4.0 s, with the second one beside it 4.6 s,
 and 3.6 s more when that was an export of its own; with the processor's encoder 6.8 s, 7.5 s and 3.6 s more.
 Shrunk pictures also look a little better at the same bit rate than pictures drawn in the smaller size (VMAF

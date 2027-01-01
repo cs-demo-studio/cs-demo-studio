@@ -226,6 +226,127 @@ test('the graphics card restarts while it encodes the smaller one too: for the r
   }
 });
 
+test('trying the encoder of the smaller one takes the graphics card down: that happens once, and the card goes on with everything else', async () => {
+  for (const byItself of [false, true]) {
+    reset();
+    forgetEncoders();
+    encoding.tries = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? 'crashes' : 'works');
+    const small = async (): Promise<void> => {
+      const j = job(1, { width: 1280, height: 720, crf: 27 }), r = await clock.run(exportJob(j, app(server()), () => {}, undefined, { forSite: true, smaller: true }));
+      assert.match(r.encoder, /software/);
+    };
+    if (byItself) await small(); else alone(await both());
+    assert.equal(card.restarts, 1);
+    encoding.made = [];
+    // from now on nobody tries it any more: neither beside an export nor by itself
+    bothWhole(await both());
+    await small();
+    bothWhole(await both());
+    assert.deepEqual(used(), ['1080 card', '720 processor', '720 processor', '1080 card', '720 processor']);
+    assert.equal(card.restarts, 1);
+  }
+});
+
+test('the encoder of the smaller one takes the graphics card down when that is made by itself: that happens once, too', async () => {
+  for (const crashes of [30, 400]) {
+    reset();
+    forgetEncoders();
+    encoding.only = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? { crashes } : undefined);
+    const api = server(), r = await clock.run(exportJob(job(12, { width: 1280, height: 720, crf: 27 }), app(api), () => {}, undefined, { forSite: true, smaller: true }), 900_000);
+    assert.match(r.encoder, /software/);
+    assert.deepEqual(picturesIn([...api.files.values()][0]).map((p) => p.shows), Array.from({ length: 720 }, (_, i) => at(i / 60)));
+    assert.equal(card.restarts, 1, `at picture ${crashes}`);
+    encoding.made = [];
+    bothWhole(await both());
+    assert.deepEqual(used(), ['1080 card', '720 processor']);
+  }
+});
+
+test('the processor makes the smaller one by itself, and the graphics card restarts meanwhile: it goes on with that', async () => {
+  encoding.supports = (c) => c.hardwareAcceleration === 'prefer-software';
+  before(80, () => { card.take({ all: true, heard: 60 }); setTimeout(() => card.give(), 960); });
+  const api = server(), r = await clock.run(exportJob(job(3, { width: 1280, height: 720, crf: 27 }), app(api), () => {}, undefined, { forSite: true, smaller: true }), 900_000);
+  assert.deepEqual(picturesIn([...api.files.values()][0]).map((p) => p.shows), Array.from({ length: 180 }, (_, i) => at(i / 60)));
+  assert.deepEqual([r.note, card.restarts], [undefined, 1]);
+});
+
+test('the graphics card goes down with every encoder of its own: the third restart never comes, and the export is made', async () => {
+  encoding.tries = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? 'crashes' : 'works');
+  encoding.hardware = { crashes: 30 };
+  const b = await both();
+  whole(b);
+  assert.deepEqual([b.result!.note, card.restarts], [PROCESSOR_NOTE, 2]);
+  // without a smaller one it gets its second chance, as always
+  reset();
+  forgetEncoders();
+  sessionStorage.clear();
+  encoding.hardware = { crashes: 30 };
+  const r = await clock.run(exportJob(job(3), app(server()), () => {}), 900_000);
+  assert.deepEqual([r.note, card.restarts, used()], [PROCESSOR_NOTE, 2, ['1080 card', '1080 card', '1080 processor']]);
+});
+
+test('the graphics card goes down with an encoder of its own, and Cancel comes while it is waited for: that counts all the same', async () => {
+  for (const byItself of [false, true]) {
+    reset();
+    forgetEncoders();
+    encoding.only = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? { crashes: 60 } : undefined);
+    const cancelled = async (): Promise<void> => {
+      const ctrl = new AbortController(), heard = (_: number, label: string): void => { if (/^Waiting for the graphics card/.test(label)) ctrl.abort(); };
+      const j = job(3, byItself ? { width: 1280, height: 720, crf: 27 } : {}), beside = { output: { ...j.output, width: 1280, height: 720, fps: 60, crf: 27 }, api: server() as never };
+      await assert.rejects(clock.run(exportJob(j, app(server()), heard, ctrl.signal, { forSite: true, ...(byItself ? { smaller: true } : { beside }) }), 900_000), { name: 'AbortError' });
+      await clock.run(pause(60_000));
+    };
+    await cancelled();
+    assert.equal(card.restarts, 1);
+    // the next time it goes down once more at most, and both are made
+    encoding.made = [];
+    const b = await both();
+    whole(b);
+    assert.deepEqual([used(), card.restarts], byItself ? [['1080 card', '720 card', '1080 processor', '720 processor'], 2] : [['1080 card', '720 processor'], 1]);
+    bothWhole(b);
+  }
+});
+
+test('the card only encodes the smaller one, and goes down with it: that counts for its next video', async () => {
+  encoding.supports = (c) => c.height !== 1080 || c.hardwareAcceleration === 'prefer-software';
+  encoding.only = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? { crashes: 60 } : undefined);
+  alone(await both());
+  assert.deepEqual(used(), ['1080 processor', '720 card', '1080 processor']);
+  // (the same size in an export by itself)
+  encoding.made = [];
+  const r = await clock.run(exportJob(job(3, { width: 1280, height: 720 }), app(server()), () => {}), 900_000);
+  assert.deepEqual([r.note, used(), card.restarts], [PROCESSOR_NOTE, ['720 card', '720 processor'], 2]);
+});
+
+test('the encoder of the smaller one only failed: that costs the card\'s encoder nothing for other videos', async () => {
+  for (const [byItself, trouble, encoders] of [
+    [false, { dies: 60 }, ['card', 'card']], [false, { crashes: 60 }, ['card', 'processor']], [true, { dies: 60 }, ['card', 'card']], [true, { crashes: 60 }, ['card', 'processor']],
+  ] as const) {
+    reset();
+    forgetEncoders();
+    encoding.only = (c) => (c.height === 720 && c.hardwareAcceleration === 'prefer-hardware' ? trouble : undefined);
+    if (byItself) await clock.run(exportJob(job(3, { width: 1280, height: 720, crf: 27 }), app(server()), () => {}, undefined, { forSite: true, smaller: true }), 900_000);
+    else alone(await both());
+    encoding.only = () => undefined;
+    encoding.made = [];
+    // the card restarts once under a usual export, for a reason of its own
+    before(400, () => { card.take({ all: true }); setTimeout(() => card.give(), 900); });
+    const r = await clock.run(exportJob(job(9), app(server()), () => {}), 900_000);
+    assert.deepEqual(encoding.made.map((e) => (e.hardware ? 'card' : 'processor')), encoders, `${byItself ? 'by itself' : 'beside an export'}, ${JSON.stringify(trouble)}`);
+    assert.equal(r.note, encoders[1] === 'card' ? undefined : PROCESSOR_NOTE);
+  }
+});
+
+test('the graphics card restarts while the encoder of the processor is tried: that says nothing about the one of the card', async () => {
+  encoding.supports = (c) => c.height !== 720 || c.hardwareAcceleration === 'prefer-software';
+  encoding.tries = (c) => (c.height === 720 ? 'crashes' : 'works');
+  alone(await both());
+  Object.assign(encoding, { supports: () => true, tries: () => 'works', made: [] });
+  forgetEncoders();
+  bothWhole(await both());
+  assert.deepEqual(used(), ['1080 card', '720 card']);
+});
+
 test('the graphics card restarts while the encoder of the smaller one is waited for, which never answers again: the export sees to it at once', async () => {
   for (const n of [40, 90, 150]) {
     reset();
@@ -283,8 +404,8 @@ test('its file cannot be begun, written or finished: the export is made all the 
 });
 
 test('the disk has room for the export only: it is made without the smaller one', async () => {
-  // (3 seconds: 7.6 MB and 1.5 MB)
-  for (const [free, small] of [[9_200_000, 1], [9_000_000, 0]]) {
+  // (3 seconds: 7.6 MB and 1.5 MB, and as much to spare as an export by hand wants without asking)
+  for (const [free, small] of [[15_600_000, 1], [15_300_000, 0], [9_200_000, 0]]) {
     const video = server();
     video.free = free;
     const b = await both({ video });

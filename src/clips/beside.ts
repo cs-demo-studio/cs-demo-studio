@@ -9,9 +9,9 @@
 // A graphics card encodes only so many videos at a time, and other programs may have left one place. So the encoder here
 // begins when the one of the export has given something back: then that one has its place.
 //
-// When the graphics card restarts while it encodes this video too, or its encoder fails in the middle of it, that can happen
-// every time, and after the third restart there is no 3D view any more (./card.ts). So from then on the processor encodes the
-// smaller video, until the program is started again (cardForSmaller).
+// When the graphics card restarts while it encodes this video too or its encoder for it is tried, or that encoder fails in the
+// middle, it can happen every time, and after the third restart there is no 3D view any more (./card.ts). So from then on the
+// processor encodes the smaller video, until the program is started again (cardForSmaller).
 import type { ServerApiClient } from '../contract/modules.ts';
 import type { RenderJob } from '../highlights/types.ts';
 import { EncoderError, frameOf, keep, pickH264, recall, type EncodedAudio, type H264Choice, type H264Encoder } from './mp4/webcodecs.ts';
@@ -52,7 +52,7 @@ const STALL_MS = 10_000;
 /** The encoder for it, null when this PC has none. `hardware`: it may be the one of the graphics card, which can take this size
  *  also when the one of the export is too large for it. */
 export async function besideEncoder({ width, height, fps, crf }: RenderJob['output'], hardware: boolean, signal: AbortSignal | undefined): Promise<H264Choice | null> {
-  return untilAborted(pickH264(width & ~1, height & ~1, fps, crf, hardware && cardForSmaller()), signal);
+  return untilAborted(pickH264(width & ~1, height & ~1, fps, crf, hardware && cardForSmaller(), processorForSmaller), signal);
 }
 
 /** So many pictures wait for the encoder of the export to give something back. One that has taken that many without a
@@ -162,10 +162,14 @@ export class Beside {
   /** The graphics card went away. */
   lost(): void { void this.drop('the graphics card went away'); }
 
-  /** It is back, and was restarted with everything that was running on it. */
-  restarted(): void { this.notAgain(); }
+  /** It is back, and was restarted with everything that was running on it. Returns whether the encoder here was one of them. */
+  restarted(): boolean { return this.notAgain(); }
 
-  private notAgain(): void { if (this.encoder?.hardware) processorForSmaller(); }
+  private notAgain(): boolean {
+    if (!this.encoder?.hardware) return false;
+    processorForSmaller();
+    return true;
+  }
 
   /** It is given up, with what went wrong if anything did. Resolves when its file is gone. */
   drop(why?: unknown): Promise<void> {

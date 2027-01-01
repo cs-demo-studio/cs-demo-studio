@@ -15,7 +15,7 @@
 import type { FrameSource } from '../contract/modules.ts';
 import type { Beside } from './beside.ts';
 import { Card, CARD_GONE_MESSAGE, CardLost, NEWS_MS } from './card.ts';
-import { EncoderError, type H264Encoder } from './mp4/webcodecs.ts';
+import { EncoderError, hardwareCrashed, type H264Encoder } from './mp4/webcodecs.ts';
 import { pause, Patience, turn, untilAborted } from './wait.ts';
 
 /** The encoder died together with the graphics card, and its video cannot be gone on with: all of it has to
@@ -43,6 +43,8 @@ export interface PicturesOptions {
   drawn?(canvas: HTMLCanvasElement, index: number): void;
   /** A second video gets every picture too. What goes wrong with that one is no matter here. */
   beside?: Pick<Beside, 'take' | 'flush' | 'lost' | 'restarted'> | null;
+  /** The card's encoder gets no second chance when the card restarts under it, wherever that is. */
+  once?: boolean;
   progress(done: number): void;
   /** The graphics card is away and is waited for. */
   waiting(): void;
@@ -54,9 +56,6 @@ const MAX_WAITING = 4;
 const DONE_MS = 60_000;
 /** How often the card may go away without the video getting any further. */
 const MAX_TRIES = 3;
-/** The graphics card's encoder went down with the graphics process twice in a row before it had given this
- *  many pictures: then it is what takes the card away, and the third time would be the last one. */
-const EARLY = 120;
 
 interface Drawn {
   index: number;
@@ -127,7 +126,7 @@ export async function encodePictures(o: PicturesOptions): Promise<number> {
   };
 
   let encoder = await newEncoder(0);
-  let best = 0, tries = 0, before = 0, early = 0;
+  let best = 0, tries = 0, before = 0;
   try {
     for (;;) {
       try {
@@ -155,12 +154,17 @@ export async function encodePictures(o: PicturesOptions): Promise<number> {
         if (++tries > MAX_TRIES) throw new Error(CARD_GONE_MESSAGE);
         console.warn(`[export] the graphics card went away at picture ${from}`);
         o.waiting();
-        await card.back(o.signal);
+        let out = false;
+        // (it counts also when Cancel ends the waiting)
+        try { await card.back(o.signal); } finally {
+          if (card.restarted || encoder.error) {
+            const smaller = o.beside?.restarted() ?? false;
+            out = (encoder.hardware || smaller) && hardwareCrashed();
+          }
+        }
         next = from;
         if (card.restarted || encoder.error) {
-          o.beside?.restarted();
-          early = encoder.kept < EARLY ? early + 1 : 0;
-          if (encoder.hardware && early > 1) throw new EncoderError('The video encoder failed: the graphics card restarted under it twice');
+          if (encoder.hardware && (out || o.once)) throw new EncoderError('The video encoder failed: the graphics card restarted under it');
           if (!encoder.inOrder) throw new StartOver();
           next = encoder.first + encoder.kept;
           before += encoder.kept;

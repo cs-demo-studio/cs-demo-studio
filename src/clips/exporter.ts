@@ -232,7 +232,7 @@ async function exportInStudio(
           await card.back(signal);
         }
         say('Starting the encoder');
-        const choice = await untilAborted(pickH264(width, height, job.output.fps, job.output.crf, hardware && forced !== 'software' && (!extras.smaller || cardForSmaller())), signal);
+        const choice = await untilAborted(pickH264(width, height, job.output.fps, job.output.crf, hardware && forced !== 'software' && (!extras.smaller || cardForSmaller()), extras.smaller ? processorForSmaller : undefined), signal);
         // (what an encoder did in its try while the graphics card went away says nothing)
         if (!card.gone && (choice || !(await card.goes(NEWS_MS)))) return choice;
         forgetEncoders();
@@ -276,7 +276,7 @@ async function whyNoEncoder(o: RenderJob['output'], signal: AbortSignal | undefi
 
 /** Asks the server about the video folder before anything is made: a folder that is not there ends the
  *  export with its reason, too little room is asked about. Returns whether there is room for a second video
- *  beside it as well. */
+ *  beside it as well, and some to spare: it must not take the room that the export needs. */
 async function checkRoom(job: RenderJob, seconds: number, api: ServerApiClient, signal: AbortSignal | undefined, extras: ExportExtras): Promise<boolean> {
   if (typeof api.exportRoom !== 'function') return true;
   const { free, disk } = await untilAborted(api.exportRoom(), signal);
@@ -287,7 +287,7 @@ async function checkRoom(job: RenderJob, seconds: number, api: ServerApiClient, 
     if (!askRoom) throw new Error(text);
     if (!(await askRoom(text))) throw abortError();
   }
-  return !beside || needed + expectedBytes(beside.output, seconds) <= free;
+  return !beside || enoughRoom(needed + expectedBytes(beside.output, seconds), free);
 }
 
 // ------------------------------------------------------------------ sound mix
@@ -448,7 +448,7 @@ async function exportInPage(
     const loopStart = performance.now();
     let lastReport = 0, doneBefore = 0;
     const outputs = await encodePictures({
-      source, canvas, ctx, fps, frames, card, signal, beside,
+      source, canvas, ctx, fps, frames, card, signal, beside, once: extras.smaller,
       encoder: (first, check) => mp4.encoder(choice, { first, check, stallMs: extras.waits?.stallMs }),
       check() {
         throwIfAborted(signal);
