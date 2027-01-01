@@ -8,6 +8,7 @@ import { buildupsOf, changeBuildup, isPlain, partsFor, partsIn, withBuildup } fr
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { partsOf } from '../src/highlights/edit.ts';
 import { speedAt } from '../src/clips/speed.ts';
+import { slowStretch } from '../src/highlights/speedline.ts';
 import type { DraftItem, Highlight } from '../src/highlights/types.ts';
 import { doSomething, faultIn, firstDifference, rawOf, WORK } from './buildup-stand.ts';
 import { fakeTimeline, kill, round } from './fake-match.ts';
@@ -360,6 +361,21 @@ test('work at the first moment of the clip, and in a stretch that somebody had p
     const was = structuredClone(before); let now = changeBuildup(tl, h, before, new Set(BUILDUP_PARTS), true, { before }); const on = partsIn(now, buildupsOf(tl, h).flatMap((b) => b.above));
     for (const part of off) { on.delete(part); now = changeBuildup(tl, h, now, on, true, { before }); }
     assert.equal(firstDifference(changeBuildup(tl, h, now, new Set(), true, { before }), was), null, `${h.id}, pulled out by ${pull} s, -${off}`);
+  }
+});
+
+test('nothing of a fast wait stays fast, whatever was done to its speed, and slow motion beside it stays', () => {
+  const h = found.find((x) => x.kind === 'clutch')!, all = fresh(h, BUILDUP_PARTS), rest = (pieces: DraftItem[]): DraftItem => pieces.find((p) => p.start < 300 && p.end > 300)!;
+  const changes: [string, (p: DraftItem) => void][] = [
+    ['it ends earlier', (p) => { for (const q of p.speed!.points) if (q.time > 300 && q.time < 308) q.time -= 1.5; }], ['it begins later', (p) => { for (const q of p.speed!.points) if (q.time > 288 && q.time < 291) q.time += 1.5; }],
+    ['its end is dragged out', (p) => { p.speed!.points.find((q) => q.time === 307)!.time = 308.4; }], ['as fast as it goes', (p) => { for (const q of p.speed!.points) if (q.speed > 1) q.speed = 3; }], ['no point as it was', (p) => { for (const q of p.speed!.points) { q.time += 0.2; if (q.speed > 1) q.speed = 2.5; } }],
+    ...[[279.5, 284], [304.5, 308.5], [288, 291], [295, 297], [284.5, 285.5]].map(([a, b]): [string, (p: DraftItem) => void] => [`slow motion ${a}-${b}`, (p) => { slowStretch(p.speed!, a, b); }]),
+  ];
+  for (const [what, change] of changes) for (const off of [[...BUILDUP_PARTS], ['waits']] as BuildupPart[][]) {
+    const pieces = structuredClone(all); change(rest(pieces)); const was = rest(pieces), now = changeBuildup(tl, h, pieces, new Set(BUILDUP_PARTS.filter((x) => !off.includes(x)))), is = rest(now);
+    // (the smooth way from one speed to the other begins at normal speed now, for a moment it is not quite the same)
+    const near = (t: number): boolean => was.speed!.points.some((q) => Math.abs(q.time - t) < 0.2 && (q.easeIn || q.easeOut));
+    for (let t = 272.05; t < 313; t += 0.05) { const a = Math.min(1, speedAt(was.speed, t)), b = speedAt(is.speed, t); assert.ok(b < 1.001 && Math.abs(a - b) < (near(t) ? 0.3 : 0.002), `${what}, -${off}, at ${t.toFixed(2)}: ${speedAt(was.speed, t)} is ${b}`); }
   }
 });
 

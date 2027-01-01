@@ -20,7 +20,8 @@ function halfOf(line: SpeedLine | undefined, at: number, second: boolean): Speed
  *  name of its own in the second). */
 export function cutOut(p: DraftItem, gap: Stretch): [DraftItem, DraftItem] {
   const side = (second: boolean): DraftItem => {
-    const at = second ? gap.end : gap.start, ours = (t: number): boolean => (second ? t >= at : t < at);
+    // (a marker at the very end of the first one is at its last moment)
+    const at = second ? gap.end : gap.start, ours = (t: number): boolean => (second ? t >= at : t < at || (t === at && gap.end > at));
     const speed = halfOf(p.speed, at, second), markers = p.markers?.filter((m) => ours(m.time));
     return {
       ...(second ? { start: at, end: p.end } : { ...(p.id ? { id: p.id } : {}), ...(p.transitionIn ? { transitionIn: p.transitionIn } : {}), start: p.start, end: at }),
