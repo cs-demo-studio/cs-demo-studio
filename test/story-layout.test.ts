@@ -60,6 +60,8 @@ test('the cards: everything inside the picture, no name on another one, one size
       for (let i = 1; i < line.length; i++) assert.ok(line[i].x0 >= line[i - 1].x1, `${what}: "${line[i - 1].text}" runs into "${line[i].text}"`);
       for (const t of line) assert.ok(t.size >= 22, `${what}: "${t.text}" is ${t.size.toFixed(0)} high`);
     }
+    // the name of the clip's own player is there in full: it has the room up to the others
+    if (w / h > 1.7 && ours === 1) assert.ok(g.texts.some((t) => t.text === tl.nameAt(1, 0)), `${what}: ${g.texts.map((t) => t.text).join(' | ')}`);
     const theirsNow = g.texts.filter((t) => t.y === Math.max(...lines.keys())).filter((t) => t.x0 > W * (h > w ? 0 : 0.5));
     assert.equal(new Set(theirsNow.map((t) => t.size.toFixed(1))).size, 1, `${what}: ${theirsNow.map((t) => t.size.toFixed(1)).join(' ')}`);
   }

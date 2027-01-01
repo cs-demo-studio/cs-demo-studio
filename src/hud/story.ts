@@ -141,10 +141,11 @@ export class StoryGraphics {
     return w;
   }
 
+  private width(g: Ctx, t: string, px: number): number { g.font = `bold ${px}px ${FONT}`; return g.measureText(t).width; }
+
   /** A name that has to fit: smaller, down to two thirds (`least`), and then cut. */
   private fitted(g: Ctx, s: string, size: number, most: number, least = 0.66): { text: string; size: number } {
-    const width = (t: string, px: number): number => { g.font = `bold ${px}px ${FONT}`; return g.measureText(t).width; };
-    const w = width(s, size);
+    const width = (t: string, px: number): number => this.width(g, t, px), w = width(s, size);
     if (w <= most) return { text: s, size };
     const small = Math.max((size * most) / w, size * least);
     let t = s;
@@ -242,10 +243,12 @@ export class StoryGraphics {
      *  under the other. */
     const under1 = (f: Fighter) => { const gun = this.weapon(f.weapon), icon = gun ? this.icon(gun, AMBER) : null, hp = f.health === null ? '' : String(f.health); return { icon, iw: icon ? (icon.width * 32) / icon.height : 0, hp, nw: hp ? 40 + hp.length * 27 : 0 }; };
     const stacked = (side: readonly Fighter[], room: number): boolean => side.some((f) => { const { iw, nw } = under1(f); return !!iw && !!nw && nw + 18 + iw > room + 8; });
-    const label = (f: Fighter, x: number, y: number, room: number, fallen: Fallen | null, two: boolean, size = 34): void => {
+    const label = (f: Fighter, x: number, y: number, room: number, fallen: Fallen | null, two: boolean, size = 34, span?: [number, number]): void => {
       // (not over the edge of the picture either)
-      const most = Math.min(room, 2 * Math.min(x - 12, W - 12 - x)), name = this.fitted(g, f.name, size, most, size < 34 ? 1 : undefined);
-      this.text(g, name.text, x, y, name.size, fallen ? GREY : COLOR[f.team], 'center');
+      const most = Math.min(room, 2 * Math.min(x - 12, W - 12 - x)), name = this.fitted(g, f.name, size, span ? span[1] - span[0] : most, size < 34 ? 1 : undefined);
+      // (the name of the clip's own player has all the room up to the others: when it is long it moves over)
+      const half = span ? this.width(g, name.text, name.size) / 2 : 0;
+      this.text(g, name.text, span ? Math.min(span[1] - half, Math.max(span[0] + half, x)) : x, y, name.size, fallen ? GREY : COLOR[f.team], 'center');
       if (fallen?.left) return;
       if (fallen) {
         const icon = this.icon(this.weapon(fallen.weapon) ?? 'd_skull', AMBER), hs = fallen.headshot ? this.icon('d_headshot', AMBER) : null;
@@ -265,7 +268,8 @@ export class StoryGraphics {
     const room = column(upright ? 1 : ours.length, gap), other = column(theirs.length, reach), two = stacked(upright || room <= 116 ? [me] : [me, ...ours.slice(1)], room), two2 = stacked(theirs, other);
     /** Names that have to get smaller do so together: on one side they are all of one size. */
     const sizeOf = (side: readonly Fighter[], most: number): number => Math.min(34, ...side.map((f) => this.fitted(g, f.name, 34, most).size));
-    label(me, spotsOurs[0], under(first), ours.length > 1 && !upright ? Math.max(room, 150) : room, mine, two, 40);
+    const span: [number, number] = upright ? [12, W - 12] : [ours.length > 1 && room > 116 ? spotsOurs[1] + room / 2 + 12 : 12, (theirs.length ? spotsTheirs[0] - Math.min(other, 420) / 2 : W) - 24];
+    label(me, spotsOurs[0], under(first), ours.length > 1 && !upright ? Math.max(room, 150) : room, mine, two, 40, span);
     // (the others of his side stand there without their names when those have no room)
     const small = sizeOf(ours.slice(1), room), theirSize = sizeOf(theirs, other);
     if (!upright && room > 116) ours.slice(1).forEach((f, i) => label(f, spotsOurs[i + 1], under(first), room, end?.fallen.get(f.slot) ?? null, two, small));
