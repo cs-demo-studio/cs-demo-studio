@@ -21,7 +21,8 @@ export interface SliderOf {
   normal?: number;
   title?: string;
   disabled?: boolean;
-  set: (v: number) => void;
+  /** `step`: an arrow key did it. */
+  set: (v: number, step?: boolean) => void;
   done: () => void;
 }
 
@@ -52,7 +53,7 @@ export function sliderLine(o: SliderOf): HTMLElement {
     now = Math.min(o.max, Math.max(o.min, Math.round(now / by + way) * by));
     input.value = String(place(now));
     box.value = o.text(now);
-    o.set(now);
+    o.set(now, true);
     o.done();
   });
   box.addEventListener('change', () => {

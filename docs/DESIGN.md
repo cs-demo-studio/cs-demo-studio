@@ -543,13 +543,16 @@ within 1.2 seconds of its end, and the end of any other. Which one it was stays 
 second change would move the other end. The camera beside it gives the time or gets it, and keeps half a second. The clip's own first
 person beside it can go altogether, and at the end of the clip what was there before the camera goes on. The last camera begins earlier
 when there is no more room after it. An orbit turns as far as before in the new time, a flight takes its part of it, and the keyframes of
-a path keep their places in it. Every step of a slider starts from the cameras as they were when it was taken. For a kill that is shown
-once more it is the item itself that gets longer, at its own speed.
+a path keep their places in it. For a kill that is shown once more it is the item itself that gets longer, at its own speed.
 
-A pause is one moment of the demo, so one camera has all of it. Where the chosen length ends inside one (`stillAt`), the edge goes to the
-nearer side of the pause, five thousandths of a second of the demo away from it (`beside`). A new camera takes the pause as well when it
-would be on for less than half of its chosen length without it. An edge that is right beside a pause already goes to the other side of it,
-or the arrow keys would stop there.
+Several changes of one length all start from the cameras as they were before the first of them (`changed`), for as long as nothing else
+is done to the clip. So from 1 second to 3 and back to 1 everything is as it was, also the keyframes of the flown camera beside it.
+
+Some lengths cannot be. A pause is one moment of the demo, so one camera has all of it: where the chosen length ends inside one
+(`stillAt`), the edge goes to one side of the pause, five thousandths of a second of the demo away from it (`beside`). And of the clip's
+own first person beside the camera there is nothing left or enough to be seen, a tenth of a second of the demo and 0.15 seconds of video.
+The length that is nearer is taken (`isWhole`). Only an arrow key goes from the one to the other at once, or it would stop there. A new
+camera takes the pause as well when it would be on for less than half of its chosen length without it.
 
 **The keyboard.** Space plays, the arrows step a frame and Delete takes away what is picked, whatever was
 clicked last. A control that was reached with Tab has the keys it needs itself: `ownsKey` in

@@ -212,8 +212,6 @@ export function moveCut(item: MovieItem, i: number, t: number): number | null {
 
 /** What stays of a camera beside one that gets longer (demo seconds). */
 const STAYS = 0.5;
-/** The shortest rest of the clip's own first person beside a camera: a shorter one goes (seconds of video). */
-export const LEAST_REST = 0.15;
 
 /** How many seconds of video there are between two moments of the demo. */
 type Long = (from: number, to: number) => number;
@@ -246,7 +244,7 @@ function fitMove(e: CameraEffect, was: Span, keys: readonly CameraKey[]): void {
  * Let shot i begin or end at demo time t, as far as there is room. The camera beside it gives the time or gets it; at the
  * end of the clip, and where the clip's own first person is beside it, that shows again. Returns the camera of the shot.
  */
-export function moveEdge(item: MovieItem, i: number, edge: 'start' | 'end', t: number, world: MoveWorld | null = null, long: Long = normalSpeed): CameraEffect | null {
+export function moveEdge(item: MovieItem, i: number, edge: 'start' | 'end', t: number, world: MoveWorld | null = null): CameraEffect | null {
   const end = edge === 'end', before = shotsOf(item);
   if (!before[i]) return null;
   // (an effect can be seen in several places, and go on under the camera beside it: here it is what is seen of it)
@@ -255,7 +253,7 @@ export function moveEdge(item: MovieItem, i: number, edge: 'start' | 'end', t: n
   const was = { start: s.start, end: s.end }, keys = e?.mode === 'path' ? (e.keys ?? []).map((k) => ({ ...k })) : [];
   const far = end ? room.end : room.start;
   let at = round3(Math.max(room.start, Math.min(room.end, t)));
-  if (beside && !beside.effect && (Math.abs(far - at) < SAME || long(Math.min(at, far), Math.max(at, far)) < LEAST_REST)) at = far;
+  if (beside && !beside.effect && Math.abs(far - at) < SAME) at = far;
   if (Math.abs(at - s[edge]) < SAME) return e;
   if (e && (!beside || (!beside.effect && at === far))) setEdge(e, edge, at);
   else moveCut(item, end ? i + 1 : i, at);
@@ -312,7 +310,7 @@ export function angleSpan(kind: AngleKind, kills: readonly Pick<HighlightKill, '
   const long = want?.long ?? normalSpeed;
   if (long(item.start, a) < 0.3) a = item.start;
   if (kind === 'fly-out' && long(b, item.end) < 0.3) b = item.end;
-  return b - a >= (want ? SHOT_MIN : ANGLE.least) ? { start: round3(a), end: round3(b) } : null;
+  return b - a >= (want ? SHOT_MIN - SAME : ANGLE.least) ? { start: round3(a), end: round3(b) } : null;
 }
 
 /** The side of a player with the most room for a camera over a stretch: the angle from behind them (as
@@ -374,6 +372,6 @@ export function againKill(h: Pick<Highlight, 'kills'>, item: Span): HighlightKil
 
 /** The item shows a moment that an earlier item of the same clip has shown already. */
 export function isAgain(items: readonly MovieItem[], item: MovieItem): boolean {
-  const at = items.indexOf(item);
-  return items.some((x, i) => i < at && x.clipId === item.clipId && Math.min(x.end, item.end) - Math.max(x.start, item.start) > 0.3);
+  const at = items.indexOf(item), much = Math.min(0.3, (item.end - item.start) / 2);
+  return items.some((x, i) => i < at && x.clipId === item.clipId && Math.min(x.end, item.end) - Math.max(x.start, item.start) > much);
 }

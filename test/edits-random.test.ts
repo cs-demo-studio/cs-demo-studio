@@ -70,7 +70,7 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
       if (!c || !l || !change || app.state.screen !== 'edit') return;
       // (to somewhere else first, as a slider that is dragged)
       const want = l.min + rnd() * (l.max - l.min);
-      change(rnd() * 30); change(want);
+      change(rnd() * 30); change(want, chance(0.3));
       const now = cameraLength(p, cameraNow(p, p.item(c.item.id))!);
       assert.ok(now, 'the camera is still there, and the playhead in it');
       // (a pause is in it or not, and a rest shorter than a sixth of a second of the demo goes to the camera)
