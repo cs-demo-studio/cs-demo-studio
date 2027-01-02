@@ -96,6 +96,24 @@ test('the next buildup has the same parts, in the next demo too, and never none 
   kept.set('kzds.highlights.buildup.off', '{"damaged'); const z = await studio(); z.p.addBuildup(z.clutch); assert.equal(z.on(), ALL);
 });
 
+test('the row of faces alone is no buildup, whoever has put it there, and is never all that the next clip gets', async () => {
+  kept.clear();
+  const x = await studio(), { p, clutch, multi } = x; p.addBuildup(clutch); for (const part of ['asked', 'map', 'waits', 'ended'] as const) p.setBuildupPart(clutch, part, false); await wait(20);
+  assert.deepEqual([x.on(), p.hasBuildup(clutch), p.canBuildUp(clutch), names(p.nextParts)], ['faces', false, true, ALL]);
+  p.keep(multi, true); await wait(20); p.addBuildup(multi); await wait(20); assert.equal(x.on(multi), 'asked,map,faces,ended');
+  // taken off and put on right after that: not the row of faces again
+  p.takeOffBuildup(clutch); await wait(20); assert.equal(x.on(), ''); p.addBuildup(clutch); await wait(20); assert.equal(x.on(), ALL);
+  // the same in the next demo, and with long waits that a clip does not have
+  const y = await studio(); y.p.addBuildup(y.clutch); await wait(20); assert.equal(y.on(), ALL);
+  for (const part of ['asked', 'map', 'ended'] as const) y.p.setBuildupPart(y.clutch, part, false); await wait(20); assert.deepEqual([y.on(), names(y.p.nextParts), y.p.hasBuildup(y.clutch)], ['waits,faces', ALL, true]);
+  y.p.keep(y.multi, true); await wait(20); y.p.addBuildup(y.multi); await wait(20); assert.equal(y.on(y.multi), 'asked,map,faces,ended');
+  // somebody's own row of faces, and a demo that is opened again: the button is there
+  const z = await studio(), [it] = z.of(); it.effects.push({ id: 'mine', type: 'alive', start: it.start, end: it.end }); z.p.changed(); z.p.commit(); await z.p.flush();
+  assert.equal(z.p.hasBuildup(z.clutch), false); const own = work(z.of());
+  assert.ok(z.p.addBuildup(z.clutch)); await wait(20); assert.equal(z.on(), ALL); assert.equal(z.p.fillBuildup(z.clutch), false, 'there is nothing more');
+  z.p.takeOffBuildup(z.clutch); await wait(20); assert.equal(work(z.of()), own); z.p.addBuildup(z.clutch); await wait(20); assert.equal(z.on(), ALL);
+});
+
 test('what else there is in the clip stays when parts are taken off and put on', async () => {
   kept.clear();
   const x = await studio(), { p, app, clutch } = x, h = p.byId(clutch)!, item = p.items()[0];

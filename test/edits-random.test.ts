@@ -83,6 +83,7 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
     movePause: () => { const q = it?.speed?.holds?.length ? pick(it.speed.holds) : null; if (it && q) p.changeHold(it.id, q.id, chance(0.5) ? { time: q.time + (rnd() - 0.5) * 2 } : { seconds: 1 + rnd() * 5 }); },
     removePause: () => { const q = it?.speed?.holds?.length ? pick(it.speed.holds) : null; if (it && q && chance(0.3)) p.removeHold(it.id, q.id); },
     buildup: () => it && p.addBuildup(it.clipId),
+    tickAll: () => it && chance(0.5) && p.fillBuildup(it.clipId),
     buildupPart: () => it && p.setBuildupPart(it.clipId, pick(BUILDUP_PARTS), chance(0.5)),
     buildupOff: () => it && p.takeOffBuildup(it.clipId),
     copyBuildup: () => it && chance(0.5) && p.copyBuildup(it.clipId),

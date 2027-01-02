@@ -17,7 +17,7 @@ import { angleVectors } from '../core/goldsrc.ts';
 import { shotIndexAt, shotsOf } from '../edit/shots.ts';
 import { formatDate } from '../ui/dom.ts';
 import { MIN_SHOWN_COVERAGE } from './config.ts';
-import { buildupOf, BUILDUP_PARTS, type Buildup, type BuildupPart, type FromAbove, type PartSet } from './buildup.ts';
+import { ALL_PARTS, buildupOf, BUILDUP_PARTS, hasPicture, isBuildup, type Buildup, type BuildupPart, type FromAbove, type PartSet } from './buildup.ts';
 import { buildupsOf, changeBuildup, partOfEffect, partsFor, partsIn, type Remembered } from './buildupedits.ts';
 import { detectHighlights } from './detect.ts';
 import { demoParts, partFromSidecar, rawPart, readSidecar, type DemoPart } from './demoexport.ts';
@@ -733,7 +733,8 @@ export class Project {
     const prev = this.undoStack.pop();
     if (prev === undefined) return;
     this.redoStack.push(this.committed);
-    this.tickAgain(this.changes.find((x) => x.base === prev && x.result === this.committed)?.ticks[0]);
+    // (one step can have several changes: the first one of them knows what was ticked before)
+    this.tickAgain(this.changes.findLast((x) => x.base === prev && x.result === this.committed)?.ticks[0]);
     this.restoreSnapshot(prev);
   }
 
@@ -1271,7 +1272,8 @@ export class Project {
 
   /** The parts of a buildup that a clip has in the movie, also those that somebody has put there by hand. */
   buildupOn(clipId: string): PartSet { const on = itemsOfClip(this.movie(), clipId); return on.length ? partsIn(on, this.storyOf(this.byId(clipId)).above) : new Set(); }
-  hasBuildup(clipId: string): boolean { return this.buildupOn(clipId).size > 0; }
+  /** With the row of faces alone it has none yet: whoever has put that on wants a buildup as well. */
+  hasBuildup(clipId: string): boolean { return isBuildup(this.buildupOn(clipId)); }
 
   /** The clip can get a buildup, or come back with the one that waits with it. */
   canBuildUp(clipId: string): boolean {
@@ -1317,12 +1319,14 @@ export class Project {
   /** What a buildup is made of: what was ticked last, for the next clip and the next demo as well. */
   private parts: Set<BuildupPart> = loadParts();
 
-  /** The parts that the next buildup gets. */
-  get nextParts(): PartSet { return this.parts; }
+  /** The parts that the next buildup gets. (When no picture was left ticked it is all of them: else somebody presses the button, and sees
+   *  nothing happen.) */
+  get nextParts(): PartSet { return hasPicture(this.parts) ? this.parts : ALL_PARTS; }
 
   private tickAgain(parts: readonly BuildupPart[] | undefined): void { if (parts) { this.parts = new Set(parts); saveParts(this.parts); } }
 
-  /** Lays its buildup on a clip and opens its settings. A clip that is not in the movie goes into it. One step to undo. */
+  /** Lays its buildup on a clip and opens its settings. What is on already stays. A clip that is not in the movie goes into it. One step to
+   *  undo. */
   addBuildup(clipId: string): boolean {
     const d = this.demo, h = this.byId(clipId), tl = this.app.timeline;
     if (!d || !h || !tl || !this.canBuildUp(clipId)) return false;
@@ -1332,8 +1336,24 @@ export class Project {
       if (this.hasBuildup(clipId)) return;
       // (taken off in one go, and nothing was done in the clip since then: the same one again)
       const now = JSON.stringify(piecesOf(d.movie, clipId)), off = this.past(clipId).find((x) => x.whole && x.left === now && x.cut === cutOf(h));
-      const can = partsFor(tl, h, this.parts), own = [...this.parts].filter((x) => can.has(x));
-      this.layParts(d, h, off?.parts ?? new Set(own.length ? own : BUILDUP_PARTS));
+      const ticks = this.nextParts, can = partsFor(tl, h, ticks), next = new Set([...ticks].filter((x) => can.has(x)));
+      const want = off && isBuildup(off.parts) ? off.parts : hasPicture(next) ? next : ALL_PARTS;
+      this.layParts(d, h, new Set([...this.buildupOn(clipId), ...want]), { ticks });
+    });
+  }
+
+  /** Every part that the clip can have. The next buildup gets all of them as well. One step to undo. */
+  fillBuildup(clipId: string): boolean {
+    const d = this.demo, h = this.byId(clipId), on = this.buildupOn(clipId), why = this.buildupWhy(clipId);
+    let more = BUILDUP_PARTS.filter((x) => !on.has(x) && !why[x]);
+    if (!d || !h || this.exporting || !inMovie(d.movie, clipId) || !more.length) return false;
+    return this.rebuild(clipId, null, () => {
+      // (one after the other, the one that was taken off last first: so each is as it was, with what somebody has changed in it)
+      while (more.length) {
+        const now = this.buildupOn(clipId), pieces = JSON.stringify(piecesOf(d.movie, clipId)), part = more.find((x) => this.backTo(h, pieces, new Set([...now, x]))) ?? more[0];
+        this.layParts(d, h, new Set([...now, part]), { ticks: ALL_PARTS });
+        more = more.filter((x) => x !== part);
+      }
     });
   }
 
@@ -1350,9 +1370,11 @@ export class Project {
 
   /** The whole buildup off. What somebody has done in the clip itself stays. One step to undo. */
   takeOffBuildup(clipId: string): boolean {
-    const d = this.demo, h = this.byId(clipId);
-    if (!d || !h || this.exporting || !this.hasBuildup(clipId)) return false;
-    return this.rebuild(clipId, 'none', () => this.layParts(d, h, new Set(), { whole: true }));
+    const d = this.demo, h = this.byId(clipId), on = this.buildupOn(clipId);
+    if (!d || !h || this.exporting || !on.size) return false;
+    // (a row of faces that was there before the first part of the buildup is no part of it)
+    const first = this.past(clipId).at(-1)?.parts, own: PartSet = isBuildup(on) && first && !isBuildup(first) ? first : new Set();
+    return this.rebuild(clipId, 'none', () => this.layParts(d, h, own, { whole: true }));
   }
 
   /** The other clips of the movie get the parts that the buildup of this one has. Of a part that this one cannot have they keep what they
@@ -1402,7 +1424,7 @@ export class Project {
     this.tickAgain([...ticks]);
     // (what was undone does not come back after this. Of each clip the one before its buildup stays, however long ago that was)
     const list = [change, ...this.past()];
-    this.changes = list.filter((x, i) => i < 40 || (!x.parts.size && list.findIndex((y) => y.clip === x.clip && !y.parts.size) === i));
+    this.changes = list.filter((x, i) => i < 40 || (!isBuildup(x.parts) && list.findIndex((y) => y.clip === x.clip && !isBuildup(y.parts)) === i));
   }
   private changes: PartsChange[] = [];
 
@@ -1420,7 +1442,7 @@ export class Project {
   /** What the changes say of a clip: its pieces before it got its buildup (trimmed as it was on the Clips screen since then), and what the
    *  buildup has given it. */
   private rememberedOf(h: Highlight): Remembered {
-    const tl = this.app.timeline, mine = this.past(h.id), first = mine.find((x) => !x.parts.size), cut = first && JSON.parse(first.cut) as [number, number, boolean];
+    const tl = this.app.timeline, mine = this.past(h.id), first = mine.find((x) => !isBuildup(x.parts)), cut = first && JSON.parse(first.cut) as [number, number, boolean];
     const before = first && first.cut !== cutOf(h) && cut && tl ? changeBuildup(tl, h, first.pieces, new Set(), true, {}, { ...h, start: cut[0], end: cut[1], whole: cut[2] || undefined }) : first?.pieces;
     return { before, starts: mine.flatMap((x) => x.starts), ends: mine.flatMap((x) => x.ends), holds: mine.flatMap((x) => x.holds) };
   }

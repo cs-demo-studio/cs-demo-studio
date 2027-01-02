@@ -856,6 +856,46 @@ test('the box says what the next buildup gets, and so does the button', async ()
   assert.doesNotMatch(x.button('Add buildup').title, /Left out/);
 });
 
+test('with "Players left" put on by hand the button still adds the buildup, and that row stays when it is taken off', async () => {
+  const x = await editing([A, C]), on = (id: string) => [...x.p.buildupOn(id)].sort().join(), row = () => x.p.items()[0].effects.filter((e) => e.type === 'alive').length;
+  await x.press('Players left on the whole clip');
+  const before = plain(x.p.items()), long = x.p.movieLength();
+  assert.equal(row(), 1); assert.equal(x.button('Add buildup').textContent, 'Add buildup'); assert.equal(x.button('Add buildup').disabled, false);
+  await x.press('Add buildup');
+  assert.equal(on(A), 'asked,ended,faces,map'); assert.equal(row(), 1); assert.ok(x.p.movieLength() > long + 5, 'one sees it at once');
+  assert.match(x.title(), /^Buildup/); assert.equal(x.button('Buildup').textContent, 'Buildup');
+  x.p.undo(); await wait(); assert.equal(plain(x.p.items()), before, 'one step'); x.p.redo(); await wait();
+  await x.press('Take off'); assert.equal(plain(x.p.items()), before, 'the row that was there stays');
+  assert.equal(x.button('Add buildup').textContent, 'Add buildup');
+  await x.press('Take off'); assert.equal(row(), 0, 'and goes when that is all there is');
+});
+
+test('ticks that somebody has taken away leave the next clip a buildup, and "Tick all" puts everything on again', async () => {
+  const x = await editing([A, C]), on = (id: string) => [...x.p.buildupOn(id)].sort().join(), note = () => x.el.querySelector('.ep-note')!.textContent;
+  const mine = () => plain(x.p.items().filter((y) => y.clipId === A)), all = () => x.el.querySelectorAll('button').filter((b) => b.textContent === 'Tick all').length;
+  await x.press('Add buildup'); assert.equal(all(), 0, 'nothing is missing');
+  const [it] = x.p.items(); x.p.changeHold(it.id, it.speed!.holds![0].id, { seconds: 6 }); x.p.commit(); await wait();
+  const whole = mine();
+  for (const label of ['Who is left', 'Map from above', 'How it ended']) await ticks(x).set(label, false);
+  assert.equal(on(A), 'faces'); assert.equal(all(), 1); assert.equal(note(), 'The next buildup gets all parts.');
+  const few = mine();
+  await x.press('Tick all'); assert.equal(mine(), whole, 'with the longer pause'); assert.equal(all(), 0); assert.equal(note(), 'The next buildup gets the same parts.');
+  x.p.undo(); await wait(); assert.equal(mine(), few, 'one step');
+  // the other clip: nobody has taken anything away there
+  await x.click('.ep-clip', 1); assert.doesNotMatch(x.button('Add buildup').title, /Left out/);
+  await x.press('Add buildup'); assert.equal(on(C), on(C).includes('waits') ? 'asked,ended,faces,map,waits' : 'asked,ended,faces,map');
+  // and the first one again, whose button adds what is missing
+  await x.click('.ep-clip', 0); await x.press('Add buildup'); assert.equal(on(A), 'asked,ended,faces,map');
+});
+
+test('"Buildup" shows the first picture of it', async () => {
+  const x = await editing([A, C]);
+  await x.press('Add buildup'); const [it] = x.p.items(), hold = it.speed!.holds![0];
+  await x.at(it.end - 1); x.p.openRow = 'camera'; x.p.emit(); await wait();
+  assert.ok(!/^Buildup/.test(x.title()));
+  await x.press('Buildup'); assert.match(x.title(), /^Buildup/); assert.ok(Math.abs(x.p.timeIn(it.id)! - hold.time) < 0.01, `${x.p.timeIn(it.id)}`);
+});
+
 test('a clip with nothing to tell says so', async () => {
   const x = await editing([A]), h = x.p.clipOf(x.p.items()[0])!, kill = h.kills[0].time;
   x.p.trimClip(h, kill - 0.3, kill + 0.4); x.p.commit(); await wait();
