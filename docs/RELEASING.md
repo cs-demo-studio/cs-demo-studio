@@ -148,6 +148,8 @@ RemoteSigned`.
   is in (`killzone-demo-studio`) and gives the old shortcuts the new name. There the program file keeps its
   old name as a second one (a hard link), so a person's own shortcuts and taskbar pins go on working. These
   steps are in `electron/build/installer.nsh`.
+- Makes the program the one that opens demos (`.dem`), when no other one does: see
+  [DESIGN.md](DESIGN.md#a-demo-from-explorer).
 - The app id in `package.json` still has the old name in it. It must never change: the installer and
   Windows know the program by it, and with another one an update would be installed next to the old copy.
 - Settings, saved edits, the log and fetched server files live in `%APPDATA%\CS Demo Studio`, videos in

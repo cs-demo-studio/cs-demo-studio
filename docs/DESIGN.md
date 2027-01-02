@@ -166,6 +166,7 @@ server/         the local API
   server/gamedir.ts       finds the Half-Life folder (Steam registry and libraries, common folders, installed
                           programs; real folder case, drive letter kept, \\server\share skipped)
   server/names.ts, server/paths.ts   data, video and download folders
+  server/opened.ts        the demos that were opened from Explorer
   server/address.ts       which addresses may be asked when a demo or a web page names them
   server/authorities.ts   who vouches for a secure connection: the list of Node, and that of Windows when it is refused
   server/unzip.ts         the demos in a zip file
@@ -185,6 +186,7 @@ electron/       installed program
   closing.ts, busy.ts     saving before the end; work under way (awake, taskbar, questions)
   updates.ts, updatecheck.ts, updatekeys.ts, updatetext.ts, installnote.ts   updates
   log.ts, report.ts       logs/studio.log and the text of a problem report
+  openfile.ts             a demo that was double-clicked: the file among the words of a start
   said.ts                 what a person is told once
   smoke.ts                the launch check of a build
   madeupupdate.ts         an update that does not exist, to try the start screen with (development only)
@@ -285,6 +287,23 @@ recording's own. The match was public, and somebody who has the same recording c
 
 `test/sample.test.ts` checks the file itself, what the window says about it, and the tool on a made-up match full of such
 texts. `sample-match.avif` and `sample-match.jpg` were made with the program from two kills in it.
+
+## A demo from Explorer
+
+The installer (`electron/build/installer.nsh`) describes demos to Windows as `CSDemoStudio.dem`, for the current user, and puts that in the
+"Open with" list of `.dem`. It is also what a double-click opens when nothing is set there for that, when what is set is gone, or when it is
+`Valve.Source`: the games on Valve's Source engine leave that behind, and they do not play a demo of 1.6. What a person picks in Windows
+itself goes before all of this. Uninstalling takes away only what is this program's own.
+
+Windows starts the program with the path of the file (`electron/openfile.ts`). A second start hands it over to the first one
+(`requestSingleInstanceLock`) and ends. The main process keeps it until the page begins to open it (`window.kzds.onFile`, `fileTaken`), so a
+page that is loaded again with another game folder gets it, too. The demo plays once the window is on the screen and not behind the splash.
+When the game is not found, the window that asks for it comes first. Of several files at once the last one is opened.
+
+The local server gives the page no file but the demos of its list and these. `server/opened.ts` keeps the last 200 paths in
+`<data>/opened-demos.json`, so the render queue finds such a demo again the next day. Only the main process can add one.
+
+`tools/double-click-windows.ps1` tries all of it with the real installer and a made-up demo, on a machine of GitHub.
 
 ## The player's own HUD
 
@@ -518,6 +537,15 @@ thousands of such steps with a plain list. `ANGLE` has the numbers of the
 ready-made angles: an outside camera ends before the shooting starts, and it never covers a kill. A kill
 that is shown once more is one more item of the same clip on the timeline.
 
+**How long a camera lasts** is told and set in seconds of video (`cameraLength` and `lengthChange` in `cameras.ts`, `moveEdge` in
+`shots.ts`). One end of it moves (`edgeOf`): the start of a camera that leads up to a kill, with a flight into the eyes or with a kill
+within 1.2 seconds of its end, and the end of any other. Which one it was stays so for that camera while the demo is open, or the
+second change would move the other end. The camera beside it gives the time or gets it, and keeps half a second. The clip's own first
+person beside it can go altogether, and at the end of the clip what was there before the camera goes on. The last camera begins earlier
+when there is no more room after it. An orbit turns as far as before in the new time, a flight takes its part of it, and the keyframes of
+a path keep their places in it. Every step of a slider starts from the cameras as they were when it was taken. For a kill that is shown
+once more it is the item itself that gets longer, at its own speed.
+
 **The keyboard.** Space plays, the arrows step a frame and Delete takes away what is picked, whatever was
 clicked last. A control that was reached with Tab has the keys it needs itself: `ownsKey` in
 `src/ui/ownkeys.ts` decides, by `data-keys` on the group and by how the control got the keyboard.
@@ -664,12 +692,17 @@ draws the 3D picture of a hold once. The sound is silent in it, and goes on as i
 A hold can carry a card (`HoldCard`): who is left, or how it ended. What is on it is not stored, it comes from the demo when it is
 drawn. A card with how it ended tells of the round of the pause with who is left before it in the same clip: who has died since then,
 and the kills that the clip has shown (`countsFrom` in `src/clips/plan.ts`). How the round went is only on it when the round is over.
-Versions before 3.8 drop the holds of saved edits and keep the rest.
+Versions before 3.8 drop the holds of saved edits, the cameras from above and the lines of faces, and keep the rest.
 
 A hold at the end of a clip is its last picture and lies a thousandth of a second before the end. One with how it ended (`closingHold`)
-goes along when the end is moved, any other stays at its moment. No demo comes after it, so an effect is on in all of it or not at all. What is on up to that moment is on in it. Dragged
-or marked past the middle of the hold an effect goes to the end of the clip, otherwise it stops just in front of the hold
-(`BEFORE_CLOSE`).
+goes along when the end is moved, any other stays at its moment.
+
+An effect is on in all of a hold or not at all. Dragged or marked past the middle of it, it ends a thousandth of a second after its moment
+and is on in it; otherwise it ends at that moment and is not. No demo comes after the hold at the end of a clip: there an effect goes to
+the end of the clip, or stops just in front of the hold (`BEFORE_CLOSE`). A camera that begins within a thousandth of a second after a hold,
+as the map from above does, is on at once when the demo plays on, and the hold itself shows the camera before it.
+
+After a hold the sounds go on that were heard before it. One that rang before the clip began is not among them (`soundRuns`).
 
 ## The buildup
 
@@ -696,9 +729,10 @@ seconds at the least.
 
 **Its parts** (`BuildupPart`: the pause with who is left, the map, the fast waits, the row of faces, the pause with how it ended) go off and
 on one by one and all at once (`Project.setBuildupPart`, `takeOffBuildup`). Which ones a clip has is read from its edits (`partsIn`), so a
-pause that somebody has put there by hand counts as well, and nothing more is saved. Without the pause and the map the clip begins where
-it did, without the fast waits it leaves out what it did before, and without the last pause it ends where it did. With no part at all it
-is the raw clip again. The parts that were ticked last are kept in the browser storage for the next buildup.
+pause with a card and a line of faces that somebody has put there by hand count as well, and nothing more is saved. Without the pause and
+the map the clip begins where it did, without the fast waits it leaves out a long wait as before, and without the last pause it ends
+where it did. Where no wait is long enough to go by fast, the waiting that the clip leaves out plays at normal speed as long as it has the
+pause or the map: what led to the kills is told without a gap. With no part at all it is the raw clip again. The parts that were ticked last are kept in the browser storage for the next buildup.
 
 **A clip that somebody has worked on** gets the same buildup as one that nobody has touched, whichever parts it had before
 (`changeBuildup`). One with nothing but a buildup in it is laid out anew. In any other one the pieces are fitted to what the buildup shows
@@ -712,9 +746,13 @@ that are different are taken out and put in.
   any buildup gives it (`knownOf`), and a stretch in which somebody has something is not left out.
 - A camera keeps its place, and a wait goes by fast only where the clip has normal speed. Where there is no room for a part the clip is as
   it is without that part, and its tick is grey.
-- When the moment of the pause is in none of the pieces, the picture stops at the beginning of the next one.
-- A camera is a part of the buildup when it is where the buildup puts one (`partOfEffect`), also with another speed or another look. Any other
+- When the moment of the pause is in none of the pieces, one that ended up to 5 seconds before it, where the clip was found to leave a wait
+  out, goes on until then and for the map. Else the picture stops at the beginning of the next one.
+- A camera is a part of the buildup when it is where the buildup puts one (`partOfEffect`), also with another speed or another look. One from
+  above is that already when it meets such a place: of several the one it covers most, and a wait only where that goes by fast. Any other
   camera is somebody's own.
+- A pause without a card that stands at the end of the clip already becomes the one with how it ended, and is as it was when that part goes
+  again, as long as the demo is open.
 
 A clip that is trimmed on the Clips screen gets the buildup of its new cut (`Project.followCut`).
 
@@ -733,9 +771,11 @@ draws a line round every floor.
 **The graphics** (`src/hud/story.ts`) are drawn on the clip's own picture, after the HUD, so a transition takes them along. They use
 what the person's game has: the digits and icons of the HUD and the pictures of the team menu (`gfx/vgui/*.tga`). What is missing
 there is left out, and so is what the demo does not know (`src/hud/situation.ts`): in a player's own recording that is the health of
-the enemies, and the place and the weapon of everybody who was not sent to the recorder at that moment (most of the enemies, about half
-of the team). The HUD setting of an export does not touch these graphics. The line of faces ends above the first line of the kill feed. In an upright picture it stands
-under the radar and the kill feed.
+the enemies (of everybody, on servers that do not send it), and the position and the weapon of everybody who was not sent to the recorder
+at that moment (most of the enemies, about half of the team). In a demo that begins after the bomb was planted it is the time that is left.
+The HUD setting of an export does not touch these graphics. The line of faces ends above the first line of the kill feed. In an upright
+picture it stands under the radar and the kill feed. With more than five on a side the faces get smaller until they fit, and so do the guns
+on the cards.
 
 ## Motion blur and depth of field
 
@@ -1652,7 +1692,8 @@ Comments in the code call the modules by these letters ("module B" is the map).
 |---|---|---|---|
 | GET | `/api/file?path=maps/de_dust2.bsp` | | game file bytes (the game folders, then the fetched server files) or 404; with `&optional=1` a missing file gives 204 with no body (`GameFS.readTextIfExists`, for the player's `.cfg` files) |
 | GET | `/api/demos` | | `DemoEntry[]` newest first (cstrike, download folder, demo folders, video folder, earlier downloads) |
-| GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` |
+| GET | `/api/demo?path=<full path or name>` | | demo bytes, only for demos in `/api/demos` and those that were opened from Explorer |
+| GET | `/api/demo/entry?path=<full path or name>` | | the `DemoEntry` of such a demo; 204 when it is not there |
 | GET | `/api/demo/sidecar?path=<full path or name>` | | the `.studio.json` next to such a demo; 204 when there is none, 422 when it is no JSON or larger than 4 MB |
 | GET | `/api/config` | | `StudioConfig` plus `gameFound`, `missingDemoDirs` (folders that are not there right now), `missingGameDir` (the chosen game folder while the game is not in it), `firstStart` (there are no settings and no edits yet), `unread` (another program has the file open, these are not the person's settings) and, when the settings file was damaged, a `note` until the settings are saved |
 | PUT | `/api/config` | JSON `Partial<StudioConfig>` | saved `StudioConfig` plus the same; only values that differ are checked; 400 with a message for the Settings dialog, 503 while another program has the file open |
@@ -1989,6 +2030,10 @@ While the fly camera is on, W A S D Q E move it, so Q, W and S do not trim or sp
   every warning that starts with the name of a part refuses the build, apart from game files that are not
   there. `StudioApp.problems` is what the check listens to, so a part that does not work has to note it
   there.
+- Started with a demo, the launch check only looks whether that demo opens by itself and plays.
+  `tools/double-click-windows.ps1 -Setup <installer>` does that with the installed program and a made-up demo, by asking Windows to open the
+  file as a double-click does. It also looks at what the installer and the uninstaller tell Windows about `.dem`. It installs and removes the
+  program, so it runs on a machine of GitHub only. `KZDS_SMOKE_REPORT` is a file that gets the report, too.
 - `KZDS_SMOKE=hold` starts the program hidden in the same way and keeps it running for a test that drives
   the page over `--remote-debugging-port`; it prints `KZDS_SMOKE_READY <server url>?mute=1
   page=http://kzds.localhost/?mute=1`. The settings are in `KZDS_SMOKE_DIR`, or `%TEMP%\kzds-smoke-<pid>`;

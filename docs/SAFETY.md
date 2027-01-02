@@ -201,11 +201,14 @@ your PC instead. Without Counter-Strike 1.6 it has nothing to draw a match with.
 - `Videos\CS Demo Studio`: your exported videos and demo files.
 - `Downloads\CS Demo Studio`: demos you downloaded with the program. From a zip it takes only the demos.
 
+The installer also tells Windows that the program opens demos (`.dem`), for your Windows user only. If another program for demos is
+there already, a double-click goes on opening them with that one.
+
 It installs for your Windows user only and needs no administrator rights. The portable zip runs without installing, but it keeps
 its settings, videos and downloads in the same folders.
 
-To remove it, open **Settings > Apps** in Windows, pick **CS Demo Studio** and click **Uninstall**. That takes away the program
-and its shortcuts. A portable copy you just delete. The other folders stay in both cases, so that your edits, videos and demos
+To remove it, open **Settings > Apps** in Windows, pick **CS Demo Studio** and click **Uninstall**. That takes away the program,
+its shortcuts and what it told Windows about demos. A portable copy you just delete. The other folders stay in both cases, so that your edits, videos and demos
 are not lost: delete them by hand if you do not want them any more.
 
 If you had version 3.1 or older, the folders with your settings, videos and downloads have the program's old name, Kill-Zone
