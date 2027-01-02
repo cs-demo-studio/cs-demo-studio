@@ -1,13 +1,14 @@
 // What can be done to the cameras of a clip, for the side panel's pictures and buttons and for the keys
 // (N, 1 to 6): every way to do it ends here. How a clip's cameras are stored is in shots.ts.
 import { isMoveMode } from '../clips/moves.ts';
+import type { PlannedPiece } from '../clips/plan.ts';
 import { outputLength } from '../clips/speed.ts';
 import { cameraKey, cloneEffect, newId, newMove, newPath, trimItem } from '../highlights/edit.ts';
 import type { Project } from '../highlights/project.ts';
 import type { CameraMode, Highlight, HighlightKill, MovieItem } from '../highlights/types.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { cameraBehind, copyToKill, killsIn } from './rows.ts';
-import { canCut, changeShot, cutOff, cutShot, edgeRange, fitShot, flights, isAgain, isEyes, joinShot, layShot, moveCut, moveEdge, shotIndexAt, shotsOf, type CameraEffect, type Lasting, type Shot } from './shots.ts';
+import { canCut, changeShot, cutOff, cutShot, edgeRange, fitShot, flights, isAgain, isEyes, joinShot, layShot, LEAST_REST, moveCut, moveEdge, SHOT_MIN, shotIndexAt, shotsOf, type CameraEffect, type Lasting, type Shot } from './shots.ts';
 
 /** The cameras to choose from, in the order of the pictures and of the keys 1 to 6. */
 export const CAMERAS: readonly CameraMode[] = ['pov', 'victim', 'follow', 'orbit', 'path', 'above'];
@@ -53,8 +54,6 @@ export function killOf(clip: Highlight, s: Shot, t?: number): HighlightKill | nu
 /** The lengths to choose from for a camera that is added from the menu, in seconds of video. 0: as long as suits it. */
 export const NEW_LENGTHS: readonly number[] = [0, 1, 2, 3, 4, 6];
 const NEW_LENGTH_KEY = 'kzds.edit.camera.length';
-/** A shorter rest than this is not worth a cut (demo seconds). */
-const LEAST_REST = 0.15;
 
 export function newLength(): number {
   try { const n = Number(localStorage.getItem(NEW_LENGTH_KEY)); return NEW_LENGTHS.includes(n) ? n : 0; } catch { return 0; }
@@ -64,12 +63,30 @@ export function setNewLength(n: number): void {
   try { localStorage.setItem(NEW_LENGTH_KEY, String(n)); } catch { /* storage off */ }
 }
 
-/** Where a camera begins or ends in a clip that is to last so many seconds of video. */
+/** The still picture that is on the screen so many seconds into a clip. */
+const stillAt = (piece: PlannedPiece, out: number): PlannedPiece['segments'][number] | undefined => piece.segments.find((g) => g.hold && out > g.outStart && out < g.outEnd);
+const middle = (g: { outStart: number; outEnd: number }): number => (g.outStart + g.outEnd) / 2;
+/** So far from a still picture a camera begins or ends beside it (demo seconds): a cut can be that near to another one. */
+const BESIDE = 0.005;
+/** The moment right before or right after a still picture. It is one moment of the demo, so one camera has all of it. */
+const beside = (piece: PlannedPiece, g: { demoStart: number }, after: boolean): number =>
+  after ? Math.min(piece.clip.demoEnd, g.demoStart + BESIDE) : Math.max(piece.clip.demoStart, g.demoStart - BESIDE);
+
+/** Where a camera begins or ends in a clip that is to last so many seconds of video. Where that is in a still picture, it has the
+ *  picture when more than half of it would be in its time, or when it would last less than half as long as it should without it. */
 export function lasting(p: Project, item: MovieItem, seconds: number): Lasting {
   const piece = p.pieceOf(item.id);
+  if (!piece) return { start: (end) => end - seconds, end: (start) => start + seconds, long: (from, to) => to - from };
   return {
-    start: (end) => (piece ? piece.demoAt(Math.max(0, piece.outAt(end) - seconds)) : end - seconds),
-    end: (start) => (piece ? piece.demoAt(piece.outAt(start) + seconds) : start + seconds),
+    start: (end) => {
+      const to = piece.outAt(end), out = Math.max(0, to - seconds), g = stillAt(piece, out);
+      return g ? beside(piece, g, out > middle(g) && to - g.outEnd >= seconds / 2) : piece.demoAt(out);
+    },
+    end: (start) => {
+      const from = piece.outAt(start), out = from + seconds, g = stillAt(piece, out);
+      return g ? beside(piece, g, out > middle(g) || g.outStart - from < seconds / 2) : piece.demoAt(out);
+    },
+    long: (from, to) => piece.outAt(to) - piece.outAt(from),
   };
 }
 
@@ -145,8 +162,10 @@ export function lengthChange(p: Project, c: CameraNow): ((seconds: number) => vo
       fitShot(item, { start, end });
       e = shotsOf(item)[0].effect;
     } else {
-      const edge = l.edge === 'end' && last && want > l.now ? 'start' : l.edge;
-      e = moveEdge(item, i, edge, piece.demoAt(edge === 'end' ? from + want : to - want), p.world);
+      const edge = l.edge === 'end' && last && want > l.now ? 'start' : l.edge, [now, out] = edge === 'end' ? [to, from + want] : [from, to - want], g = stillAt(piece, out);
+      // (an edge that is right beside a still picture goes to the other side of it: else the arrow keys could not get past it)
+      const at = (t: number): boolean => Math.abs(now - t) < 0.06, after = !!g && (at(g.outStart) || (!at(g.outEnd) && out > middle(g)));
+      e = moveEdge(item, i, edge, g ? beside(piece, g, after) : piece.demoAt(out), p.world, (a, b) => piece.outAt(b) - piece.outAt(a));
       // (how long the way down takes goes by the speed of the clip there)
       if (e?.mode === 'above' && e.move?.flyIn) e.move.flyIn = Math.min(wayDown(p, item, e.end), (e.end - e.start) / 2);
       if (e) movesAt(p, e, l.edge);
@@ -190,8 +209,8 @@ export function addCamera(p: Project, done = true, seconds = 0): boolean {
     const c = cameraNow(p), e = c ? cutShot(c.item, c.clip.slot, c.t, p.world) : null;
     if (c && e) {
       made = { item: c.item, e };
-      const end = seconds ? lasting(p, c.item, seconds).end(e.start) : e.end;
-      if (end < e.end - LEAST_REST) cutOff(e, 'end', Math.max(end, e.start + LEAST_REST), p.world);
+      const so = lasting(p, c.item, seconds), end = seconds ? Math.max(so.end(e.start), e.start + SHOT_MIN) : e.end;
+      if (end < e.end - BESIDE && so.long(end, e.end) > LEAST_REST) cutOff(e, 'end', end, p.world);
       movesAt(p, e, 'end');
     }
   }

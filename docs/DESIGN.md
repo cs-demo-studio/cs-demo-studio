@@ -546,6 +546,11 @@ when there is no more room after it. An orbit turns as far as before in the new 
 a path keep their places in it. Every step of a slider starts from the cameras as they were when it was taken. For a kill that is shown
 once more it is the item itself that gets longer, at its own speed.
 
+A pause is one moment of the demo, so one camera has all of it. Where the chosen length ends inside one (`stillAt`), the edge goes to the
+nearer side of the pause, five thousandths of a second of the demo away from it (`beside`). A new camera takes the pause as well when it
+would be on for less than half of its chosen length without it. An edge that is right beside a pause already goes to the other side of it,
+or the arrow keys would stop there.
+
 **The keyboard.** Space plays, the arrows step a frame and Delete takes away what is picked, whatever was
 clicked last. A control that was reached with Tab has the keys it needs itself: `ownsKey` in
 `src/ui/ownkeys.ts` decides, by `data-keys` on the group and by how the control got the keyboard.
