@@ -496,7 +496,8 @@ export class EditPanel {
       asked: `The picture stops${seconds('situation')}`, map: 'Where everybody is', waits: 'From above, up to 4x', faces: 'The faces at the top', ended: `The picture stops${seconds('result')}`,
     };
     // (what this clip cannot have at all makes no difference)
-    const next = BUILDUP_PARTS.every((x) => on.has(x) === p.nextParts.has(x) || why[x]) ? 'The next buildup gets the same parts.' : 'The next buildup gets the parts that you ticked last.';
+    const ticked = p.nextParts, next = BUILDUP_PARTS.every((x) => on.has(x) === ticked.has(x) || why[x]) ? 'The next buildup gets the same parts.'
+      : BUILDUP_PARTS.every((x) => ticked.has(x)) ? 'The next buildup gets all parts.' : 'The next buildup gets the parts that you ticked last.';
     const lines = BUILDUP_PARTS.map((part) => {
       const label = PART_LABEL[part], text = TEXT[part], no = on.has(part) ? null : why[part], c = vgCheck(label, on.has(part), (v) => { this.app.pause(); p.setBuildupPart(clip.id, part, v); }, no ?? `${text}. ${on.has(part) ? 'Take the tick away to leave it out' : 'Tick it to have it in the clip'}`);
       c.input.disabled = p.exporting || !!no;
@@ -509,10 +510,22 @@ export class EditPanel {
       small: true, disabled: p.exporting || !can, title: on.size ? 'Take the whole buildup off. What you have done in the clip itself stays. Put on again right away it is as it was' : can ? 'Put it on again' : NO_BUILDUP_TITLE,
     });
     flip.dataset.k = 'flip';
-    const box = this.frame(['Buildup', el('span', null, on.size ? `of clip ${p.items().indexOf(item) + 1}` : 'off')], [flip], ...lines,
+    const all = vgButton('Tick all', () => { this.app.pause(); p.fillBuildup(clip.id); }, { small: true, disabled: p.exporting, title: 'Put on every part that this clip can have' });
+    all.dataset.k = 'flip:all';
+    const box = this.frame(['Buildup', el('span', null, on.size ? `of clip ${p.items().indexOf(item) + 1}` : 'off')], on.size && BUILDUP_PARTS.some((x) => !on.has(x) && !why[x]) ? [all, flip] : [flip], ...lines,
       el('div.ep-note', null, on.size ? next : 'Put it on, or tick only what you want.'));
     box.classList.toggle('is-off', !on.size);
     return box;
+  }
+
+  /** The box of the buildup, and the first picture of it on the screen. */
+  private showBuildup(clip: Highlight): void {
+    const p = this.project, on = p.buildupOn(clip.id), first = BUILDUP_PARTS.find((x) => on.has(x)), at = first ? p.buildupPart(clip.id, first) : null;
+    p.openRow = null;
+    p.buildupOpen = true;
+    this.join = null;
+    if (at) p.seekItem(at.item.id, at.demo, at.into);
+    p.emit();
   }
 
   /** To the settings of one part of a buildup. The playhead goes to where it can be seen. */
@@ -565,7 +578,7 @@ export class EditPanel {
     const out = p.itemOutLength(item), length = Math.abs(out - (item.end - item.start)) > 0.05 ? `${fmtLength(out)} (${fmtLength(item.end - item.start)} of the demo)` : fmtLength(out);
     const all = [clip.playerName, what, clip.badges.join(', '), `${kills.length} kill${kills.length === 1 ? '' : 's'}`, length].filter(Boolean).join(', ');
     const has = p.hasBuildup(clip.id);
-    const build = vgButton(has ? 'Buildup' : 'Add buildup', () => { this.app.pause(); if (has) { p.openRow = null; p.buildupOpen = true; this.join = null; p.emit(); } else p.addBuildup(clip.id); }, { title: has ? 'What the buildup of this clip is made of, and the switch to take it off' : p.canBuildUp(clip.id) ? buildupTitle(p.nextParts) : NO_BUILDUP_TITLE, disabled: p.exporting || !(has || p.canBuildUp(clip.id)) });
+    const build = vgButton(has ? 'Buildup' : 'Add buildup', () => { this.app.pause(); if (has) this.showBuildup(clip); else p.addBuildup(clip.id); }, { title: has ? 'What the buildup of this clip is made of, and the switch to take it off' : p.canBuildUp(clip.id) ? buildupTitle(p.nextParts) : NO_BUILDUP_TITLE, disabled: p.exporting || !(has || p.canBuildUp(clip.id)) });
     build.dataset.k = 'buildup';
     return el('div.ep-title', null, el('div.ep-who', { title: all }, el('b', null, clip.playerName), el('span', null, what)), el('div.ep-acts', null, build, add, play));
   }
@@ -851,7 +864,7 @@ export class EditPanel {
   private copyChoices(): Choice[] {
     const p = this.project, item = this.item(), clip = p.clipOf(item), row = this.open, into = this.join ? p.item(this.join) : null;
     if (into) return [['Between all clips of the movie', p.items().length > 2 ? () => { p.setTransition(p.items().slice(1).map((x) => x.id), into.transitionIn); } : null]];
-    if (item && clip && p.buildupOpen) return [['Every clip of the movie', p.hasBuildup(clip.id) && p.items().some((x) => x.clipId !== clip.id) ? () => { p.copyBuildup(clip.id); } : null]];
+    if (item && clip && p.buildupOpen) return [['Every clip of the movie', p.buildupOn(clip.id).size > 0 && p.items().some((x) => x.clipId !== clip.id) ? () => { p.copyBuildup(clip.id); } : null]];
     if (!item || !clip || !row) return [];
     // (what is shown once more has a camera and a speed for that: they stay)
     const own = row === 'camera' || row === 'speed', others = p.items().filter((it) => it !== item && !(own && isAgain(p.items(), it)));
@@ -949,7 +962,7 @@ export class EditPanel {
   private pickText(): string {
     const p = this.project, item = this.item(), clip = p.clipOf(item), row = this.open, into = this.join ? p.item(this.join) : null;
     if (into) return `Transition into clip ${p.items().indexOf(into) + 1}: ${TRANSITION_LABEL[into.transitionIn]}`;
-    if (item && clip && p.buildupOpen) return `Buildup of ${clip.playerName}'s clip: ${p.hasBuildup(clip.id) ? 'on' : 'off'}`;
+    if (item && clip && p.buildupOpen) return `Buildup of ${clip.playerName}'s clip: ${p.buildupOn(clip.id).size ? 'on' : 'off'}`;
     if (!item || !clip || !row) return '';
     if (row === 'camera') { const c = this.camera(item); return c ? `Camera: ${this.cameraText(c)}` : ''; }
     const { part, place } = this.placeNow(item, clip);
@@ -961,7 +974,7 @@ export class EditPanel {
     const p = this.project, item = this.item(), row = this.open;
     if (!item || p.exporting) return false;
     if (this.join) return p.item(this.join)?.transitionIn !== 'cut';
-    if (p.buildupOpen) return p.hasBuildup(item.clipId);
+    if (p.buildupOpen) return p.buildupOn(item.clipId).size > 0;
     if (row === 'camera') { const c = this.camera(item); return !!c && canRemoveCamera(c); }
     return !!row && !!this.placeNow(item, p.clipOf(item)).part;
   }

@@ -26,6 +26,10 @@ export type BuildupPart = 'asked' | 'map' | 'waits' | 'faces' | 'ended';
 export type PartSet = ReadonlySet<BuildupPart>;
 export const BUILDUP_PARTS: readonly BuildupPart[] = ['asked', 'map', 'waits', 'faces', 'ended'];
 export const ALL_PARTS: PartSet = new Set(BUILDUP_PARTS);
+/** A clip with these parts has a buildup. With the row of faces alone it has none: somebody can have put that on by hand. */
+export const isBuildup = (parts: PartSet): boolean => BUILDUP_PARTS.some((x) => x !== 'faces' && parts.has(x));
+/** One of them is a picture that nobody can miss. (Not every clip has a long wait.) */
+export const hasPicture = (parts: PartSet): boolean => parts.has('asked') || parts.has('map') || parts.has('ended');
 /** What they are called in the box of the buildup. */
 export const PART_LABEL: Record<BuildupPart, string> = { asked: 'Who is left', map: 'Map from above', waits: 'Long waits fast', faces: 'Players left', ended: 'How it ended' };
 
