@@ -298,7 +298,14 @@ itself goes before all of this. Uninstalling takes away only what is this progra
 Windows starts the program with the path of the file (`electron/openfile.ts`). A second start hands it over to the first one
 (`requestSingleInstanceLock`) and ends. The main process keeps it until the page begins to open it (`window.kzds.onFile`, `fileTaken`), so a
 page that is loaded again with another game folder gets it, too. The demo plays once the window is on the screen and not behind the splash.
-When the game is not found, the window that asks for it comes first. Of several files at once the last one is opened.
+When the game is not found, the window that asks for it comes first, and a demo that is double-clicked meanwhile waits for what comes of
+it. Of several files at once the last one is opened.
+
+Windows starts the program in the folder of the demo. It goes to its own one before anything else: Node looks for a program that is started
+by its name alone in the current folder first, and in the folder of a demo from a stranger there can be anything.
+
+An update that is picked on the splash comes before the demo. The note for the next start (`electron/installnote.ts`) has it, and the new
+version opens it.
 
 The local server gives the page no file but the demos of its list and these. `server/opened.ts` keeps the last 200 paths in
 `<data>/opened-demos.json`, so the render queue finds such a demo again the next day. Only the main process can add one.

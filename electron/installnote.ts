@@ -9,6 +9,8 @@ export interface InstallNote {
   from: string;
   /** When the installer was started (Date.now()). */
   at: number;
+  /** A demo that was opened from Explorer and that nobody has seen yet: the next start opens it. */
+  file?: string;
 }
 
 /** Written at once, not later: the program ends right after it. */
@@ -33,6 +35,19 @@ export function failedInstall(file: string, current: string): InstallNote | null
   } catch { /* not a note */ }
   removeInstallNote(file);
   return null;
+}
+
+/** A demo waits this long for the new version. The installer needs less than a minute. */
+const WAITS_MS = 10 * 60_000;
+
+/** The demo in the note. It is there for one start only. */
+export function waitingDemo(file: string, now = Date.now()): string | null {
+  try {
+    const { file: demo, ...note } = JSON.parse(readFileSync(file, 'utf8')) as InstallNote;
+    if (typeof demo !== 'string') return null;
+    writeInstallNote(file, note);
+    return Math.abs(now - Number(note.at)) < WAITS_MS ? demo : null;
+  } catch { return null; }
 }
 
 /** The installer needs a moment and stops the old program by itself. Before this has passed, an old

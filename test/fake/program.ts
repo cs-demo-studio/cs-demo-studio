@@ -23,6 +23,8 @@ const IN_PLACE: Record<string, string> = {
   electron: pathToFileURL(path.join(HERE, 'electron.ts')).href,
   'electron-updater': pathToFileURL(path.join(HERE, 'updater.ts')).href,
 };
+/** The folder of the tests. The program goes to its own one at its start. */
+const FOLDER = process.cwd();
 let runs = 0;
 let keys: string[] = [];
 registerHooks({
@@ -193,6 +195,7 @@ export async function start(o: StartOptions = {}): Promise<Program> {
       for (const stop of left) stop();
       for (const [n, list] of before) for (const l of process.listeners(n as 'exit')) if (!list.includes(l)) process.removeListener(n, l);
       await wait(20);
+      process.chdir(FOLDER);
       await tidy(data);
     },
   };

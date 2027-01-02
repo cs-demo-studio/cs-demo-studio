@@ -21,7 +21,7 @@ import { releaseFile, releasePage } from '../src/core/links.ts';
 import { APP_NAME } from '../src/core/product.ts';
 import { BusyState, readBusy, type Busy } from './busy.ts';
 import { atMost, PageSave, prepareToLeave } from './closing.ts';
-import { failedInstall, removeInstallNote, settleTime, writeInstallNote } from './installnote.ts';
+import { failedInstall, removeInstallNote, settleTime, waitingDemo, writeInstallNote } from './installnote.ts';
 import { logConsole, StudioLog, textOf } from './log.ts';
 import { MadeUpUpdate } from './madeupupdate.ts';
 import { graphicsLines, programLines, REPORT_LINES, reportText, userNameFilter } from './report.ts';
@@ -143,11 +143,16 @@ let allowQuit = false;
 /** The program is ending for good; a new start has to wait for that. */
 let ending = false;
 
-/** What stood behind the name of the program at this start. */
-const WORDS = process.argv.slice(1);
+/** What stood behind the name of the program at this start, and the folder it was started in. */
+const WORDS = process.argv.slice(1), STARTED_IN = process.cwd();
 /** The demo somebody opened from Explorer, until the page begins to open it: of the start of the program, or of a second
  *  start since then (./openfile.ts). */
-let fromExplorer: string | null = fileIn(WORDS, process.cwd());
+let fromExplorer: string | null = fileIn(WORDS, STARTED_IN);
+// A double-click starts the program in the folder of the demo. It goes to its own: where another program is started by its
+// name alone, Windows would take one that lies next to the demo, and that folder could not be renamed for as long as this runs.
+if (app.isPackaged) try { process.chdir(path.dirname(process.execPath)); } catch (err) { console.warn('[start] the program stays in the folder it was started in:', err); }
+/** The last demo that was opened from Explorer, and the one that the new version opens after an update. */
+let lastOpened = fromExplorer, forNewVersion: string | null = null;
 /** The page has asked for it: it is told about every one that comes after that. */
 let pageAsked = false;
 /** Lets the page read a demo that is in no demo folder (loaded with the local server). */
@@ -156,7 +161,7 @@ let noteOpened: ((file: string) => void) | null = null;
 /** The page opens this demo next. */
 function openFromExplorer(file: string | null): void {
   if (!file) return;
-  fromExplorer = file;
+  fromExplorer = lastOpened = file;
   if (!pageAsked || !win || win.isDestroyed()) return;
   noteOpened?.(file);
   win.webContents.send('kzds:file', file);
@@ -498,6 +503,7 @@ function setupUpdates() {
 
 /** Which version was being installed when the program ended (electron/installnote.ts). */
 const INSTALL_NOTE = path.join(app.getPath('userData'), 'installing.json');
+if (UPDATE_MODE === 'installed' && !SPLASH_TEST) fromExplorer ??= waitingDemo(INSTALL_NOTE);
 let notInstalled = UPDATE_MODE === 'installed' && !SPLASH_TEST ? failedInstall(INSTALL_NOTE, app.getVersion()) : null;
 
 /** The installer did not do its work and this is still the old version: say so, once. */
@@ -531,12 +537,15 @@ const INSTALL_MS = 5000;
 /** Longest wait for a page to let its window close. */
 const CLOSE_MS = 2000;
 let installing = false;
+/** Writes the note for the next start, once more when a demo is opened after that. */
+let noteInstall: (() => void) | null = null;
 let stillHere: ReturnType<typeof setTimeout> | undefined;
 
 /** Closes the program and starts the installer that was downloaded; it starts the new version. */
 async function installUpdate(): Promise<void> {
   if (updates.status.state !== 'ready') return;
-  const version = updates.status.version ?? '';
+  // (picked on the splash: nobody has seen the demo yet that the program was started with)
+  const version = updates.status.version ?? '', unseen = splashUpdating ? lastOpened : null;
   const r = await leave('update');
   if (r === 'stay') return;
   // the page has saved: nothing more may be changed in it
@@ -545,10 +554,12 @@ async function installUpdate(): Promise<void> {
   if (!(await updates.fileIsGood())) { stayOpen(); return; }
   // the installer stops a program that is still running after a moment, so all work ends before it
   installing = allowQuit = true;
+  forNewVersion = unseen;
   if (withoutTheClip) shareApi?.giveUpShares();
   await closeWindow(r === 'go at once');
   await stopAllWork();
-  if (!SPLASH_TEST) writeInstallNote(INSTALL_NOTE, { version, from: app.getVersion(), at: Date.now() });
+  noteInstall = () => { if (!SPLASH_TEST) writeInstallNote(INSTALL_NOTE, { version, from: app.getVersion(), at: Date.now(), ...(forNewVersion ? { file: forNewVersion } : {}) }); };
+  noteInstall();
   console.log(`[updates] installing version ${version}`);
   log.flushSync();
   try { updates.install(); } catch (err) { console.error('[updates] the installer could not be started:', err); }
@@ -556,6 +567,7 @@ async function installUpdate(): Promise<void> {
   // when it could not even try, the program is still here
   stillHere = setTimeout(() => {
     allowQuit = installing = false;
+    fromExplorer ??= forNewVersion;
     updates.installFailed();
     createWindow();
     endSplash();
@@ -1075,10 +1087,15 @@ if (SMOKE) {
   let startAgain = false;
   app.on('second-instance', (_ev, _words, _folder, more) => {
     const file = handedOver(more);
-    if (installing) return; // the installer starts the new version
+    if (installing) {
+      // the installer starts the new version, and that opens the demo
+      if (file) { forNewVersion = file; noteInstall?.(); }
+      return;
+    }
     if (ending) {
-      // the window has just closed and the rest is being stopped: open again after that
-      if (!startAgain) app.relaunch({ args: [...withoutFiles(WORDS, process.cwd()), ...(file ? [file] : [])] });
+      // the window has just closed and the rest is being stopped: open again after that (each of these is one start, and
+      // the first of them gets the demo of the others)
+      if (!startAgain || file) app.relaunch({ args: [...withoutFiles(WORDS, STARTED_IN), ...(file ? [file] : [])] });
       startAgain = true;
       return;
     }

@@ -88,6 +88,10 @@ async function boot(): Promise<void> {
     let choice: WelcomeChoice = 'closed';
     if (noGame && now?.gameFound) choice = 'game'; else if (now) choice = await showWelcome(api, now, whenDemoOpens);
     welcoming = false;
+    const next = later;
+    later = '';
+    if (next && choice === 'closed') void openFromExplorer(next);
+    else if (next && (choice === 'sample' || choice === 'demos')) desktop()?.fileTaken?.(next);
     if (choice === 'sample') void openSample();
     else if (choice === 'demos') void browser.show();
     else if (choice === 'settings') settings();
@@ -95,9 +99,11 @@ async function boot(): Promise<void> {
     return choice;
   };
 
-  /** The demo that was opened from Explorer last, with a double-click or "Open with". */
-  let wanted = '';
+  /** The demo that was opened from Explorer last, with a double-click or "Open with", and one that waits until the window
+   *  that asks for the game is closed. */
+  let wanted = '', later = '';
   const openFromExplorer = async (file: string): Promise<void> => {
+    if (welcoming && app.problems.game) { later = file; return; }
     wanted = file;
     desktop()?.fileTaken?.(file);
     browser.close(true);
