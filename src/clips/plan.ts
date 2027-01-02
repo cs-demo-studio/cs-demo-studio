@@ -187,6 +187,8 @@ export interface LayerSpec {
   xrayGlow: number;
   /** camera the 3D picture is drawn from */
   camera: CameraSpec;
+  /** the demo time that camera was looked up at, when it is not the layer's own (right after a pause) */
+  cameraTime?: number;
   /** true when the camera is someone's first person (view model and crosshair shown) */
   firstPerson: boolean;
   /** whose HUD is drawn (always the clip's player) */
@@ -574,7 +576,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
     }
     // (right after a pause a camera that begins a thousandth later is on at once: no picture of the one before flashes up)
     const fresh = still && !still.hold && demoTime - still.demoStart < AT_ONCE && p.segments[p.segments.indexOf(still) - 1]?.hold;
-    const camera = p.cameraAt(fresh ? still.demoStart + AT_ONCE : demoTime);
+    const cameraTime = fresh ? still.demoStart + AT_ONCE : demoTime, camera = p.cameraAt(cameraTime);
     const firstPerson = camera.mode === 'pov';
     const fov = firstPerson ? p.fovAt(demoTime) : camera.mode === 'free' && finite(camera.fov) ? camera.fov : FOV_NORMAL;
     // the HUD rule of the whole export goes on top of the clip's own HUD effects. (The map from above is nobody's screen: it
@@ -595,6 +597,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
       xrayStrength,
       xrayGlow: xrayStrength > 0.001 ? xrayGlow : 0,
       camera,
+      ...(fresh ? { cameraTime } : {}),
       firstPerson,
       hudSlot: p.clip.slot,
       hud: { status: hud.status, killFeed: hud.killFeed, crosshair: hud.crosshair && firstPerson },
@@ -609,7 +612,7 @@ export function planJob(job: RenderJob, world: MoveWorld | null = null): JobPlan
     const p = pieces[of.piece];
     if (!p) return of;
     const t = Math.min(p.outEnd, Math.max(p.outStart, finite(tIn) ? tIn : p.outStart));
-    return layerFor(p, t, p.cameraSince(of.demoTime));
+    return layerFor(p, t, p.cameraSince(of.cameraTime ?? of.demoTime));
   }
 
   /** Index of the last piece that starts at or before t. */

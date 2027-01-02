@@ -83,6 +83,8 @@ export function fighterAt(tl: DemoTimeline, slot: number, time: number, gun = tr
 export function clockAt(tl: DemoTimeline, time: number): Clock | null {
   const c = tl.roundClockAt(time), round = tl.roundAt(time);
   if (!round || round.warmup || time > round.endTime || (c.phase !== 'bomb' && c.phase !== 'live')) return null;
+  // (a demo that begins after the plant says of it that it was at its start. When the bomb goes off is known only when it does)
+  if (c.phase === 'bomb' && round.bombPlantTime !== null && round.bombPlantTime <= tl.info.startTime + 0.1 && round.reason !== '#Target_Bombed') return null;
   return { bomb: c.phase === 'bomb', left: c.secondsLeft };
 }
 

@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import { DemoParser } from '../src/demo/parser.ts';
 import { finalize } from '../src/demo/finalize.ts';
 import { Timeline } from '../src/demo/timeline.ts';
+import { trimDemo } from '../src/demo/writer.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { makeDemo, type MadeUpOptions } from './made-up-demo.ts';
 
@@ -44,6 +45,21 @@ test('health from the message about a hit, when every other number is hidden', (
     assert.deepEqual([11, 13, 21].map((t) => tl.healthAt(7, t)), [100, 34, 0], hideHealth ? 'hidden' : 'told');
     assert.equal(tl.healthAt(8, 15), 100, hideHealth ? 'hidden: not hit' : 'told: not hit');
   }
+});
+
+test('a demo file made of a part: the health is that of its round, also of somebody who has used a scope since', () => {
+  const cut = (o: MadeUpOptions, start: number): [(number | null)[], (number | null)[]] => {
+    const { bytes } = makeDemo(round({ rounds: 2, seconds: 120, ...o })), { bytes: part, offset } = trimDemo(bytes, { start, end: start + 20 }), at = [1, 8, 15].map((t) => start + t);
+    const read = (b: Uint8Array): Timeline => new Timeline(finalize(new DemoParser(b, { fileName: 'made-up.dem' }).run(), 0)), whole = read(bytes), file = read(part);
+    return [at.map((t) => whole.healthAt(7, t)), at.map((t) => file.healthAt(7, t - offset))];
+  };
+  for (const hideHealth of [true, false]) {
+    // (somebody else is hit in the part: else it has no number at all where the server hides them)
+    const [whole, file] = cut({ hideHealth, hits: [{ time: 20, slot: 7, health: 34 }, { time: 90.5, slot: 8, health: 50 }] }, 90);
+    assert.deepEqual([whole, file], [[100, 100, 100], [100, 100, 100]], `hit in the round before, ${hideHealth ? 'hidden' : 'told'}`);
+  }
+  const [whole, file] = cut({ hideHealth: true, hits: [{ time: 75, slot: 7, health: 34 }, { time: 97, slot: 8, health: 50 }] }, 90);
+  assert.deepEqual([whole, file], [[34, 34, 34], [34, 34, 34]]);
 });
 
 test('hit to the same health as in the round before: that is news', () => {

@@ -42,7 +42,7 @@ import { paintAgain } from '../core/canvas.ts';
 import { angleVectors, deadRecorder, verticalFov } from '../core/goldsrc.ts';
 import { moveWorld } from '../render/camera.ts';
 import { zoomFovAt } from '../render/zoom.ts';
-import { abovePose } from './above.ts';
+import { abovePose, aboveWords } from './above.ts';
 import { buildAudioPlan } from './audioplan.ts';
 import { blurSamples, clampSamples, motionSamples, sampleTime } from './blur.ts';
 import { combineFov, FOV_NORMAL } from './campath.ts';
@@ -145,9 +145,6 @@ function easeInCubic(x: number): number {
   const v = clamp01(x);
   return v * v * v;
 }
-
-/** The writing over the map from above goes while the camera comes down: it is gone when the picture is this wide (units). */
-const WORDS_GONE = 900;
 
 function easeInOutQuint(x: number): number {
   const v = clamp01(x);
@@ -461,7 +458,7 @@ export function createJobSource(job: RenderJob, app: AppContext, options: JobSou
       reset(g);
     };
     const since = layer.aliveSince;
-    if (above) draw(() => story.above(g, w, h, tl, { time, slot, view: above, speed: layer.speed, words: clamp01((above.wide - WORDS_GONE) / WORDS_GONE), since, clock: layer.local }));
+    if (above) draw(() => story.above(g, w, h, tl, { time, slot, view: above, speed: layer.speed, words: aboveWords(above, w / h), since, clock: layer.local }));
     else if (since !== undefined && !hold?.at.card) draw(() => story.left(g, w, h, tl, { time, slot, since }));
     if (hold?.at.card) {
       const { card, seconds } = hold.at;

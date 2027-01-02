@@ -218,8 +218,13 @@ class TrimParser extends DemoParser {
     const pl = start + 1 + (um.size === 255 ? 1 : 0);
     const name = um.name;
     switch (name) {
-      case 'TeamInfo': case 'ScoreInfo': case 'ScoreAttrib': case 'HealthInfo': case 'Account':
-      case 'Spectator': case 'HLTV':
+      case 'HLTV':
+        // (a player's zoom and a player's health are two things. For nobody: a round begins, and everybody has all of it again)
+        if (!(b[pl + 1] & 0x80)) return `HLTV:${b[pl]}`;
+        if (b[pl]) return `HLTV:health:${b[pl]}`;
+        for (const k of [...this.state.keys()]) if (k.startsWith('HLTV:health:')) this.state.delete(k);
+        return null;
+      case 'TeamInfo': case 'ScoreInfo': case 'ScoreAttrib': case 'HealthInfo': case 'Account': case 'Spectator':
         return `${name}:${b[pl]}`;
       case 'Money': case 'Health': case 'Battery': case 'ArmorType': case 'HideWeapon': case 'Crosshair':
       case 'ServerName': case 'SetFOV': case 'RoundTime': case 'Scenario': case 'AllowSpec': case 'GameMode':

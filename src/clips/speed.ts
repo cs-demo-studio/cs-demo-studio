@@ -213,7 +213,8 @@ function withHolds(segs: readonly SpeedSegment[], holds: readonly Hold[]): Speed
       out.push({ outStart, outEnd: outStart + seconds, demoStart: time, demoEnd: time, speed, speedEnd: speed, hold: holds[n] });
       still += seconds;
     }
-    if (s === segs[segs.length - 1] && out[out.length - 1]?.hold && rest.demoEnd - rest.demoStart <= END_REST) continue;
+    // (the same for what rounding leaves where a pause is right at a corner of the line: the pause would not be found there)
+    if (out[out.length - 1]?.hold && rest.demoEnd - rest.demoStart <= (s === segs[segs.length - 1] ? END_REST : 1e-9)) continue;
     out.push({ ...rest, outStart: rest.outStart + still, outEnd: rest.outEnd + still });
   }
   return out;

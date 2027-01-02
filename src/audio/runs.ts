@@ -10,8 +10,8 @@ import type { AudioRenderPlan, AudioSegment, Listener } from '../contract/module
 
 /** Sounds that began this long before a run starts are joined in progress. */
 export const PRE_ROLL = 0.6;
-/** The same where the demo goes on after it stood still: what rang then is still there. (The longest sounds of the
- *  game that do not loop have some seconds.) */
+/** The same where the demo goes on after it stood still: what rang then is still there, but no more than what had been
+ *  heard of the clip by then. (The longest sounds of the game that do not loop have some seconds.) */
 export const RESUME_ROLL = 8;
 /** They come up over this time: a sound that starts in the middle of a wave at its full level ticks. */
 export const SOFT_START = 0.008;
@@ -40,12 +40,13 @@ export class SoundRun {
   readonly demoStart: number;
   readonly demoEnd: number;
 
-  constructor(segments: readonly AudioSegment[]) {
+  /** `before`: the run that ended where the demo stood still, when this one goes on after that. */
+  constructor(segments: readonly AudioSegment[], before?: SoundRun) {
     this.segments = segments;
     const first = segments[0], last = segments[segments.length - 1];
     this.start = first.outStart;
     this.end = last.outEnd;
-    this.preRoll = first.resumes ? RESUME_ROLL : PRE_ROLL;
+    this.preRoll = before ? Math.min(RESUME_ROLL, before.preRoll + before.demoEnd - before.demoStart) : PRE_ROLL;
     this.demoStart = first.demoAt(first.outStart);
     this.demoEnd = last.demoAt(last.outEnd);
   }
@@ -95,7 +96,12 @@ export function soundRuns(plan: AudioRenderPlan): SoundRun[] {
     });
     if (run) run.push(s); else runs.push([s]);
   }
-  return runs.map((r) => new SoundRun(r));
+  const out: SoundRun[] = [];
+  for (const r of runs) {
+    const [first] = r, at = first.demoAt(first.outStart);
+    out.push(new SoundRun(r, first.resumes ? out.findLast((x) => x.end <= first.outStart + 1e-3 && Math.abs(x.demoEnd - at) < 0.05) : undefined));
+  }
+  return out;
 }
 
 /** Video time of a demo time inside a segment (demoAt never runs backwards; bisection). */
