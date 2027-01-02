@@ -11,7 +11,7 @@ body:
     attributes:
       label: Program version
       description: Shown in Settings, under Program.
-      placeholder: "3.8.0"
+      placeholder: "3.8.1"
     validations:
       required: true
   - type: dropdown

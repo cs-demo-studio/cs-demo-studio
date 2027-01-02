@@ -3,6 +3,19 @@
 All notable changes to this project are listed here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [3.8.1] - 2027-01-02
+
+### Fixed
+
+- "Add buildup" always gives the clip a buildup. When "Players left" had been put on by hand, the button was called "Buildup" and only
+  opened its box. And when somebody had taken away ticks until only "Players left" was on, the next clip got nothing but that.
+
+### Changed
+
+- The box of a buildup has the button "Tick all" when parts of it are missing. It puts all of them on, in one step to undo.
+- "Buildup" also shows the first picture of the buildup, and not only its box.
+- A row of faces that was there before the buildup stays when the buildup is taken off, for as long as the demo is open.
+
 ## [3.8.0] - 2027-01-01
 
 ### Added
@@ -918,6 +931,7 @@ First public open-source release.
 - No account or sign-in needed. Own demos open and export without any connection; the only network
   requests are the kill-zone.net tab and the update check of the installed version.
 
+[3.8.1]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.8.1
 [3.8.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.8.0
 [3.7.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.7.0
 [3.6.0]: https://github.com/cs-demo-studio/cs-demo-studio/releases/tag/v3.6.0

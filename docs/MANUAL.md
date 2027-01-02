@@ -167,12 +167,13 @@ to **Add camera**. One click adds all of this, and a clip gets about 12 seconds 
   says how it went. The clip of a clutch runs until the round is over, most other clips end before that.
 
 On the Edit screen the box **Buildup** has a line for each of these parts. It opens when you add a buildup. Take a tick away, and the
-clip does not have that part any more. The next buildup gets the parts that you ticked last. **Change** opens the settings of a part:
+clip does not have that part any more. **Tick all** puts every part on again. The next buildup gets the parts that you ticked last, or all
+of them when neither **Who is left** nor **Map from above** nor **How it ended** was ticked. **Change** opens the settings of a part:
 how long the picture stops and what it shows, or how fast a wait goes by. **Take off** takes the whole buildup off, and the clip is as
 it was before. **Put on** right after that brings it back with everything you had changed in it. When you have done something else in
 the clip since then, or opened the demo again, you get a new one. **Copy buildup to...** at the bottom of the panel gives the other
-clips of the movie the same parts. Once the clip has a buildup, the button **Add buildup** is called **Buildup** and opens this box
-again.
+clips of the movie the same parts. Once the clip has a buildup, the button **Add buildup** is called **Buildup**. It opens this box again
+and shows the first picture of the buildup.
 
 <img src="images/buildup-box.webp" width="420" alt="The box of a buildup: a tick and the button Change for Who is left, Map from above, Long waits fast, Players left and How it ended, and the button Take off">
 
@@ -180,8 +181,9 @@ All of it is made of ordinary edits, so you can also move a pause or the map on 
 in the clip itself stays, whether you take parts off or put them on. The buildup also shows time that the clip alone does not show: the
 seconds before it, and long waits. When you take off the parts that need this time, it goes, with everything that you have put there. As
 long as the demo is open and you have changed nothing else in the clip, putting them on again brings all of it back. **Players left**,
-and a pause with **Who is left** or **How it ended**, count as parts of the buildup, also when you have put them there yourself. A wait
-does not go by fast where the clip has a speed of its own.
+and a pause with **Who is left** or **How it ended**, count as parts of the buildup, also when you have put them there yourself. With
+**Players left** alone the clip has no buildup yet, and **Add buildup** adds the rest. A wait does not go by fast where the clip has a
+speed of its own.
 
 In a vertical video the teammates in the stopped picture have no name, health and weapon under them, in a 4:3 video too when five or
 more of the team are alive, and in a wide one from six on. If you save the clip as a demo file and play it in the game, you see none

@@ -749,6 +749,12 @@ the map the clip begins where it did, without the fast waits it leaves out a lon
 where it did. Where no wait is long enough to go by fast, the waiting that the clip leaves out plays at normal speed as long as it has the
 pause or the map: what led to the kills is told without a gap. With no part at all it is the raw clip again. The parts that were ticked last are kept in the browser storage for the next buildup.
 
+The button has to do something that one can see. A clip with the row of faces alone has no buildup yet (`isBuildup`), so the button adds
+the rest to it. When none of the three pictures (who is left, the map, how it ended) was ticked last (`hasPicture`), the next buildup gets
+all parts. "Tick all" (`fillBuildup`) puts the missing parts on one after the other, and the one that was taken off last first: so each
+comes back as it was. A row of faces that was there before the first part stays when the buildup is taken off, for as long as the demo is
+open. After that nothing tells it from one of the buildup.
+
 **A clip that somebody has worked on** gets the same buildup as one that nobody has touched, whichever parts it had before
 (`changeBuildup`). One with nothing but a buildup in it is laid out anew. In any other one the pieces are fitted to what the buildup shows
 with these parts: what it does not show any more is left out (`leaveOut`), and what it shows more comes in (`bringIn`). A piece begins
