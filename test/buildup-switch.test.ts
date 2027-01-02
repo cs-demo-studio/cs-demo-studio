@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { DemoTimeline } from '../src/contract/types.ts';
-import { BUILDUP_PARTS, buildupOf, type BuildupPart } from '../src/highlights/buildup.ts';
+import { BUILDUP_PARTS, buildupOf, buildupTitle, type BuildupPart } from '../src/highlights/buildup.ts';
 import { buildupsOf, changeBuildup, isPlain, partsFor, partsIn, withBuildup } from '../src/highlights/buildupedits.ts';
 import { detectHighlights } from '../src/highlights/detect.ts';
 import { partsOf } from '../src/highlights/edit.ts';
@@ -112,6 +112,68 @@ test('the row of faces alone is no buildup, whoever has put it there, and is nev
   assert.equal(z.p.hasBuildup(z.clutch), false); const own = work(z.of());
   assert.ok(z.p.addBuildup(z.clutch)); await wait(20); assert.equal(z.on(), ALL); assert.equal(z.p.fillBuildup(z.clutch), false, 'there is nothing more');
   z.p.takeOffBuildup(z.clutch); await wait(20); assert.equal(work(z.of()), own); z.p.addBuildup(z.clutch); await wait(20); assert.equal(z.on(), ALL);
+});
+
+test('"Take off" knows a row of faces that somebody has put there from one that a buildup has laid', async () => {
+  const row = (x: Awaited<ReturnType<typeof studio>>, id = 'mine') => { const [it] = x.of(); it.effects.push({ id, type: 'alive', start: it.start, end: it.end }); x.p.changed(); x.p.commit(); };
+  const rows = (x: Awaited<ReturnType<typeof studio>>) => x.of().flatMap((it) => it.effects.filter((e) => e.type === 'alive').map((e) => [Math.max(it.start, e.start), e.end]));
+  // one of a buildup that nothing else was left of, and the button again
+  kept.clear(); let x = await studio(); x.p.addBuildup(x.clutch); for (const part of ['asked', 'map', 'waits', 'ended'] as const) x.p.setBuildupPart(x.clutch, part, false); x.p.addBuildup(x.clutch); await wait(20);
+  x.p.takeOffBuildup(x.clutch); await wait(20); assert.equal(x.on(), '');
+  // one that was put on after a buildup was taken off, and something else that was done in the clip meanwhile
+  kept.clear(); x = await studio(); x.p.addBuildup(x.clutch); x.p.takeOffBuildup(x.clutch); await wait(20); row(x); const mine = rows(x); x.p.addBuildup(x.clutch); await wait(20);
+  x.of()[0].effects.push({ id: 'ray', type: 'xray', start: 284, end: 286, fadeIn: 0.1, fadeOut: 0.1 } as never); x.p.changed(); x.p.commit(); x.p.setBuildupPart(x.clutch, 'map', false); await wait(20);
+  x.p.takeOffBuildup(x.clutch); await wait(20); assert.deepEqual([x.on(), rows(x)], ['faces', mine]);
+  // also when nothing but that row was left ticked once
+  for (const part of ['asked', 'map', 'waits', 'ended'] as const) { x.p.addBuildup(x.clutch); x.p.setBuildupPart(x.clutch, part, false); } for (const part of ['asked', 'map', 'waits', 'ended'] as const) x.p.setBuildupPart(x.clutch, part, false);
+  await wait(20); assert.equal(x.on(), 'faces'); x.p.addBuildup(x.clutch); await wait(20); x.p.takeOffBuildup(x.clutch); await wait(20); assert.deepEqual([x.on(), rows(x)], ['faces', mine]);
+  // one that was taken away and put on again with its tick
+  kept.clear(); x = await studio(); row(x); const same = rows(x); x.p.setBuildupPart(x.clutch, 'faces', false); x.p.setBuildupPart(x.clutch, 'faces', true); await wait(20); x.p.addBuildup(x.clutch); await wait(20); x.p.takeOffBuildup(x.clutch); await wait(20); assert.deepEqual([x.on(), rows(x)], ['faces', same]);
+  // one that somebody has taken away while the buildup was on does not come back
+  kept.clear(); x = await studio(); row(x); x.p.addBuildup(x.clutch); x.p.setBuildupPart(x.clutch, 'faces', false); await wait(20); x.p.takeOffBuildup(x.clutch); await wait(20); assert.equal(x.on(), '');
+  // one that somebody has taken away again is gone
+  kept.clear(); x = await studio(); row(x); x.p.setBuildupPart(x.clutch, 'faces', false); await wait(20); x.p.addBuildup(x.clutch); await wait(20); x.p.takeOffBuildup(x.clutch); await wait(20); assert.equal(x.on(), '');
+  // and with many changes in another clip in between
+  kept.clear(); x = await studio(); x.p.keep(x.multi, true); x.p.addBuildup(x.clutch); for (const part of ['asked', 'map', 'waits', 'ended'] as const) x.p.setBuildupPart(x.clutch, part, false); x.p.fillBuildup(x.clutch); await wait(20);
+  for (let i = 0; i < 25; i++) { x.p.addBuildup(x.multi); x.p.takeOffBuildup(x.multi); } await wait(20); x.p.takeOffBuildup(x.clutch); await wait(20); assert.equal(x.on(), '');
+});
+
+test('undo knows what was ticked before, also when one step has put several parts on, or the clip was like that before', async () => {
+  kept.clear(); const x = await studio(), { p, clutch, multi } = x; p.keep(multi, true); await wait(20);
+  p.addBuildup(clutch); for (const part of ['map', 'ended'] as const) p.setBuildupPart(clutch, part, false); await wait(20); assert.equal(names(p.nextParts), 'asked,waits,faces');
+  p.fillBuildup(clutch); await wait(20); assert.deepEqual([x.on(), names(p.nextParts)], [ALL, ALL]);
+  p.undo(); await wait(20); assert.deepEqual([x.on(), names(p.nextParts)], ['asked,waits,faces', 'asked,waits,faces']);
+  p.redo(); await wait(20); assert.deepEqual([x.on(), names(p.nextParts)], [ALL, ALL]);
+  // the other clip, twice in the same state with other ticks
+  p.setBuildupPart(clutch, 'map', false); p.addBuildup(multi); p.takeOffBuildup(multi); p.setBuildupPart(multi, 'map', true); p.takeOffBuildup(multi); await wait(20); assert.equal(names(p.nextParts), ALL);
+  p.addBuildup(multi); await wait(20); p.undo(); await wait(20); assert.equal(names(p.nextParts), ALL);
+});
+
+test('the map alone was ticked last, and the next clip has no time for it: it gets all parts, and the text of the button knows that', async () => {
+  kept.clear(); const fall = [...[2, 3, 4, 5].map((v, i) => kill(220 - [14, 12, 3, 0][i], 6, v)), ...[10, 9].map((v, i) => kill(205.5 + i * 0.1, 2, v))].sort((a, b) => a.time - b.time);
+  const tl = fakeTimeline({
+    rounds: [round({ number: 1, endTime: 226 }), round({ number: 2, endTime: 470 })], endTime: 900,
+    kills: [...fall, kill(220.2, 1, 6), kill(222, 1, 7), kill(225.9, 1, 8), ...[6, 7, 8].map((v, i) => kill(450 + 2 * i, 1, v))],
+  });
+  tl.info.fileName = `b${++demos}.dem`; const { p, app } = await open(tl), id = (kills: number) => p.all().find((h) => h.slot === 1 && h.kills[0].time === kills && h.kills.length === 3)!.id, slow = id(450), quick = id(220.2), on = (x: string) => names(p.buildupOn(x));
+  app.set({ screen: 'edit' }); app.pause(); p.keep(slow, true); p.keep(quick, true); await wait(20);
+  p.addBuildup(slow); for (const part of ['asked', 'ended'] as const) p.setBuildupPart(slow, part, false); await wait(20); assert.equal(on(slow), 'map,faces');
+  assert.deepEqual([names(p.nextParts), names(p.comingParts(slow)), names(p.comingParts(quick))], ['map,waits,faces', 'map,waits,faces', ALL]);
+  assert.match(buildupTitle(p.comingParts(slow)), /Left out, as you ticked it last: Who is left, How it ended$/); assert.doesNotMatch(buildupTitle(p.comingParts(quick)), /Left out/);
+  p.addBuildup(quick); await wait(20); assert.equal(on(quick), 'asked,faces,ended');
+});
+
+test('a part that was ticked and taken away again after "Take off" is not in the next buildup', async () => {
+  kept.clear(); const x = await studio(), { p, clutch } = x; p.addBuildup(clutch); p.takeOffBuildup(clutch); p.setBuildupPart(clutch, 'map', true); p.setBuildupPart(clutch, 'map', false); await wait(20);
+  assert.equal(names(p.nextParts), 'asked,waits,faces,ended'); p.addBuildup(clutch); await wait(20); assert.equal(x.on(), 'asked,waits,faces,ended');
+});
+
+test('somebody has a camera where the only picture that was ticked last goes: then the clip gets the others', async () => {
+  kept.clear(); const x = await studio(), { p, clutch, multi } = x, b = buildupOf(x.app.timeline!, p.byId(multi)!)!, [map] = b.above;
+  p.addBuildup(clutch); for (const part of ['asked', 'waits', 'faces', 'ended'] as const) p.setBuildupPart(clutch, part, false); await wait(20); assert.equal(x.on(), 'map');
+  p.keep(multi, true); await wait(20); const [it] = x.of(multi); it.start = map.start - 1; it.effects.push({ id: 'cam', type: 'camera', mode: 'follow', slot: 1, start: map.start - 0.5, end: map.end } as never); p.changed(); p.commit();
+  const long = p.movieLength(); p.addBuildup(multi); await wait(20);
+  assert.ok(p.hasBuildup(multi), x.on(multi)); assert.ok(p.movieLength() > long + 1, 'one sees it'); assert.equal(x.of(multi).flatMap((y) => y.effects).filter((e) => e.id === 'cam').length, 1);
 });
 
 test('what else there is in the clip stays when parts are taken off and put on', async () => {

@@ -166,6 +166,9 @@ interface PartsChange {
 
 /** How a clip is trimmed on the Clips screen. */
 const cutOf = (h: Highlight): string => JSON.stringify([h.start, h.end, !!h.whole]);
+/** What is worked out once of a clip: its whole buildup, every stretch that it can show from above, and the parts that it gets, by the ones
+ *  that were ticked last. */
+interface Story { whole: Buildup | null; above: FromAbove[]; coming: Map<string, PartSet> }
 
 /** A moment of the demo in the items of a clip; one that none of them shows is the nearest one that is shown. */
 function nearestIn(on: readonly MovieItem[], from: { demo: number; into: number }): PartAt | null {
@@ -733,8 +736,7 @@ export class Project {
     const prev = this.undoStack.pop();
     if (prev === undefined) return;
     this.redoStack.push(this.committed);
-    // (one step can have several changes: the first one of them knows what was ticked before)
-    this.tickAgain(this.changes.findLast((x) => x.base === prev && x.result === this.committed)?.ticks[0]);
+    this.tickAgain(this.changes.find((x) => x.base === prev && x.result === this.committed)?.ticks[0]);
     this.restoreSnapshot(prev);
   }
 
@@ -1277,17 +1279,17 @@ export class Project {
 
   /** The clip can get a buildup, or come back with the one that waits with it. */
   canBuildUp(clipId: string): boolean {
-    return !this.exporting && !this.hasBuildup(clipId) && (partsIn(comingBack(this.demo?.drafts[clipId]), this.storyOf(this.byId(clipId)).above).size > 0 || !!this.buildupOf(clipId));
+    return !this.exporting && !this.hasBuildup(clipId) && (isBuildup(partsIn(comingBack(this.demo?.drafts[clipId]), this.storyOf(this.byId(clipId)).above)) || !!this.buildupOf(clipId));
   }
 
   /** The whole buildup of a clip, and every stretch that it can show from above. Worked out once for the range the clip has: the panels ask
    *  with every picture. */
-  private stories: { of: DemoTimeline | null; by: Map<string, { whole: Buildup | null; above: FromAbove[] }> } = { of: null, by: new Map() };
-  private storyOf(h: Highlight | null): { whole: Buildup | null; above: FromAbove[] } {
+  private stories: { of: DemoTimeline | null; by: Map<string, Story> } = { of: null, by: new Map() };
+  private storyOf(h: Highlight | null): Story {
     const tl = this.app.timeline;
-    if (!h || !tl) return { whole: null, above: [] };
+    if (!h || !tl) return { whole: null, above: [], coming: new Map() };
     if (this.stories.of !== tl || this.stories.by.size > 60) this.stories = { of: tl, by: new Map() };
-    const key = JSON.stringify([h.id, cutOf(h)]), known = this.stories.by.get(key), story = known ?? { whole: buildupOf(tl, h), above: buildupsOf(tl, h).flatMap((b) => b.above) };
+    const key = JSON.stringify([h.id, cutOf(h)]), known = this.stories.by.get(key), story: Story = known ?? { whole: buildupOf(tl, h), above: buildupsOf(tl, h).flatMap((b) => b.above), coming: new Map() };
     if (!known) this.stories.by.set(key, story);
     return story;
   }
@@ -1323,6 +1325,17 @@ export class Project {
    *  nothing happen.) */
   get nextParts(): PartSet { return hasPicture(this.parts) ? this.parts : ALL_PARTS; }
 
+  /** The same for this clip: all of them, too, when it can have none of the pictures among them. */
+  comingParts(clipId: string): PartSet {
+    const h = this.byId(clipId), tl = this.app.timeline, next = this.nextParts;
+    if (!h || !tl) return next;
+    const { coming } = this.storyOf(h), key = [...next].join(), known = coming.get(key);
+    if (known) return known;
+    const can = partsFor(tl, h, next), parts = hasPicture(new Set([...next].filter((x) => can.has(x)))) ? next : ALL_PARTS;
+    coming.set(key, parts);
+    return parts;
+  }
+
   private tickAgain(parts: readonly BuildupPart[] | undefined): void { if (parts) { this.parts = new Set(parts); saveParts(this.parts); } }
 
   /** Lays its buildup on a clip and opens its settings. What is on already stays. A clip that is not in the movie goes into it. One step to
@@ -1335,10 +1348,11 @@ export class Project {
       if (!inMovie(d.movie, clipId)) this.putOnTimeline(d, h);
       if (this.hasBuildup(clipId)) return;
       // (taken off in one go, and nothing was done in the clip since then: the same one again)
-      const now = JSON.stringify(piecesOf(d.movie, clipId)), off = this.past(clipId).find((x) => x.whole && x.left === now && x.cut === cutOf(h));
-      const ticks = this.nextParts, can = partsFor(tl, h, ticks), next = new Set([...ticks].filter((x) => can.has(x)));
-      const want = off && isBuildup(off.parts) ? off.parts : hasPicture(next) ? next : ALL_PARTS;
+      const [off] = this.past(clipId), same = off?.whole && off.left === JSON.stringify(piecesOf(d.movie, clipId)) && off.cut === cutOf(h) && isBuildup(off.parts);
+      const ticks = this.nextParts, want = same ? off.parts : this.comingParts(clipId);
       this.layParts(d, h, new Set([...this.buildupOn(clipId), ...want]), { ticks });
+      // (somebody's own camera can be where the only picture of it goes)
+      if (!this.hasBuildup(clipId)) this.layParts(d, h, ALL_PARTS, { ticks });
     });
   }
 
@@ -1372,10 +1386,14 @@ export class Project {
   takeOffBuildup(clipId: string): boolean {
     const d = this.demo, h = this.byId(clipId), on = this.buildupOn(clipId);
     if (!d || !h || this.exporting || !on.size) return false;
-    // (a row of faces that was there before the first part of the buildup is no part of it)
-    const first = this.past(clipId).at(-1)?.parts, own: PartSet = isBuildup(on) && first && !isBuildup(first) ? first : new Set();
-    return this.rebuild(clipId, 'none', () => this.layParts(d, h, own, { whole: true }));
+    // (a row of faces that was there before the buildup is no part of it, when no buildup has laid it)
+    const before = isBuildup(on) && on.has('faces') ? this.past(clipId).find((x) => !isBuildup(x.parts))?.pieces : undefined;
+    const own = before?.some((p) => p.effects.some((e) => e.type === 'alive' && !this.laidRows.has(e.id)));
+    return this.rebuild(clipId, 'none', () => this.layParts(d, h, new Set<BuildupPart>(own ? ['faces'] : []), { whole: true }));
   }
+
+  /** The rows of faces that a buildup has laid, by their ids, since the program was started. */
+  private laidRows = new Set<string>();
 
   /** The other clips of the movie get the parts that the buildup of this one has. Of a part that this one cannot have they keep what they
    *  have. Returns how many did. One step to undo. */
@@ -1399,8 +1417,10 @@ export class Project {
   /** A change of a clip's buildup as one step to undo. After it the playhead is where `part` can be seen, or where it was in the clip. */
   private rebuild(clipId: string, part: BuildupPart | 'none' | null, lay: () => void): boolean {
     this.commit();
-    const at = this.here(), from = at && this.clipOf(at.item)?.id === clipId ? at : null;
+    const at = this.here(), from = at && this.clipOf(at.item)?.id === clipId ? at : null, ticked = [...this.parts], had = new Set(this.changes);
     lay();
+    // (one step can have several changes: with each of them one is back at what was ticked before the step)
+    for (const c of this.changes) if (!had.has(c)) c.ticks = [ticked, c.ticks[1]];
     this.seeBuildup(clipId, part, from);
     for (const c of this.changes) c.result ??= this.committed;
     return true;
@@ -1417,6 +1437,9 @@ export class Project {
     if (back && before.join() === back.then.join() && order().every((id) => back.order.includes(id))) d.movie.items.sort((x, y) => back.order.indexOf(x.id) - back.order.indexOf(y.id));
     const then = piecesOf(d.movie, h.id), given = (key: 'start' | 'end'): number[] => then.map((p) => p[key]).filter((x) => !was.some((p) => p[key] === x));
     const holds = (of: readonly DraftItem[]): string[] => of.flatMap((p) => p.speed?.holds?.map((x) => x.id) ?? []), had = holds(was);
+    const rows = (of: readonly DraftItem[]): string[] => of.flatMap((p) => p.effects.filter((e) => e.type === 'alive').map((e) => e.id)), old = rows(was);
+    // (a clip that is laid out anew has a new row in place of somebody's own)
+    if (!back && old.every((id) => this.laidRows.has(id))) for (const id of rows(then)) if (!old.includes(id)) this.laidRows.add(id);
     const change: PartsChange = {
       of: tl, clip: h.id, cut: cutOf(h), base: this.committed, result: null, ticks: [[...this.parts], [...ticks]], whole, starts: given('start'), ends: given('end'), holds: holds(then).filter((x) => !had.includes(x)),
       parts: partsIn(was, this.storyOf(h).above), pieces: was, order: before, left: JSON.stringify(then), then: order(), side: this.together(h.id),
