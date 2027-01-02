@@ -710,6 +710,55 @@ test('a buildup that waits with its clip comes back as it is, and one that is tr
 /** Items as text, without their names and whatever the order of the keys is. */
 const plain = (items: readonly unknown[]): string => JSON.stringify(items, (k, v: unknown) => (k === 'id' ? undefined : v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v));
 
+test('in the pause of a buildup the camera is the one that is seen, not the map that comes after it', async () => {
+  const x = await editing([A]), item = () => x.p.items()[0];
+  await x.press('Add buildup');
+  const [hold] = item().speed!.holds!, was = JSON.stringify(x.p.items()), modes = () => shotsOf(item()).map((s) => s.effect?.mode ?? 'pov');
+  /** The box of the camera, with the playhead so long into the pause. */
+  const box = async (into: number): Promise<string> => { x.p.seekItem(item().id, hold.time, into); await wait(); x.p.openRow = 'camera'; x.p.emit(); await wait(); return x.title(); };
+  for (const into of [0.5, 2, hold.seconds - 0.05]) assert.match(await box(into), /^CameraFirst person/, `${into} s into the pause`);
+  assert.equal(x.el.querySelectorAll('.ep-cam.is-on')[0], x.el.querySelectorAll('.ep-cam')[0], 'and the first picture of the strip is marked');
+  await x.at(hold.time + 0.5);
+  assert.match(x.title(), /^CameraFrom above/);
+  // the map was picked, and the playhead goes back into the pause: it is let go, and another camera there is not one in its place
+  x.p.sel = { kind: 'effect', item: item().id, id: x.of('camera')[0].id, by: 'panel' }; x.p.emit();
+  assert.match(await box(1), /^CameraFirst person/);
+  assert.equal(JSON.stringify(x.p.items()), was, 'looking changes nothing');
+  await x.press('Behind and above the player');
+  assert.deepEqual(modes().slice(0, 2), ['follow', 'above']);
+  x.p.undo(); await wait();
+  // a clip that begins with its pause: that is its first camera
+  x.p.trimItem(item().id, 'start', hold.time); x.p.commit(); await wait();
+  assert.match(await box(1), /^CameraFirst person, 3\.\d s/);
+  assert.deepEqual(modes().slice(0, 2), ['pov', 'above']);
+});
+
+test('a pause that is picked is let go when the playhead moves away, whatever the speed of the clip is', async () => {
+  for (const slow of [false, true]) {
+    const x = await editing([A]);
+    if (slow) await x.press('Speed on the whole clip');
+    await x.press('Pause on kill 1');
+    assert.match(x.title(), /^Pausekill 1/);
+    await x.at(224.13);
+    assert.match(x.title(), /^Pausekill 2, p7: off/, slow ? 'in slow motion' : 'at normal speed');
+  }
+});
+
+test('a pause at the start of a clip is copied to the start of each other clip, once', async () => {
+  const x = await editing([A, C]);
+  x.p.seekItem(x.p.items()[1].id, 423); await wait(); x.p.splitAtPlayhead(); await wait();
+  x.p.seekItem(x.p.items()[0].id, x.p.items()[0].start); await wait();
+  await x.click('.ep-clip');
+  await x.press('Pause on the whole clip');
+  await x.press('Copy Pause to...'); await x.press('Every clip of the movie');
+  assert.deepEqual(x.p.items().map((it) => it.speed?.holds?.length ?? 0), [1, 1, 0]);
+  // (the only other thing in the movie is the second half of the same clip)
+  const y = await editing([A]);
+  y.p.seekItem(y.p.items()[0].id, 222); await wait(); y.p.splitAtPlayhead(); await wait(); y.p.seekItem(y.p.items()[0].id, y.p.items()[0].start); await wait(); await y.click('.ep-clip');
+  await y.press('Pause on the whole clip');
+  assert.equal(y.button('Copy Pause to...').disabled, true);
+});
+
 /** The lines in the box of a buildup, by what they are about. */
 function ticks(x: Awaited<ReturnType<typeof editing>>) {
   const lines = x.el.querySelectorAll('.ep-part'), input = (i: number): SmallElement => lines[i].querySelector('input')!;
@@ -792,6 +841,19 @@ test('"Change" on the long waits is about how fast they go by', async () => {
   await x.press('Buildup'); assert.match(ticks(x).say[2], /^x /, 'it is a fast wait all the same');
   // off and on again: as it was changed
   await ticks(x).set('Long waits fast', false); assert.deepEqual(wait4(), []); await ticks(x).set('Long waits fast', true); assert.deepEqual(wait4(), [2, was[1]]);
+});
+
+test('the box says what the next buildup gets, and so does the button', async () => {
+  const x = await editing([A, C]), note = () => x.el.querySelector('.ep-note')!.textContent;
+  await x.press('Add buildup'); assert.equal(note(), 'The next buildup gets the same parts.');
+  await x.click('.ep-clip', 1);
+  await x.press('Add buildup'); await ticks(x).set('Players left', false); assert.equal(note(), 'The next buildup gets the same parts.');
+  await x.click('.ep-clip', 0); await x.press('Buildup');
+  assert.equal(note(), 'The next buildup gets the parts that you ticked last.');
+  await x.press('Take off');
+  assert.match(x.button('Add buildup').title, /Left out, as you ticked it last: Players left$/);
+  await x.press('Put on'); await ticks(x).set('Players left', false); await ticks(x).set('Players left', true); await x.press('Take off');
+  assert.doesNotMatch(x.button('Add buildup').title, /Left out/);
 });
 
 test('a clip with nothing to tell says so', async () => {

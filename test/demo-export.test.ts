@@ -116,6 +116,16 @@ test('a kill that is shown once more: one demo from the first moment to the last
   assert.deepEqual(again.speed?.points.map((x) => [x.time, x.speed]), [[8.5, 0.5]]);
 });
 
+test('sidecar: a pause at the start of the clip is there again, though the demo begins a picture later', () => {
+  const h = hl(), hold = { id: 'h', time: h.start, seconds: 3, card: { kind: 'situation' as const } };
+  const above = { id: 'a', type: 'camera' as const, mode: 'above' as const, slot: 3, start: h.start + 0.001, end: h.start + 2, move: { flyIn: 0.9 } };
+  const [part] = demoParts([{ ...item('1', h.id, h.start, h.end, [above]), speed: { keepLength: false, points: [], holds: [hold, { ...hold, id: 'i', time: h.end - 1 }] } }], () => h);
+  const s = makeSidecar(part, 'match.dem', demoRangeOf(part.items), h.start + 0.029), back = partFromSidecar(readSidecar(JSON.parse(JSON.stringify(s)))!, 0, h.end - h.start - 0.029);
+  const [one] = back.items;
+  assert.deepEqual([one.start, one.speed!.holds!.map((x) => [x.id, x.time])], [0, [['h', 0], ['i', Math.round((h.end - 1 - h.start - 0.029) * 1000) / 1000]]]);
+  assert.deepEqual([one.effects[0].start, Math.round(one.effects[0].end * 1000) / 1000], [0.001, 1.971], 'and the map still comes after it');
+});
+
 test('sidecar: a round keeps the waiting it leaves out, and older versions get its parts', () => {
   const round = hl({ start: 97, end: 140, autoStart: 97, autoEnd: 140, waits: [{ start: 106, end: 130.5 }] });
   const part = rawPart(round), range = demoRangeOf(part.items);

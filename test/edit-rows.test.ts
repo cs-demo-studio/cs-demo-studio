@@ -84,6 +84,14 @@ test('a pause is found at the kill, at the start of the clip and where a range b
   assert.equal(partsOf('pause', { ...it, end: holds[1].time }).length, 2);
 });
 
+test('a pause on a kill comes after the kill, also when the clip ends right after it', () => {
+  const at = { time: 112, victim: 7 } as HighlightKill;
+  for (const after of [0.005, 0.02, 0.05, 0.09, 0.5]) {
+    const end = at.time + after, time = pauseAt({ kind: 'kill', n: 0, kill: at }, { start: 100, end });
+    assert.ok(time > at.time && time <= end, `the clip ends ${after} s after it: the pause is at ${time}`);
+  }
+});
+
 test('on a kill an x-ray flashes and a zoom goes in and out again', () => {
   const x = effectAt('xray', on(2), clip, item(), null);
   assert.ok(x.type === 'xray' && x.look === 'flash');

@@ -78,12 +78,15 @@ export function keepClosing(it: { end: number; speed?: SpeedLine }, closing: Hol
   it.speed!.holds!.sort((a, b) => a.time - b.time);
 }
 
-/** A hold at demo time t; one that is there already is given back as it is. */
+/** It is in its item. (One that was trimmed off is still there, for when the item gets longer again, and nobody sees it.) */
+const plays = (h: Hold, item: Range): boolean => h.time >= item.start && h.time < item.end;
+
+/** A hold at demo time t; one that is there already is given back as it is. One that was trimmed off right there makes room. */
 export function addHold(line: SpeedLine, t: number, item: Range, card?: HoldCard, seconds = HOLD_SECONDS): Hold {
-  const time = inside(t, item), there = holdAt(line, time);
+  const time = inside(t, item), all = line.holds ?? [], there = holdAt({ ...line, holds: all.filter((h) => plays(h, item)) }, time);
   if (there) return there;
   const h: Hold = { id: holdId(), time, seconds: clampHold(seconds), ...(card ? { card } : {}) };
-  line.holds = [...line.holds ?? [], h].sort((a, b) => a.time - b.time);
+  line.holds = [...all.filter((x) => plays(x, item) || Math.abs(x.time - time) >= HOLD_REACH), h].sort((a, b) => a.time - b.time);
   return h;
 }
 
@@ -95,7 +98,7 @@ export function changeHold(line: SpeedLine, id: string, to: Partial<Omit<Hold, '
   const was = JSON.stringify(h);
   if (finite(to.time)) {
     const time = inside(to.time, item);
-    if (!line.holds!.some((x) => x !== h && Math.abs(x.time - time) < HOLD_REACH)) h.time = time;
+    if (!line.holds!.some((x) => x !== h && plays(x, item) && Math.abs(x.time - time) < HOLD_REACH)) h.time = time;
   }
   if (to.seconds !== undefined) h.seconds = clampHold(to.seconds);
   for (const k of ['card', 'hideHud'] as const) if (k in to) { if (to[k]) Object.assign(h, { [k]: to[k] }); else delete h[k]; }

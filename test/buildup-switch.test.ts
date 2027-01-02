@@ -172,6 +172,26 @@ test('a round that is trimmed past its first part shows what is left of it, with
   }
 });
 
+test('a pause of their own at the end of the clip is theirs again when the buildup has none there any more', async () => {
+  kept.clear();
+  const x = await studio(), { p, clutch } = x, holds = () => x.of().flatMap((it) => it.speed?.holds ?? []);
+  const last = x.of().at(-1)!, own = p.addHold(undefined, { item: last, demo: last.end }, { seconds: 4 })!; await wait(20);
+  const mine = () => holds().filter((h) => h.id === own.id).map((h) => [h.card?.kind, h.hideHud, h.seconds]);
+  assert.ok(p.addBuildup(clutch)); await wait(20);
+  // (the clip goes on to the end of the round with its buildup, so the pause is no longer at its end: it is put there)
+  p.takeOffBuildup(clutch); await wait(20);
+  p.trimItem(x.of().at(-1)!.id, 'end', 312); p.commit(); await wait(20);
+  p.changeHold(x.of().at(-1)!.id, own.id, { time: 312 }); p.commit(); await wait(20);
+  assert.ok(p.addBuildup(clutch)); await wait(20);
+  assert.deepEqual(mine(), [['result', true, 4]], 'it got the card');
+  p.setBuildupPart(clutch, 'ended', false); await wait(20);
+  assert.deepEqual(mine(), [[undefined, undefined, 4]], 'without that part it shows the picture alone again');
+  p.undo(); await wait(20);
+  p.items()[0].effects.push({ id: 'x', type: 'xray', start: 284, end: 287, strength: 1, look: 'steady' }); p.changed(); p.commit(); await wait(20);
+  p.takeOffBuildup(clutch); await wait(20);
+  assert.deepEqual([x.on(), holds().length, mine()], ['', 1, [[undefined, undefined, 4]]]);
+});
+
 test('pieces that were moved apart keep their places', async () => {
   kept.clear();
   const x = await studio(), { p, clutch, multi } = x; p.keep(multi, true); p.addBuildup(clutch); await wait(20);

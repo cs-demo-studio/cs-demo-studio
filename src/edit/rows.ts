@@ -91,6 +91,8 @@ export function spanAt(row: LineId, place: Place, item: Span): Span {
 
 /** Where a pause goes that is put on a place: on the kill, at the start of the clip, where the range begins. */
 export function pauseAt(place: Place, item: Span): number {
+  // (a pause has no length in the demo: it needs no room before the end of the clip, as an effect does)
+  if (place.kind === 'kill') return round3(Math.min(item.end, place.kill.time - AROUND_KILL.pause.lead));
   return place.kind === 'clip' ? item.start : spanAt('pause', place, item).start;
 }
 

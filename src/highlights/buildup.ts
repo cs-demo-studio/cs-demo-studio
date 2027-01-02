@@ -16,9 +16,9 @@ import { MIN_PIECE, newId, partsOf, round3 } from './edit.ts';
 import type { Highlight, SpeedPoint, Stretch } from './types.ts';
 
 /** What its button says. */
-export const BUILDUP_TITLE = 'The clip begins earlier, stops to show who is still alive in both teams, and goes on with the map from above. Long waits go by fast. At the end it shows the kills and who died, in a clutch also how the round went. You can change all of it afterwards';
+const BUILDUP_TITLE = 'The clip begins earlier, stops to show who is still alive in both teams, and goes on with the map from above. Long waits go by fast. At the end it shows the kills and who died, in a clutch also how the round went. You can change all of it afterwards';
 
-export const NO_BUILDUP_TITLE = 'There is nothing to tell about this clip. It lies in no round or has kills in two, it is shorter than a second, or its player has nobody to fight where it begins';
+export const NO_BUILDUP_TITLE = 'There is nothing to tell about this clip. It lies in no round or has kills in two, it is shorter than a second, or where it begins its player is dead already or has nobody to fight';
 
 /** What a buildup is made of. Each of them can be taken off and put on by itself: the pause with who is still alive, the map from above
  *  after it, the long waits that go by fast, the row of faces, and the pause with how it ended. */
@@ -26,6 +26,14 @@ export type BuildupPart = 'asked' | 'map' | 'waits' | 'faces' | 'ended';
 export type PartSet = ReadonlySet<BuildupPart>;
 export const BUILDUP_PARTS: readonly BuildupPart[] = ['asked', 'map', 'waits', 'faces', 'ended'];
 export const ALL_PARTS: PartSet = new Set(BUILDUP_PARTS);
+/** What they are called in the box of the buildup. */
+export const PART_LABEL: Record<BuildupPart, string> = { asked: 'Who is left', map: 'Map from above', waits: 'Long waits fast', faces: 'Players left', ended: 'How it ended' };
+
+/** What the button "Add buildup" says, when a buildup gets these parts. */
+export function buildupTitle(parts: PartSet): string {
+  const out = BUILDUP_PARTS.filter((x) => !parts.has(x)).map((x) => PART_LABEL[x]);
+  return `${BUILDUP_TITLE}${out.length ? `. Left out, as you ticked it last: ${out.join(', ')}` : ''}`;
+}
 
 /** Seconds of the demo, where it does not say anything else. */
 export const BUILDUP = {

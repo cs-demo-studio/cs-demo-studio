@@ -45,6 +45,74 @@ test('the playhead stays in the middle of a hold while things are edited', async
   p.showRaw(false); await wait(20); near(p.outTime(), start + 2);
 });
 
+test('marked up to the second half of a hold in the middle of the clip: an effect is on in it, and up to the first half it is not', async () => {
+  const x = await movie(), { p, it } = x, start = p.outOf(it.id, 222);
+  const on = (into: number): boolean => p.moviePlan()!.at(start + into).layers[0].xray;
+  for (const [a, b, inIt] of [[-1, 2.9, true], [-0.15, 2.8, true], [-1, 3, true], [-1, 1, false], [0.1, 2.8, true]] as const) {
+    p.range = { a: start + a, b: start + b };
+    p.addEffect('xray'); await wait(20);
+    assert.deepEqual([on(0.2), on(2.5), on(3.2)], [inIt, inIt, false], `marked from ${a} to ${b} s of a pause of 3 s`);
+    p.undo(); await wait(20);
+  }
+});
+
+test('a hold that was trimmed off is in nobody\'s way at that edge, and is not changed', async () => {
+  const x = await movie(), { p, h } = x, i = () => p.items()[0];
+  p.trimItem(i().id, 'start', 222.03); p.commit(); await wait(20);
+  const length = p.movieLength(), own = p.addHold(undefined, { item: i(), demo: i().start })!;
+  await wait(20);
+  assert.ok(own.id !== h.id && own.time === 222.03);
+  near(p.movieLength(), length + 3);
+  assert.equal(i().speed!.holds!.length, 1, 'the one nobody sees has made room');
+});
+
+test('W in a hold: the pause with how it ended goes after it, and both can be picked', async () => {
+  const x = await movie(), { p, h } = x, i = () => p.items()[0];
+  p.addHold({ kind: 'result' }, { item: i(), demo: i().end }); await wait(20);
+  p.seekItem(i().id, 222, 1); assert.ok(p.trimToPlayhead('end')); await wait(20);
+  const [first, last] = i().speed!.holds!;
+  assert.deepEqual([first.id, last.card?.kind], [h.id, 'result']);
+  assert.ok(last.time - first.time > 0.03 && i().end - last.time < 0.002, `${first.time}, ${last.time}, ${i().end}`);
+  for (const one of [first, last]) { p.selectHold(i().id, one.id); await wait(20); assert.equal(p.itemAt(p.outTime())!.demo, one.time); }
+});
+
+test('the raw clip while a button is held: the same clip, also right before a transition, and the playhead comes back', async () => {
+  const x = await movie(), { p, app } = x, [a] = p.items();
+  p.keep(p.all().find((c) => c.slot === 7 && c.kind !== 'round')!.id, true); await wait(20);
+  p.setTransition(p.items()[1].id, 'fade'); p.addHold({ kind: 'result' }, { item: p.items()[0], demo: p.items()[0].end }); await wait(20);
+  const end = p.pieceOf(a.id)!.outEnd;
+  for (const before of [4, 2.9, 1.5, 0.8]) {
+    p.seekOut(end - before); await wait(20);
+    const was = p.outTime();
+    p.showRaw(true); await wait(20);
+    const plan = (app.frameSource as unknown as { plan: { demoAt(t: number): { clip: number } } }).plan;
+    assert.equal(plan.demoAt(app.frameTime).clip, 0, `${before} s before its end the clip itself is shown`);
+    p.showRaw(false); await wait(20);
+    near(p.outTime(), was, 0.05, `${before} s before its end`);
+  }
+});
+
+test('Reset clip: the playhead stays at its moment of the clip', async () => {
+  const x = await movie(), { p } = x;
+  p.keep(p.all().find((c) => c.slot === 7 && c.kind !== 'round')!.id, true); await wait(20);
+  p.slowDown(); await wait(20);
+  p.seekItem(p.items()[0].id, 224.13); await wait(20);
+  assert.ok(p.startOver(p.items()[0].clipId)); await wait(20);
+  const now = p.itemAt(p.outTime())!;
+  assert.deepEqual([now.item.id, Math.round(now.demo * 100) / 100], [p.items()[0].id, 224.13]);
+});
+
+test('an upright video is made ready on the Edit screen for the view that is there, which is not upright', async () => {
+  const x = await movie(), { p, app } = x, size = () => { const { output } = (app.frameSource as unknown as { job: { output: { width: number; height: number } } }).job; return [output.width, output.height]; };
+  p.setOutput({ width: 1080, height: 1920 }); await wait(20);
+  assert.deepEqual(size(), [1920, 1080]);
+  app.set({ screen: 'export' }); await wait(20);
+  assert.deepEqual(size(), [1080, 1920], 'the Export screen shows the picture of the video');
+  p.setOutput({ width: 1440, height: 1080 }); app.set({ screen: 'edit' }); await wait(20);
+  assert.deepEqual(size(), [1440, 1080]);
+  p.setOutput({ width: 1920, height: 1080 });
+});
+
 test('split, trim and delete in and around a hold, and undo', async () => {
   const x = await movie(), { p, it, h } = x, start = p.outOf(it.id, 222), whole = p.movieLength(), from = { a: it.start, b: it.end };
   // S in the middle of it: the hold stays whole, at the start of the second half

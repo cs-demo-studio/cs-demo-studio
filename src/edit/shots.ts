@@ -20,14 +20,16 @@ export interface Shot extends Span { effect: CameraEffect | null }
 export const SHOT_MIN = 0.1;
 const SAME = 0.004;
 
-export function shotsOf(item: Pick<MovieItem, 'start' | 'end' | 'effects'>): Shot[] {
+export function shotsOf(item: Pick<MovieItem, 'start' | 'end' | 'effects'> & { speed?: MovieItem['speed'] }): Shot[] {
+  // (a clip that begins with a pause: what is seen in it can be a thousandth of the demo, and seconds of the video)
+  const still = item.speed?.holds?.some((h) => h.time === item.start);
   const cams = item.effects.filter((e): e is CameraEffect => e.type === 'camera' && e.end > item.start && e.start < item.end);
   const cuts = [...new Set([item.start, item.end, ...cams.flatMap((e) => [e.start, e.end])])]
     .filter((t) => t >= item.start && t <= item.end).sort((a, b) => a - b);
   const out: Shot[] = [];
   for (let i = 0; i + 1 < cuts.length; i++) {
     const start = cuts[i], end = cuts[i + 1], mid = (start + end) / 2;
-    if (end - start < SAME) continue;
+    if (end - start < SAME && !(still && start === item.start)) continue;
     const effect = cams.reduce<CameraEffect | null>((on, e) => (mid >= e.start && mid < e.end ? e : on), null);
     const last = out[out.length - 1];
     if (last && last.effect === effect) last.end = end; else out.push({ start, end, effect });
@@ -38,8 +40,12 @@ export function shotsOf(item: Pick<MovieItem, 'start' | 'end' | 'effects'>): Sho
   return out;
 }
 
+/** Nearer to the next camera than this it is that one. (The map from above begins a thousandth after a pause, and the pause
+ *  still shows the camera before it.) */
+const AT_BORDER = 0.0005;
+
 export function shotIndexAt(shots: readonly Shot[], t: number): number {
-  const i = shots.findIndex((s) => t < s.end - SAME);
+  const i = shots.findIndex((s) => t < s.end - AT_BORDER);
   return i < 0 ? shots.length - 1 : i;
 }
 
