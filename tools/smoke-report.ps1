@@ -15,6 +15,13 @@ function Get-ReportProblem($Report, [string]$Version, $Shows) {
     if (-not $Report.page.config.outputDir) { $problems += 'the local server did not return the settings' }
     if ($Report.page.text -match 'could not start') { $problems += 'the page says that it could not start' }
     if ($Report.missing) { $problems += "did not come: $($Report.missing)" }
+    elseif ($Report.file) {
+      # started with a demo, as by a double-click on one: that one comes up by itself and plays
+      if (-not $Report.plays) { $problems += 'the demo does not play' }
+      foreach ($what in 'players', 'rounds', 'clips') {
+        if ($Report.demo.$what -ne $Shows.$what) { $problems += "$($Report.demo.$what) $what on screen, expected $($Shows.$what)" }
+      }
+    }
     elseif ($Report.windows -notcontains 'Open Demo') { $problems += 'the Open Demo window did not come' }
     elseif ($Report.windows[0] -eq 'Open Demo' -and ($Report.page.config.firstStart -or -not $Report.page.config.gameFound)) { $problems += 'the window of the first start did not come' }
     elseif ($Report.windows[0] -ne 'Open Demo' -and -not $Report.sample) { $problems += 'the sample match was not opened' }

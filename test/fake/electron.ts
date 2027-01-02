@@ -17,6 +17,8 @@ export const setup = {
    *  frozen: it comes up and does nothing. never: not even that. */
   splash: 'ready' as 'ready' | 'unseen' | 'frozen' | 'never',
   fetch: (async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); }) as (url: string) => Promise<Response>,
+  /** False: the program is running already, and this is a second start of it. */
+  first: true,
   /** Told about every new window, before it loads anything. */
   created: (_w: BrowserWindow): void => {},
 };
@@ -89,7 +91,7 @@ export class BrowserWindow extends EventEmitter {
   }
   async loadFile() { this.load(); }
   async loadURL() { this.load(); if (setup.page === 'fails') throw new Error('ERR_FAILED (-2)'); }
-  show() { this.visible = true; events.push(`${this.kind} shown`); }
+  show() { this.visible = true; events.push(`${this.kind} shown`); this.emit('show'); }
   hide() { this.visible = false; events.push(`${this.kind} hidden`); }
   maximize() { events.push(`${this.kind} maximized`); }
   restore() { this.minimized = false; }
@@ -124,6 +126,9 @@ class App extends EventEmitter {
   quitting = false;
   ended = false;
   relaunched = 0;
+  /** What the program is started again with, and what a second start hands over to the first. */
+  again: string[] | null = null;
+  handsOver: unknown = null;
   get isPackaged() { return setup.packaged; }
   setName() {}
   setAppUserModelId() {}
@@ -136,8 +141,8 @@ class App extends EventEmitter {
   getPath(name: string) { return this.moved[name] ?? path.join(setup.data, name); }
   isReady() { return true; }
   whenReady() { return Promise.resolve(); }
-  requestSingleInstanceLock() { return true; }
-  relaunch() { this.relaunched++; }
+  requestSingleInstanceLock(more?: unknown) { this.handsOver = more; return setup.first; }
+  relaunch(o?: { args?: string[] }) { this.relaunched++; this.again = o?.args ?? null; }
   getGPUFeatureStatus() { return { webgl: 'enabled' }; }
   async getGPUInfo() { return { gpuDevice: [{ vendorId: 4318, deviceId: 7938, deviceString: 'Made-up card', driverVersion: '1.2.3' }] }; }
   quit() {

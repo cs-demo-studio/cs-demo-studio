@@ -364,6 +364,8 @@ export interface ServerApiClient {
    *  usually is. An error is a sentence for the person. */
   findGame(where?: { dir?: string; quick?: boolean }): Promise<StudioConfig>;
   demos(): Promise<DemoEntry[]>;
+  /** One demo by its path: of the list, or opened from Explorer. Null when it is not there. */
+  demo?(path: string): Promise<DemoEntry | null>;
   // ffmpeg export (fallback when the page cannot encode H.264): frames and a WAV go to ffmpeg on the server
   exportBegin(req: ExportBegin): Promise<{ id: string }>;
   exportFrame(id: string, index: number, image: Blob): Promise<void>;

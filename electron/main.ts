@@ -26,6 +26,7 @@ import { logConsole, StudioLog, textOf } from './log.ts';
 import { MadeUpUpdate } from './madeupupdate.ts';
 import { graphicsLines, programLines, REPORT_LINES, reportText, userNameFilter } from './report.ts';
 import { newsOf, notSaid, rememberSaid } from './said.ts';
+import { fileIn, handedOver, withoutFiles } from './openfile.ts';
 import { smokeTest } from './smoke.ts';
 import { smallFiles } from './updatecheck.ts';
 import { UPDATE_KEYS } from './updatekeys.ts';
@@ -142,6 +143,25 @@ let allowQuit = false;
 /** The program is ending for good; a new start has to wait for that. */
 let ending = false;
 
+/** What stood behind the name of the program at this start. */
+const WORDS = process.argv.slice(1);
+/** The demo somebody opened from Explorer, until the page begins to open it: of the start of the program, or of a second
+ *  start since then (./openfile.ts). */
+let fromExplorer: string | null = fileIn(WORDS, process.cwd());
+/** The page has asked for it: it is told about every one that comes after that. */
+let pageAsked = false;
+/** Lets the page read a demo that is in no demo folder (loaded with the local server). */
+let noteOpened: ((file: string) => void) | null = null;
+
+/** The page opens this demo next. */
+function openFromExplorer(file: string | null): void {
+  if (!file) return;
+  fromExplorer = file;
+  if (!pageAsked || !win || win.isDestroyed()) return;
+  noteOpened?.(file);
+  win.webContents.send('kzds:file', file);
+}
+
 function runningExports(): number { return exportsApi?.activeExportCount() ?? 0; }
 
 /** What has to be stopped or finished before the program may end. */
@@ -217,6 +237,7 @@ async function startServer(): Promise<number> {
   exportsApi = await import('../server/export.ts');
   downloadsApi = await import('../server/sources/downloads.ts');
   contentApi = await import('../server/content.ts');
+  noteOpened = (await import('../server/opened.ts')).noteOpened;
   const share = shareApi = await import('../server/share.ts');
   // Windows encrypts the sign-in of the clip site for this user
   share.keepTokenIn({
@@ -780,7 +801,7 @@ function createWindow() {
     // stays hidden and running so a test can drive it over --remote-debugging-port; the line gives
     // the local server (for requests from the test) and the page address
     w.webContents.once('did-finish-load', () => process.stdout.write(`KZDS_SMOKE_READY ${serverUrl}?mute=1 page=${PAGE_URL}?mute=1\n`));
-  } else if (SMOKE) smokeTest(w, { url: PAGE_URL, server: serverUrl, version: app.getVersion(), userData: app.getPath('userData') }, () => app.quit());
+  } else if (SMOKE) smokeTest(w, { url: PAGE_URL, server: serverUrl, version: app.getVersion(), userData: app.getPath('userData') }, () => app.quit(), fromExplorer ? path.basename(fromExplorer) : '');
   else {
     w.once('ready-to-show', pageIsReady);
     setTimeout(() => {
@@ -917,6 +938,19 @@ ipcMain.on('kzds:wantsSave', (ev) => { if (fromPage(ev)) pageSave.want(); });
 ipcMain.on('kzds:saved', (ev, id: unknown, problem: unknown) => { if (fromPage(ev)) pageSave.answer(id, problem); });
 ipcMain.on('kzds:busy', (ev, b: unknown) => { if (fromPage(ev)) setBusy(readBusy(b)); });
 ipcMain.on('kzds:close', (ev) => { if (fromPage(ev)) win?.close(); });
+// a demo from Explorer
+ipcMain.handle('kzds:file', (ev) => {
+  if (!fromPage(ev)) return null;
+  pageAsked = true;
+  if (fromExplorer) noteOpened?.(fromExplorer);
+  return fromExplorer;
+});
+ipcMain.on('kzds:fileTaken', (ev, file: unknown) => { if (fromPage(ev) && file === fromExplorer) fromExplorer = null; });
+// (a demo does not begin to play behind the splash)
+ipcMain.handle('kzds:shown', async () => {
+  const w = win;
+  if (w && !w.isDestroyed() && !w.isVisible() && !SMOKE) await new Promise<void>((shown) => { w.once('show', () => shown()); });
+});
 // "Report a problem..."
 ipcMain.handle('kzds:report', async (_ev, page: unknown) => reportText(
   [...aboutProgram(), ...await aboutGraphics()], page, await log.lastLines(REPORT_LINES)));
@@ -1035,18 +1069,20 @@ function main() {
 if (SMOKE) {
   // test runs: own settings folder, so no lock; several may run at once
   main();
-} else if (!app.requestSingleInstanceLock()) {
+} else if (!app.requestSingleInstanceLock({ file: fromExplorer })) {
   app.quit();
 } else {
   let startAgain = false;
-  app.on('second-instance', () => {
+  app.on('second-instance', (_ev, _words, _folder, more) => {
+    const file = handedOver(more);
     if (installing) return; // the installer starts the new version
     if (ending) {
       // the window has just closed and the rest is being stopped: open again after that
-      if (!startAgain) app.relaunch();
+      if (!startAgain) app.relaunch({ args: [...withoutFiles(WORDS, process.cwd()), ...(file ? [file] : [])] });
       startAgain = true;
       return;
     }
+    openFromExplorer(file);
     // the page is ready and the splash has still not come up: it is not waited for any longer
     if (splash && pageReady && !splash.isVisible()) endSplash();
     if (splash) { splash.focus(); return; }

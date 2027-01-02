@@ -24,7 +24,9 @@ export async function readSample(signal?: AbortSignal): Promise<Uint8Array> {
   return new Uint8Array(await new Response(packed.stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
 }
 
-/** The demo at this path: one of the list, or the sample match. Null when it is not there any more. */
-export async function demoAt(api: Pick<ServerApiClient, 'demos'>, path: string): Promise<DemoEntry | null> {
-  return path === SAMPLE.path ? SAMPLE : (await api.demos()).find((d) => d.path === path) ?? null;
+/** The demo at this path: one of the list, one that was opened from Explorer, or the sample match. Null when it is not
+ *  there any more. */
+export async function demoAt(api: Pick<ServerApiClient, 'demos' | 'demo'>, path: string): Promise<DemoEntry | null> {
+  if (path === SAMPLE.path) return SAMPLE;
+  return api.demo ? api.demo(path) : (await api.demos()).find((d) => d.path === path) ?? null;
 }

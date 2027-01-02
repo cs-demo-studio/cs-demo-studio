@@ -159,6 +159,10 @@ describe('the launch check', { concurrency: true, skip: !windows && 'needs Windo
     const cases: [string, Report, (string | RegExp)[]][] = [
       ['good, without the game', good(), []], ['good, with the game', withGame(), []], ['good, used before', { ...withGame(), page: { ...withGame().page, config: { outputDir: 'C:\\x', gameFound: true, firstStart: false } }, windows: ['Open Demo'], sample: null }, []],
     ];
+    // started with a demo, as by a double-click on one: no window of its own, and no sample match
+    const file = (more: object): Report => Object.assign(withGame(), { windows: [], sample: null, saved: undefined, file: 'made-up.dem', plays: true }, more) as unknown as Report;
+    cases.push(['started with a demo', file({}), []], ['started with a demo that does not play', file({ plays: false }), ['the demo does not play']],
+      ['started with a demo, and another one opened', file({ demo: { ...good().demo!, players: 3 } }), ['3 players on screen, expected 10']]);
     for (const [name, change, expected] of BROKEN) { const r = good(); cases.push([name, change(r) ?? r, expected]); }
     const problems = await judge(cases.map(([, report]) => report), shell), wrong: string[] = [];
     cases.forEach(([name, , expected], i) => {

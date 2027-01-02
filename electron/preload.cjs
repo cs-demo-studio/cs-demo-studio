@@ -32,6 +32,12 @@ contextBridge.exposeInMainWorld('kzds', {
   copy: (text) => ipcRenderer.invoke('kzds:copy', text),
   onBeforeClose: (save) => { saves.push(save); ipcRenderer.send('kzds:wantsSave'); },
   setBusy: (busy) => ipcRenderer.send('kzds:busy', busy),
+  onFile: (cb) => {
+    ipcRenderer.on('kzds:file', (_ev, file) => cb(file));
+    return ipcRenderer.invoke('kzds:file');
+  },
+  fileTaken: (file) => ipcRenderer.send('kzds:fileTaken', file),
+  whenShown: () => ipcRenderer.invoke('kzds:shown'),
   getReport: (page) => ipcRenderer.invoke('kzds:report', page),
   openLogFolder: () => ipcRenderer.send('kzds:openLogFolder'),
 });

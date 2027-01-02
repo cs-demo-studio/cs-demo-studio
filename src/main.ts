@@ -9,7 +9,8 @@ import { HttpServerApi } from './app/api.ts';
 import { NO_GAME, StudioApp } from './app/app.ts';
 import { openDemo, waitWhilePicking, whenDemoOpens } from './app/loaddemo.ts';
 import { loadModule } from './app/modules.ts';
-import { SAMPLE } from './app/sample.ts';
+import { demoAt, SAMPLE } from './app/sample.ts';
+import { desktop } from './app/desktop.ts';
 import { StubViewer } from './app/stubviewer.ts';
 import { DemoBrowser } from './ui/demobrowser.ts';
 import { errorText, h } from './ui/dom.ts';
@@ -79,8 +80,8 @@ async function boot(): Promise<void> {
   };
   /** The window of the first start, also when the game is looked for. One at a time. */
   let welcoming = false;
-  const welcome = async (): Promise<void> => {
-    if (welcoming) return;
+  const welcome = async (): Promise<WelcomeChoice> => {
+    if (welcoming) return 'closed';
     welcoming = true;
     // (without the game: it may have come since the program was started)
     const noGame = !!app.problems.game, now = await (noGame ? api.findGame() : api.config()).catch(() => null);
@@ -91,6 +92,22 @@ async function boot(): Promise<void> {
     else if (choice === 'demos') void browser.show();
     else if (choice === 'settings') settings();
     else if (choice === 'game') void reloadPage();
+    return choice;
+  };
+
+  /** The demo that was opened from Explorer last, with a double-click or "Open with". */
+  let wanted = '';
+  const openFromExplorer = async (file: string): Promise<void> => {
+    wanted = file;
+    desktop()?.fileTaken?.(file);
+    browser.close(true);
+    const entry = await demoAt(api, file).catch((err: unknown) => { console.warn('[studio] the demo from Explorer could not be asked for', err); return null; });
+    if (wanted !== file) return;
+    if (!entry) { void messageBox('Open Demo', `${file.split(/[\\/]/).pop()} is not there any more, or Windows does not let the program read it.`); return; }
+    if (await openDemo(app, { kind: 'server', entry }) !== 'open') return;
+    // (the window can still be behind the splash)
+    await desktop()?.whenShown?.();
+    if (app.state.demoPath === entry.path) app.play();
   };
 
   const win = new MainWindow(app, {
@@ -138,6 +155,16 @@ async function boot(): Promise<void> {
   } else if (cfg?.note) await messageBox('Settings', cfg.note);
   // (while the settings cannot be read, the right folder is most likely in them)
   if (cfg?.gameFound === false && !cfg.unread) app.problems.game = NO_GAME;
+
+  const file = await desktop()?.onFile?.((f) => void openFromExplorer(f)) ?? null;
+  if (file) {
+    // Without the game there is no map to see, so that is looked for first. The demo waits in the program meanwhile, also
+    // while the page is loaded again with another game folder.
+    const choice = cfg?.gameFound === false && !cfg.unread ? await welcome() : 'closed';
+    if (wanted) return;
+    if (choice === 'closed') void openFromExplorer(file); else if (choice === 'sample' || choice === 'demos') desktop()?.fileTaken?.(file);
+    return;
+  }
 
   const auto = params.get('demo');
   if (auto) {
