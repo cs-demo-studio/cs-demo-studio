@@ -279,7 +279,8 @@ for (const file of demos) {
   const bytes = new Uint8Array(readFileSync(file));
   const src = new DemoParser(bytes, { fileName: name }).run();
   const tl = new Timeline(finalize(src, 0));
-  const t0 = tl.info.startTime, t1 = tl.info.endTime;
+  // (a recording can play on for a moment after its last picture)
+  const t0 = tl.info.startTime, t1 = tl.info.recordedEnd ?? tl.info.endTime;
   const names = (raw: RawDemo) => {
     const last = new Map<number, string>();
     // the latest player info per slot (a player who left has an empty one)
