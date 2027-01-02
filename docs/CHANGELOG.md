@@ -11,9 +11,16 @@ All notable changes to this project are listed here. The format is based on
   died. The clip begins earlier, the picture stops and shows everybody who is still alive in both teams, and the map from above shows
   where they are. Long waits go by fast. At the end the picture stops once more and shows the kills and who has died, and how the round
   went when it is over by then, as in every clutch.
-- A buildup can be taken off and put on again, and so can each of its five parts. Each part has its settings, such as how long the picture
-  stops. The next buildup gets the same parts, and the other clips of the movie can get them in one go. What somebody has done in the clip
-  itself stays.
+- A buildup can be taken off and put on again, and so can each of its five parts. Each part but the row of faces has settings, such as how
+  long the picture stops. The next buildup gets the same parts, and the other clips of the movie can get them in one go. What somebody has
+  done in the clip itself stays.
+- Every camera can last as long as somebody wants. At the top of the menu "Add camera" one picks the length before a camera is added: 1 to
+  6 seconds of video, or "Auto" as before. Afterwards "Length" is the first line in the settings of each camera. A camera before a kill
+  still ends where it did and begins earlier or later, any other one ends earlier or later. The flight of a camera that somebody flew gets
+  slower or faster, and a kill that is shown once more gets longer or shorter itself.
+- A double-click on a demo (`.dem`) in Windows opens it in the program and plays it, also when the program is running already, and the
+  edits next to it (`.studio.json`) come along. The installer sets this up, with an update too. If another program for demos is there
+  already it keeps them, and CS Demo Studio is in the list of "Open with".
 - A camera from above. It shows the map from high up with everybody who is alive, their health and the bomb. At its end it can go down
   to the player, until one sees through their eyes. Its key on the Edit screen is 6.
 - Pauses. The picture stands still, without sound, for up to 10 seconds. It can also show who is still alive in both teams, or the kills
@@ -22,19 +29,23 @@ All notable changes to this project are listed here. The format is based on
 - "Players left", a row of faces at the top of the picture: everybody who was alive when the effect began, with a skull on those who
   have died since.
 
-In a demo that a player recorded the program does not know the health of the enemies, nor the weapon and the place of players who were
-not near that player, which are most of the enemies. It leaves these out.
+In a demo that a player recorded the program does not know the health of the enemies, and on some servers not that of the teammates
+either. For players who were not near that player, and those are most of the enemies, it does not know the weapon and the position. The
+pictures leave out what it does not know.
 
-Older versions of the program open such edits, too, but without the pauses, the camera from above and the row of faces. The rest is as
-it was. When you change something there, they are gone from the saved edits as well.
+Versions from 3.2 on open such edits, too, but without the pauses, the camera from above and the row of faces. The rest is as it was. When
+you change something there, they are gone from the saved edits as well.
 
 ### Fixed
 
 - In HLTV demos the program did not know who plants and who defuses the bomb, and in some of them it did not know anybody's health.
   Now it does: the clip of a clutch shows the player planting or defusing, and the health is in the list of players and on the HUD,
-  also in a video. In demos that a player recorded it now knows nearly always who has defused the bomb.
+  also in a video. In demos that a player recorded it now nearly always knows who has defused the bomb.
 - A player who is the last one of their team already before anybody can move, in the freeze time, gets no clutch for that round any more.
-- On the Export screen the list had the length of a single clip without its slow motion. Now it is as long as in the video.
+- On the Export screen the list had the length of a single clip without its slow motion. Now it is as long as in the video. So is the
+  length of a camera over its settings.
+- After "Reset clip" the next clip could be on the screen, when the clip had slow motion. Now the playhead stays at its moment.
+- In a demo file made of a clip a player could have the health of an earlier round, on servers that only tell HLTV about hits.
 
 ## [3.7.0] - 2027-01-01
 

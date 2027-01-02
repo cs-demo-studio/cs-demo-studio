@@ -44,6 +44,11 @@ That is a complete video. Everything about editing below is optional.
 
 ## Open a demo
 
+**A double-click on a `.dem` file in Windows** opens it in the program and plays it, also when the program is running already. Windows
+may ask once which program is to open such files: pick CS Demo Studio and **Always**. If another program for demos is on your PC
+already, it keeps them. To change that, right-click a demo, then **Open with** and **Choose another app**. The portable copy can be
+picked there, too.
+
 **Open Demo...** has a tab for this PC and one for each web site with demos.
 
 ![The Open Demo window with its tabs: on this PC, kill-zone.net and the10man.net with its list of demos](images/open-demo.png)
@@ -120,57 +125,75 @@ The panel on the right is about the clip under the playhead:
 
 - **The strip of pictures shows its cameras.** **Add camera** has ready-made ones for the picked kill: fly into the
   player's eyes before it, look at the enemy, see it through the enemy's eyes, or show it once more after the clip in
-  slow motion. Drag the border between two cameras to move it. With **A camera that you fly yourself** you fly
-  somewhere (W A S D and the mouse) and press **C**; go on in time, fly on, and press **C** again. **From above** shows the map from
-  high up with everybody who is alive. At its end the camera can go down to the player, until you see through their eyes.
+  slow motion. With **A camera that you fly yourself** you fly somewhere (W A S D and the mouse) and press **C**; go on in time,
+  fly on, and press **C** again.
+- **You choose how long a camera lasts,** in seconds of video. At the top of the menu **Add camera** you pick it before you add one:
+  1 to 6 seconds, or **Auto** for as long as suits it. Afterwards **Length** is the first line in the settings of each camera. A
+  camera before a kill still ends where it did and begins earlier or later, any other one ends earlier or later. A camera that you
+  flew flies slower or faster, and a kill that is shown once more gets longer or shorter itself. You can also drag the border between
+  two cameras in the strip.
+- **The last of the six pictures in the settings of a camera is From above:** the map from high up with everybody who is alive. At its
+  end the camera can go down to the player, until you see through their eyes.
 - **The board has a line for each effect and a square for each kill.** Click a square to put the effect on that kill,
   or use **Whole clip**. For any other part, drag over it on an empty line of the timeline, or set **Mark in** and
   **Mark out**. How long an effect lasts you change on the timeline too: drag the ends of its bar, for a zoom its
-  keyframes, and for slow motion its points. In a pause at the end of a clip an effect is on all the time or not at all: it is on
-  when you drag its end past the middle of the pause.
+  keyframes, and for slow motion its points. In a pause an effect is on all the time or not at all: drag its end past the middle of
+  the pause, and it is on.
 - **Below are the settings of what you clicked.** **Copy ... to** puts the same on the other kills or on every clip,
   **Reset clip** makes the clip raw again, and **Hold to see raw clip** shows it without its effects.
 
 ### Add buildup
 
-A clip begins shortly before its first kill. Somebody who was not in the match does not know how many are still alive, or where they
-are. On the Clips screen click **Add buildup...** in the box of the picked clip, or on the Edit screen **Add buildup** next to
-**Add camera**. One click adds all of this, and most clips get about 12 seconds longer:
+A clip begins shortly before its first kill. People who watch it and were not in the match do not know how many are still alive, or
+where they are. On the Clips screen click **Add buildup...** in the box of the picked clip, or on the Edit screen **Add buildup** next
+to **Add camera**. One click adds all of this, and a clip gets about 12 seconds longer on average:
 
 ![Four pictures of one clip: 1 v 3 with the health and the weapons of everybody, the map from above with the four players and the planted bomb, the fight with the row of faces at the top, and "Terrorists Win! 3 kills in 1.9 seconds" with the three who died in grey](images/buildup-moments.webp)
 
 - **Who is left.** The picture stops and shows who is still alive in both teams, with health, weapon, bomb and defuse kit, the score
-  and the time. In a clutch that is right after the last teammate has died, else shortly after the clip begins. For this and the map
-  the clip begins earlier, up to nine seconds before the first fight, unless it begins early enough already.
-- **Map from above.** It shows where everybody is. Then the camera goes down to the player, and you see through their eyes again.
-  When the fight goes on at once, time nearly stands still meanwhile. When the player shoots within half a second, there is no map.
-- **Long waits fast.** A long wait goes by at up to four times the speed, seen from above and mostly without sound. Of a very long one
-  only the end is shown.
-- **Players left.** A row of faces at the top shows everybody who was alive at that moment, with a skull on those who have died since.
-- **How it ended.** At the end the picture stops once more and shows the kills and who has died. When the round is over by then, it also
-  says how it went: a clutch goes on until then, most other clips end before.
+  and the time. The weapon is the small picture under the name. The big figures are the pictures of the game's own team menu, which
+  always hold the same guns. In a clutch the picture stops right after the last teammate has died, otherwise shortly after the clip
+  begins. To make room for this and the map, the clip begins earlier, unless it begins early enough already: in a clutch some seconds
+  before the last teammate dies, in other clips up to nine seconds before the first fight.
+- **Map from above.** It shows where everybody is. Then the camera goes down to the player, and you see through their eyes again. If
+  the next fight is less than about five seconds away, time nearly stands still while you see the map. If the player shoots less than
+  half a second after the stop, there is no map.
+- **Long waits fast.** A long wait for the next kill, for the bomb or for the end of the round goes by at up to four times the speed,
+  seen from above and mostly without sound. Of a very long one only the end is shown. Waiting that the clip had left out is there
+  again, at normal speed if the two kills are less than 14 seconds apart.
+- **Players left.** A row of faces at the top shows everybody who was still alive when the picture stopped, with a skull on those who
+  have died since.
+- **How it ended.** At the end the picture stops once more and shows the kills and who has died. If the round is over by then, it also
+  says how it went. The clip of a clutch runs until the round is over, most other clips end before that.
 
-On the Edit screen a box under the board has a line for each of these parts. Take the tick away and the clip does not have that part any
-more, and the next buildup does not get it either. **Change** opens the settings of a part: how long the picture stops and what it shows,
-or how fast a wait goes by. **Take off** takes the whole buildup off, and the clip is as it was before. **Put on** brings it back with
-everything you had changed in it. **Copy buildup to...** gives the other clips of the movie the same parts. The button **Buildup** next to
-**Add camera** opens the box again.
+On the Edit screen the box **Buildup** has a line for each of these parts. It opens when you add a buildup. Take a tick away, and the
+clip does not have that part any more. The next buildup gets the parts that you ticked last. **Change** opens the settings of a part:
+how long the picture stops and what it shows, or how fast a wait goes by. **Take off** takes the whole buildup off, and the clip is as
+it was before. **Put on** right after that brings it back with everything you had changed in it. When you have done something else in
+the clip since then, or opened the demo again, you get a new one. **Copy buildup to...** at the bottom of the panel gives the other
+clips of the movie the same parts. Once the clip has a buildup, the button **Add buildup** is called **Buildup** and opens this box
+again.
 
 <img src="images/buildup-box.webp" width="420" alt="The box of a buildup: a tick and the button Change for Who is left, Map from above, Long waits fast, Players left and How it ended, and the button Take off">
 
 All of it is made of ordinary edits, so you can also move a pause or the map on the timeline and make them longer there. What you have done
-in the clip itself stays, whether you take parts off or put them on. What you put into the time before it, or into a wait that it leaves out,
-goes with that part. A wait does not go by fast where the clip has a speed of its own.
+in the clip itself stays, whether you take parts off or put them on. The buildup also shows time that the clip alone does not show: the
+seconds before it, and long waits. When you take off the parts that need this time, it goes, with everything that you have put there. As
+long as the demo is open and you have changed nothing else in the clip, putting them on again brings all of it back. **Players left**,
+and a pause with **Who is left** or **How it ended**, count as parts of the buildup, also when you have put them there yourself. A wait
+does not go by fast where the clip has a speed of its own.
 
-In a vertical video the teammates stand there without name, health and weapon, and in a 4:3 video too when all five are alive. In a demo
-file of the clip the game shows none of all this. This program shows it again when the `.studio.json` lies next to the demo.
+In a vertical video the teammates in the stopped picture have no name, health and weapon under them, in a 4:3 video too when five or
+more of the team are alive, and in a wide one from six on. If you save the clip as a demo file and play it in the game, you see none
+of this. This program shows it again when it finds the small `.studio.json` that it has saved next to the demo (see [Where files
+go](#where-files-go)), but the score and the time can be missing there.
 
 In a demo that a player recorded (not an HLTV demo) the program knows only the players who were near them at that moment. Of the others,
-which are most of the enemies and about half of the teammates, it leaves out the weapon and the place, and the map says how many are
-missing. The health of the enemies is not known either.
+which are most of the enemies and about half of the teammates, it leaves out the weapon and the position, and the map says how many are
+missing. It does not know the health of the enemies, and on some servers not that of the teammates either.
 
-The button is grey when there is nothing to show: the clip is not in a round, has kills in two rounds or is shorter than a second, or its
-player is dead already or has no enemy left.
+The button is grey when there is nothing to show: the clip is not in a round, has kills in two rounds or is shorter than a second, or
+where it begins its player is dead already or has no enemy left.
 
 ### The effects
 
@@ -305,7 +328,7 @@ moves a clip, or the start of a camera (with Shift too in bigger steps).
   files** in Settings empties it.
 - Exported videos and demo files: `Videos\CS Demo Studio` (changeable in Settings). Next to an exported demo file lies
   a small `.studio.json` with its edits. Keep the two together, and the edits are there when you open the demo from the
-  list in **Open Demo...** again. When you drop it on the window or use **Browse...**, take both files at once.
+  list in **Open Demo...** or with a double-click again. When you drop it on the window or use **Browse...**, take both files at once.
 - Demos downloaded from web sites: `Downloads\CS Demo Studio` (changeable in Settings).
 
 If you had version 3.1 or older, when the program was called Kill-Zone Demo Studio, these folders keep that name, with

@@ -22,8 +22,8 @@ Made by jean · <a href="#is-it-safe">Is it safe?</a></p>
 
 ## Finds the kills
 
-Open the demo of a match, and its good moments are there as clips: aces, multi-kills, won clutches, wallbangs, noscopes,
-headshots. To save one as a video, click it, then **Export this clip...** and **Export clip**.
+Open the demo of a match, with a double-click on its file if you like, and its good moments are there as clips: aces,
+multi-kills, won clutches, wallbangs, noscopes, headshots. To save one as a video, click it, then **Export this clip...** and **Export clip**.
 
 An HLTV demo has all ten players in it. A demo of your own has your own view and the players who were near you. Some HLTV demos
 leave out shots: the program works most of them out from how the players move, and adds them.
@@ -35,8 +35,8 @@ leave out shots: the program works most of them out from how the players move, a
 
 ## Shows a kill from any angle
 
-See it through the victim's eyes, let the camera go round a player, or fly it yourself. That works in a demo of your own, too.
-Add slow motion, zoom, motion blur, or an x-ray that shows the enemy behind the wall (it only works in demos). None of it is
+See it through the victim's eyes, let the camera go round a player, or fly it yourself, and choose how long each camera lasts. That
+works in a demo of your own, too. Add slow motion, zoom, motion blur, or an x-ray that shows the enemy behind the wall (it only works in demos). None of it is
 needed: without effects you get the kill as it was played.
 
 This is how the movie at the top was made: one play, four cameras.
@@ -50,13 +50,13 @@ This is how the movie at the top was made: one play, four cameras.
 
 ## Shows who is still alive, and where
 
-Somebody who was not in the match does not know how many are still alive, or where. Click a clip and then **Add buildup...**: the
-picture stops and shows everybody who is alive, with their health and weapons, and the map from above shows where they are. Long
-waits go by fast. At the end you see the kills and who died, and in a clutch how the round went. You can leave out any part of it,
-or take all of it off again.
+People who watch your clip and were not in the match do not know how many are still alive, or where. Click a clip and then **Add
+buildup...**, and the clip shows it: the picture stops with everybody who is still alive, their health and their weapons, and the
+map from above shows where they are. Long waits before and between the kills go by fast. At the end you see the kills and who died,
+and in a clutch how the round went. On the Edit screen you can leave out any part of it, or take all of it off again.
 
-In a demo of your own the program knows only the players who were near you. It leaves out the weapon and the place of the others, and
-the health of every enemy.
+In a demo of your own the program does not know the health of the enemies, and on some servers not that of your teammates either. For
+players who were not near you it does not know the weapon and the position. The pictures leave out what it does not know.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/buildup.jpg">
