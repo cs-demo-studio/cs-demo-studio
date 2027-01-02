@@ -129,6 +129,8 @@ test('the same kill again is an item of its own right around it, slower', () => 
   assert.equal(isAgain([it, again], it), false);
   const cut: MovieItem = { ...item(), id: 'it-2', start: 116, end: 120 };
   assert.equal(isAgain([it, cut], cut), false, 'the second half of a split clip shows nothing twice');
+  const short = { ...again, start: 109.8, end: 110.05 };
+  assert.equal(isAgain([it, short], short), true, 'however short it is');
 });
 
 // ---------------------------------------------------------------- the flight
@@ -311,8 +313,8 @@ test('a camera that lasts longer takes the first person beside it, all of it if 
   moveEdge(it, 1, 'end', 105);
   assert.deepEqual(look(it), ['100-102 eyes', '102-105 follow', '105-106 eyes', '106-110 victim', '110-116 eyes']);
   it = made();
-  moveEdge(it, 1, 'end', 105.9);
-  assert.deepEqual(look(it), ['100-102 eyes', '102-106 follow', '106-110 victim', '110-116 eyes'], 'a rest that short goes');
+  moveEdge(it, 1, 'end', 106);
+  assert.deepEqual(look(it), ['100-102 eyes', '102-106 follow', '106-110 victim', '110-116 eyes']);
   moveEdge(it, 1, 'end', 115);
   assert.deepEqual(look(it), ['100-102 eyes', '102-109.5 follow', '109.5-110 victim', '110-116 eyes']);
   it = made();

@@ -8,7 +8,7 @@ import type { Project } from '../highlights/project.ts';
 import type { CameraMode, Highlight, HighlightKill, MovieItem } from '../highlights/types.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { cameraBehind, copyToKill, killsIn } from './rows.ts';
-import { canCut, changeShot, cutOff, cutShot, edgeRange, fitShot, flights, isAgain, isEyes, joinShot, layShot, LEAST_REST, moveCut, moveEdge, SHOT_MIN, shotIndexAt, shotsOf, type CameraEffect, type Lasting, type Shot } from './shots.ts';
+import { canCut, changeShot, cutOff, cutShot, edgeRange, fitShot, flights, isAgain, isEyes, joinShot, layShot, moveCut, moveEdge, ownEffect, SHOT_MIN, shotIndexAt, shotsOf, type CameraEffect, type Lasting, type Shot } from './shots.ts';
 
 /** The cameras to choose from, in the order of the pictures and of the keys 1 to 6. */
 export const CAMERAS: readonly CameraMode[] = ['pov', 'victim', 'follow', 'orbit', 'path', 'above'];
@@ -63,11 +63,13 @@ export function setNewLength(n: number): void {
   try { localStorage.setItem(NEW_LENGTH_KEY, String(n)); } catch { /* storage off */ }
 }
 
-/** The still picture that is on the screen so many seconds into a clip. */
-const stillAt = (piece: PlannedPiece, out: number): PlannedPiece['segments'][number] | undefined => piece.segments.find((g) => g.hold && out > g.outStart && out < g.outEnd);
+/** The still picture that is on the screen so many seconds into a clip, or that begins or ends there: all of this is one moment of the demo. */
+const stillAt = (piece: PlannedPiece, out: number): PlannedPiece['segments'][number] | undefined => piece.segments.find((g) => g.hold && out > g.outStart - 1e-4 && out < g.outEnd + 1e-4);
 const middle = (g: { outStart: number; outEnd: number }): number => (g.outStart + g.outEnd) / 2;
 /** So far from a still picture a camera begins or ends beside it (demo seconds): a cut can be that near to another one. */
 const BESIDE = 0.005;
+/** Less of the clip's own first person beside a camera is not worth a cut (seconds of video). */
+const LEAST_REST = 0.15;
 /** The moment right before or right after a still picture. It is one moment of the demo, so one camera has all of it. */
 const beside = (piece: PlannedPiece, g: { demoStart: number }, after: boolean): number =>
   after ? Math.min(piece.clip.demoEnd, g.demoStart + BESIDE) : Math.max(piece.clip.demoStart, g.demoStart - BESIDE);
@@ -140,46 +142,94 @@ export function cameraLength(p: Project, c: CameraNow): CameraLength | null {
 /** A kill that is shown once more begins with its clip at the earliest. */
 function earliest(p: Project, { item, clip }: CameraNow): number { return Math.min(item.start, Math.max(p.limits().min, clip.start)); }
 
+/** The cameras as they were before the first of several changes of one length, and the clip as the last one left it. */
+interface Changed { c: CameraNow; l: CameraLength; i: number; id: string | null; left: string }
+const changed = new WeakMap<Project, Changed>();
+const copyOf = (it: MovieItem): MovieItem => ({ ...it, effects: it.effects.map(cloneEffect) });
+const asLeft = (it: MovieItem): string => JSON.stringify([it.start, it.end, it.effects, it.speed]);
+
 /**
  * Change how long the camera lasts: the returned function makes it so many seconds of video long, as near to that as there is
- * room. Every call starts from the cameras as they are now, so a slider can go to the shortest and back and nothing is lost.
+ * room. Every call starts from the cameras as they were before the first of several such changes, for as long as nothing else is
+ * done to the clip: a slider or the arrow keys can go to the shortest and back, and nothing is lost. `step`: an arrow key did it.
  */
-export function lengthChange(p: Project, c: CameraNow): ((seconds: number) => void) | null {
-  const l = cameraLength(p, c), piece = p.pieceOf(c.item.id);
-  if (!l || !piece) return null;
-  const { i, shot, t: playhead } = c, { id, start, end, speed } = c.item, effects = c.item.effects.map(cloneEffect), first = earliest(p, c);
-  const from = piece.outAt(shot.start), to = piece.outAt(shot.end), last = i === c.shots.length - 1;
-  return (seconds) => {
-    const item = p.item(id), want = Math.min(l.max, Math.max(l.min, seconds));
+export function lengthChange(p: Project, c: CameraNow): ((seconds: number, step?: boolean) => void) | null {
+  const l = cameraLength(p, c), id = c.item.id;
+  if (!l) return null;
+  const last = changed.get(p), goesOn = last?.c.item.id === id && last.i === c.i && last.id === (c.shot.effect?.id ?? null) && last.left === asLeft(c.item);
+  const from = goesOn ? last : { c: { ...c, item: copyOf(c.item) }, l }, playhead = p.timeIn(id) ?? c.t;
+  return (seconds, step) => {
+    const item = p.item(id), want = Math.min(l.max, Math.max(l.min, seconds)), now = step ? l.now : null;
     if (!item || p.exporting) return;
-    Object.assign(item, { start, end, effects: effects.map(cloneEffect) });
-    let e: CameraEffect | null;
-    if (l.again) {
-      // (the speed of a repeat can have been changed as well: where it has to begin is found by trying)
-      let a = first, b = end;
-      for (let n = 0; n < 40; n++) { const mid = (a + b) / 2; if (outputLength(speed, mid, end) > want) a = mid; else b = mid; }
-      trimItem(item, 'start', b, first, end);
-      fitShot(item, { start, end });
-      e = shotsOf(item)[0].effect;
-    } else {
-      const edge = l.edge === 'end' && last && want > l.now ? 'start' : l.edge, [now, out] = edge === 'end' ? [to, from + want] : [from, to - want], g = stillAt(piece, out);
-      // (an edge that is right beside a still picture goes to the other side of it: else the arrow keys could not get past it)
-      const at = (t: number): boolean => Math.abs(now - t) < 0.06, after = !!g && (at(g.outStart) || (!at(g.outEnd) && out > middle(g)));
-      e = moveEdge(item, i, edge, g ? beside(piece, g, after) : piece.demoAt(out), p.world, (a, b) => piece.outAt(b) - piece.outAt(a));
-      // (how long the way down takes goes by the speed of the clip there)
-      if (e?.mode === 'above' && e.move?.flyIn) e.move.flyIn = Math.min(wayDown(p, item, e.end), (e.end - e.start) / 2);
-      if (e) movesAt(p, e, l.edge);
+    let { c: was, l: of } = from, e = fitLength(p, item, was, of, want, now), shots = shotsOf(item);
+    const mine = (): number => (shots[was.i]?.effect === e ? was.i : shots.findIndex((x) => x.effect === e));
+    // (where the clip's own first person beside it is gone, there can be more room in the camera after that)
+    for (let n = 0; n < 3 && !of.again && want > of.max + 1e-3 && shots[mine()]; n++) {
+      const next = { ...was, item, shots, i: mine(), shot: shots[mine()] }, more = cameraLength(p, next);
+      if (!more || more.max <= of.max + 1e-3) break;
+      e = fitLength(p, item, was = { ...next, item: copyOf(item) }, of = more, want, now);
+      shots = shotsOf(item);
     }
     p.sel = e ? { kind: 'effect', item: id, id: e.id, by: 'panel' } : { kind: 'item', id, by: 'panel' };
     // the playhead stays in the camera: its settings are the ones on screen
-    const shots = shotsOf(item), on = (e ? shots.find((x) => x.effect === e) : shots[i]) ?? shots[0], now = p.timeIn(id);
-    const at = playhead < on.start ? on.start + 0.01 : playhead > on.end - 0.01 ? on.end - 0.02 : playhead;
+    const on = shots[mine()] ?? shots[0], time = p.timeIn(id), at = playhead < on.start ? on.start + 0.01 : playhead > on.end - 0.01 ? on.end - 0.02 : playhead;
     // (at once: a camera does not change the times of the movie, and the next step of a slider can come before the picture does. A
     // kill that is shown once more does change them)
-    if (!l.again && (now === null || Math.abs(now - at) > 0.005)) p.seekOut(p.outOf(id, at));
+    if (!l.again && (time === null || Math.abs(time - at) > 0.005)) p.seekOut(p.outOf(id, at));
     p.changed();
     if (l.again) p.seekItem(id, at);
+    changed.set(p, { ...from, i: shots.indexOf(on), id: e?.id ?? null, left: asLeft(item) });
   };
+}
+
+/** Between `short` and `whole` there is no length that can be. It is the whole one when that is nearer to what somebody wants, or when the
+ *  short one is too short. An arrow key goes from one of them (`now`) to the other, else it could not get past. */
+function isWhole(want: number, short: number, whole: number, least: number, now: number | null): boolean {
+  if (short < least - 1e-6) return true;
+  if (now !== null && Math.abs(now - short) < 0.06) return want > now;
+  if (now !== null && Math.abs(now - whole) < 0.06) return want > now - 1e-6;
+  return want > (short + whole) / 2;
+}
+
+/** Make a clip what it was when `c` was looked at, with the camera of `c` so many seconds long. `now`: how long it is at the moment, when
+ *  an arrow key changes it. */
+function fitLength(p: Project, item: MovieItem, c: CameraNow, l: CameraLength, seconds: number, now: number | null): CameraEffect | null {
+  const { i, shot, shots } = c, { start, end, speed } = c.item, want = Math.min(l.max, Math.max(l.min, seconds)), piece = p.pieceOf(item.id);
+  Object.assign(item, { start, end, effects: c.item.effects.map(cloneEffect) });
+  // (as long as it was: nothing is to be done, and nothing moves by a hair)
+  if (Math.abs(want - l.now) < 1e-3) return shotsOf(item)[i]?.effect ?? null;
+  if (l.again) {
+    // (the speed of a repeat can have been changed as well: where it has to begin is found by trying)
+    const long = (t: number): number => outputLength(speed, t, end), first = earliest(p, c);
+    let a = first, b = end;
+    for (let n = 0; n < 40; n++) { const mid = (a + b) / 2; if (long(mid) > want) a = mid; else b = mid; }
+    const still = speed?.holds?.find((h) => h.time < end && Math.abs(h.time - b) < BESIDE);
+    if (still) b = isWhole(want, long(still.time + BESIDE), long(still.time), l.min, now) ? still.time : still.time + BESIDE;
+    // (of a repeat that was trimmed its camera is what is seen of it)
+    ownEffect(item, shotsOf(item)[0], p.world);
+    trimItem(item, 'start', b, first, end);
+    fitShot(item, { start, end });
+    return shotsOf(item)[0].effect;
+  }
+  if (!piece) return null;
+  const edge = l.edge === 'end' && i === shots.length - 1 && want > l.now ? 'start' : l.edge, late = edge === 'end', stays = piece.outAt(late ? shot.start : shot.end);
+  const out = (length: number): number => (late ? stays + length : stays - length), long = (t: number): number => Math.abs(piece.outAt(t) - stays);
+  const still = stillAt(piece, out(want)), next = shots[late ? i + 1 : i - 1];
+  let t = piece.demoAt(out(want));
+  if (still) {
+    const [short, whole] = [still.outStart, still.outEnd].map((x) => Math.abs(x - stays)).sort((x, y) => x - y);
+    t = beside(piece, still, late === isWhole(want, short, whole, l.min, now));
+  }
+  if (!next?.effect) {
+    // (the clip's own first person beside it, or the end of the clip: enough of the first person to be seen stays there, or nothing)
+    const far = next ? (late ? next.end : next.start) : shot[edge], near = far + (late ? -SHOT_MIN : SHOT_MIN), whole = long(far), short = Math.min(whole - LEAST_REST, long(near));
+    if (want > short) t = isWhole(want, short, whole, l.min, now) ? far : short < long(near) ? piece.demoAt(out(short)) : near;
+  }
+  const e = moveEdge(item, i, edge, t, p.world);
+  // (how long the way down takes goes by the speed of the clip there)
+  if (e?.mode === 'above' && e.move?.flyIn) e.move.flyIn = Math.min(wayDown(p, item, e.end), (e.end - e.start) / 2);
+  if (e) movesAt(p, e, l.edge);
+  return e;
 }
 
 /** A new camera can start here: a range is marked, or there is room at the playhead. */

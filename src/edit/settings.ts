@@ -379,11 +379,11 @@ export class RowSettings {
     return sliderLine({
       label: 'Length', min: l.min, max: l.max, step: 0.1, by: 0.1, value: l.now, even: true, text: (v) => `${v.toFixed(1)} s`, disabled: p.exporting || l.max - l.min < 0.05,
       title: l.again ? 'How long the kill is shown once more, in seconds of video. It begins earlier or later' : `How long this camera is on, in seconds of video. ${stays}`,
-      set: (v) => {
+      set: (v, step) => {
         // (from the cameras as they are when the slider is taken: the settings below it can have changed them since)
         change ??= lengthChange(p, { ...c, shots: shotsOf(c.item), shot: shotsOf(c.item)[c.i] ?? c.shot });
         this.born = true;
-        this.host.quietly(() => change?.(v > l.max - 0.05 ? l.max : Math.round(v * 10) / 10));
+        this.host.quietly(() => change?.(v > l.max - 0.05 ? l.max : Math.round(v * 10) / 10, step));
         this.host.strip();
       },
       done: () => { change = null; this.done(); },

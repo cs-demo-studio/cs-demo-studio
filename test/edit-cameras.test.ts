@@ -188,6 +188,19 @@ async function lasts(p: Awaited<ReturnType<typeof editing>>['p'], ...seconds: nu
   return cameraLength(p, cameraNow(p)!)!.now;
 }
 
+/** The same with the arrow keys on that slider (settings.ts): steps of a tenth of a second, and the very end. */
+async function press(p: Awaited<ReturnType<typeof editing>>['p'], steps: number): Promise<string[]> {
+  const out: string[] = [];
+  for (let n = 0; n < Math.abs(steps); n++) {
+    const c = cameraNow(p)!, l = cameraLength(p, c)!, v = Math.min(l.max, Math.max(l.min, Math.round(l.now / 0.1 + Math.sign(steps)) * 0.1));
+    lengthChange(p, c)!(v > l.max - 0.05 ? l.max : Math.round(v * 10) / 10, true);
+    p.commit();
+    await wait();
+    out.push(cameraLength(p, cameraNow(p)!)!.now.toFixed(2));
+  }
+  return out;
+}
+
 test('a camera from the playhead on lasts as long as somebody says, and then the player\'s own view goes on', async () => {
   const { p, tl, at, look } = await editing([A]), { start: from, end } = p.items()[0];
   await at(220);
@@ -280,7 +293,7 @@ test('a still picture belongs to one camera: to the one that would have more of 
     await x.at(221);
     return x;
   };
-  for (const [chosen, is] of [[1.5, 0.995], [2.2, 4.005], [3, 4.005], [5, 5]]) {
+  for (const [chosen, is] of [[1, 0.995], [1.5, 0.995], [2.2, 4.005], [3, 4.005], [4, 4.005], [5, 5]]) {
     const { p } = await before();
     addCamera(p, true, chosen);
     await wait();
@@ -291,24 +304,160 @@ test('a still picture belongs to one camera: to the one that would have more of 
   setCamera(p, tl, 'orbit');
   await wait();
   assert.deepEqual(shotsOf(p.items()[0]).map((s) => [s.start, s.effect?.mode ?? 'eyes']).slice(1), [[221, 'orbit'], [221.995, 'eyes']], 'the still picture is the one that was there');
+  const step = async (way: number, of = p) => Number((await press(of, way))[0]);
   // (an arrow key changes it by a tenth of a second, and does not stop at the picture)
-  near(await lasts(p, 1.1), 4.005, 'a step longer');
-  near(await lasts(p, 3.9), 0.995, 'a step shorter');
-  near(await lasts(p, 1.1), 4.005, 'a step longer again');
+  near(await step(1), 4.005, 'a step longer');
+  near(await step(-1), 0.995, 'a step shorter');
+  near(await step(1), 4.005, 'a step longer again');
+  near(await step(1), 4.1, 'and one more');
+  // with the mouse it is the side of the picture that is nearer, wherever it was taken
   near(await lasts(p, 4.6), 4.6, 'longer than that');
-  near(await lasts(p, 3), 4.005, 'the later half of the picture');
+  for (const s of [3.9, 2.6, 4, 2.6]) near(await lasts(p, s), 4.005, `the later half: ${s}`);
+  for (const s of [2.4, 1.1, 2.4]) near(await lasts(p, s), 0.995, `the earlier half: ${s}`);
   near(await lasts(p, 0.9), 0.9, 'shorter than that');
-  near(await lasts(p, 2.4), 0.995, 'the earlier half of it');
   // and one that leads up to a kill, which begins earlier or later
   const { p: q } = await before();
   putCamera(q, q.items()[0], { id: 'k', type: 'camera', mode: 'follow', slot: 1, start: 222.6, end: 223.6 }, 0.02, 'start');
   await wait();
   near(cameraLength(q, cameraNow(q)!)!.now, 1, 'the camera before the kill');
   near(await lasts(q, 2), 1.595, 'the later half');
-  near(await lasts(q, 1.7), 4.605, 'a step longer');
-  near(await lasts(q, 4.5), 1.595, 'a step shorter');
+  near(await step(1, q), 4.605, 'a step longer');
+  near(await step(-1, q), 1.595, 'a step shorter');
   near(await lasts(q, 4), 4.605, 'the earlier half');
   near(await lasts(q, 1.2), 1.2, 'after the picture');
+});
+
+const at3 = (x: number): number => Math.round(x * 1000) / 1000;
+
+test('longer and shorter again, in several steps: every camera is as it was, also the flown one beside it', async () => {
+  const { p } = await editing([A]), item = p.items()[0];
+  await wait();
+  const key = (time: number, x: number) => ({ id: `k${time}`, time, origin: [x, 0, 60] as [number, number, number], angles: [0, 0, 0] as [number, number, number], fov: 90 });
+  putCamera(p, item, { id: 'flown', type: 'camera', mode: 'path', slot: 1, start: 221.5, end: 224.5, keys: [key(221.5, 0), key(222.5, 100), key(223.5, 200), key(224.5, 300)] });
+  await wait();
+  putCamera(p, item, { id: 'one', type: 'camera', mode: 'follow', slot: 1, start: 220.5, end: 221.5 }, 0.02, 'end');
+  await wait();
+  const cameras = () => JSON.stringify(p.items()[0].effects), was = cameras();
+  await lasts(p, 3);
+  assert.notEqual(cameras(), was);
+  await lasts(p, 1);
+  assert.equal(cameras(), was, 'two drags');
+  // (also with a pause right where it ends)
+  item.speed = { points: [], keepLength: false, holds: [{ id: 'h', time: 221.5, seconds: 2 }] };
+  p.changed();
+  p.commit();
+  await wait();
+  for (const s of [2, 5, 1]) await lasts(p, s);
+  assert.equal(cameras(), was, 'beside a pause');
+  delete p.items()[0].speed;
+  p.changed();
+  p.commit();
+  await wait();
+  await press(p, 12);
+  await press(p, -12);
+  assert.equal(cameras(), was, 'twelve steps there and back');
+  p.undo();
+  await wait();
+  assert.notEqual(cameras(), was, 'every step can be undone by itself');
+  p.redo();
+  await wait();
+  assert.equal(cameras(), was);
+  // (whatever is done in between stays: the next step starts from there)
+  await lasts(p, 2);
+  const flown = p.items()[0].effects.find((e) => e.id === 'flown')!;
+  assert.ok(flown.type === 'camera');
+  flown.slot = 4;
+  p.changed();
+  p.commit();
+  await lasts(p, 1);
+  assert.equal((p.items()[0].effects.find((e) => e.id === 'flown') as typeof flown).slot, 4);
+});
+
+test('the last camera of a clip: a few steps longer and back, and no flash of another view at its end', async () => {
+  const { p, tl, at } = await editing([A]), item = p.items()[0];
+  await at(222.5);
+  addCamera(p);
+  setCamera(p, tl, 'follow');
+  await wait();
+  const was = JSON.stringify(item.effects), shots = () => shotsOf(p.items()[0]).map((s) => [at3(s.start), at3(s.end), s.effect?.mode ?? 'eyes']), before = shots();
+  assert.ok(Number((await press(p, 5)).at(-1)) > item.end - 222.5 + 0.35);
+  await press(p, -5);
+  assert.equal(JSON.stringify(p.items()[0].effects), was);
+  const [first, ...more] = await press(p, -3);
+  assert.deepEqual(shots().length, 3);
+  assert.ok(Math.abs(Number(first) - (item.end - 222.5 - 0.15)) < 0.011, `${first}: enough of it to be seen`);
+  assert.ok(Number(more[1]) < Number(more[0]) && Number(more[0]) < Number(first));
+  await press(p, 3);
+  assert.deepEqual(shots(), before);
+});
+
+test('in slow motion the arrow keys take the camera to the next one and back', async () => {
+  const { p } = await editing([A]), item = p.items()[0];
+  item.speed = { points: [{ id: 's', time: item.start, speed: 0.25, easeIn: 0, easeOut: 0 }], keepLength: false };
+  p.changed();
+  putCamera(p, item, { id: 'next', type: 'camera', mode: 'victim', slot: 7, start: 223, end: 225 });
+  await wait();
+  putCamera(p, item, { id: 'one', type: 'camera', mode: 'follow', slot: 1, start: 222, end: 222.75 }, 0.02, 'end');
+  await wait();
+  const was = JSON.stringify(item.effects);
+  // (a tenth of a second of the demo is the shortest view, and 0.4 seconds of video here)
+  assert.deepEqual(await press(p, 8), ['3.10', '3.20', '3.30', '3.40', '3.50', '3.60', '4.00', '4.10']);
+  assert.deepEqual(await press(p, -8), ['4.00', '3.60', '3.50', '3.40', '3.30', '3.20', '3.10', '3.00']);
+  assert.equal(JSON.stringify(p.items()[0].effects), was);
+});
+
+test('a kill that is shown once more: shorter and longer again, trimmed, and with a pause in it', async () => {
+  const { p } = await editing([A]), item = p.items()[0], clip = p.clipOf(item)!, kill = clip.kills[1];
+  await wait();
+  const again = async (seconds: number, camera: Parameters<typeof againItem>[4]) => {
+    for (const x of p.items().slice(1)) p.removeItem(x.id);
+    p.addAfter(item.id, againItem(item, clip, kill, p.limits(), camera, undefined, seconds));
+    await wait();
+    return () => p.items()[1];
+  };
+  // as short as it can be, and longer again
+  let it = await again(1, { mode: 'victim' });
+  const least = await lasts(p, 0);
+  assert.ok(least < 0.7, `${least}`);
+  assert.equal(cameraLength(p, cameraNow(p)!)!.again, true);
+  assert.ok(Math.abs(await lasts(p, 2) - 2) < 0.01);
+  // trimmed: the picture at its start stays the same when the length changes by a step
+  it = await again(4, { mode: 'orbit', move: { turn: 180, startAngle: 0 } });
+  p.trimItem(it().id, 'start', it().start + 1);
+  p.commit();
+  await wait();
+  const angle = () => { const e = it().effects[0], m = e.type === 'camera' && typeof e.move === 'object' ? e.move : {}; return [Math.round(m.startAngle ?? 0), Math.round((m.startAngle ?? 0) + (m.turn ?? 0))]; };
+  await press(p, 1);
+  const [from, to] = angle();
+  assert.ok(from > 40 && from < 140 && Math.abs(to - 180) <= 1, `${from} to ${to}`);
+  // with a pause: the nearer side of it, and past it with the keys
+  it = await again(5, { mode: 'victim' });
+  const pause = at3(it().end - 1.2), rest = (it().end - pause) / 0.5;
+  it().speed!.holds = [{ id: 'h', time: pause, seconds: 3 }];
+  p.changed();
+  p.commit();
+  await wait();
+  const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 0.03, `${what}: ${a}, not ${b}`);
+  near(await lasts(p, rest + 1.2), rest, 'the earlier half of the pause');
+  near(await lasts(p, rest + 2.2), rest + 3, 'the later half');
+  near(await lasts(p, rest + 2.9), rest + 3, 'with the mouse it stays until the middle');
+  near(Number((await press(p, -1))[0]), rest, 'a step shorter');
+  near(await lasts(p, rest + 0.1), rest, 'the same from the other side');
+  near(Number((await press(p, 1))[0]), rest + 3, 'a step longer');
+});
+
+test('a second in the slowest slow motion is a tenth of a second of the demo, and a ready-made camera can be that short', async () => {
+  const { p } = await editing([A]), item = p.items()[0], clip = p.clipOf(item)!;
+  for (let n = 0; n < 12; n++) {
+    const from = at3(222.1 + n * 0.0137);
+    item.speed = { points: [[from, 1], [from, 0.1], [224.5, 0.1], [224.5, 1]].map(([time, speed], i) => ({ id: `p${i}`, time, speed, easeIn: 0, easeOut: 0 })), keepLength: false };
+    p.changed();
+    await wait();
+    for (const kind of ['fly-in', 'enemy'] as const) {
+      const s = angleSpan(kind, clip.kills, 1, item, lasting(p, item, 1));
+      assert.ok(s && Math.abs(s.end - s.start - 0.1) < 0.002, `${kind} ${n}: ${JSON.stringify(s)}`);
+    }
+  }
 });
 
 test('a kill through the victim\'s eyes stays in its camera however short that gets, and nothing is lost on the way there', async () => {
