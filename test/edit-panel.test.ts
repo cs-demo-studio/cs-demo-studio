@@ -894,6 +894,9 @@ test('"Buildup" shows the first picture of it', async () => {
   await x.at(it.end - 1); x.p.openRow = 'camera'; x.p.emit(); await wait();
   assert.ok(!/^Buildup/.test(x.title()));
   await x.press('Buildup'); assert.match(x.title(), /^Buildup/); assert.ok(Math.abs(x.p.timeIn(it.id)! - hold.time) < 0.01, `${x.p.timeIn(it.id)}`);
+  // after a click on the clip in the row at the top, Delete is about the buildup all the same
+  await x.click('.ep-clip', 0); await x.press('Buildup'); await x.del();
+  assert.deepEqual([x.p.items().length, x.p.buildupOn(A).size], [2, 0]);
 });
 
 test('a clip with nothing to tell says so', async () => {

@@ -524,6 +524,9 @@ export class EditPanel {
     p.openRow = null;
     p.buildupOpen = true;
     this.join = null;
+    // (Delete is about the buildup now, and not about a clip that was clicked before)
+    const item = at?.item ?? this.item();
+    if (item) p.sel = { kind: 'item', id: item.id, by: 'panel' };
     if (at) p.seekItem(at.item.id, at.demo, at.into);
     p.emit();
   }
@@ -578,7 +581,7 @@ export class EditPanel {
     const out = p.itemOutLength(item), length = Math.abs(out - (item.end - item.start)) > 0.05 ? `${fmtLength(out)} (${fmtLength(item.end - item.start)} of the demo)` : fmtLength(out);
     const all = [clip.playerName, what, clip.badges.join(', '), `${kills.length} kill${kills.length === 1 ? '' : 's'}`, length].filter(Boolean).join(', ');
     const has = p.hasBuildup(clip.id);
-    const build = vgButton(has ? 'Buildup' : 'Add buildup', () => { this.app.pause(); if (has) this.showBuildup(clip); else p.addBuildup(clip.id); }, { title: has ? 'What the buildup of this clip is made of, and the switch to take it off' : p.canBuildUp(clip.id) ? buildupTitle(p.nextParts) : NO_BUILDUP_TITLE, disabled: p.exporting || !(has || p.canBuildUp(clip.id)) });
+    const build = vgButton(has ? 'Buildup' : 'Add buildup', () => { this.app.pause(); if (has) this.showBuildup(clip); else p.addBuildup(clip.id); }, { title: has ? 'What the buildup of this clip is made of, and the switch to take it off' : p.canBuildUp(clip.id) ? buildupTitle(p.comingParts(clip.id)) : NO_BUILDUP_TITLE, disabled: p.exporting || !(has || p.canBuildUp(clip.id)) });
     build.dataset.k = 'buildup';
     return el('div.ep-title', null, el('div.ep-who', { title: all }, el('b', null, clip.playerName), el('span', null, what)), el('div.ep-acts', null, build, add, play));
   }

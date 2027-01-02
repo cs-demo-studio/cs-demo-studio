@@ -9,6 +9,7 @@ All notable changes to this project are listed here. The format is based on
 
 - "Add buildup" always gives the clip a buildup. When "Players left" had been put on by hand, the button was called "Buildup" and only
   opened its box. And when somebody had taken away ticks until only "Players left" was on, the next clip got nothing but that.
+- After "Buildup" the Delete key takes the buildup off, and not the clip that was clicked before.
 
 ### Changed
 
