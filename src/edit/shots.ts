@@ -210,9 +210,14 @@ export function moveCut(item: MovieItem, i: number, t: number): number | null {
 
 // ---------------------------------------------------------------- how long a camera lasts
 
-/** What stays of a camera beside one that gets longer, and the shortest rest of the clip's own first person beside
- *  it: a shorter one goes (demo seconds). */
-const STAYS = 0.5, REST = 0.15;
+/** What stays of a camera beside one that gets longer (demo seconds). */
+const STAYS = 0.5;
+/** The shortest rest of the clip's own first person beside a camera: a shorter one goes (seconds of video). */
+export const LEAST_REST = 0.15;
+
+/** How many seconds of video there are between two moments of the demo. */
+type Long = (from: number, to: number) => number;
+const normalSpeed: Long = (from, to) => to - from;
 
 /** Where the start or the end of shot i can be: as far as it stays a shot, and as far as the next camera leaves room.
  *  The clip's own first person beside it can go altogether. */
@@ -241,7 +246,7 @@ function fitMove(e: CameraEffect, was: Span, keys: readonly CameraKey[]): void {
  * Let shot i begin or end at demo time t, as far as there is room. The camera beside it gives the time or gets it; at the
  * end of the clip, and where the clip's own first person is beside it, that shows again. Returns the camera of the shot.
  */
-export function moveEdge(item: MovieItem, i: number, edge: 'start' | 'end', t: number, world: MoveWorld | null = null): CameraEffect | null {
+export function moveEdge(item: MovieItem, i: number, edge: 'start' | 'end', t: number, world: MoveWorld | null = null, long: Long = normalSpeed): CameraEffect | null {
   const end = edge === 'end', before = shotsOf(item);
   if (!before[i]) return null;
   // (an effect can be seen in several places, and go on under the camera beside it: here it is what is seen of it)
@@ -250,7 +255,7 @@ export function moveEdge(item: MovieItem, i: number, edge: 'start' | 'end', t: n
   const was = { start: s.start, end: s.end }, keys = e?.mode === 'path' ? (e.keys ?? []).map((k) => ({ ...k })) : [];
   const far = end ? room.end : room.start;
   let at = round3(Math.max(room.start, Math.min(room.end, t)));
-  if (beside && !beside.effect && Math.abs(far - at) < REST) at = far;
+  if (beside && !beside.effect && (Math.abs(far - at) < SAME || long(Math.min(at, far), Math.max(at, far)) < LEAST_REST)) at = far;
   if (Math.abs(at - s[edge]) < SAME) return e;
   if (e && (!beside || (!beside.effect && at === far))) setEdge(e, edge, at);
   else moveCut(item, end ? i + 1 : i, at);
@@ -273,7 +278,7 @@ export function fitShot(item: MovieItem, was: Span): void {
 
 /** How long a new camera shall last, by the speed of its clip: where it begins when it ends at a demo time, and where it
  *  ends when it begins there. */
-export interface Lasting { start(end: number): number; end(start: number): number }
+export interface Lasting { start(end: number): number; end(start: number): number; long: Long }
 
 /** Seconds around a kill that the ready-made angles use, taken from frag movies: the outside picture comes
  *  before the kill and is over when the shooting starts; the second look at a kill ends soon after it. */
@@ -304,8 +309,9 @@ export function angleSpan(kind: AngleKind, kills: readonly Pick<HighlightKill, '
     a = Math.max(item.start, want ? want.start(b) : b - ANGLE.lead, (kills[n - 1]?.time ?? -Infinity) + 0.4);
   }
   // a rest too short to be a shot belongs to it
-  if (a - item.start < 0.3) a = item.start;
-  if (kind === 'fly-out' && item.end - b < 0.3) b = item.end;
+  const long = want?.long ?? normalSpeed;
+  if (long(item.start, a) < 0.3) a = item.start;
+  if (kind === 'fly-out' && long(b, item.end) < 0.3) b = item.end;
   return b - a >= (want ? SHOT_MIN : ANGLE.least) ? { start: round3(a), end: round3(b) } : null;
 }
 

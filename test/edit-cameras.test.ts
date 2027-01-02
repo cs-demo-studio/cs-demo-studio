@@ -254,6 +254,63 @@ test('the length of a camera is in seconds of video, with slow motion and a paus
   assert.ok(Math.abs(shot().end - 223) < 0.02, 'the picture stands still for three of the five');
 });
 
+test('a camera is as long as chosen also where the clip plays at a tenth of its speed', async () => {
+  const { p, tl, at } = await editing([A]), item = p.items()[0];
+  item.speed = { points: [[219.99, 1], [220, 0.1], [221, 0.1], [221.01, 1]].map(([time, speed], i) => ({ id: `p${i}`, time, speed, easeIn: 0, easeOut: 0 })), keepLength: false };
+  p.changed();
+  putCamera(p, item, { id: 'k', type: 'camera', mode: 'follow', slot: 1, start: 221, end: 222 });
+  await at(220.3);
+  addCamera(p, true, 6);
+  setCamera(p, tl, 'orbit');
+  await wait();
+  // (a second is a tenth of a second of the demo here, and the clip's own view is on for one before the next camera)
+  const now = () => cameraLength(p, cameraNow(p)!)!.now;
+  assert.ok(Math.abs(now() - 6) < 0.02, `${now()}`);
+  for (const s of [5, 2, 6]) assert.ok(Math.abs(await lasts(p, s) - s) < 0.02, `${s}: ${now()}`);
+});
+
+test('a still picture belongs to one camera: to the one that would have more of it', async () => {
+  const near = (a: number, b: number, what: string) => assert.ok(Math.abs(a - b) < 0.011, `${what}: ${a}, not ${b}`);
+  // (a pause of 3 s at 222; the camera begins a second before it)
+  const before = async () => {
+    const x = await editing([A]), item = x.p.items()[0];
+    item.speed = { points: [], keepLength: false, holds: [{ id: 'h', time: 222, seconds: 3 }] };
+    x.p.changed();
+    x.p.commit();
+    await x.at(221);
+    return x;
+  };
+  for (const [chosen, is] of [[1.5, 0.995], [2.2, 4.005], [3, 4.005], [5, 5]]) {
+    const { p } = await before();
+    addCamera(p, true, chosen);
+    await wait();
+    near(cameraLength(p, cameraNow(p)!)!.now, is, `${chosen} s chosen`);
+  }
+  const { p, tl } = await before();
+  addCamera(p, true, 1.5);
+  setCamera(p, tl, 'orbit');
+  await wait();
+  assert.deepEqual(shotsOf(p.items()[0]).map((s) => [s.start, s.effect?.mode ?? 'eyes']).slice(1), [[221, 'orbit'], [221.995, 'eyes']], 'the still picture is the one that was there');
+  // (an arrow key changes it by a tenth of a second, and does not stop at the picture)
+  near(await lasts(p, 1.1), 4.005, 'a step longer');
+  near(await lasts(p, 3.9), 0.995, 'a step shorter');
+  near(await lasts(p, 1.1), 4.005, 'a step longer again');
+  near(await lasts(p, 4.6), 4.6, 'longer than that');
+  near(await lasts(p, 3), 4.005, 'the later half of the picture');
+  near(await lasts(p, 0.9), 0.9, 'shorter than that');
+  near(await lasts(p, 2.4), 0.995, 'the earlier half of it');
+  // and one that leads up to a kill, which begins earlier or later
+  const { p: q } = await before();
+  putCamera(q, q.items()[0], { id: 'k', type: 'camera', mode: 'follow', slot: 1, start: 222.6, end: 223.6 }, 0.02, 'start');
+  await wait();
+  near(cameraLength(q, cameraNow(q)!)!.now, 1, 'the camera before the kill');
+  near(await lasts(q, 2), 1.595, 'the later half');
+  near(await lasts(q, 1.7), 4.605, 'a step longer');
+  near(await lasts(q, 4.5), 1.595, 'a step shorter');
+  near(await lasts(q, 4), 4.605, 'the earlier half');
+  near(await lasts(q, 1.2), 1.2, 'after the picture');
+});
+
 test('a kill through the victim\'s eyes stays in its camera however short that gets, and nothing is lost on the way there', async () => {
   const { p, tl, at } = await editing([A]), item = p.items()[0], clip = p.clipOf(item)!, [kill] = clip.kills;
   await wait();

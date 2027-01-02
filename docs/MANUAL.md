@@ -131,7 +131,7 @@ The panel on the right is about the clip under the playhead:
   1 to 6 seconds, or **Auto** for as long as suits it. Afterwards **Length** is the first line in the settings of each camera. A
   camera before a kill still ends where it did and begins earlier or later, any other one ends earlier or later. A camera that you
   flew flies slower or faster, and a kill that is shown once more gets longer or shorter itself. You can also drag the border between
-  two cameras in the strip.
+  two cameras in the strip. A pause belongs to one camera, so next to one a camera can last a bit longer or shorter than you chose.
 - **The last of the six pictures in the settings of a camera is From above:** the map from high up with everybody who is alive. At its
   end the camera can go down to the player, until you see through their eyes.
 - **The board has a line for each effect and a square for each kill.** Click a square to put the effect on that kill,
