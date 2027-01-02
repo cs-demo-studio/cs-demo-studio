@@ -1,12 +1,13 @@
 // What can be done to the cameras of a clip, for the side panel's pictures and buttons and for the keys
 // (N, 1 to 6): every way to do it ends here. How a clip's cameras are stored is in shots.ts.
 import { isMoveMode } from '../clips/moves.ts';
-import { cameraKey, cloneEffect, newId, newMove, newPath } from '../highlights/edit.ts';
+import { outputLength } from '../clips/speed.ts';
+import { cameraKey, cloneEffect, newId, newMove, newPath, trimItem } from '../highlights/edit.ts';
 import type { Project } from '../highlights/project.ts';
 import type { CameraMode, Highlight, HighlightKill, MovieItem } from '../highlights/types.ts';
 import type { DemoTimeline } from '../contract/types.ts';
 import { cameraBehind, copyToKill, killsIn } from './rows.ts';
-import { canCut, changeShot, cutOff, cutShot, flights, isEyes, joinShot, layShot, moveCut, shotIndexAt, shotsOf, type CameraEffect, type Shot } from './shots.ts';
+import { canCut, changeShot, cutOff, cutShot, edgeRange, fitShot, flights, isAgain, isEyes, joinShot, layShot, moveCut, moveEdge, shotIndexAt, shotsOf, type CameraEffect, type Lasting, type Shot } from './shots.ts';
 
 /** The cameras to choose from, in the order of the pictures and of the keys 1 to 6. */
 export const CAMERAS: readonly CameraMode[] = ['pov', 'victim', 'follow', 'orbit', 'path', 'above'];
@@ -47,6 +48,121 @@ export function killOf(clip: Highlight, s: Shot, t?: number): HighlightKill | nu
   return clip.kills.find((k) => k.time >= s.end) ?? before ?? null;
 }
 
+// ------------------------------------------------------------ how long a camera lasts
+
+/** The lengths to choose from for a camera that is added from the menu, in seconds of video. 0: as long as suits it. */
+export const NEW_LENGTHS: readonly number[] = [0, 1, 2, 3, 4, 6];
+const NEW_LENGTH_KEY = 'kzds.edit.camera.length';
+/** A shorter rest than this is not worth a cut (demo seconds). */
+const LEAST_REST = 0.15;
+
+export function newLength(): number {
+  try { const n = Number(localStorage.getItem(NEW_LENGTH_KEY)); return NEW_LENGTHS.includes(n) ? n : 0; } catch { return 0; }
+}
+
+export function setNewLength(n: number): void {
+  try { localStorage.setItem(NEW_LENGTH_KEY, String(n)); } catch { /* storage off */ }
+}
+
+/** Where a camera begins or ends in a clip that is to last so many seconds of video. */
+export function lasting(p: Project, item: MovieItem, seconds: number): Lasting {
+  const piece = p.pieceOf(item.id);
+  return {
+    start: (end) => (piece ? piece.demoAt(Math.max(0, piece.outAt(end) - seconds)) : end - seconds),
+    end: (start) => (piece ? piece.demoAt(piece.outAt(start) + seconds) : start + seconds),
+  };
+}
+
+type Edge = 'start' | 'end';
+/** The end that moves when a camera gets longer or shorter, by its id, once that is known. */
+const moving = new WeakMap<Project, Map<string, Edge>>();
+function movesAt(p: Project, e: CameraEffect, edge: Edge): void { moving.set(p, (moving.get(p) ?? new Map<string, Edge>()).set(e.id, edge)); }
+
+/** Seconds from the end of a camera to a kill that it leads up to. */
+const LEADS_TO = 1.2;
+
+/** A camera that leads up to a kill ends where it does and begins earlier or later. Any other begins where it does. It
+ *  stays so for a camera whose length was changed before. */
+function edgeOf(p: Project, { shot, shots, i, clip }: CameraNow): Edge {
+  const e = shot.effect, last = i === shots.length - 1;
+  if (!e) return last && i > 0 ? 'start' : 'end';
+  const known = moving.get(p)?.get(e.id);
+  if (known) return known;
+  if (isEyes(shot, clip.slot) || e.mode === 'above' || flights(shot).out) return 'end';
+  return flights(shot).in || clip.kills.some((k) => Math.abs(k.time - shot.end) <= LEADS_TO) ? 'start' : 'end';
+}
+
+/** How long a camera lasts, and the shortest and the longest it can, in seconds of video. `edge`: the end of it that moves. `again`: it is
+ *  a kill that is shown once more, which gets longer or shorter itself. */
+export interface CameraLength { now: number; min: number; max: number; edge: Edge; again: boolean }
+
+/** The shortest camera to choose (seconds of video), and how long before its kill it begins at the latest (demo seconds). */
+const SHORTEST = 0.3, KEEPS = 0.15;
+
+/** How many seconds of video a camera is on. */
+export function secondsOf(p: Project, c: CameraNow): number { return p.outOf(c.item.id, c.shot.end) - p.outOf(c.item.id, c.shot.start); }
+
+/** Null for a clip that is its player's own first person from its start to its end. */
+export function cameraLength(p: Project, c: CameraNow): CameraLength | null {
+  const { item, clip, shot, shots, i } = c, piece = p.pieceOf(item.id);
+  if (!piece || (shots.length < 2 && !shot.effect)) return null;
+  const limits = (now: number, min: number, max: number): Pick<CameraLength, 'now' | 'min' | 'max'> => ({ now, min: Math.min(now, Math.max(SHORTEST, min)), max: Math.max(now, max) });
+  // (what begins later still shows the kill it leads up to)
+  const kept = clip.kills.find((k) => k.time >= shot.start && k.time < shot.end && shot.end - k.time <= LEADS_TO)?.time ?? Infinity;
+  if (shots.length < 2 && isAgain(p.items(), item)) {
+    const long = (from: number): number => outputLength(item.speed, from, item.end);
+    return { ...limits(long(item.start), long(Math.min(kept, item.end) - KEEPS), long(earliest(p, c))), edge: 'start', again: true };
+  }
+  const out = (t: number): number => piece.outAt(Math.min(item.end, Math.max(item.start, t))), from = out(shot.start), to = out(shot.end), edge = edgeOf(p, c);
+  const end = edgeRange(item, i, 'end'), start = edgeRange(item, i, 'start');
+  // (with no more room after it the last camera begins earlier)
+  const longest = edge === 'start' || i === shots.length - 1 ? to - out(start.start) : out(end.end) - from;
+  return { ...limits(to - from, edge === 'start' ? to - out(Math.min(start.end, kept - KEEPS)) : out(end.start) - from, longest), edge, again: false };
+}
+
+/** A kill that is shown once more begins with its clip at the earliest. */
+function earliest(p: Project, { item, clip }: CameraNow): number { return Math.min(item.start, Math.max(p.limits().min, clip.start)); }
+
+/**
+ * Change how long the camera lasts: the returned function makes it so many seconds of video long, as near to that as there is
+ * room. Every call starts from the cameras as they are now, so a slider can go to the shortest and back and nothing is lost.
+ */
+export function lengthChange(p: Project, c: CameraNow): ((seconds: number) => void) | null {
+  const l = cameraLength(p, c), piece = p.pieceOf(c.item.id);
+  if (!l || !piece) return null;
+  const { i, shot, t: playhead } = c, { id, start, end, speed } = c.item, effects = c.item.effects.map(cloneEffect), first = earliest(p, c);
+  const from = piece.outAt(shot.start), to = piece.outAt(shot.end), last = i === c.shots.length - 1;
+  return (seconds) => {
+    const item = p.item(id), want = Math.min(l.max, Math.max(l.min, seconds));
+    if (!item || p.exporting) return;
+    Object.assign(item, { start, end, effects: effects.map(cloneEffect) });
+    let e: CameraEffect | null;
+    if (l.again) {
+      // (the speed of a repeat can have been changed as well: where it has to begin is found by trying)
+      let a = first, b = end;
+      for (let n = 0; n < 40; n++) { const mid = (a + b) / 2; if (outputLength(speed, mid, end) > want) a = mid; else b = mid; }
+      trimItem(item, 'start', b, first, end);
+      fitShot(item, { start, end });
+      e = shotsOf(item)[0].effect;
+    } else {
+      const edge = l.edge === 'end' && last && want > l.now ? 'start' : l.edge;
+      e = moveEdge(item, i, edge, piece.demoAt(edge === 'end' ? from + want : to - want), p.world);
+      // (how long the way down takes goes by the speed of the clip there)
+      if (e?.mode === 'above' && e.move?.flyIn) e.move.flyIn = Math.min(wayDown(p, item, e.end), (e.end - e.start) / 2);
+      if (e) movesAt(p, e, l.edge);
+    }
+    p.sel = e ? { kind: 'effect', item: id, id: e.id, by: 'panel' } : { kind: 'item', id, by: 'panel' };
+    // the playhead stays in the camera: its settings are the ones on screen
+    const shots = shotsOf(item), on = (e ? shots.find((x) => x.effect === e) : shots[i]) ?? shots[0], now = p.timeIn(id);
+    const at = playhead < on.start ? on.start + 0.01 : playhead > on.end - 0.01 ? on.end - 0.02 : playhead;
+    // (at once: a camera does not change the times of the movie, and the next step of a slider can come before the picture does. A
+    // kill that is shown once more does change them)
+    if (!l.again && (now === null || Math.abs(now - at) > 0.005)) p.seekOut(p.outOf(id, at));
+    p.changed();
+    if (l.again) p.seekItem(id, at);
+  };
+}
+
 /** A new camera can start here: a range is marked, or there is room at the playhead. */
 export function canAddCamera(p: Project, item?: MovieItem | null): boolean {
   if (p.exporting) return false;
@@ -57,8 +173,8 @@ export function canAddCamera(p: Project, item?: MovieItem | null): boolean {
 
 /** N: from the playhead on the clip has a camera of its own (the same picture until another one is
  *  picked). With a marked range it is on that range, in every clip the range reaches. `done` false: more
- *  follows that is the same step to undo. */
-export function addCamera(p: Project, done = true): boolean {
+ *  follows that is the same step to undo. `seconds`: for so much video, after that what was there goes on. */
+export function addCamera(p: Project, done = true, seconds = 0): boolean {
   if (p.exporting) return false;
   const marked = p.marked();
   let made: { item: MovieItem; e: CameraEffect } | null = null;
@@ -72,7 +188,12 @@ export function addCamera(p: Project, done = true): boolean {
     }
   } else {
     const c = cameraNow(p), e = c ? cutShot(c.item, c.clip.slot, c.t, p.world) : null;
-    if (c && e) made = { item: c.item, e };
+    if (c && e) {
+      made = { item: c.item, e };
+      const end = seconds ? lasting(p, c.item, seconds).end(e.start) : e.end;
+      if (end < e.end - LEAST_REST) cutOff(e, 'end', Math.max(end, e.start + LEAST_REST), p.world);
+      movesAt(p, e, 'end');
+    }
   }
   if (!made) return false;
   p.openRow = 'camera';
@@ -147,10 +268,10 @@ export function setCamera(p: Project, tl: DemoTimeline | null, mode: CameraMode,
 
 /** A camera of its own from the playhead on (or on the marked range) that is flown by hand, with the fly camera on. At
  *  the very start of a camera there is no room for one more: then it is that one. One step to undo. */
-export function flyCamera(p: Project, tl: DemoTimeline | null, item?: MovieItem | null): boolean {
+export function flyCamera(p: Project, tl: DemoTimeline | null, item?: MovieItem | null, seconds = 0): boolean {
   const range = p.marked()[0] ?? null;
   if (!tl || p.exporting) return false;
-  if (canAddCamera(p, item)) addCamera(p, false);
+  if (canAddCamera(p, item)) addCamera(p, false, seconds);
   if (!setCamera(p, tl, 'path', range ? { item: range.item, when: range.start + 0.01 } : { item })) p.commit();
   p.setFly(true);
   return true;
@@ -195,9 +316,11 @@ export function nudgeCamera(p: Project, by: number, item?: MovieItem | null): bo
   return true;
 }
 
-/** Put a camera on a stretch of a clip, over what is there, and show it. */
-export function putCamera(p: Project, item: MovieItem, e: CameraEffect, look = 0.02): void {
+/** Put a camera on a stretch of a clip, over what is there, and show it. `edge`: the end that moves when its length is
+ *  changed. */
+export function putCamera(p: Project, item: MovieItem, e: CameraEffect, look = 0.02, edge?: Edge): void {
   p.setFly(false);
+  if (edge) movesAt(p, e, edge);
   layShot(item, e);
   p.openRow = 'camera';
   p.sel = { kind: 'effect', item: item.id, id: e.id, by: 'panel' };

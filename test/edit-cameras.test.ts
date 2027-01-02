@@ -4,8 +4,8 @@
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import type { DemoTimeline } from '../src/contract/types.ts';
-import { addCamera, cameraNow, canAddCamera, copyCamera, killOf, nudgeCamera, putCamera, removeCamera, setCamera } from '../src/edit/cameras.ts';
-import { angleCamera, angleSpan, isEyes, shotsOf } from '../src/edit/shots.ts';
+import { addCamera, cameraLength, cameraNow, canAddCamera, copyCamera, killOf, lasting, lengthChange, nudgeCamera, putCamera, removeCamera, setCamera } from '../src/edit/cameras.ts';
+import { againItem, angleCamera, angleSpan, isEyes, shotsOf } from '../src/edit/shots.ts';
 import { keyReaches, newFocus, newFov, fovKey, focusKey } from '../src/highlights/edit.ts';
 import type { MovieItem } from '../src/highlights/types.ts';
 import { A, C, close, editScreen, newDemo, start, wait } from './edits-fixtures.ts';
@@ -177,6 +177,149 @@ test('how far a key of an effect reaches: a zoom that is over has ended, a focus
   const focus = newFocus(102, 104, focusKey(102, { slot: 2, distance: 100, strength: 0.5 }));
   assert.equal(keyReaches(item([focus]), focus, 104.8), true);
   assert.equal(keyReaches(item([focus]), focus, 110), false);
+});
+
+/** Set the length of the camera on screen, as a slider that is let go at the last value. */
+async function lasts(p: Awaited<ReturnType<typeof editing>>['p'], ...seconds: number[]): Promise<number> {
+  const change = lengthChange(p, cameraNow(p)!)!;
+  for (const s of seconds) change(s);
+  p.commit();
+  await wait();
+  return cameraLength(p, cameraNow(p)!)!.now;
+}
+
+test('a camera from the playhead on lasts as long as somebody says, and then the player\'s own view goes on', async () => {
+  const { p, tl, at, look } = await editing([A]), { start: from, end } = p.items()[0];
+  await at(220);
+  assert.equal(cameraLength(p, cameraNow(p)!), null, 'the clip alone has no length to change');
+  addCamera(p);
+  setCamera(p, tl, 'follow');
+  await wait();
+  const l = cameraLength(p, cameraNow(p)!)!;
+  assert.deepEqual([l.edge, l.again, +l.now.toFixed(2)], ['end', false, +(end - 220).toFixed(2)]);
+  assert.ok(Math.abs(await lasts(p, 2) - 2) < 0.01);
+  assert.deepEqual(look(), [`${from.toFixed(1)} eyes`, '220.0 follow p1', '222.0 eyes']);
+  // (near a kill now: it still begins where it was put)
+  assert.ok(Math.abs(await lasts(p, 4) - 4) < 0.01);
+  assert.deepEqual(look(), [`${from.toFixed(1)} eyes`, '220.0 follow p1', '224.0 eyes']);
+  await lasts(p, 1000);
+  assert.deepEqual(look(), [`${from.toFixed(1)} eyes`, '220.0 follow p1'], 'to the end of the clip');
+  // there is no more room after it: it begins earlier
+  const long = end - 219;
+  assert.ok(Math.abs(await lasts(p, long) - long) < 0.06);
+  assert.equal(look()[1], '219.0 follow p1');
+  p.undo();
+  assert.equal(look()[1], '220.0 follow p1', 'one step to undo');
+});
+
+test('a camera that leads up to a kill ends where it did and begins earlier; the flight takes its part of it', async () => {
+  const { p, at, look } = await editing([A]), item = p.items()[0], clip = p.clipOf(item)!;
+  await wait();
+  const s = angleSpan('fly-in', clip.kills, 1, item)!;
+  putCamera(p, item, angleCamera('fly-in', clip.kills[1], clip.slot, s, p.world), 0.02, 'start');
+  await wait();
+  const e = () => shotsOf(p.items()[0]).find((x) => x.effect)!.effect!, part = e().move!.flyIn! / (s.end - s.start);
+  assert.equal(cameraLength(p, cameraNow(p)!)!.edge, 'start');
+  assert.ok(Math.abs(await lasts(p, 1) - 1) < 0.01);
+  assert.deepEqual([e().end, +(e().end - e().start).toFixed(2)], [s.end, 1]);
+  assert.ok(Math.abs(e().move!.flyIn! - part) < 0.01);
+  assert.ok(Math.abs(await lasts(p, 3.5) - 3.5) < 0.01);
+  assert.equal(e().end, s.end);
+  // one that was copied or came from an older version: the kill right after it says so
+  e().id = 'another';
+  delete e().move!.flyIn;
+  await at(223);
+  assert.equal(cameraLength(p, cameraNow(p)!)!.edge, 'start');
+  assert.equal(look().length, 3);
+});
+
+test('the length of a camera is in seconds of video, with slow motion and a pause in it', async () => {
+  const { p, tl, at } = await editing([A]), item = p.items()[0];
+  item.speed = { points: [[220.9, 1], [221, 0.5], [223, 0.5], [223.1, 1]].map(([time, speed], i) => ({ id: `p${i}`, time, speed, easeIn: 0, easeOut: 0 })), keepLength: false };
+  p.changed();
+  p.commit();
+  await at(221);
+  addCamera(p);
+  setCamera(p, tl, 'orbit');
+  await wait();
+  await lasts(p, 2);
+  const shot = () => shotsOf(p.items()[0])[1];
+  assert.ok(Math.abs(shot().end - shot().start - 1) < 0.01, 'two seconds of video are one of the demo here');
+  assert.ok(Math.abs(lasting(p, p.items()[0], 2).end(222) - 223) < 0.01 && Math.abs(lasting(p, p.items()[0], 1).start(222) - 221.5) < 0.01);
+  p.items()[0].speed = { points: [], keepLength: false, holds: [{ id: 'h', time: 221.5, seconds: 3 }] };
+  p.changed();
+  p.commit();
+  await at(221.2);
+  assert.ok(Math.abs(await lasts(p, 5) - 5) < 0.02);
+  assert.ok(Math.abs(shot().end - 223) < 0.02, 'the picture stands still for three of the five');
+});
+
+test('a kill through the victim\'s eyes stays in its camera however short that gets, and nothing is lost on the way there', async () => {
+  const { p, tl, at } = await editing([A]), item = p.items()[0], clip = p.clipOf(item)!, [kill] = clip.kills;
+  await wait();
+  putCamera(p, item, { id: 'v', type: 'camera', mode: 'victim', slot: kill.victim, start: kill.time - 2, end: kill.time + 0.3 }, 0.02, 'start');
+  await wait();
+  await lasts(p, 0.1);
+  const e = () => shotsOf(p.items()[0]).find((x) => x.effect)!.effect!;
+  assert.ok(e().start < kill.time - 0.1 && e().end === kill.time + 0.3, `${e().start} to ${e().end}`);
+  // a path: to the shortest and back in one drag, and the other way round
+  await at(222);
+  addCamera(p);
+  setCamera(p, tl, 'orbit');
+  await wait();
+  setCamera(p, tl, 'path');
+  await wait();
+  const path = () => JSON.stringify(cameraNow(p)!.shot.effect!.keys!.map((k) => [k.time, k.origin])), was = path(), now = cameraLength(p, cameraNow(p)!)!.now;
+  await lasts(p, 0.1, 1, 30, now);
+  assert.equal(path(), was);
+});
+
+test('a kill that is shown once more gets longer itself, at its own speed', async () => {
+  const { p } = await editing([A]), item = p.items()[0], clip = p.clipOf(item)!, [kill] = clip.kills;
+  await wait();
+  const again = againItem(item, clip, kill, p.limits(), { mode: 'victim' }, undefined, 3);
+  assert.ok(Math.abs((again.end - again.start) / 0.5 - 3) < 0.01 && again.start < kill.time && again.end > kill.time, `${again.start} to ${again.end}`);
+  p.addAfter(item.id, again);
+  await wait();
+  const l = cameraLength(p, cameraNow(p)!)!, one = p.itemOutLength(item);
+  assert.deepEqual([l.again, l.edge, +l.now.toFixed(2)], [true, 'start', 3]);
+  assert.ok(Math.abs(await lasts(p, 5) - 5) < 0.01);
+  const [first, second] = p.items();
+  assert.deepEqual([second.end, +(second.end - second.start).toFixed(2), shotsOf(second).length, second.speed!.points[0].speed], [again.end, 2.5, 1, 0.5]);
+  assert.equal(p.itemOutLength(first), one, 'the clip itself stays as it is');
+  const here = p.timeIn(second.id)!;
+  assert.ok(here >= second.start && here < second.end, 'the playhead is in it');
+  await lasts(p, 0.1);
+  assert.ok(p.items()[1].start < kill.time, 'its kill stays in it');
+  await lasts(p, 1000);
+  assert.ok(p.items()[1].start >= clip.start - 0.001, 'it begins with its clip at the earliest');
+});
+
+test('the playhead stays in the camera whose length changes, and the player\'s own view between two cameras has one too', async () => {
+  const { p, tl, at, look } = await editing([A]), { start: from } = p.items()[0];
+  await at(219);
+  addCamera(p, true, 1.5);
+  setCamera(p, tl, 'follow');
+  await at(223);
+  addCamera(p);
+  setCamera(p, tl, 'orbit');
+  assert.deepEqual(look(), [`${from.toFixed(1)} eyes`, '219.0 follow p1', '220.5 eyes', '223.0 orbit p1']);
+  await at(220);
+  await lasts(p, 0.5);
+  assert.ok(Math.abs(p.here()!.demo - 219.48) < 0.02, `${p.here()!.demo}`);
+  assert.equal(cameraNow(p)!.shot.effect?.mode, 'follow');
+  await at(221);
+  assert.ok(Math.abs(cameraLength(p, cameraNow(p)!)!.now - 3.5) < 0.01);
+  await lasts(p, 4.5);
+  assert.deepEqual(look(), [`${from.toFixed(1)} eyes`, '219.0 follow p1', '219.5 eyes', '224.0 orbit p1']);
+  await at(218);
+  await lasts(p, 218.5 - from);
+  assert.equal(look()[1], '218.5 follow p1');
+  p.exporting = true;
+  const was = JSON.stringify(p.items());
+  lengthChange(p, cameraNow(p)!)?.(1);
+  assert.equal(JSON.stringify(p.items()), was, 'nothing while a video is made');
+  p.exporting = false;
 });
 
 test('the border of a path that is moved with the keys and back leaves the path as it was', async () => {

@@ -1018,6 +1018,98 @@ test('a camera that is flown: from the menu to the first keyframe', async () => 
   assert.ok(x.of('camera').length === 1 && Math.abs(e.start - mark.start) < 0.01 && Math.abs(e.end - mark.end) < 0.01);
 });
 
+test('how long a camera lasts: the first line of its settings, by slider and by number', async () => {
+  const x = await editing([A]);
+  assert.equal(x.el.querySelectorAll('.ep-group input').length, 0);
+  await x.click('.ep-cam');
+  assert.ok(!x.el.querySelectorAll('.ep-line').some((l) => l.textContent.startsWith('Length')), 'the clip alone has none');
+  await x.click('.ep-bh', 1);
+  await x.press('Add camera');
+  await x.press('Look at p7 before kill 2');
+  assert.match(x.title(), /^CameraOn p7, 2\.4 s$/);
+  assert.ok(x.el.querySelectorAll('.ep-group .ep-line')[0].textContent.startsWith('Length'));
+  const cam = () => x.of('camera')[0], { end } = cam(), before = JSON.stringify(x.p.items());
+  const number = () => x.el.querySelectorAll('.ep-num').find((i) => i.getAttribute('aria-label') === 'Length, value')!;
+  assert.equal(number().value, '2.4 s');
+  const strip = () => x.el.querySelectorAll('.ep-cam').map((b) => b.getAttribute('aria-label')!.replace(/^.*?: /, ''));
+  // the strip and the title show it while the slider is still held
+  const slider = x.slider('Length');
+  slider.value = '1000';
+  slider.dispatchEvent(new SmallEvent('input'));
+  assert.ok(slider.isConnected);
+  assert.ok(x.title() !== 'CameraOn p7, 2.4 s' && strip().length === 2, `${x.title()}; ${strip().join('; ')}`);
+  slider.dispatchEvent(new SmallEvent('change'));
+  await wait();
+  number().value = '1,5';
+  number().dispatchEvent(new SmallEvent('change'));
+  await wait();
+  assert.match(x.title(), /^CameraOn p7, 1\.5 s$/);
+  assert.deepEqual([cam().end, +(cam().end - cam().start).toFixed(2)], [end, 1.5]);
+  assert.equal(strip()[1], 'On p7, 1.5 seconds');
+  x.p.undo();
+  x.p.undo();
+  await wait();
+  assert.equal(JSON.stringify(x.p.items()), before, 'two steps to undo');
+  // an arrow key is a tenth of a second, and the slider keeps the keyboard
+  for (const n of [0, 1]) { x.slider('Length'); const t = n ? x.active() : x.tab('.ep-group input'); t.press('ArrowRight'); await wait(); }
+  assert.match(x.title(), /^CameraOn p7, 2\.6 s$/);
+  assert.equal(x.active().getAttribute('aria-label'), 'Length');
+  x.active().press('ArrowLeft'); await wait();
+  assert.match(x.title(), /^CameraOn p7, 2\.5 s$/);
+  // (the settings below it are not put back by a length that is changed after them)
+  x.slide('Distance', 200);
+  x.slide('Length', 300);
+  await wait();
+  assert.equal((cam() as { move?: { distance?: number } }).move?.distance, 200);
+});
+
+test('the menu says how long a new camera lasts, and says so again the next time', async () => {
+  const stored = new Map<string, string>();
+  Object.assign(globalThis, { localStorage: { getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => { stored.set(k, v); } } });
+  const x = await editing([A]), long = () => { const s = shotsOf(x.p.items()[0]).find((y) => y.effect)!; return +(s.end - s.start).toFixed(2); };
+  const on = () => page.body.querySelectorAll('.ep-menupick .is-active').map((b) => b.textContent);
+  await x.click('.ep-bh', 1);
+  await x.press('Add camera');
+  assert.deepEqual(on(), ['Auto']);
+  assert.equal((page.activeElement as SmallElement).textContent, 'Fly into the player\'s eyes before kill 2', 'the first camera has the keyboard');
+  // the values are one stop on the way up, left and right go through them
+  (page.activeElement as SmallElement).press('ArrowUp');
+  assert.equal((page.activeElement as SmallElement).textContent, 'Auto');
+  (page.activeElement as SmallElement).press('ArrowRight');
+  assert.deepEqual([on(), (page.activeElement as SmallElement).textContent], [['1 s'], '1 s']);
+  await x.press('3 s');
+  assert.deepEqual(on(), ['3 s']);
+  assert.equal(page.body.querySelectorAll('.ep-menu').length, 1, 'the menu stays open');
+  await x.press('Fly into the player\'s eyes before kill 2');
+  assert.equal(long(), 3);
+  x.p.undo();
+  await x.at(220);
+  await x.press('Add camera');
+  assert.deepEqual(on(), ['3 s'], 'remembered');
+  await x.press('Another camera (N)');
+  assert.equal(long(), 3);
+  x.p.undo();
+  await x.at(220);
+  await x.press('Add camera');
+  await x.press('A camera that you fly yourself');
+  assert.equal(long(), 3);
+  x.p.undo();
+  x.p.setFly(false);
+  // the key N is from here to the next camera, whatever the menu says
+  await x.at(220);
+  addCamera(x.p);
+  assert.equal(long(), +(x.p.items()[0].end - 220).toFixed(2));
+  x.p.undo();
+  await wait();
+  await x.click('.ep-bh', 0);
+  await x.press('Add camera');
+  await x.press('1 s');
+  await x.press('Kill 1 through p6\'s eyes');
+  const again = x.p.items()[1];
+  assert.ok(Math.abs(x.p.itemOutLength(again) - 1) < 0.01 && again.start < 220.04 && again.end > 220.04);
+  delete (globalThis as { localStorage?: unknown }).localStorage;
+});
+
 test('while a video is made nothing in the panel can be reached', async () => {
   const x = await editing([A]), it = x.p.items()[0].id;
   x.p.exporting = true;
