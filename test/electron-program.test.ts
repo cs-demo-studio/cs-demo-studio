@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { mock, test } from 'node:test';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { UpdateStatus } from '../src/app/desktop.ts';
@@ -653,6 +653,73 @@ test('a demo that is double-clicked while the program ends is opened by the next
   await until(() => p.e.app.ended || !p.main()?.visible);
   secondStart(p, NEXT);
   assert.deepEqual([p.e.app.relaunched, p.e.app.again], [1, ['--flag', NEXT]]);
+  await until(() => p.e.app.ended);
+}));
+
+test('the icon while the program ends, and then a demo: the demo is opened as well', () => program({}, async (p) => {
+  await open(p);
+  p.main()!.close();
+  await until(() => p.e.app.ended || !p.main()?.visible);
+  secondStart(p);
+  secondStart(p, NEXT);
+  assert.deepEqual([p.e.app.relaunched, p.e.app.again], [2, [NEXT]]);
+  await until(() => p.e.app.ended);
+}));
+
+test('started in the folder of the demo, the program goes to its own: nothing that lies there is started, and it can be renamed', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'kzds-folder-test-')), real = (f: string) => realpathSync.native(f).toLowerCase();
+  writeFileSync(path.join(folder, 'a match.dem'), 'HLDEMO');
+  process.chdir(folder);
+  // (Windows gives the whole path; a short one is from the folder of the start)
+  await program({ words: ['--flag', 'a match.dem'] }, async (p) => {
+    assert.equal(real(process.cwd()), real(path.join(p.data, 'install')));
+    assert.equal(real((await p.page.kzds.onFile!(() => {}))!), real(path.join(folder, 'a match.dem')));
+    renameSync(folder, `${folder} 2`);
+    await open(p);
+    p.main()!.close();
+    await until(() => p.e.app.ended || !p.main()?.visible);
+    secondStart(p);
+    assert.deepEqual(p.e.app.again, ['--flag'], 'the demo of this start is not opened again');
+    await until(() => p.e.app.ended);
+  });
+  await tidy(`${folder} 2`);
+});
+
+test('UPDATE NOW on the splash: the new version opens the demo that was waiting, or the one that was opened while the installer was at work', async () => {
+  for (const second of [null, NEXT]) {
+    let left = '';
+    await program({ finds: NEW, words: [DEMO] }, async (p) => {
+      assert.equal(await p.page.kzds.onFile!(() => {}), DEMO);
+      p.page.kzds.fileTaken!(DEMO); // (the page begins to open it behind the splash)
+      await p.pick('UPDATE NOW');
+      p.updater.emit('update-downloaded', { version: '3.3.0' });
+      await until(() => seen(p, 'installer starts'));
+      if (second) secondStart(p, second);
+      left = readFileSync(path.join(p.userData, 'installing.json'), 'utf8');
+      await until(() => p.e.app.ended);
+    });
+    await program({ files: { 'installing.json': left }, words: ['--updated'], setup: { version: '3.3.0' } }, async (p) => {
+      assert.equal(await p.page.kzds.onFile!(() => {}), second ?? DEMO);
+      assert.equal(existsSync(path.join(p.userData, 'installing.json')), false);
+    });
+  }
+  // the old version again, because the installer was stopped: it opens the demo once. One of an hour ago is not waited for
+  await program({ files: note({ file: DEMO }) }, async (p) => {
+    assert.equal(await p.page.kzds.onFile!(() => {}), DEMO);
+    assert.equal(JSON.parse(readFileSync(path.join(p.userData, 'installing.json'), 'utf8')).file, undefined);
+  });
+  await program({ files: note({ file: DEMO, at: Date.now() - 3_600_000 }) }, async (p) => { assert.equal(await p.page.kzds.onFile!(() => {}), null); });
+});
+
+test('Restart and update from Settings: a demo that was seen already is not opened again', () => program({ finds: NEW, files: NO_SPLASH, words: [DEMO] }, async (p) => {
+  await until(() => p.main()!.visible);
+  await p.page.kzds.checkForUpdates();
+  await until(async () => (await status(p)).state === 'available');
+  p.page.kzds.downloadUpdate();
+  p.updater.emit('update-downloaded', { version: '3.3.0' });
+  p.page.kzds.installUpdate();
+  await until(() => seen(p, 'installer starts'));
+  assert.equal(JSON.parse(readFileSync(path.join(p.userData, 'installing.json'), 'utf8')).file, undefined);
   await until(() => p.e.app.ended);
 }));
 

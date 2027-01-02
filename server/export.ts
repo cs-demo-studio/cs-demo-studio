@@ -669,6 +669,9 @@ async function fileCancel(res: ServerResponse, url: URL): Promise<void> {
   noContent(res);
 }
 
+/** (By its whole path: for a name alone Node looks in the folder the program runs in first.) */
+const EXPLORER = path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe');
+
 /** Explorer with the file selected. ?dry=1 returns the command instead of running it. */
 async function reveal(res: ServerResponse, url: URL): Promise<void> {
   const p = url.searchParams.get('path') ?? '';
@@ -683,8 +686,8 @@ async function reveal(res: ServerResponse, url: URL): Promise<void> {
   }
   if (!st) throw new HttpError(404, `The file is not there any more: ${p}`);
   const args = st.isDirectory() ? `"${target}"` : `/select,"${target}"`;
-  if (url.searchParams.get('dry') === '1') { sendJson(res, 200, { command: `explorer.exe ${args}` }); return; }
-  const child = spawn('explorer.exe', [args], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' });
+  if (url.searchParams.get('dry') === '1') { sendJson(res, 200, { command: `${EXPLORER} ${args}` }); return; }
+  const child = spawn(EXPLORER, [args], { windowsVerbatimArguments: true, detached: true, stdio: 'ignore' });
   child.on('error', () => {});
   child.unref();
   noContent(res);

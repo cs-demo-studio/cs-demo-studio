@@ -229,6 +229,7 @@ test('nothing helps: the complete file stays, and the person is told where it is
   // Explorer shows it under both names
   const shown = async (p: string) => (await c.call(`/api/reveal?dry=1&path=${encodeURIComponent(p)}`)).json;
   assert.match(String((await shown(part)).command), /a clip\.mp4\.part"$/);
+  assert.match(String((await shown(part)).command), /^[a-z]:\\[^"]*\bexplorer\.exe \/select,/i, 'the one of Windows, whatever lies in the folder the program runs in');
   Object.assign(fs.promises, real);
   fs.renameSync(part, path.join(videos, 'a clip.mp4'));
   assert.match(String((await shown(part)).command), /a clip\.mp4"$/);
