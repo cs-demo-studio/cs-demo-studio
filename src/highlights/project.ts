@@ -2311,8 +2311,12 @@ export class Project {
   private screenJob(): RenderJob | null {
     if (!this.demo?.ready) return null;
     if (this.screen === 'edit') {
-      const job = this.movieJob();
-      return job && this.raw ? { ...job, clips: job.clips.map(({ speed: _, ...c }) => ({ ...c, effects: [] })) } : job;
+      const made = this.movieJob();
+      if (!made) return null;
+      // (the view of this screen is never upright, whatever the video will be: the map from above is laid out for what is seen)
+      const { output } = made, job = output.height > output.width ? { ...made, output: { ...output, width: 1920, height: 1080 } } : made;
+      // (with hard cuts: without its pauses a clip would end in the middle of a transition into the next one)
+      return this.raw ? { ...job, clips: job.clips.map(({ speed: _, ...c }) => ({ ...c, effects: [], transitionIn: { type: 'cut', duration: 0 } })) } : job;
     }
     if (this.screen === 'export') return this.targetJob();
     const h = this.selected();

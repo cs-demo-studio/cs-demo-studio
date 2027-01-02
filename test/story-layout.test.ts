@@ -14,7 +14,9 @@ class Surface {
   font = '10px x'; textAlign = 'left'; fillStyle: unknown = ''; globalAlpha = 1;
   private k = 1;
   private get px(): number { return Number(/([\d.]+)px/.exec(this.font)![1]); }
-  save(): void {} restore(): void {} fillRect(): void {} beginPath(): void {} clip(): void {} arc(): void {} moveTo(): void {} lineTo(): void {} closePath(): void {} fill(): void {} stroke(): void {} putImageData(): void {}
+  save(): void {} restore(): void {} fillRect(): void {} beginPath(): void {} clip(): void {} arc(): void {} moveTo(x: number, y: number): void { this.from = [x, y]; } lineTo(x: number, y: number): void { if (Math.abs(x - this.from[0] - 24) < 1e-6 && Math.abs(Math.abs(y - this.from[1]) - 24) < 1e-6) this.crosses += 0.5; } closePath(): void {} fill(): void {} stroke(): void {} putImageData(): void {}
+  /** The crosses for the dead on the map: lines of 24 by 24. */
+  crosses = 0; private from: [number, number] = [0, 0];
   rect(x: number, y: number, w: number, h: number): void { this.rects.push({ x0: x, x1: x + w, y0: y, y1: y + h, w }); }
   scale(k: number): void { this.k = k; }
   getTransform(): { a: number } { return { a: this.k }; }
@@ -27,7 +29,9 @@ class Surface {
   }
   drawImage(_i: unknown, x: number, y: number, w: number, h: number): void { if (this.globalAlpha > 0) this.images.push({ x0: x, x1: x + w, y0: y, y1: y + h, w }); }
 }
-const canvas = (width = 2, height = 2) => ({ width, height, getContext: () => new Surface(), addEventListener() {} });
+/** What is called when the graphics card has started anew and every canvas is empty. */
+const emptied: (() => void)[] = [];
+const canvas = (width = 2, height = 2) => ({ width, height, getContext: () => new Surface(), addEventListener: (_: string, paint: () => void) => { emptied.push(paint); } });
 (globalThis as unknown as { document: unknown }).document = { createElement: () => canvas() };
 const { StoryGraphics } = await import('../src/hud/story.ts');
 // (the sizes of the game's own: digits 20 x 24, weapons 48 x 16, the headshot sign 36 x 16)
@@ -66,6 +70,43 @@ test('the cards: everything inside the picture, no name on another one, one size
     const theirsNow = g.texts.filter((t) => t.y === Math.max(...lines.keys())).filter((t) => t.x0 > W * (h > w ? 0 : 0.5));
     assert.equal(new Set(theirsNow.map((t) => t.size.toFixed(1))).size, 1, `${what}: ${theirsNow.map((t) => t.size.toFixed(1)).join(' ')}`);
   }
+});
+
+/** So many against so many, all of them alive. */
+function crowd(n: number) {
+  const tl = match(1, 1, (slot) => `p${slot}`), T = Array.from({ length: n }, (_, i) => i + 1), CT = T.map((i) => i + 50);
+  Object.assign(tl, { teamAt: (slot: number) => (slot > 50 ? 'CT' : 'T'), aliveAt: (team: string) => (team === 'T' ? T : CT) });
+  return tl;
+}
+
+test('more than five on a side: the faces stay in the picture, off the radar and off the clock, and no gun lies on another', () => {
+  const view = { x: 500, y: 0, wide: 4000, ground: 0, turned: 0, down: 0 } as never;
+  for (const [w, h] of SHAPES) for (const n of [5, 6, 7, 8, 10, 12, 16]) {
+    const tl = crowd(n), g = new Surface(), card = new Surface(), W = w / (Math.min(w, h) / 1080), what = `${n}v${n} in ${w}x${h}`;
+    story.above(g as never, w, h, tl, { time: 230, slot: 1, view, speed: 1, words: 1, clock: 0.5, since: 225 });
+    assert.equal(g.rects.length, 2 * n, what);
+    for (const f of g.rects) assert.ok(f.x0 >= (h > w ? 0 : 274) && f.x1 <= W - (h > w ? 0 : 274), `${what}: a face from ${f.x0.toFixed(0)} to ${f.x1.toFixed(0)} of ${W}`);
+    if (n === 5) assert.ok(g.rects.every((f) => f.w === (h > w ? 74 : 62)), `${what}: as large as ever`);
+    story.pause(card as never, w, h, tl, { time: 230, slot: 1, into: 2.5, seconds: 3 });
+    // (a rifle is three times as wide as it is high)
+    const guns = card.images.filter((i) => i.y1 - i.y0 < 40 && Math.abs(i.w / (i.y1 - i.y0) - 3) < 0.01);
+    assert.ok(guns.length >= n, `${what}: ${guns.length} guns`);
+    for (const a of guns) for (const b of guns) assert.ok(a === b || Math.abs(a.y0 - b.y0) > 30 || a.x1 <= b.x0 + 0.5 || b.x1 <= a.x0 + 0.5, `${what}: a gun lies on another`);
+  }
+});
+
+test('the map marks who fell in this round, not the dead of the round before', () => {
+  const kills = [kill(296, 1, 6), kill(299.5, 1, 7), { ...kill(308, 1, 8), round: 2 }];
+  const tl = fakeTimeline({ rounds: [round({ number: 1, endTime: 299.5 }), round({ number: 2, startTime: 304.5, freezeEndTime: 305, endTime: 420 })], endTime: 600, kills, clockAt: () => ({ round: null, phase: 'live', secondsLeft: 60 }) as never });
+  const crosses = (time: number): number => { const g = new Surface(); story.above(g as never, 1920, 1080, tl, { time, slot: 1, view: { x: 500, y: 0, wide: 4000, ground: 0, turned: 0, down: 0 } as never, speed: 1, words: 1, clock: 0.5, since: undefined }); return g.crosses; };
+  assert.deepEqual([crosses(299.6), crosses(305), crosses(309)], [2, 0, 1]);
+});
+
+test('the graphics card has started anew: the signs are made once more', () => {
+  const own = story as unknown as { icon(name: string, color: string): unknown }, first = own.icon('cross', 'rgb(1 2 3)');
+  assert.ok(first && own.icon('cross', 'rgb(1 2 3)') === first, 'made once and kept');
+  for (const paint of [...emptied]) paint();
+  assert.notEqual(own.icon('cross', 'rgb(1 2 3)'), first);
 });
 
 test('a player who has fallen already is not in the number', () => {

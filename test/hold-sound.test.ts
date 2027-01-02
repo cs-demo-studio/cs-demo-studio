@@ -284,6 +284,16 @@ test('silence in a hold after a fifth of a second, in both; the explosion goes o
   assert.deepEqual(boom(got), [[1.9, 0], [6.2, 1.3]]);
 });
 
+test('after a hold goes on what was heard before it, and nothing from before the clip', async () => {
+  const st = await studio();
+  // (the explosion at 104.9: more than half a second before the clip, just before it, and in it)
+  for (const [start, heard] of [[106, []], [105.3, [[0, 0.4], [3.9, 1.3]]], [104.5, [[0.4, 0], [4.7, 1.3]]]] as const) {
+    const src = st.source([{ id: 'x', start, end: 112, effects: [], transitionIn: 'cut', holds: [hold(106.2, 3)] }]);
+    const boom = (await exported(st, src)).filter((x) => x.name === 'weapons/c4_explode1.wav').map((x) => [Math.round(x.at * 100) / 100, Math.round(x.offset * 100) / 100]);
+    assert.deepEqual(boom, heard, `the clip from ${start}`);
+  }
+});
+
 test('a seek into a hold is silent, and what comes after it starts on time', async () => {
   const st = await studio();
   const src = st.source([{ id: 'x', start: 103, end: 112, effects: [], transitionIn: 'cut', holds: [hold(106.2, 3)] }]);

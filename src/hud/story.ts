@@ -8,7 +8,7 @@
 // upright).
 import type { DemoTimeline } from '../contract/types.ts';
 import { aboveAngle, aboveAt, type AboveView } from '../clips/above.ts';
-import { keptCanvas } from '../core/canvas.ts';
+import { keptCanvas, onCanvasBack } from '../core/canvas.ts';
 import { clockAt, fighterAt, hasLeft, inOrder, killsText, resultAt, situationAt, type Clock, type Fallen, type Fighter, type Side } from './situation.ts';
 import type { HudSprites } from './sprites.ts';
 
@@ -71,6 +71,8 @@ export class StoryGraphics {
     this.sprites = sprites;
     this.pictures = pictures;
     this.localize = localize;
+    // (the graphics card has started anew: what the signs were made from is empty as well, so all of them are made once more)
+    onCanvasBack(() => { this.icons.clear(); this.greys.clear(); });
   }
 
   // ---------------------------------------------------------------- small things
@@ -259,9 +261,11 @@ export class StoryGraphics {
         return;
       }
       const { icon, iw, hp, nw } = under1(f), both = nw && iw && !two ? nw + 18 + iw : nw || iw, k = Math.min(1, (room - 4) / Math.max(1, nw)), one = two || !iw ? k : 1;
+      // (by itself, or under the health, the gun gets smaller when the players stand closer together than it is wide)
+      const small = two || !nw ? Math.min(1, (room + 8) / Math.max(1, iw)) : 1;
       let X = x - (both * one) / 2, Y = y + 20;
-      if (nw) { this.put(g, this.icon('cross', AMBER), X, Y, 32 * one); this.digits(g, hp, X + 40 * one, Y, 30 * one, AMBER, 0, 0.1, 2); if (two && iw) { X = x - iw / 2; Y += 42; } else X += nw + 18; }
-      this.put(g, icon, X, Y, 32);
+      if (nw) { this.put(g, this.icon('cross', AMBER), X, Y, 32 * one); this.digits(g, hp, X + 40 * one, Y, 30 * one, AMBER, 0, 0.1, 2); if (two && iw) { X = x - (iw * small) / 2; Y += 42; } else X += nw + 18; }
+      this.put(g, icon, nw ? X : x - (iw * small) / 2, Y, 32 * small);
       const carried = f.bomb ? this.icon('c4', GREEN) : f.kit ? this.icon('defuser', GREEN) : null;
       this.put(g, carried, x, Y + 44, 50, 0.5);
     };
@@ -331,9 +335,10 @@ export class StoryGraphics {
       g.beginPath(); g.arc(at.x, at.y, 26 + beat * 46, 0, 7); g.stroke();
       this.put(g, this.icon('c4', beat < 0.3 ? RED : AMBER), at.x, at.y - 24, 48, 0.5, 1, 3);
     }
-    // who fell there since the picture began to matter: a cross for some seconds
+    // who fell there since the picture began to matter: a cross for some seconds (nobody of the round before)
+    const round = tl.roundAt(o.time)?.number;
     for (const k of tl.kills) {
-      const age = o.time - k.time, p = age >= 0 && age < 12 ? tl.playerAt(k.victim, k.time - 0.05) : null, team = p?.present ? tl.teamAt(k.victim, k.time - 0.05) : null;
+      const age = o.time - k.time, p = k.round === round && age >= 0 && age < 12 ? tl.playerAt(k.victim, k.time - 0.05) : null, team = p?.present ? tl.teamAt(k.victim, k.time - 0.05) : null;
       if (!p || (team !== 'T' && team !== 'CT')) continue;
       const at = spot(p.origin);
       g.strokeStyle = `rgb(${RGB_OF[team]} / ${0.85 * clamp01((12 - age) / 4)})`;
@@ -356,7 +361,7 @@ export class StoryGraphics {
     if (o.words > 0) {
       // (who is out of the picture while it comes down has no name there either)
       this.names(g, W, H, shown.map((f) => ({ f, his: f.slot === o.slot, ...spot(f.at!) })).filter((p) => p.x > -10 && p.x < W + 10 && p.y > -10 && p.y < H + 10));
-      const planted = !!clock?.bomb, unseen = living.length - shown.length;
+      const planted = !!bomb || !!clock?.bomb, unseen = living.length - shown.length;
       const words = planted ? 'Bomb planted' : me.bomb ? `${me.name} has the bomb` : '', said = this.fitted(g, words, 58, W * 0.8);
       this.text(g, said.text, W / 2, H - 70, said.size, AMBER, 'center');
       if (unseen > 0) this.text(g, `${unseen} of the players ${unseen === 1 ? 'is' : 'are'} not in this recording here`, W / 2, H - 26, 26, LIGHT, 'center');
@@ -414,8 +419,9 @@ export class StoryGraphics {
     // (his side with him next to the others)
     const ours = side(team).sort((a, b) => Number(a.slot === slot) - Number(b.slot === slot) || a.slot - b.slot), theirs = inOrder(side(team === 'T' ? 'CT' : 'T'), tl, start);
     // (they end above the first line of the kill feed, which begins at a fifteenth of the height. In an upright picture there is no room
-    // for them between the radar and the kill feed: there they stand under both)
-    const size = upright ? 74 : 62, k = size / 74, gap = 10 * k, total = (ours.length + theirs.length) * (size + gap) - 2 * gap + 70 * k;
+    // for them between the radar and the kill feed: there they stand under both. In a larger team they get smaller: upright they stay
+    // in the picture, else between the radar and the clock of the map)
+    const most = upright ? 74 : 62, size = Math.min(most, ((W - (upright ? 24 : 560)) * 74) / ((ours.length + theirs.length) * 84 + 50)), k = size / 74, gap = 10 * k, total = (ours.length + theirs.length) * (size + gap) - 2 * gap + 70 * k;
     let x = W / 2 - total / 2;
     const y = upright ? 210 : 8, one = (f: Fighter): void => {
       // (somebody the bomb took is gone without a kill, and so is somebody who has left: that one has not fallen)
@@ -424,7 +430,7 @@ export class StoryGraphics {
       g.beginPath(); g.rect(x, y, size, size); g.clip();
       g.fillStyle = 'rgba(0,0,0,.6)';
       g.fillRect(x, y, size, size);
-      if (image) { const iw = 300, ih = (iw * image.height) / image.width; g.drawImage(image, x - iw * fx + size / 2, y - ih * fy + size / 2, iw, ih); }
+      if (image) { const iw = (300 * size) / most, ih = (iw * image.height) / image.width; g.drawImage(image, x - iw * fx + size / 2, y - ih * fy + size / 2, iw, ih); }
       g.restore();
       if (at !== undefined && !left) { const tall = 34 * k * mix(1.8, 1, out3((time - at) / 0.25)); this.put(g, this.icon('d_skull', RED), x + size / 2, y + size / 2 - tall / 2, tall, 0.5, clamp01((time - at) * 10)); }
       x += size + gap;

@@ -230,3 +230,12 @@ function groundFor(world: AboveWorld, he: Vec3, others: readonly Vec3[]): Ground
   if (made) grounds.set(world, [...list, made].slice(-6));
   return made;
 }
+
+/** The writing over the map goes while the camera comes down: it is gone when a wide picture shows this much of the map from side to
+ *  side (units), and an upright one the same from its top to its bottom. */
+const WORDS_GONE = 900;
+
+/** How much of the writing is there (0..1), in a picture of `aspect` (width / height). */
+export function aboveWords(view: Pick<AboveView, 'wide'>, aspect: number): number {
+  return Math.min(1, Math.max(0, (view.wide / Math.min(1, aspect) - WORDS_GONE) / WORDS_GONE));
+}

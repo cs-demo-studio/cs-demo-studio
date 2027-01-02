@@ -75,6 +75,17 @@ test('the clock: the round, the bomb, and none once it is decided', () => {
   assert.equal(clockAt(at('live', 72), 261), null);
 });
 
+test('a demo that begins after the plant does not know when the bomb goes off, unless it does', () => {
+  const at = (bombPlantTime: number, reason: string) => {
+    const tl = match({ rounds: [{ ...R, bombPlantTime, reason }], clockAt: () => ({ round: R, phase: 'bomb', secondsLeft: 24 }) });
+    tl.info.startTime = 205;
+    return tl;
+  };
+  assert.equal(clockAt(at(205, '#Terrorists_Win'), 250), null);
+  assert.deepEqual(clockAt(at(205, '#Target_Bombed'), 250), { bomb: true, left: 24 });
+  assert.deepEqual(clockAt(at(231, '#Terrorists_Win'), 250), { bomb: true, left: 24 });
+});
+
 test('from the end of the round on it is the score after it', () => {
   assert.deepEqual(situationAt(match(), 1, 259.95)!.score, { T: 4, CT: 2 }); assert.deepEqual(situationAt(match(), 1, 260.5)!.score, { T: 5, CT: 2 });
 });

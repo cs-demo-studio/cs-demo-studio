@@ -3,7 +3,7 @@
 //   node test/above.test.ts
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ABOVE_NEAR, aboveAngle, aboveAt, aboveTurned, aboveWay, floorAt, NO_FLOOR, playedGround, type AboveView, type AboveWorld } from '../src/clips/above.ts';
+import { ABOVE_NEAR, aboveAngle, aboveAt, aboveTurned, aboveWay, aboveWords, floorAt, NO_FLOOR, playedGround, type AboveView, type AboveWorld } from '../src/clips/above.ts';
 import { planJob } from '../src/clips/plan.ts';
 import type { Vec3 } from '../src/contract/types.ts';
 
@@ -43,6 +43,16 @@ test('it comes down to the player, who is in the middle at the end', () => {
   const up = aboveWay(world(), { slot: 2, start: 0, end: 10, flyIn: 0 }, 16 / 9)!;
   assert.deepEqual(way(8), up(8));
   for (let t = 0, was = way(0); t <= 10; t += 1 / 60) { const now = way(t); assert.ok(Math.abs(Math.log(now.wide / was.wide)) < 0.05, `at ${t}`); was = now; }
+});
+
+test('the names and the clock are there until the camera comes down, in every shape of the picture', () => {
+  // (two players close to each other: as near as the camera ever is)
+  const duel = world({ livingAt: () => [{ slot: 1, at: [0, 0, 36] }, { slot: 2, at: [300, 200, 36] }] });
+  for (const aspect of [21 / 9, 16 / 9, 4 / 3, 1, 9 / 16]) {
+    const view = aboveWay(duel, { slot: 1, start: 0, end: 10, flyIn: 1 }, aspect)!;
+    for (let t = 0; t < 8.95; t += 0.05) assert.equal(aboveWords(view(t), aspect), 1, `${aspect.toFixed(2)} at ${t.toFixed(2)}: ${view(t).wide.toFixed(0)} units wide`);
+    assert.equal(aboveWords(view(10), aspect), 0, `${aspect.toFixed(2)} at the end`);
+  }
 });
 
 test('the same at a moment, whatever was asked before', () => {
