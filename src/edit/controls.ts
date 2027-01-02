@@ -1,6 +1,7 @@
 // The controls of the Edit screen's side panel. Every line has the same three columns (name, control,
 // value), so what stands under one another lines up.
 import { el } from '../clips/dom.ts';
+import { focusByKeys } from '../ui/ownkeys.ts';
 import { arrowLeft, arrowRight, diamond } from './pics.ts';
 
 export interface SliderOf {
@@ -14,6 +15,8 @@ export interface SliderOf {
   read?: (typed: number) => number;
   /** Even steps for even factors: half and double are the same distance from one. */
   even?: boolean;
+  /** What an arrow key changes the value by, when the slider's own steps are smaller than what is told apart. */
+  by?: number;
   /** The value that changes nothing, or the one it starts with: it has a mark under the slider. */
   normal?: number;
   title?: string;
@@ -40,6 +43,18 @@ export function sliderLine(o: SliderOf): HTMLElement {
     o.set(now);
   });
   input.addEventListener('change', o.done);
+  const { by } = o;
+  if (by) input.addEventListener('keydown', (ev) => {
+    const way = ev.key === 'ArrowRight' || ev.key === 'ArrowUp' ? 1 : ev.key === 'ArrowLeft' || ev.key === 'ArrowDown' ? -1 : 0;
+    // (the arrows are the timeline's when the slider was only clicked)
+    if (!way || !focusByKeys()) return;
+    ev.preventDefault();
+    now = Math.min(o.max, Math.max(o.min, Math.round(now / by + way) * by));
+    input.value = String(place(now));
+    box.value = o.text(now);
+    o.set(now);
+    o.done();
+  });
   box.addEventListener('change', () => {
     const typed = parseFloat(box.value.replace(',', '.'));
     if (Number.isFinite(typed)) {

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { makePath } from '../src/clips/campath.ts';
 import { inEyes, INSIDE_HEAD, MOVE_DEFAULTS, movePose, moveSpec, orbitPose, type MoveWorld } from '../src/clips/moves.ts';
 import {
-  ANGLE, againItem, angleCamera, angleSpan, canCut, changeShot, cutShot, flights, isAgain, isEyes, joinShot, layShot, moveCut, ownEffect, setEdge, shotIndexAt, shotsOf, type CameraEffect,
+  ANGLE, againItem, angleCamera, angleSpan, canCut, changeShot, cutShot, edgeRange, flights, isAgain, isEyes, joinShot, layShot, moveCut, moveEdge, ownEffect, setEdge, shotIndexAt, shotsOf, type CameraEffect,
 } from '../src/edit/shots.ts';
 import { readEffect, validEffect } from '../src/highlights/edit.ts';
 import type { Highlight, HighlightKill, MovieItem } from '../src/highlights/types.ts';
@@ -288,6 +288,101 @@ test('a flight is at the border the eye sees, not under the next camera', () => 
   assert.deepEqual([e.end, e.move?.turn, e.move?.flyIn], [108, 90, undefined]);
   e.move!.flyIn = 0.8;
   assert.deepEqual(flights(shotsOf(it)[0]), { in: 0.8, out: 0 });
+});
+
+test('a camera that ends earlier: what was there before it goes on', () => {
+  const it = item([cam('follow', 104, 116)]);
+  moveEdge(it, 1, 'end', 107);
+  assert.deepEqual(look(it), ['100-104 eyes', '104-107 follow', '107-116 eyes']);
+  // on top of another camera it is that one
+  const two = item([cam('orbit', 100, 116), cam('victim', 108, 116, 7)]);
+  moveEdge(two, 1, 'end', 110);
+  assert.deepEqual(look(two), ['100-108 orbit', '108-110 victim', '110-116 orbit']);
+  // and when the next one is another camera, that one begins earlier
+  const next = item([cam('follow', 102, 106), cam('victim', 106, 110, 7)]);
+  moveEdge(next, 1, 'end', 104);
+  assert.deepEqual(look(next), ['100-102 eyes', '102-104 follow', '104-110 victim', '110-116 eyes']);
+});
+
+test('a camera that lasts longer takes the first person beside it, all of it if need be, and leaves another camera half a second', () => {
+  const made = (): MovieItem => item([cam('follow', 102, 104), cam('victim', 106, 110, 7)]);
+  let it = made();
+  assert.deepEqual(edgeRange(it, 1, 'end'), { start: 102.1, end: 106 });
+  moveEdge(it, 1, 'end', 105);
+  assert.deepEqual(look(it), ['100-102 eyes', '102-105 follow', '105-106 eyes', '106-110 victim', '110-116 eyes']);
+  it = made();
+  moveEdge(it, 1, 'end', 105.9);
+  assert.deepEqual(look(it), ['100-102 eyes', '102-106 follow', '106-110 victim', '110-116 eyes'], 'a rest that short goes');
+  moveEdge(it, 1, 'end', 115);
+  assert.deepEqual(look(it), ['100-102 eyes', '102-109.5 follow', '109.5-110 victim', '110-116 eyes']);
+  it = made();
+  moveEdge(it, 1, 'start', 0);
+  assert.deepEqual(look(it), ['100-104 follow', '104-106 eyes', '106-110 victim', '110-116 eyes']);
+  it = made();
+  moveEdge(it, 4, 'start', 90);
+  assert.deepEqual(look(it), ['100-102 eyes', '102-104 follow', '104-106 eyes', '106-106.5 victim', '106.5-116 eyes'], 'the clip\'s own first person as well');
+  it = made();
+  moveEdge(it, 2, 'end', 108);
+  assert.deepEqual(look(it), ['100-102 eyes', '102-104 follow', '104-108 eyes', '108-110 victim', '110-116 eyes']);
+});
+
+test('a path that lasts longer is flown slower and is the same one again on the way back; a flight takes its part', () => {
+  const at = (time: number, x: number) => ({ id: `k${time}`, time, origin: [x, 0, 0] as [number, number, number], angles: [0, 0, 0] as [number, number, number], fov: 90 });
+  const path: CameraEffect = { ...cam('path', 102, 106), keys: [at(102, 0), at(103, 10), at(106, 50)] }, it = item([path]);
+  moveEdge(it, 1, 'end', 110);
+  assert.deepEqual(path.keys!.map((k) => [k.time, k.origin[0]]), [[102, 0], [104, 10], [110, 50]]);
+  assert.deepEqual([path.start, path.end], [102, 110]);
+  moveEdge(it, 1, 'end', 104);
+  assert.deepEqual(path.keys!.map((k) => k.time), [102, 102.5, 104]);
+  moveEdge(it, 1, 'start', 100);
+  assert.deepEqual(path.keys!.map((k) => k.time), [100, 101, 104]);
+  // as short as its keyframes allow
+  moveEdge(it, 0, 'end', 0);
+  const [a, b, c] = path.keys!.map((k) => k.time);
+  assert.ok(b - a >= 0.01 && c - b >= 0.01, `${a}, ${b}, ${c}`);
+  const fly: CameraEffect = { ...cam('orbit', 102, 104), move: { turn: 20, flyIn: 1.4 } }, to = item([fly]);
+  moveEdge(to, 1, 'start', 100);
+  assert.deepEqual([fly.start, fly.end, fly.move!.flyIn, fly.move!.turn], [100, 104, 2.8, 20]);
+});
+
+test('an effect that is seen in several places gets longer only where it is meant', () => {
+  const it = item([cam('orbit', 100, 116), cam('victim', 108, 110, 7)]);
+  moveEdge(it, 2, 'end', 112);
+  assert.deepEqual(look(it), ['100-108 orbit', '108-110 victim', '110-112 orbit', '112-116 eyes']);
+  const first = item([cam('orbit', 100, 116), cam('victim', 108, 110, 7)]);
+  moveEdge(first, 0, 'end', 109.9);
+  assert.deepEqual(look(first), ['100-109.5 orbit', '109.5-110 victim', '110-116 orbit']);
+});
+
+test('many random lengths: the camera is as long as asked, the one beside it pays, the others stay', () => {
+  let seed = 7;
+  const random = (): number => { seed = (seed * 48271) % 2147483647; return seed / 2147483647; };
+  const turns: MoveWorld = { ...world, yawAt: (_s, t) => t * 30 };
+  const modes: CameraEffect['mode'][] = ['follow', 'orbit', 'victim', 'pov', 'above', 'path'];
+  for (let run = 0; run < 3000; run++) {
+    const it = item();
+    for (let n = 0; n < 1 + Math.floor(random() * 4); n++) {
+      const start = Math.round(random() * 145) / 10 + 100, end = Math.min(116, Math.round((start + 0.3 + random() * 6) * 10) / 10), e = cam(modes[Math.floor(random() * 6)], start, end, 2 + Math.floor(random() * 6), `c${run}-${n}`);
+      if (e.mode === 'path') e.keys = [start, start + (end - start) / 3, end].map((time, k) => ({ id: `${k}`, time, origin: [k, k, 0], angles: [0, 0, 0], fov: 90 }));
+      layShot(it, e);
+    }
+    const name = (x: { effect: CameraEffect | null; start: number; end: number }): string => `${x.effect ? `${x.effect.mode}${x.effect.slot}` : 'eyes'}`;
+    const was = shotsOf(it).map((x) => ({ ...x })), i = Math.floor(random() * was.length), edge = random() < 0.5 ? 'start' as const : 'end' as const, end = edge === 'end';
+    const room = edgeRange(it, i, edge), t = Math.round((room.start + random() * (room.end - room.start)) * 1000) / 1000, names = was.map(name), beside = was[end ? i + 1 : i - 1];
+    if (!was[i].effect && !beside) continue;
+    const e = moveEdge(it, i, edge, t, turns), now = shotsOf(it), me = e ? now.find((x) => x.effect === e)! : now[i], note = `run ${run}: ${names.join(' ')}, ${edge} of ${i} to ${t}`;
+    assert.ok(me, note);
+    assert.equal(name(me), names[i], note);
+    assert.ok(Math.abs(me[end ? 'start' : 'end'] - was[i][end ? 'start' : 'end']) < 0.0011, `${note}: the other end stays`);
+    assert.ok(Math.abs(me[edge] - t) < 0.151, `${note}: ${me[edge]}`);
+    if (e) assert.ok(Math.abs(e.start - me.start) < 0.005 && Math.abs(e.end - me.end) < 0.005, `${note}: the effect is what is seen of it`);
+    if (e?.mode === 'path') assert.deepEqual([e.keys![0].time, e.keys!.at(-1)!.time], [e.start, e.end], note);
+    // (everything further away than the camera beside it is as it was)
+    const far = (x: { start: number; end: number }): boolean => (end ? x.start >= (beside?.end ?? 116) - 0.005 : x.end <= (beside?.start ?? 100) + 0.005) || (end ? x.end <= was[i].start + 0.005 : x.start >= was[i].end - 0.005);
+    const text = (all: typeof was): string => all.filter(far).map((x) => `${x.start.toFixed(2)} ${x.end.toFixed(2)} ${name(x)}`).join(', ');
+    assert.equal(text(now), text(was), note);
+    assert.equal(validEffect(e ?? cam('pov', 100, 101)), true, note);
+  }
 });
 
 test('two cameras that are as short as can be have no border to move', () => {

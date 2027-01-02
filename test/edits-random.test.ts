@@ -6,7 +6,7 @@ import { BUILDUP_PARTS } from '../src/highlights/buildup.ts';
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
 import type { DemoTimeline } from '../src/contract/types.ts';
-import { addCamera, cameraNow, CAMERAS, copyCamera, nudgeCamera, putCamera, removeCamera, setCamera } from '../src/edit/cameras.ts';
+import { addCamera, cameraLength, cameraNow, CAMERAS, copyCamera, lengthChange, nudgeCamera, putCamera, removeCamera, setCamera } from '../src/edit/cameras.ts';
 import { killsIn } from '../src/edit/rows.ts';
 import { againItem, angleCamera, angleSpan } from '../src/edit/shots.ts';
 import { cameraKey } from '../src/highlights/edit.ts';
@@ -63,7 +63,20 @@ async function step({ app, p }: Program, { rnd, pick, chance }: Random): Promise
     removeItem: () => it && p.removeItem(it.id),
     startOver: () => it && chance(0.4) && p.startOver(it.clipId),
     addEffect: () => p.addEffect(pick(['xray', 'fov', 'hud', 'camera', 'blur', 'focus'])),
-    newCamera: () => addCamera(p),
+    newCamera: () => addCamera(p, true, pick([0, 0, 1, 3])),
+    cameraLength: () => {
+      const c = cameraNow(p, it), l = c && cameraLength(p, c), change = c && lengthChange(p, c);
+      // (the playhead of the movie is only there on the Edit screen)
+      if (!c || !l || !change || app.state.screen !== 'edit') return;
+      // (to somewhere else first, as a slider that is dragged)
+      const want = l.min + rnd() * (l.max - l.min);
+      change(rnd() * 30); change(want);
+      const now = cameraLength(p, cameraNow(p, p.item(c.item.id))!);
+      assert.ok(now, 'the camera is still there, and the playhead in it');
+      // (a pause is in it or not, and a rest shorter than a sixth of a second of the demo goes to the camera)
+      const still = (p.item(c.item.id)?.speed?.holds ?? []).reduce((n, x) => n + x.seconds, 0);
+      assert.ok(Math.abs(now.now - want) < 1.6 + still, `${now.now} s long, ${want} s were asked`);
+    },
     alive: () => p.addEffect('alive'),
     pause: () => it && p.addHold(chance(0.5) ? { kind: 'situation' } : undefined, { item: it, demo: it.start + rnd() * (it.end - it.start) }),
     lastPause: () => it && p.addHold({ kind: 'result' }, { item: it, demo: it.end }),

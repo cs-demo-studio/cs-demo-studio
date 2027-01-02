@@ -23,8 +23,8 @@ import type { Thumbs } from '../highlights/thumbs.ts';
 import { TRANSITION_LABEL, TRANSITION_ORDER, type Highlight, type HighlightKill, type Hold, type MovieItem } from '../highlights/types.ts';
 import { focusByKeys } from '../ui/ownkeys.ts';
 import { nameOfSlot } from '../ui/players.ts';
-import { addCamera, cameraNow, canAddCamera, canRemoveCamera, copyCamera, flyCamera, killOf, nudgeCamera, putCamera, removeCamera, type CameraNow } from './cameras.ts';
-import { clockText, refill, ROUND, swatch } from './controls.ts';
+import { addCamera, cameraLength, cameraNow, canAddCamera, canRemoveCamera, copyCamera, flyCamera, killOf, lasting, NEW_LENGTHS, newLength, nudgeCamera, putCamera, removeCamera, secondsOf, setNewLength, type CameraNow } from './cameras.ts';
+import { choice, clockText, refill, ROUND, swatch } from './controls.ts';
 import { arrowLeft, arrowRight, CameraPics, joinSymbol, loopSymbol, symbol } from './pics.ts';
 import { canCopy, isOn, isWhole, killsIn, LINES, partAt, partsOf, ROW_COLOR, ROW_LABEL, ROW_TITLE, shortValue, valueText, victimSpan, whenOnKill, whereAll, type LineId, type Part, type Place, type RowId } from './rows.ts';
 import { RowSettings } from './settings.ts';
@@ -38,6 +38,8 @@ type Span = { start: number; end: number };
 interface At { scope: Scope; place: Place; kills: HighlightKill[]; n: number; range: Span | null; part: Part | null }
 /** A line of a menu; null when it cannot be done here, 'head' for a line that only says something. */
 type Choice = [string, (() => void) | null, 'head'?];
+/** A line of a menu with a few values side by side: it stays open when one is picked. */
+interface Values { label: string; options: readonly (readonly [string, string, string?])[]; value: () => string; pick: (v: string) => void }
 
 /** Seconds before and after a transition that are played when it is picked. */
 const AROUND_JOIN = 1;
@@ -102,6 +104,7 @@ export class EditPanel {
       edited: () => this.edited(),
       quietly: (act) => { this.quiet = true; try { act(); } finally { this.quiet = false; } },
       rebuild: () => { this.key = ''; project.changed(); project.commit(); },
+      strip: () => this.drawStrip(),
     });
     this.strip = new ShotStrip(app, project, this.pics, () => { this.open = 'camera'; this.update(); });
     project.panelPick = { on: () => this.somethingOn(), text: () => this.pickText(), takeOff: () => this.takeOff() };
@@ -228,6 +231,20 @@ export class EditPanel {
     if (!item || !clip || !row || row === 'camera') return;
     const { part } = this.placeNow(item, clip), square = this.el.querySelector('.ep-on.is-picked');
     if (square && part) square.textContent = shortValue(row, part);
+  }
+
+  /** The strip of cameras and the line above the settings, while the slider of a camera's length is held. */
+  private drawStrip(): void {
+    const item = this.item(), clip = this.project.clipOf(item), was = this.el.querySelector('.ep-shots'), says = this.el.querySelector('.vg-group-title span');
+    if (!item || !clip || !was) return;
+    const now = this.cameras(item, clip), c = this.camera(item);
+    if (now !== was) refill(this.el, ...[...this.el.childNodes].map((x) => (x === was ? now : x)));
+    if (says && c) says.textContent = this.cameraText(c);
+  }
+
+  /** What a camera is called and how long it lasts, in seconds of video. */
+  private cameraText(c: CameraNow): string {
+    return `${shotName(c.shot, c.clip.slot, this.name)}, ${(cameraLength(this.project, c)?.now ?? secondsOf(this.project, c)).toFixed(1)} s`;
   }
 
   /** The control that is worked with the keyboard now, as a way to give it back after the panel was drawn
@@ -558,30 +575,40 @@ export class EditPanel {
     return this.strip.build({ items, item, clip, kill: place.kind === 'kill' ? place.kill : null, open: this.open === 'camera', on: this.camera(item)?.i ?? 0, name: this.name });
   }
 
-  /** The cameras to add: ready-made ones for the picked kill (null where there is no room for one), the kill once
-   *  more, and one from the playhead on. */
-  private angles(item: MovieItem, clip: Highlight): Choice[] {
-    const p = this.project, { kills, n } = this.placeNow(item, clip), kill = kills[n], out: Choice[] = [];
+  /** The cameras to add: how long a new one lasts, ready-made ones for the picked kill (null where there is no room for
+   *  one), the kill once more, and one from the playhead on. */
+  private angles(item: MovieItem, clip: Highlight): (Choice | Values)[] {
+    const p = this.project, { kills, n } = this.placeNow(item, clip), kill = kills[n];
+    const out: (Choice | Values)[] = [{
+      label: 'Length', value: () => String(newLength()), pick: (v) => setNewLength(Number(v)),
+      options: NEW_LENGTHS.map((s) => (s ? [String(s), `${s} s`, `A camera that you add here lasts ${s} second${s === 1 ? '' : 's'} of video, if there is room for it`] as const
+        : ['0', 'Auto', 'As long as suits it: a good two seconds before a kill, and another camera until the next one'] as const)),
+    }];
     if (kill) {
       const who = this.name(kill.victim), number = killNumber(clip, kill);
       const lay = (kind: AngleKind, i: number): (() => void) | null => {
         const s = angleSpan(kind, kills, i, item);
-        // (shown where the new picture can be seen: a flight out begins in the eyes)
-        return s ? () => putCamera(p, item, angleCamera(kind, kills[i], clip.slot, s, p.world), kind === 'fly-out' ? (s.end - s.start) * 0.7 : 0.02) : null;
+        return s ? () => {
+          const long = newLength(), on = (long ? angleSpan(kind, kills, i, item, lasting(p, item, long)) : null) ?? s;
+          // (shown where the new picture can be seen: a flight out begins in the eyes)
+          putCamera(p, item, angleCamera(kind, kills[i], clip.slot, on, p.world), kind === 'fly-out' ? (on.end - on.start) * 0.7 : 0.02, kind === 'fly-out' ? 'end' : 'start');
+        } : null;
       };
       const again = (camera: Parameters<typeof againItem>[4]): (() => void) => () => {
         this.open = 'camera';
         // (not from before the kill ahead of it: one kill, once more. But that kill itself has to be seen)
         const { min, max } = p.limits(), ahead = clip.kills[number - 2];
-        p.addAfter(item.id, againItem(item, clip, kill, { min: ahead ? Math.max(min, Math.min(ahead.time + 0.15, kill.time - 0.5)) : min, max }, camera));
+        p.addAfter(item.id, againItem(item, clip, kill, { min: ahead ? Math.max(min, Math.min(ahead.time + 0.15, kill.time - 0.5)) : min, max }, camera, undefined, newLength()));
       };
       out.push([`In this clip, for kill ${number}`, null, 'head'],
         [`Fly into the player's eyes before kill ${number}`, lay('fly-in', n)],
         [`Look at ${who} before kill ${number}`, lay('enemy', n)],
         [`See kill ${number} through ${who}'s eyes`, () => {
-          const s = victimSpan(kill, item), ahead = kills[n - 1];
-          const e: CameraEffect = { id: `fx-${Date.now().toString(36)}`, type: 'camera', mode: 'victim', slot: kill.victim, start: ahead ? Math.max(s.start, Math.min(ahead.time + 0.3, kill.time - 0.3)) : s.start, end: s.end };
-          putCamera(p, item, e, Math.max(0.02, kill.time - e.start - 0.3));
+          const s = victimSpan(kill, item), ahead = kills[n - 1], long = newLength();
+          // (the kill itself is always in it)
+          const from = long ? Math.max(item.start, Math.min(lasting(p, item, long).start(s.end), kill.time - 0.3)) : s.start;
+          const e: CameraEffect = { id: `fx-${Date.now().toString(36)}`, type: 'camera', mode: 'victim', slot: kill.victim, start: ahead ? Math.max(from, Math.min(ahead.time + 0.3, kill.time - 0.3)) : from, end: s.end };
+          putCamera(p, item, e, Math.max(0.02, kill.time - e.start - 0.3), 'start');
         }],
         ['Fly out of the player\'s eyes after the last kill', lay('fly-out', kills.length - 1)],
         ['Once more after this clip, in slow motion', null, 'head'],
@@ -590,8 +617,8 @@ export class EditPanel {
     }
     const ranged = p.marked().length > 0, can = canAddCamera(p, item);
     out.push([ranged ? 'On the marked range' : 'From the playhead on', null, 'head'],
-      ['Another camera (N)', can ? () => { addCamera(p); } : null],
-      ['A camera that you fly yourself', () => { flyCamera(p, this.app.timeline, item); }]);
+      ['Another camera (N)', can ? () => { addCamera(p, true, newLength()); } : null],
+      ['A camera that you fly yourself', () => { flyCamera(p, this.app.timeline, item, newLength()); }]);
     return out;
   }
 
@@ -604,7 +631,7 @@ export class EditPanel {
     add.dataset.k = 'newcam';
     const out = vgButton('Remove', () => { removeCamera(p, item, c.t); }, { small: true, disabled: p.exporting || !canRemoveCamera(c), title: c.shots.length < 2 ? 'Remove this camera: the clip is in first person again' : 'Remove this camera: the one before it goes on instead' });
     out.dataset.k = 'nocam';
-    return this.frame([swatch(ROW_COLOR.camera), 'Camera', el('span', null, `${shotName(c.shot, clip.slot, this.name)}, ${(c.shot.end - c.shot.start).toFixed(1)} s`)], [add, out], ...this.settings.camera(c));
+    return this.frame([swatch(ROW_COLOR.camera), 'Camera', el('span', null, this.cameraText(c))], [add, out], ...this.settings.camera(c));
   }
 
   // ------------------------------------------------------------ the board
@@ -844,7 +871,7 @@ export class EditPanel {
   }
 
   /** A menu at a button, as the game's own drop-down menus are: above it, or under another part of the panel. */
-  private menu(button: HTMLElement, choices: readonly Choice[], where: 'above' | HTMLElement): void {
+  private menu(button: HTMLElement, choices: readonly (Choice | Values)[], where: 'above' | HTMLElement): void {
     document.querySelector('.ep-menu')?.remove();
     const at = button.getBoundingClientRect(), k = button.dataset.k;
     const menu = el('div.vg-menu.ep-menu', { role: 'menu', 'data-keys': 'ArrowUp ArrowDown Home End Escape' });
@@ -855,7 +882,19 @@ export class EditPanel {
     const close = (): void => { menu.remove(); for (const f of off.splice(0)) f(); window.removeEventListener('pointerdown', away, true); window.removeEventListener('blur', close); };
     const back = (): void => { close(); (button.isConnected ? button : this.el.querySelector<HTMLElement>(`[data-k="${k}"]`))?.focus({ preventScroll: true }); };
     const away = (ev: Event): void => { if (!menu.contains(ev.target as Node)) close(); };
-    for (const [text, act, head] of choices) {
+    const values = ({ label, options, value, pick }: Values): HTMLElement => {
+      const row = el('div.ep-menupick');
+      const draw = (): void => {
+        const all = choice(options, value(), (v) => { pick(v); draw(); row.querySelector<HTMLElement>('.is-active')?.focus(); });
+        all.setAttribute('aria-label', label);
+        row.replaceChildren(el('span', null, label), all);
+      };
+      draw();
+      return row;
+    };
+    for (const x of choices) {
+      if (!Array.isArray(x)) { menu.append(values(x)); continue; }
+      const [text, act, head] = x;
       if (head) { menu.append(el('div.ep-menuhead', { role: 'presentation' }, text)); continue; }
       const b = el('button.vg-menu-item', { type: 'button', role: 'menuitem' }, text);
       b.disabled = !act;
@@ -863,9 +902,12 @@ export class EditPanel {
       menu.append(b);
     }
     menu.addEventListener('keydown', (ev) => {
-      const all = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')], i = all.indexOf(document.activeElement as HTMLButtonElement);
+      // (of the values side by side the one that is on: left and right go to the others)
+      const all = [...menu.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')].filter((b) => b.tabIndex >= 0), on = document.activeElement as HTMLButtonElement, i = all.indexOf(on);
       const to = ev.key === 'ArrowDown' ? i + 1 : ev.key === 'ArrowUp' ? i - 1 : ev.key === 'Home' ? 0 : ev.key === 'End' ? all.length - 1 : null;
+      const beside = [...(on?.closest?.('.ep-menupick')?.querySelectorAll<HTMLButtonElement>('button') ?? [])], by = ev.key === 'ArrowRight' ? 1 : ev.key === 'ArrowLeft' ? -1 : 0;
       if (ev.key === 'Escape' || ev.key === 'Tab') back();
+      else if (by && beside.length) beside[(beside.indexOf(on) + by + beside.length) % beside.length].click();
       else if (to !== null) all[(to + all.length) % all.length]?.focus();
       else return;
       ev.preventDefault();
@@ -876,7 +918,7 @@ export class EditPanel {
     if (where === 'above') menu.style.bottom = `${window.innerHeight - at.top + 2}px`; else menu.style.top = `${where.getBoundingClientRect().bottom + 2}px`;
     window.addEventListener('pointerdown', away, true);
     window.addEventListener('blur', close);
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+    menu.querySelector<HTMLButtonElement>('.vg-menu-item:not(:disabled)')?.focus();
   }
 
   // ------------------------------------------------------------ the keyboard
@@ -905,7 +947,7 @@ export class EditPanel {
     if (into) return `Transition into clip ${p.items().indexOf(into) + 1}: ${TRANSITION_LABEL[into.transitionIn]}`;
     if (item && clip && p.buildupOpen) return `Buildup of ${clip.playerName}'s clip: ${p.hasBuildup(clip.id) ? 'on' : 'off'}`;
     if (!item || !clip || !row) return '';
-    if (row === 'camera') { const c = this.camera(item); return c ? `Camera: ${shotName(c.shot, clip.slot, this.name)}, ${(c.shot.end - c.shot.start).toFixed(1)} s` : ''; }
+    if (row === 'camera') { const c = this.camera(item); return c ? `Camera: ${this.cameraText(c)}` : ''; }
     const { part, place } = this.placeNow(item, clip);
     return `${ROW_LABEL[row]}${place.kind === 'kill' ? ` on kill ${killNumber(clip, place.kill)}` : ''}: ${part ? `${valueText(row, part, this.name, clip.slot)}, ${this.clock(item, part)}` : 'off'}`;
   }

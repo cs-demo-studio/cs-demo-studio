@@ -193,6 +193,9 @@
 .ep-menu { display: flex; flex-direction: column; font-size: 12px; padding: 3px 0; background: rgb(50 57 44); border: 1px solid var(--BorderBright); }
 .ep-menuhead { padding: 5px 14px 2px 8px; color: var(--DimBaseText); font-size: 11px; line-height: 14px; }
 .ep-menuhead:not(:first-child) { margin-top: 3px; border-top: 1px solid var(--BorderDark); }
+/* (a few values side by side, as in the settings) */
+.ep-menupick { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; padding: 3px 8px 5px; color: var(--BaseText); }
+.ep-menupick .vg-button { min-width: 0; height: 20px; padding: 0 2px; }
 .ep-menu .vg-menu-item { height: 22px; padding: 0 14px 0 8px; background: none; border: 0; outline: none; color: var(--BaseText); text-align: left; }
 .ep-menu .vg-menu-item:hover:not(:disabled), .ep-menu .vg-menu-item:focus { background: var(--NextStepBG); color: var(--BrightBaseText); }
 .ep-menu .vg-menu-item:disabled { background: none; color: rgb(160 170 149); }
@@ -201,7 +204,10 @@
 @media (max-height: 800px) {
   .ep { gap: 5px; }
   .ep-board { grid-template-rows: 45px repeat(8, 20px); }
-  .ep-group { gap: 1px; }
+  .ep-shots { height: 52px; }
+  .ep-group { gap: 1px; padding: 12px 8px 6px; }
+  .ep-line { min-height: 20px; }
+  .ep-line > .vg-select, .ep-choice .vg-button, .ep .ep-nav { height: 20px; }
 }
 /* a low window (down to 1100 x 680): the same lines, closer together */
 @media (max-height: 740px) {

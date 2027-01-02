@@ -13,11 +13,11 @@ import { addPoint, easeRoom, roundSpeed, scalePoints, setPointEase, slowStretch 
 import { HOLD_MAX, HOLD_MIN, HOLD_SECONDS } from '../highlights/holds.ts';
 import type { CameraMode, EffectKey, EffectOf, FocusKey, Highlight, HighlightEffect, Hold, HoldCard, KeyedEffect, MovieItem, SpeedLine, SpeedPoint } from '../highlights/types.ts';
 import { nameOfSlot } from '../ui/players.ts';
-import { CAMERAS, eyesAfter, killOf, setCamera, wayDown, type CameraNow } from './cameras.ts';
+import { cameraLength, CAMERAS, eyesAfter, killOf, lengthChange, setCamera, wayDown, type CameraNow } from './cameras.ts';
 import { choice, clockText, line, navLine, ROUND, sliderLine } from './controls.ts';
 import type { CameraPics } from './pics.ts';
 import { CARD_TEXT, copyToClip, copyToKill, cutTo, effectAt, fovOf, isWhole, killsIn, partAt, partsOf, pauseAt, SLOW_START, spanAt, wholeStretch, zoomOf, type EffectLine, type LineId, type Part, type Place, type RowId } from './rows.ts';
-import { flights, isEyes, ownEffect, type Shot } from './shots.ts';
+import { flights, isEyes, ownEffect, shotsOf, type Shot } from './shots.ts';
 
 const PAUSED_NOTE = 'Shows while the movie is paused and in the exported video.';
 const ENDS_NOTE = 'To make it longer or shorter, drag the ends of its bar on the timeline.';
@@ -55,6 +55,8 @@ export interface SettingsHost {
   quietly: (act: () => void) => void;
   /** The settings themselves have to change. */
   rebuild: () => void;
+  /** A camera got longer or shorter: the strip of cameras shows it while the slider is still held. */
+  strip: () => void;
 }
 
 /** What was taken off a place: the effect as it was, the points of a slow stretch, or the pause. */
@@ -354,7 +356,7 @@ export class RowSettings {
       b.addEventListener('click', () => setCamera(p, tl, m, { item, when: c.t }));
       return b;
     }));
-    const out: HTMLElement[] = [tiles], t = shot.start;
+    const length = this.length(c), out: HTMLElement[] = length ? [tiles, length] : [tiles], t = shot.start;
     const names = (slots: number[]): [string, string][] => slots.map((s) => [String(s), nameOfSlot(tl, s, t)]);
     const playing = tl.players.filter((pl) => pl.team === 'T' || pl.team === 'CT').map((pl) => pl.slot);
     const who = (label: string, slots: number[], slot: number, title: string): void => {
@@ -366,6 +368,26 @@ export class RowSettings {
     else if (e && mode === 'above') this.above(c, e, who, out);
     else if (e) this.path(c, e, out);
     return out;
+  }
+
+  /** How long a camera lasts, in seconds of video. */
+  private length(c: CameraNow): HTMLElement | null {
+    const p = this.project, l = cameraLength(p, c);
+    if (!l) return null;
+    const stays = l.edge === 'start' ? 'It ends where it does now and begins earlier or later' : 'It begins where it does now and ends earlier or later';
+    let change: ReturnType<typeof lengthChange> = null;
+    return sliderLine({
+      label: 'Length', min: l.min, max: l.max, step: 0.1, by: 0.1, value: l.now, even: true, text: (v) => `${v.toFixed(1)} s`, disabled: p.exporting || l.max - l.min < 0.05,
+      title: l.again ? 'How long the kill is shown once more, in seconds of video. It begins earlier or later' : `How long this camera is on, in seconds of video. ${stays}`,
+      set: (v) => {
+        // (from the cameras as they are when the slider is taken: the settings below it can have changed them since)
+        change ??= lengthChange(p, { ...c, shots: shotsOf(c.item), shot: shotsOf(c.item)[c.i] ?? c.shot });
+        this.born = true;
+        this.host.quietly(() => change?.(v > l.max - 0.05 ? l.max : Math.round(v * 10) / 10));
+        this.host.strip();
+      },
+      done: () => { change = null; this.done(); },
+    });
   }
 
   /** The settings of an orbit or a follow camera. */
