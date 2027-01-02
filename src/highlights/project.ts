@@ -28,7 +28,7 @@ import {
   removeMarker, resetClip, round3, splitItem, standIn, stateText, takeOff, trimClip, trimItem, type CameraPose, type ClipState, type Cut, 
 } from './edit.ts';
 import type { OlderVersion } from './editsapi.ts';
-import { addHold, BEFORE_CLOSE, changeHold, removeHold } from './holds.ts';
+import { addHold, BEFORE_CLOSE, changeHold, closingHold, HOLD_REACH, removeHold } from './holds.ts';
 import { layPieces } from './pieces.ts';
 import {
   checkProject, dropRest, emptyState, importClip, isImported, projectIsEmpty, readProject, recordVersion, RECORD_VERSION, relistTwins,
@@ -1251,7 +1251,7 @@ export class Project {
   startOver(clipId: string): boolean {
     const d = this.demo, h = this.byId(clipId);
     if (!d || !h || this.exporting || !this.canStartOver(clipId)) return false;
-    const at = d.movie.items.findIndex((it) => it.clipId === clipId);
+    const was = this.here(), at = d.movie.items.findIndex((it) => it.clipId === clipId);
     removeClip(d.movie, clipId);
     delete d.drafts[clipId];
     dropRest(d, clipId);
@@ -1261,6 +1261,9 @@ export class Project {
     this.range = { a: null, b: null };
     this.touch();
     this.commit();
+    // (the clip can be shorter now: the playhead stays at its moment in it)
+    const there = was?.item.clipId === clipId ? nearestIn(itemsOfClip(d.movie, clipId), was) : null;
+    if (there) this.seekItem(there.item.id, there.demo, there.into);
     return true;
   }
 
@@ -1295,8 +1298,9 @@ export class Project {
     const { above } = this.storyOf(h), on = partsIn(was, above), all = h && tl ? partsFor(tl, h) : on, one = (part: BuildupPart): string | null => {
       // (one that was just taken off can always come back)
       if (on.has(part) || (h && this.backTo(h, now, new Set([...on, part])))) return null;
-      if (!h || !tl || !all.has(part)) return part === 'waits' ? 'There is none in this clip' : part === 'map' ? 'No time for it: the fight goes on' : 'There is nothing to tell about this clip';
-      return partsIn(changeBuildup(tl, h, was, new Set([...on, part]), this.together(clipId), this.rememberedOf(h)), above).has(part) ? null : 'Something else is on there';
+      if (!h || !tl || !all.size) return 'There is nothing to tell about this clip';
+      if (!all.has(part)) return part === 'waits' ? 'There is none in this clip' : part === 'map' ? 'No time for it: the fight goes on' : 'There is nothing to tell about this clip';
+      return partsIn(changeBuildup(tl, h, was, new Set([...on, part]), this.together(clipId), this.rememberedOf(h)), above).has(part) ? null : 'Something else or a cut is there';
     };
     const is = Object.fromEntries(BUILDUP_PARTS.map((x) => [x, one(x)])) as Record<BuildupPart, string | null>;
     this.why = { of: tl, key, changes: this.changes, is };
@@ -1312,6 +1316,9 @@ export class Project {
 
   /** What a buildup is made of: what was ticked last, for the next clip and the next demo as well. */
   private parts: Set<BuildupPart> = loadParts();
+
+  /** The parts that the next buildup gets. */
+  get nextParts(): PartSet { return this.parts; }
 
   private tickAgain(parts: readonly BuildupPart[] | undefined): void { if (parts) { this.parts = new Set(parts); saveParts(this.parts); } }
 
@@ -1502,8 +1509,10 @@ export class Project {
     const at = this.here();
     if (!at) return false;
     const before = edge === 'start' ? at.item.start : at.item.end;
-    // (on a still picture: the clip ends with it, so the demo plays on for a moment that is shorter than a frame)
-    this.trimItem(at.item.id, edge, edge === 'end' && at.into > 0 ? at.demo + 0.001 : at.demo);
+    // (on a still picture: the clip ends with it, so the demo plays on for a moment that is shorter than a frame. The pause that
+    // ends the clip comes along, and goes after this one)
+    const closing = closingHold(at.item), after = closing && Math.abs(closing.time - at.demo) > 1e-6 ? HOLD_REACH : 0;
+    this.trimItem(at.item.id, edge, edge === 'end' && at.into > 0 ? at.demo + 0.001 + after : at.demo);
     this.commit();
     if (edge === 'start') this.seekOut(this.outOf(at.item.id, at.item.start));
     return (edge === 'start' ? at.item.start : at.item.end) !== before;
@@ -1577,6 +1586,11 @@ export class Project {
       }
       // (marked while the demo stands still: the shortest stretch that is on meanwhile. At the end of the clip it begins before the pause)
       if (last.into > 0 && end - start < MIN_PIECE) { end = Math.min(item.end, end + MIN_PIECE); start = Math.max(item.start, Math.min(start, round3(end - MIN_PIECE))); }
+      else if (last.into > 0 && !(still?.hold && last.demo >= still.hold.time - 1e-6)) {
+        // (a pause in the middle of the clip: on in it when half of it is marked. An effect ends a thousandth after its moment then)
+        const on = p.segments.find((g) => g.hold && Math.abs(g.hold.time - last.demo) < 1e-6);
+        if (on && to - Math.max(from, p.outStart + on.outStart) >= (on.outEnd - on.outStart) / 2) end = round3(end + 0.001);
+      }
       if (end - start >= MIN_PIECE / 2) spans.push({ item, start, end });
     }
     return spans;

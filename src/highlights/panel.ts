@@ -7,7 +7,7 @@ import { whenDemoOpens } from '../app/loaddemo.ts';
 import { askChoice, clearEl, el, fmtLength, vgButton, vgCheck, vgGroup } from '../clips/dom.ts';
 import type { Sharing } from '../share/sharing.ts';
 import { nameOfSlot } from '../ui/players.ts';
-import { BUILDUP_TITLE, NO_BUILDUP_TITLE } from './buildup.ts';
+import { buildupTitle, NO_BUILDUP_TITLE } from './buildup.ts';
 import { clipLength, isTrimmed, roundText, waitingIn } from './edit.ts';
 import { factsOf } from './facts.ts';
 import type { Project } from './project.ts';
@@ -195,7 +195,7 @@ export class ClipsPanel {
     }) : null;
     const has = p.hasBuildup(h.id);
     const build = vgButton(has ? 'Buildup...' : 'Add buildup...', () => { this.app.set({ screen: 'edit' }); if (has) p.seeBuildup(h.id, null); else p.addBuildup(h.id); }, {
-      disabled: p.exporting || thrown || !(has || p.canBuildUp(h.id)), title: has ? 'Go to the Edit screen, where the buildup of this clip can be changed and taken off' : p.canBuildUp(h.id) ? `Go to the Edit screen with this clip and what led to it. ${BUILDUP_TITLE}` : NO_BUILDUP_TITLE,
+      disabled: p.exporting || thrown || !(has || p.canBuildUp(h.id)), title: has ? 'Go to the Edit screen, where the buildup of this clip can be changed and taken off' : p.canBuildUp(h.id) ? `Go to the Edit screen with this clip and what led to it. ${buildupTitle(p.nextParts)}` : NO_BUILDUP_TITLE,
     });
     // (once a clip is kept, the way on is the movie: next())
     if (!thrown && !p.items().length) send.classList.add('is-next-step');

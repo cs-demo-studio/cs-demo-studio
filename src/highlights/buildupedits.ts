@@ -337,7 +337,13 @@ function takeOut(was: Buildup | null, b: Buildup | null, known: Known, pieces: r
       // (as long as it takes to read it, unless somebody has made it longer or shorter)
       if (was && b && x.seconds === was[key].seconds) x.seconds = b[key].seconds;
       if (moves && key === 'pause' && sameTime(x.time, was!.pause.time)) { pause ??= x; return false; }
-      return to.has(partOfCard(x.card));
+      if (to.has(partOfCard(x.card))) return true;
+      // (somebody's own pause that was there already, and that the buildup has given its card: it shows the picture alone again)
+      const own = more.before?.flatMap((q) => q.speed?.holds ?? []).find((q) => q.id === x.id && !q.card);
+      if (!own) return false;
+      delete x.card;
+      if (!own.hideHud) delete x.hideHud;
+      return true;
     });
     if (!line.holds?.length) delete line.holds;
     if (!hasMore(line)) delete p.speed;

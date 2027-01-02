@@ -153,6 +153,23 @@ test('a key that was dragged can be taken again where it is now, and not where i
   p.mouse('pointercancel', now[1], now[2]);
 });
 
+test('the end of an effect is dragged into a pause in the middle of the clip: on in it from its middle on', async () => {
+  const { s, app, project } = await studio('edit'), part = new MovieTimeline(app, project), canvas = el(part.el).querySelector('canvas')!;
+  body().append(el(part.el));
+  const [item] = project.items(), time = item.start + 2; project.addHold(undefined, { item, demo: time }, { seconds: 3 });
+  item.effects.push({ id: 'x', type: 'xray', start: item.start + 0.5, end: item.start + 1, strength: 1, look: 'steady' }); project.changed(); project.commit(); s.run(2);
+  const t = part as unknown as { layout(): { bars: { effect: { type: string }; a: number; b: number }[] }; xOf(t: number): number; laneY(lane: string): number }, bar = () => t.layout().bars.find((b) => b.effect.type === 'xray')!;
+  const pause = project.outOf(item.id, time), drag = (to: number): void => {
+    const y = t.laneY('xray') + 5, mouse = (type: string, x: number) => canvas.dispatchEvent(new SmallEvent(type, { button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y, offsetX: x, offsetY: y }));
+    const from = t.xOf(bar().b); mouse('pointerdown', from); mouse('pointermove', (from + t.xOf(to)) / 2); mouse('pointermove', t.xOf(to)); mouse('pointerup', t.xOf(to)); s.run(2);
+  };
+  const on = (at: number): boolean => project.moviePlan()!.at(at).layers[0].xray;
+  drag(pause + 2.5); assert.ok(on(pause + 1) && on(pause + 2.9) && !on(pause + 3.1), 'in all of it');
+  assert.ok(Math.abs(bar().b - pause - 3) < 0.01, `the bar ends with it: ${bar().b - pause}`);
+  drag(pause + 1); assert.ok(!on(pause + 1) && on(pause - 0.1), 'up to it');
+  el(part.el).remove();
+});
+
 test('the end of an effect is dragged into the pause that ends the clip: on in it from its middle on, and the bar says so', async () => {
   const { s, app, project } = await studio('edit'), part = new MovieTimeline(app, project), canvas = el(part.el).querySelector('canvas')!;
   body().append(el(part.el));

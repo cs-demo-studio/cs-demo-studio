@@ -33,6 +33,31 @@ test('the last picture of a video is the pause, in every frame rate and wherever
   }
 });
 
+test('a pause in slow motion that comes or goes softly is found by its own clock, wherever it stands', () => {
+  for (const ease of [0.1, 0.2, 0.3, 0.5]) for (let i = 0; i < 2000; i++) {
+    const line: SpeedLine = { keepLength: false, points: [{ id: 'a', time: 102, speed: 1, easeIn: 0, easeOut: ease }, { id: 'b', time: 102.5, speed: 0.5, easeIn: ease, easeOut: 0 }] };
+    const time = Math.round((102 + (i * 0.5) / 2000) * 1000) / 1000;
+    addHold(line, time, { start: 100, end: 106 });
+    const segs = speedSegments(line, 100, 106), at = segs.find((s) => s.hold)!;
+    near(outAtSegments(segs, time, 1.5), at.outStart + 1.5, 1e-6, `ease ${ease}, a pause at ${time}:`);
+    near(momentAtSegments(segs, at.outStart + 1.5, 100).into, 1.5, 1e-6);
+  }
+});
+
+test('motion blur right after a pause is of the camera that is on then, and not of the one before it', () => {
+  for (const fps of [30, 60, 240]) for (let i = 0; i < 100; i++) {
+    const time = Math.round((101 + i * 0.0137) * 1000) / 1000, line = emptyLine();
+    addHold(line, time, { start: 100, end: 106 });
+    const c = { ...clip('a', 100, 106, line), effects: [{ id: 'f', type: 'camera', mode: 'victim', slot: 7, start: Math.round((time + 0.001) * 1000) / 1000, end: 104 }, { id: 'b', type: 'blur', start: 100, end: 106, shutter: 0.5 }] } as unknown as RenderClip;
+    const plan = planJob(job([c], fps)), slot = (x: { camera: unknown }): number => (x.camera as { slot: number }).slot;
+    for (let n = Math.floor((time - 100 + 3) * fps) - 1; n < (time - 100 + 3) * fps + 3; n++) {
+      const layer = plan.at(n / fps).layers[0];
+      if (layer.hold) continue;
+      for (let k = 1; k <= 8; k++) assert.equal(slot(plan.sampleLayer(layer, n / fps - (k * 0.5) / 8 / fps)), slot(layer), `${fps} fps, a pause at ${time}, frame ${n}`);
+    }
+  }
+});
+
 test('nothing sounds after the last pause, also when the clip plays slowly there', () => {
   for (const speed of [1, 0.5, 0.1]) for (const back of [0, 0.03, 0.05]) for (let i = 0; i < 400; i++) {
     const end = 106 + i * 0.0137, line = ending(100, end, 3, speed === 1 ? [] : [{ id: 's', time: 100, speed, easeIn: 0, easeOut: 0 }]);

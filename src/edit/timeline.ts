@@ -222,7 +222,7 @@ export class MovieTimeline {
     this.fwdBtn = vgButton('Frame >', () => this.step(1), { small: true, title: 'One frame forward (Right arrow or period)' });
     this.time = el('span.mt-time');
     this.splitBtn = vgButton('Split', () => { project.splitAtPlayhead(); }, { small: true, title: 'Cut the clip under the playhead in two (S)' });
-    this.deleteBtn = vgButton('Delete', () => { project.deleteSelection(); }, { small: true, title: 'Take off what is picked: an effect, a keyframe, a speed point, a marker, a camera, a transition, or a clip that you clicked (Delete)' });
+    this.deleteBtn = vgButton('Delete', () => { project.deleteSelection(); }, { small: true, title: 'Take off what is picked: an effect, a keyframe, a speed point, a pause, a marker, a camera, a transition, a buildup, or a clip that you clicked (Delete)' });
     this.inBtn = vgButton('Mark in', () => this.mark('a'), { small: true, title: 'Start of the range for new effects (I)' });
     this.outBtn = vgButton('Mark out', () => this.mark('b'), { small: true, title: 'End of the range for new effects (O)' });
     this.clearBtn = vgButton('Clear range', () => { project.range = { a: null, b: null }; project.emit(); }, {
@@ -783,6 +783,9 @@ export class MovieTimeline {
    *  before that the moment in front of the pause. */
   private endAt(itemId: string, x: number): number | null {
     const demo = this.demoAt(itemId, x), piece = this.project.pieceOf(itemId), last = piece?.segments.at(-1);
+    // (any other pause: from its middle on the effect is on in it, and ends a thousandth after its moment)
+    const at = this.tOf(x) - (piece?.outStart ?? 0), on = piece?.segments.find((g) => g.hold && g !== last && at > g.outStart && at < g.outEnd);
+    if (demo !== null && on) return at > (on.outStart + on.outEnd) / 2 ? demo + 0.001 : demo;
     if (demo === null || !piece || !last?.hold || demo < last.hold.time - 1e-6) return demo;
     return this.tOf(x) - piece.outStart > (last.outStart + last.outEnd) / 2 ? piece.clip.demoEnd : last.hold.time - BEFORE_CLOSE;
   }

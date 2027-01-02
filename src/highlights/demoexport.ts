@@ -173,6 +173,13 @@ export function partFromSidecar(s: DemoSidecar, min: number, max: number): DemoP
     const speed = checkSpeedLine(p.speed);
     keepAtEnd(speed, p.end, b);
     const effects = (Array.isArray(p.effects) ? p.effects : []).map(readEffect).filter((e): e is HighlightEffect => !!e);
+    // (the demo begins with its first picture, a moment after the start of the clip: a pause that stood there does so again, and the
+    // camera that began right after it does not cover it)
+    for (const h of speed?.holds ?? []) {
+      if (!(h.time >= p.start && h.time < a)) continue;
+      for (const e of effects) if (e.type === 'camera' && e.mode !== 'path' && e.start > h.time && e.start <= a) e.start = round3(a + 0.001);
+      h.time = a;
+    }
     items.push({ start: a, end: b, effects, ...(speed ? { speed } : {}) });
   }
   return { clip, items: items.length ? items : [{ start, end, effects: [] }] };

@@ -439,7 +439,7 @@ export class RowSettings {
     }, can ? title : `${title}. It is not here`);
     b.input.disabled = !can;
     b.input.dataset.k = 'set:flyIn';
-    who('Player', [c.clip.slot, ...victimsOf(c.clip)], e.slot, 'The player with the white ring, whose floor is shown where one lies over another');
+    who('Player', [c.clip.slot, ...victimsOf(c.clip)], e.slot, 'Where one floor lies over another, this player\'s is shown, and the camera can come down to them. The white ring is on the player of the clip');
     out.push(line('At its end', el('div.ep-checks', null, b.label)), note('Names, health and the bomb are on it as far as the demo knows them.'));
   }
 

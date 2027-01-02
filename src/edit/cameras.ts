@@ -27,7 +27,7 @@ export function cameraNow(p: Project, item?: MovieItem | null, when?: number): C
   const t = when ?? p.timeIn(it.id) ?? it.start, shots = shotsOf(it), picked = p.selectedEffect();
   let i = shotIndexAt(shots, t);
   if (picked?.item === it && shots[i].effect !== picked.effect) {
-    const own = shots.findIndex((s) => s.effect === picked.effect && t >= s.start - 0.02 && t <= s.end + 0.02);
+    const own = shots.findIndex((s) => s.effect === picked.effect && t >= s.start - 0.0005 && t <= s.end + 0.02);
     if (own >= 0) i = own;
   }
   return { item: it, clip, t, shots, i, shot: shots[i] };
