@@ -26,11 +26,21 @@ function Install-Program {
   Start-Process -FilePath $Setup -ArgumentList '/S' -Wait
   if (-not (Test-Path -LiteralPath $exe)) { throw 'The program was not installed' }
 }
+# Right after an installation a virus scanner can still hold the program, and the uninstaller leaves what it cannot delete.
+function Wait-Free([string]$File) {
+  for ($i = 0; $i -lt 240; $i++) {
+    try { [IO.File]::Open($File, 'Open', 'Read', 'None').Dispose(); return } catch { Start-Sleep -Milliseconds 250 }
+  }
+  Write-Host "another program still holds $(Split-Path $File -Leaf)"
+}
 # (the uninstaller copies itself away and goes on from there: the one that was started ends at once)
 function Uninstall-Program {
-  Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
-  for ($i = 0; $i -lt 240 -and ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstaller) -or (Test-Path -LiteralPath "$classes\$class")); $i++) { Start-Sleep -Milliseconds 250 }
-  if (Test-Path -LiteralPath $exe) { throw 'The program was not removed' }
+  for ($try = 1; $try -le 2 -and (Test-Path -LiteralPath $uninstaller); $try++) {
+    Wait-Free $exe
+    Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+    for ($i = 0; $i -lt 120 -and ((Test-Path -LiteralPath $exe) -or (Test-Path -LiteralPath $uninstaller) -or (Test-Path -LiteralPath "$classes\$class")); $i++) { Start-Sleep -Milliseconds 250 }
+  }
+  if (Test-Path -LiteralPath $exe) { throw "The program was not removed. These are left: $((Get-ChildItem -LiteralPath (Split-Path $exe)).Name -join ', ')" }
 }
 
 $run = Join-Path ([IO.Path]::GetTempPath()) "kzds-double-click-$([Guid]::NewGuid().ToString('N'))"
@@ -49,7 +59,8 @@ try {
   $env:KZDS_SMOKE_REPORT = "$run\report.json"
   $env:KZDS_DOWNLOADS_DIR = "$run\downloads"
   $env:KZDS_VIDEOS_DIR = "$run\videos"
-  Start-Process -FilePath $demo
+  # (Explorer starts it in the folder of the demo)
+  Start-Process -FilePath $demo -WorkingDirectory (Split-Path $demo)
   for ($i = 0; $i -lt $Seconds * 2 -and -not (Test-Path -LiteralPath "$run\report.json"); $i++) { Start-Sleep -Milliseconds 500 }
   if (-not (Test-Path -LiteralPath "$run\report.json")) { throw "Windows did not start the program with the demo, or it did not say anything within $Seconds seconds" }
   Start-Sleep -Milliseconds 500
@@ -57,6 +68,7 @@ try {
   $version = (Get-Content "$PSScriptRoot\..\package.json" -Raw | ConvertFrom-Json).version
   Write-Host "demo:     $($r.demo.title): $($r.demo.players) players, $($r.demo.rounds) rounds, $($r.demo.clips) clips; plays: $($r.plays)"
   Assert-Same 'the demo that opened' $r.file (Split-Path $demo -Leaf)
+  Assert-Same 'the folder the program runs in' $r.folder (Split-Path $exe)
   $problems = @(Get-ReportProblem $r $version $shows)
   if ($problems.Count) { $r.log | ForEach-Object { Write-Host "  $_" }; throw ('The demo did not open as it should: ' + ($problems -join '; ')) }
   # (the program quits after its report)
