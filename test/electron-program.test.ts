@@ -591,6 +591,71 @@ test('starting again while the last window is still being put away opens the pro
   await until(() => p.e.app.ended);
 }));
 
+// ------------------------------------------------------------------ a demo from Explorer
+
+const DEMO = path.join(os.tmpdir(), 'a match.dem'), NEXT = path.join(os.tmpdir(), 'next.dem');
+/** A second start of the program, as Windows makes it for a double-click on a demo, or on the icon. */
+const secondStart = (p: Program, file: string | null = null) => p.e.app.emit('second-instance', {}, [], os.tmpdir(), { file });
+
+test('started with a demo: the page gets it once it asks, and not again after it has taken it', () => program({ words: ['--updated', DEMO] }, async (p) => {
+  const later: string[] = [];
+  assert.equal(await p.page.kzds.onFile!((f) => later.push(f)), DEMO);
+  // (the page was loaded again with another game folder: nobody has opened it yet)
+  assert.equal(await p.page.kzds.onFile!(() => {}), DEMO);
+  let shown = false;
+  void p.page.kzds.whenShown!().then(() => { shown = true; });
+  await wait(30);
+  assert.equal(shown, false, 'the splash still plays');
+  await p.play();
+  await until(() => shown);
+  p.page.kzds.fileTaken!(DEMO);
+  assert.equal(await p.page.kzds.onFile!(() => {}), null);
+  await p.page.kzds.whenShown!();
+  assert.deepEqual(later, []);
+}));
+
+test('a double-click while the program runs: the window comes to the front and the page gets the demo', () => program({}, async (p) => {
+  await open(p);
+  const got: string[] = [];
+  assert.equal(await p.page.kzds.onFile!((f) => got.push(f)), null);
+  p.main()!.minimized = true;
+  p.main()!.focused = false;
+  secondStart(p, DEMO);
+  await until(() => got.length);
+  assert.deepEqual([got, p.main()!.focused, p.main()!.isMinimized()], [[DEMO], true, false]);
+  // the icon alone, or a program from before 3.8, opens nothing
+  secondStart(p);
+  p.e.app.emit('second-instance', {}, [DEMO]);
+  await wait(20);
+  assert.equal(got.length, 1);
+  // the page is loaded again before it has opened it
+  secondStart(p, NEXT);
+  await until(() => got.length === 2);
+  p.page.kzds.fileTaken!(DEMO);
+  assert.equal(await p.page.kzds.onFile!(() => {}), NEXT);
+}));
+
+test('several demos at once, before the page asks: it gets the last one', () => program({ setup: { page: 'never' }, words: [DEMO] }, async (p) => {
+  secondStart(p, path.join(os.tmpdir(), 'second.dem'));
+  secondStart(p, NEXT);
+  assert.equal(await p.e.ipcMain.handlers['kzds:file']({ sender: p.main()!.webContents }), NEXT);
+  assert.equal(await p.e.ipcMain.handlers['kzds:file']({ sender: {} }), null, 'only the page of the program is told');
+}));
+
+test('a second start hands its demo over and ends', () => program({ setup: { first: false }, words: [DEMO] }, async (p) => {
+  await until(() => p.e.app.ended);
+  assert.deepEqual([p.e.app.handsOver, p.e.windows.length], [{ file: DEMO }, 0]);
+}));
+
+test('a demo that is double-clicked while the program ends is opened by the next start, and the one of this start is not', () => program({ words: ['--flag', DEMO] }, async (p) => {
+  await open(p);
+  p.main()!.close();
+  await until(() => p.e.app.ended || !p.main()?.visible);
+  secondStart(p, NEXT);
+  assert.deepEqual([p.e.app.relaunched, p.e.app.again], [1, ['--flag', NEXT]]);
+  await until(() => p.e.app.ended);
+}));
+
 // ------------------------------------------------------------------ updates
 
 test('a new version is asked about on the splash; LATER downloads nothing and Settings has it', () => program({ finds: NEW }, async (p) => {

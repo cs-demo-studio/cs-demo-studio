@@ -61,6 +61,11 @@ export class HttpServerApi implements ServerApiClient {
     return (await check(await fetch(`${this.base}/api/demos`), 'Listing demos')).json();
   }
 
+  async demo(path: string): Promise<DemoEntry | null> {
+    const r = await check(await fetch(`${this.base}/api/demo/entry?path=${encodeURIComponent(path)}`), 'Looking for the demo');
+    return r.status === 204 ? null : r.json();
+  }
+
   private exportUrl(what: string, id: string, more = ''): string {
     return `${this.base}/api/export/${what}?id=${encodeURIComponent(id)}${more}`;
   }

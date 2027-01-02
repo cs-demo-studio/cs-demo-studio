@@ -5,6 +5,11 @@
 // the tick is still there. Meanwhile it notes what the program itself says does not work. It prints one
 // line, KZDS_SMOKE {...}, and the program quits. It only tells what it saw; whether that is good enough
 // is for the script to say.
+//
+// Started with a demo, as Windows does it after a double-click on one, it only looks whether that demo comes up by itself
+// and plays (tools/double-click-windows.ps1). Windows starts the program then, and nobody can read what it prints:
+// KZDS_SMOKE_REPORT is a file that gets the line as well.
+import { writeFileSync } from 'node:fs';
 import type { BrowserWindow, WebContents } from 'electron';
 
 /** A demo on screen. */
@@ -20,6 +25,9 @@ interface Seen {
   /** The sample match, opened from the start screen at the first start. */
   sample?: Shown | null;
   demo?: Shown | null;
+  /** The demo the program was started with, and whether it plays. */
+  file?: string;
+  plays?: boolean;
   /** Whether the first clip has a tick (not there without a clip). */
   ticked?: boolean;
   /** Whether that is still so after the page was loaded again. */
@@ -35,16 +43,18 @@ const PAGE_SECONDS = 165;
 /** As many different errors, and as many warnings, are in the report. */
 const LOG_LINES = 500;
 
-/** Prints the report, with `program` in front of it, and quits. */
-export function smokeTest(w: BrowserWindow, program: Record<string, string>, quit: () => void): void {
-  void checkPage(w.webContents, process.env.KZDS_SMOKE_DEMO ?? '').then((report) => {
-    process.stdout.write(`KZDS_SMOKE ${JSON.stringify({ ...program, ...report })}\n`);
+/** Prints the report, with `program` in front of it, and quits. `file`: the name of the demo the program was started with. */
+export function smokeTest(w: BrowserWindow, program: Record<string, string>, quit: () => void, file = ''): void {
+  void checkPage(w.webContents, process.env.KZDS_SMOKE_DEMO ?? '', file).then((report) => {
+    const line = JSON.stringify({ ...program, ...report });
+    process.stdout.write(`KZDS_SMOKE ${line}\n`);
+    if (process.env.KZDS_SMOKE_REPORT) writeFileSync(process.env.KZDS_SMOKE_REPORT, line);
     quit();
   });
 }
 
 /** What the page shows and says, from the moment it is loaded, and the lines of its console. */
-export function checkPage(page: WebContents, demo: string): Promise<Seen & { log: string[] }> {
+export function checkPage(page: WebContents, demo: string, file = ''): Promise<Seen & { log: string[] }> {
   const log = new Set<string>(), count = { error: 0, warning: 0 };
   let left = 0;
   const note = (kind: 'error' | 'warning', text: string): void => {
@@ -55,10 +65,11 @@ export function checkPage(page: WebContents, demo: string): Promise<Seen & { log
   };
   const look = async (edit: boolean): Promise<Seen> => {
     await new Promise<void>((loaded) => { page.once('did-finish-load', () => loaded()); });
-    return page.executeJavaScript(`(${lookAround.toString()})(${JSON.stringify(demo)}, ${edit})`) as Promise<Seen>;
+    return page.executeJavaScript(`(${lookAround.toString()})(${JSON.stringify(demo)}, ${edit}, ${JSON.stringify(file)})`) as Promise<Seen>;
   };
   const lookTwice = async (): Promise<Seen> => {
     const first = await look(true);
+    if (file) return first;
     if (first.missing || first.ticked === undefined) return first;
     // an edit is saved when the program has it the next time it starts
     const again = look(false);
@@ -87,12 +98,12 @@ export function checkPage(page: WebContents, demo: string): Promise<Seen & { log
 }
 
 /** Runs in the page: its text is handed over, so it can use nothing from outside of it. `edit`: tick the
- *  first clip (or take its tick away) and wait until that is saved. */
-async function lookAround(demo: string, edit: boolean): Promise<Seen> {
+ *  first clip (or take its tick away) and wait until that is saved. `file`: the demo that comes up by itself. */
+async function lookAround(demo: string, edit: boolean, file = ''): Promise<Seen> {
   // what src/main.ts and src/highlights/index.ts leave on the window
   const program = window as unknown as {
     kzds?: { version?: string };
-    studio?: { problems: Record<string, string | null>; lastCamera: unknown };
+    studio?: { problems: Record<string, string | null>; lastCamera: unknown; state?: { playing: boolean } };
     studioProject?: { ready: boolean; flush(): Promise<void> };
   };
   const windows: string[] = [], said = new Set<string>();
@@ -150,6 +161,18 @@ async function lookAround(demo: string, edit: boolean): Promise<Seen> {
       const hear = (text: string | null): void => { now = text; if (text) said.add(text); };
       hear(now);
       Object.defineProperty(problems, part, { get: () => now, set: hear });
+    }
+    if (file) {
+      // (without the game its window comes first)
+      const noGame = await until('the demo, or the window about the game', 30, () => openWindow('Counter-Strike 1.6') ?? (openWindow(`Loading ${file}`) || document.title.startsWith(file) ? 'none' : null));
+      await look();
+      if (typeof noGame !== 'string') { windows.push('Counter-Strike 1.6'); press(noGame, 'Go on without the game'); }
+      seen.file = file;
+      seen.demo = await opened(file);
+      await until(`${file} playing`, 20, () => program.studio?.state?.playing);
+      seen.plays = true;
+      seen.problems = [...said];
+      return seen;
     }
     const first = await until('the first window', 20, () => ['Open Demo', 'CS Demo Studio', 'Counter-Strike 1.6'].find(openWindow));
     await look();

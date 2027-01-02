@@ -12,6 +12,7 @@ import { DATA_DIR, DEFAULT_OUTPUT_DIR, DEFAULT_DOWNLOAD_DIR } from './paths.ts';
 import { detectGameDir, gameNear, isGameDir, isLaterGame, USUAL_GAME_DIR } from './gamedir.ts';
 import { readDemoMap } from './demohead.ts';
 import { heldByAnother, plainFileError, putAside, readJsonFile, renameWithRetry, writeJsonFile } from './files.ts';
+import { openedFile } from './opened.ts';
 import { downloadedDemoFiles, setDownloadDir } from './sources/downloads.ts';
 import { siteRoutes } from './sources/routes.ts';
 import { contentFile, contentRoutes, isFetched } from './content.ts';
@@ -298,13 +299,27 @@ export async function listDemos(): Promise<DemoEntry[]> {
     const key = path.normalize(full).toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    try {
-      const st = await fsp.stat(full);
-      if (st.isFile()) out.push({ name: path.basename(full), path: full, size: st.size, mtime: st.mtimeMs, map: await readDemoMap(full) });
-    } catch { /* unreadable */ }
+    const entry = await entryOf(full);
+    if (entry) out.push(entry);
   }
   out.sort((a, b) => b.mtime - a.mtime);
   return out;
+}
+
+/** A file as an entry of the demo list; null when it is not there, or cannot be read. */
+async function entryOf(full: string): Promise<DemoEntry | null> {
+  try {
+    const st = await fsp.stat(full);
+    return st.isFile() ? { name: path.basename(full), path: full, size: st.size, mtime: st.mtimeMs, map: await readDemoMap(full) } : null;
+  } catch { return null; }
+}
+
+/** The demo the page asks for: one of the list, by its path or its name, or one that was opened from Explorer. */
+async function findDemo(p: string): Promise<DemoEntry | null> {
+  const hit = (await listDemos()).find((d) => d.path === p || d.name === p || (path.isAbsolute(p) && samePath(d.path, p)));
+  if (hit) return hit;
+  const own = await openedFile(p);
+  return own ? entryOf(own) : null;
 }
 
 function sendJson(res: ServerResponse, code: number, body: unknown) {
@@ -431,18 +446,21 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse): Prom
         sendJson(res, 200, await listDemos());
         return true;
       case '/api/demo': {
-        const p = url.searchParams.get('path') ?? '';
-        const demos = await listDemos();
-        const hit = demos.find((d) => d.path === p || d.name === p);
+        const hit = await findDemo(url.searchParams.get('path') ?? '');
         if (!hit) { sendJson(res, 404, { error: 'demo not found' }); return true; }
         await sendFile(res, hit.path, false);
         return true;
       }
+      case '/api/demo/entry': {
+        // the line of the demo list for one demo, also when it was opened from Explorer; 204 when it is not there
+        const hit = await findDemo(url.searchParams.get('path') ?? '');
+        if (hit) sendJson(res, 200, hit); else { res.statusCode = 204; res.setHeader('Cache-Control', 'no-store'); res.end(); }
+        return true;
+      }
       case '/api/demo/sidecar': {
-        // "<name>.studio.json" next to a listed demo (a demo file export from this program): its
+        // "<name>.studio.json" next to such a demo (a demo file export from this program): its
         // JSON, or 204 when there is none. (The demo and the file may be a stranger's.)
-        const p = url.searchParams.get('path') ?? '';
-        const hit = (await listDemos()).find((d) => d.path === p || d.name === p);
+        const hit = await findDemo(url.searchParams.get('path') ?? '');
         if (!hit) { sendJson(res, 404, { error: 'demo not found' }); return true; }
         const file = hit.path.replace(/\.dem$/i, '') + '.studio.json';
         let text: string | null = null, large = false;

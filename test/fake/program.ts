@@ -92,6 +92,8 @@ export interface StartOptions {
   keys?: string[];
   /** What is pressed in the first message boxes. */
   answers?: Fake['answers'];
+  /** What stands behind the name of the program at the start: the path of a demo that was double-clicked. */
+  words?: string[];
 }
 
 export async function start(o: StartOptions = {}): Promise<Program> {
@@ -165,11 +167,13 @@ export async function start(o: StartOptions = {}): Promise<Program> {
   }) as typeof createServer;
   globalThis.setTimeout = ((...a: Parameters<typeof setTimeout>) => { const t = setTimeout(...a); left.push(() => clearTimeout(t)); return t; }) as typeof setTimeout;
   globalThis.setInterval = ((...a: Parameters<typeof setInterval>) => { const t = setInterval(...a); left.push(() => clearInterval(t)); return t; }) as typeof setInterval;
-  const execPath = process.execPath;
+  const execPath = process.execPath, { argv } = process;
   Object.defineProperty(process, 'execPath', { value: path.join(data, 'install', 'Program.exe'), configurable: true });
+  process.argv = [process.execPath, ...o.words ?? []];
   console.debug = console.log = console.info = console.warn = console.error = () => {};
   await import(pathToFileURL(path.join(ROOT, 'electron', 'main.ts')).href + run);
   Object.defineProperty(process, 'execPath', { value: execPath, configurable: true });
+  process.argv = argv;
 
   const p: Program = {
     e, updater, data, userData, main, splash, page,

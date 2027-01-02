@@ -55,6 +55,9 @@ interface Broken {
   list?: 'gone';
   /** The sample match does not open. */
   sample?: 'gone';
+  /** Started with this demo; `still`: it opens and does not play. */
+  file?: string;
+  still?: boolean;
   crash?: boolean;
 }
 
@@ -68,7 +71,7 @@ function program(broken: Broken = {}, used = false): WebContents {
   const load = (): void => {
     const root = new El('body'), title = new El('span.studio-title', 'No demo open');
     const problems: Record<string, string | null> = { viewer: null, map: null, hud: 'HUD: no game', audio: null, render: null };
-    const studio = { ...(broken.list ? {} : { problems }), lastCamera: null as object | null }, studioProject = { ready: false, flush: async () => {} };
+    const studio = { ...(broken.list ? {} : { problems }), lastCamera: null as object | null, state: { playing: false } }, studioProject = { ready: false, flush: async () => {} };
     const document = { title: 'CS Demo Studio', body: { innerText: 'Open Demo...' }, querySelectorAll: (s: string) => root.querySelectorAll(s) };
     const close = (w: El): void => { root.children = root.children.filter((c) => c !== w); };
     const dialog = (name: string, ...inside: El[]): El => {
@@ -122,7 +125,10 @@ function program(broken: Broken = {}, used = false): WebContents {
       const rows = new El('div'), open: El = dialog('Open Demo', new El('button', 'On this PC', [], () => { rows.children = [new El('div.vg-list-row', '', [new El('span', 'made-up')])]; }), rows, new El('button', 'Open', [], () => { close(open); openDemo(); }));
     };
     root.children.push(new El('button', 'Open Demo...', [], list), new El('button', 'SAMPLE MATCH', [], () => { if (!broken.sample) openDemo('Sample match.dem'); }));
-    if (used) list();
+    const byItself = (): void => { later(() => { openDemo(broken.file); later(() => { studio.state.playing = !broken.still; }, 300); }, 500); };
+    if (broken.file && used) byItself();
+    else if (used) list();
+    else if (broken.file) { const noGame = dialog('Counter-Strike 1.6', new El('button', 'Go on without the game', [], () => { close(noGame); byItself(); })); }
     else { const noGame = dialog('Counter-Strike 1.6', new El('button', 'Go on without the game', [], () => close(noGame))); }
     for (let i = 0; i < (broken.warnings ?? 0); i++) say('warning', `made up ${i}`);
     if (broken.warnings) { say('error', 'Uncaught Error: broken'); say('error', 'Uncaught Error: broken'); }
@@ -134,7 +140,7 @@ function program(broken: Broken = {}, used = false): WebContents {
 
 const NORMAL = ['HUD: no game', 'Map de_dust2 not shown: no game'];
 /** (what comes out of the page is from another world, where assert finds nothing equal) */
-const check = async (broken?: Broken, demo = 'made-up.dem', used = false) => JSON.parse(JSON.stringify(await checkPage(program(broken, used), demo))) as Awaited<ReturnType<typeof checkPage>>;
+const check = async (broken?: Broken, demo = 'made-up.dem', used = false) => JSON.parse(JSON.stringify(await checkPage(program(broken, used), demo, broken?.file))) as Awaited<ReturnType<typeof checkPage>>;
 
 describe('the launch check inside the program', { concurrency: true }, () => {
   test('a good program: its windows, the sample match, the demo, an edit that is still there after the page was loaded again', async () => {
@@ -153,6 +159,15 @@ describe('the launch check inside the program', { concurrency: true }, () => {
   test('where the program was used before Open Demo comes at once, and the sample match is left alone', async () => {
     const r = await check({}, undefined, true);
     assert.deepEqual([r.missing, r.windows, r.sample, r.saved], ['', ['Open Demo'], null, true]);
+  });
+
+  test('started with a demo: that one comes up by itself and plays, without the game after the window that says so', async () => {
+    const [game, none, still] = await Promise.all([check({ file: 'mine.dem' }, '', true), check({ file: 'mine.dem' }, ''), check({ file: 'mine.dem', still: true }, '', true)]);
+    for (const r of [game, none]) {
+      assert.deepEqual([r.missing, r.file, r.plays, r.sample, r.demo], ['', 'mine.dem', true, null, { name: 'mine.dem', title: 'No demo open', players: 2, rounds: 1, clips: 2 }]);
+    }
+    assert.deepEqual([game.windows, none.windows], [[], ['Counter-Strike 1.6']]);
+    assert.deepEqual([still.missing, still.plays], ['mine.dem playing', undefined]);
   });
 
   test('a sample match that does not open', async () => {
